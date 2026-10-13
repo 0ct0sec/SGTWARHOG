@@ -36,7 +36,7 @@ void wifiEvent(void *, esp_event_base_t base, int32_t event, void *) {
         xEventGroupSetBits(events, Disconnected);
     }
 }
-void timeSynced(timeval *t) {
+void timeSynced(const timeval *t) {
     if (t->tv_sec < 1704067200 || t->tv_sec >= 4102444800LL)
         return;
     ntpReceived.store(uint64_t(esp_timer_get_time() / 1000));
@@ -204,6 +204,7 @@ bool reconcile(const Config &c, Store &store, std::string &message) {
     }
     if (pending.empty())
         return true;
+    message = "ACCEPTED - PROCESSING";
     const auto authorization = auth(c);
     constexpr int pageSize = 10; // Full server rows must fit the 16 KiB body bound.
     for (int start = 0; start < 200; start += pageSize) {
@@ -355,17 +356,18 @@ bool radioInit(const Config &c) {
         return false;
     if (esp_wifi_set_storage(WIFI_STORAGE_RAM) != ESP_OK ||
         esp_wifi_set_mode(WIFI_MODE_STA) != ESP_OK ||
-        esp_wifi_set_country_code(c.country.c_str(), false) != ESP_OK ||
-        esp_wifi_set_band_mode(WIFI_BAND_MODE_AUTO) != ESP_OK)
+        esp_wifi_set_country_code(c.country.c_str(), false) != ESP_OK)
         return false;
     if (esp_wifi_start() != ESP_OK)
         return false;
-    return esp_wifi_set_ps(WIFI_PS_NONE) == ESP_OK;
+    // IDF 5.5.4 requires a started radio before selecting the C5 band mode.
+    return esp_wifi_set_band_mode(WIFI_BAND_MODE_AUTO) == ESP_OK &&
+           esp_wifi_set_ps(WIFI_PS_NONE) == ESP_OK;
 }
 bool networkConnected() {
     return events && (xEventGroupGetBits(events) & Connected);
 }
-SyncResult synchronize(const Config &c, Store &store, bool clockValid) {
+SyncResult synchronize(const Config &c, Store &store, const NetworkClock &clock) {
     SyncResult out;
     out.message = "ADD WIFI TO WARHOG.JSON";
     if (c.ssid.empty())
@@ -395,23 +397,22 @@ SyncResult synchronize(const Config &c, Store &store, bool clockValid) {
         out.message = "HOME WIFI UNAVAILABLE";
         return out;
     }
-    // SNTP steps system time before its callback. Do not start it over an
-    // already trusted clock (especially GPS); TLS must use that same time.
-    if (!clockValid) {
+    // Check after connection: GPS may have arrived during the Wi-Fi wait.
+    // The SNTP hook below captures candidates without stepping system time.
+    // Only the shared clock owner can admit one, retaining concurrent GPS.
+    if (!clock.ready()) {
         ntpEpoch.store(0);
         ntpReceived.store(0);
         esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
         esp_sntp_setservername(0, "pool.ntp.org");
-        esp_sntp_set_time_sync_notification_cb(timeSynced);
         esp_sntp_init();
-        for (int i = 0; i < 100 && ntpEpoch.load() == 0; ++i)
+        for (int i = 0; i < 100 && ntpEpoch.load() == 0 && !clock.ready(); ++i)
             vTaskDelay(pdMS_TO_TICKS(100));
         esp_sntp_stop();
-        out.ntpUtc = ntpEpoch.load();
-        out.ntpReceivedMs = ntpReceived.load();
-        clockValid = out.ntpUtc != 0;
+        if (ntpEpoch.load() != 0)
+            clock.receive(ntpEpoch.load(), ntpReceived.load());
     }
-    if (!clockValid)
+    if (!clock.ready())
         out.message = "UTC NEEDED FOR SECURE UPLOAD";
     else if (!store.ready())
         out.message = "TIME READY - SD UNAVAILABLE";
@@ -437,8 +438,17 @@ SyncResult synchronize(const Config &c, Store &store, bool clockValid) {
                     break;
             } else if (r.state == 'S' || r.state == 'U')
                 out.message = "UNKNOWN RECEIPT - CHECK ACCOUNT";
+            else if (r.state == 'E')
+                out.message = "REJECTED RECEIPT - CHECK ACCOUNT";
         }
     }
     return out;
 }
 } // namespace warhog
+
+// ESP-IDF explicitly supports replacing this weak hook. Its default sets the
+// wall clock before notifying the application, which can overwrite a newer
+// GNSS update or install an invalid epoch before TLS certificate validation.
+extern "C" void sntp_sync_time(struct timeval *tv) {
+    warhog::timeSynced(tv);
+}

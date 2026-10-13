@@ -62,6 +62,20 @@ int secondOfDay(const char* s) {
     const int ss = (s[4] - '0') * 10 + s[5] - '0';
     return hh < 24 && mm < 60 && ss < 60 ? hh * 3600 + mm * 60 + ss : -1;
 }
+bool sameTime(const char* a, const char* b) {
+    // Both inputs are validated hhmmss[.fraction] fields. Preserve all of the
+    // fractional precision, but allow receivers to omit trailing zeroes.
+    if (std::strncmp(a, b, 6) != 0) return false;
+    a += 6; b += 6;
+    if (*a == '.') ++a;
+    if (*b == '.') ++b;
+    while (*a || *b) {
+        if ((*a ? *a : '0') != (*b ? *b : '0')) return false;
+        if (*a) ++a;
+        if (*b) ++b;
+    }
+    return true;
+}
 uint16_t u16(const uint8_t* p) { return uint16_t(p[0]) | uint16_t(p[1]) << 8; }
 uint32_t u32(const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; }
 int32_t i32(const uint8_t* p) { return static_cast<int32_t>(u32(p)); }
@@ -146,7 +160,7 @@ bool GnssParser::parseNmea(uint64_t nowMs) {
         }
         if (quality == 0) {
             gga_ = p; if (!ubxOwnsPosition) position_.valid = false;
-            ggaSecond_ = -1; ++validMessages_; return true;
+            ++validMessages_; return true;
         }
         if (seconds < 0 || (quality != 1 && quality != 2 && quality != 4 && quality != 5 && quality != 6) ||
             !integer(fields[7], satellites, 99) || !number(fields[8], hdop) || hdop <= 0 || hdop > 20 ||
@@ -164,7 +178,7 @@ bool GnssParser::parseNmea(uint64_t nowMs) {
         p.valid = true;
         gga_ = p;
         if (!ubxOwnsPosition) position_ = p;
-        ggaSecond_ = seconds;
+        std::strcpy(ggaTime_.data(), fields[1]); // bounded by the NMEA buffer
         ++validMessages_;
         return true;
     }
@@ -185,9 +199,9 @@ bool GnssParser::parseNmea(uint64_t nowMs) {
         const auto value = epoch(2000 + date % 100, (date / 100) % 100, date / 10000,
                                  unsigned(seconds / 3600), unsigned((seconds / 60) % 60), unsigned(seconds % 60));
         if (value) { utc_ = value; utcReceivedMs_ = nowMs; }
-        if (!ubxOwnsPosition && gga_.usable(nowMs) && seconds == ggaSecond_) {
+        if (!ubxOwnsPosition && gga_.usable(nowMs) && sameTime(fields[1], ggaTime_.data())) {
             position_ = gga_;
-            position_.latitude = latitude; position_.longitude = longitude; position_.receivedMs = nowMs;
+            position_.latitude = latitude; position_.longitude = longitude;
             double knots;
             if (number(fields[7], knots) && knots >= 0 && knots < 2000) position_.speedMps = static_cast<float>(knots * 0.514444);
             if (count > 12 && fields[12][0] == 'E') position_.source = PositionSource::DeadReckoning;

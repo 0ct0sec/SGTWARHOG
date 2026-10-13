@@ -1,10 +1,12 @@
 """Independent journal wire-format and CLI failure/publication checks."""
 import csv
+import os
 import pathlib
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 import zlib
 
 
@@ -59,6 +61,54 @@ def main():
         result = subprocess.run([str(binary), "--input", str(source), "--output", str(diagnostic)],
                                 capture_output=True)
         assert result.returncode != 0 and diagnostic.read_bytes() == before
+        # A dangling symlink still occupies an output name. Following it in
+        # the existence check must not let publication replace the link.
+        dangling = directory / "occupied.csv"
+        missing = directory / "absent-target.csv"
+        try:
+            dangling.symlink_to(missing)
+        except (NotImplementedError, OSError):
+            if os.name != "nt":
+                raise
+            # Windows may require symlink privileges.
+        else:
+            result = subprocess.run([str(binary), "--input", str(source), "--output", str(dangling)],
+                                    capture_output=True)
+            assert result.returncode != 0
+            assert dangling.is_symlink() and dangling.readlink() == missing
+            assert not missing.exists()
+            assert not pathlib.Path(str(dangling) + ".tmp").exists()
+
+        if sys.platform.startswith("linux"):
+            # Hold the input open so a competing writer can claim the output
+            # after initial validation has started, before it is published.
+            fifo = directory / "live-journal.fifo"
+            os.mkfifo(fifo)
+            writer = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+            contested = directory / "contested.csv"
+            temporary_csv = pathlib.Path(str(contested) + ".tmp")
+            process = subprocess.Popen([str(binary), "--input", str(fifo), "--output", str(contested)],
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                deadline = time.monotonic() + 5
+                while not temporary_csv.exists() and time.monotonic() < deadline:
+                    assert process.poll() is None
+                    time.sleep(0.01)
+                assert temporary_csv.exists(), "export did not start"
+                contested.write_bytes(b"another writer's data\n")
+                os.write(writer, frame(1, False))
+                os.close(writer)
+                writer = None
+                process.communicate(timeout=10)
+                assert process.returncode != 0
+                assert contested.read_bytes() == b"another writer's data\n"
+                assert not temporary_csv.exists()
+            finally:
+                if writer is not None:
+                    os.close(writer)
+                if process.poll() is None:
+                    process.kill()
+                    process.communicate()
         corrupt = frame(2, True)
         corrupt[95] ^= 1
         source.write_bytes(frame(1, False) + corrupt)

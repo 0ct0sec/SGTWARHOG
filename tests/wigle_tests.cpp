@@ -25,6 +25,8 @@ int main() {
     assert(uploadReceipt(200, true, good + std::string("\0garbage", 8)).result == Result::Unknown);
     assert(uploadReceipt(200, true, good + " \n").result == Result::Accepted);
     assert(!validTransaction("a/b") && !validTransaction("a\nb"));
+    assert(!validTransaction("-"));
+    assert(uploadReceipt(200, true, R"({"success":true,"results":{"transids":[{"transId":"-"}]}})").result == Result::Unknown);
     assert(!validTransaction(std::string(91, 'a').c_str()));
 
     cJSON* doc = parse(R"({"success":true,"results":[{"transid":"abc","status":"D"},{"transid":"other","status":"E"}]})");

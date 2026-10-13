@@ -137,6 +137,30 @@ void nmeaPolicy() {
     }
 }
 
+void nmeaEvidenceMatching() {
+    GnssParser parser;
+    feed(parser, nmea("GNGGA,120000.10,5003.68580,N,01956.19480,E,1,10,0.8,220.0,M,39.0,M,,"), 1000);
+    CHECK(parser.position().usable(1000));
+    // A second navigation epoch in the same whole second cannot borrow the
+    // first epoch's GGA accuracy, altitude, or fix quality.
+    feed(parser, nmea("GNRMC,120000.20,A,5004.68580,N,01956.19480,E,10.0,0.0,131026,,,A"), 1010);
+    CHECK(std::fabs(parser.position().latitude - 50.06143) < 1e-7);
+    CHECK(parser.position().receivedMs == 1000);
+    CHECK(parser.position().speedMps == 0);
+    CHECK(parser.utc() == 1791892800);
+    // Equivalent fractional formats identify the same epoch. RMC contributes
+    // velocity but does not extend the lifetime of GGA's quality evidence.
+    feed(parser, nmea("GNRMC,120000.1000,A,5003.68580,N,01956.19480,E,10.0,0.0,131026,,,A"), 1100);
+    CHECK(parser.position().speedMps > 5.1f && parser.position().speedMps < 5.2f);
+    CHECK(parser.position().receivedMs == 1000);
+    feed(parser, nmea("GNRMC,120000.1,A,5003.68580,N,01956.19480,E,10.0,0.0,131026,,,A"), 3500);
+    CHECK(parser.position().usable(3500));
+    CHECK(!parser.position().usable(3501));
+    feed(parser, nmea("GNGGA,120001,5003.68580,N,01956.19480,E,1,10,0.8,220.0,M,39.0,M,,"), 4000);
+    feed(parser, nmea("GNRMC,120001.000,A,5003.68580,N,01956.19480,E,10.0,0.0,131026,,,A"), 4010);
+    CHECK(parser.position().speedMps > 5.1f && parser.position().receivedMs == 4000);
+}
+
 void ubxPolicy() {
     GnssParser parser;
     feed(parser, navPvt(4), 1000);
@@ -249,6 +273,29 @@ void exportPolicy() {
     r.utc = 1791892800; r.capturedMs = 3501; CHECK(wigleRow(r).empty());
 }
 
+void fusedAchievementAdmission() {
+    SurveyEngine engine(4);
+    TrustedClock clock;
+    Journal journal;
+    CHECK(clock.sync(1791892800, 1000, TimeSource::Gnss));
+    CHECK(engine.observe(scan(1), fix(1000), clock, 1000, Journal::write, &journal) == ObserveResult::Stored);
+    auto fused = fix(1100);
+    fused.source = PositionSource::Fused;
+    journal.fail = true;
+    CHECK(engine.observe(scan(1), fused, clock, 1100, Journal::write, &journal) == ObserveResult::StorageError);
+    CHECK(!(engine.progress().achievements & FusedTrail));
+    CHECK(engine.sequence() == 1 && engine.progress().xp == 10);
+    journal.fail = false;
+    CHECK(engine.observe(scan(1), fused, clock, 1100, Journal::write, &journal) == ObserveResult::Stored);
+    CHECK(engine.progress().achievements & FusedTrail);
+    CHECK(engine.progress().xp == 10 && engine.progress().geoNetworks == 1);
+    CHECK(engine.observe(scan(1), fused, clock, 1100, Journal::write, &journal) == ObserveResult::Duplicate);
+    SurveyEngine restored(4);
+    for (const auto& event : journal.events) CHECK(restored.replay(event));
+    CHECK(restored.progress().achievements == engine.progress().achievements);
+    CHECK(restored.progress().xp == 10 && restored.progress().geoNetworks == 1);
+}
+
 void progressionAndRebirth() {
     Progress p;
     CHECK(p.level() == 1 && p.levelPercent() == 0);
@@ -288,6 +335,7 @@ void progressionAndRebirth() {
 }
 } // namespace
 int main() {
-    clockAndCoordinates(); nmeaPolicy(); ubxPolicy(); journalAndRewards(); exportPolicy(); progressionAndRebirth();
+    clockAndCoordinates(); nmeaPolicy(); nmeaEvidenceMatching(); ubxPolicy(); journalAndRewards(); exportPolicy();
+    fusedAchievementAdmission(); progressionAndRebirth();
     std::printf("warhog core: %u checks passed\n", checks);
 }

@@ -58,7 +58,7 @@ private:
     std::array<uint8_t, 104> ubx_{};
     size_t ubxLength_ = 0, ubxExpected_ = 0;
     uint32_t validMessages_ = 0, rejectedMessages_ = 0;
-    int ggaSecond_ = -1;
+    std::array<char, 128> ggaTime_{};
     Position gga_{};
 };
 

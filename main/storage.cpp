@@ -12,6 +12,18 @@ namespace {
 bool flush(FILE *f) {
     return fflush(f) == 0 && fsync(fileno(f)) == 0;
 }
+bool receiptState(char state) {
+    return state != '\0' && strchr("USPDE", state);
+}
+bool transactionName(const std::string &transaction) {
+    if (transaction.size() > 90 || transaction == "-")
+        return false;
+    for (const char c : transaction)
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+              c == '-' || c == '_'))
+            return false;
+    return true;
+}
 bool batchName(const char *name, uint64_t &first, uint64_t &last) {
     unsigned long long a = 0, b = 0;
     int used = 0;
@@ -319,7 +331,8 @@ Receipt Store::receipt(const Batch &b) const {
     if (!ioOk || fields != 5 || payloadLength <= 0 || consumed < 0 ||
         size_t(consumed + 1) != length || text[consumed] != '\n' ||
         crc32(reinterpret_cast<const uint8_t *>(text), payloadLength) != receiptCrc ||
-        !strchr("USPDE", state) || bytes != b.bytes || crc != b.checksum ||
+        !receiptState(state) || bytes != b.bytes || crc != b.checksum ||
+        (strcmp(transaction, "-") != 0 && !transactionName(transaction)) ||
         ((state == 'P' || state == 'D') && strcmp(transaction, "-") == 0)) {
         r.state = 'U';
         return r;
@@ -331,13 +344,9 @@ Receipt Store::receipt(const Batch &b) const {
     return r;
 }
 bool Store::saveReceipt(const Batch &b, const Receipt &r) {
-    if (!strchr("USPDE", r.state) || r.transaction.size() > 90 ||
+    if (!receiptState(r.state) || !transactionName(r.transaction) ||
         ((r.state == 'P' || r.state == 'D') && r.transaction.empty()))
         return false;
-    for (const char c : r.transaction)
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-              c == '-' || c == '_'))
-            return false;
     char line[200];
     int used =
         snprintf(line, sizeof(line), "R1 %c %llu %08x %s", r.state, (unsigned long long)b.bytes,

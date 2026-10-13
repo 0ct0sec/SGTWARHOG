@@ -14,6 +14,11 @@ constexpr uint16_t Soft = 0xC109;
 constexpr int NavY = 200;
 const char* const Tabs[] = {"SURVEY", "AVATAR", "JOURNAL", "CONFIG"};
 const char* const Cosmetics[] = {"CLASSIC", "ROSE", "ICE", "GOLD", "FEDORA", "HYPE", "STAR CROWN", "ASCENDED"};
+bool canReincarnate(const Model& m) { return m.level >= 100 && m.storageReady && !m.uploadBusy; }
+bool canChangeCosmetic(const Model& m) {
+    const uint32_t looks = m.unlockedCosmetics & 0xFFu;
+    return m.storageReady && !m.uploadBusy && (looks & (looks - 1u)) != 0;
+}
 void textRight(Canvas& c, int right, int y, const char* s, uint16_t col = Pink, int scale = 1) {
     c.text(right - static_cast<int>(std::strlen(s)) * 6 * scale, y, s, col, scale);
 }
@@ -59,7 +64,7 @@ void count(Canvas& c, int x, int y, uint32_t n) {
 void chrome(Canvas& c, const Model& m, Page page) {
     c.clear();
     c.text(6, 4, "SGT.WARHOG");
-    c.text(86, 4, m.scanning ? "AUTO" : "PAUSED", m.scanning ? Pink : Soft);
+    c.text(86, 4, m.uploadBusy ? "SYNC" : (m.scanning ? "AUTO" : "IDLE"), m.scanning ? Pink : Soft);
     char right[40];
     if (m.batteryPercent >= 0) std::snprintf(right, sizeof(right), "%d%% %s %.5s", m.batteryPercent, fixLabel(m), m.time);
     else std::snprintf(right, sizeof(right), "%s %.5s", fixLabel(m), m.time);
@@ -85,7 +90,8 @@ void survey(Canvas& c, const Model& m, uint32_t now) {
     count(c, 8, 51, m.networks24);
     count(c, 112, 51, m.networks5);
     const bool discovery = m.lastDiscoveryMs != 0 && static_cast<uint32_t>(now - m.lastDiscoveryMs) < 1300;
-    drawPig(c, 184, 42, now, discovery ? 2 : (m.scanning ? 3 : 0), true, m.scanning, m.selectedCosmetic, m.reducedMotion);
+    // Leave room above for unlocked headwear without painting over the XP bar.
+    drawPig(c, 184, 48, now, discovery ? 2 : (m.scanning ? 3 : 0), true, m.scanning, m.selectedCosmetic, m.reducedMotion);
     c.text(8, 83, "SAVED NETWORKS", Soft);
     char stat[40]; std::snprintf(stat, sizeof(stat), "%lu GEOTAGGED", static_cast<unsigned long>(m.geotagged));
     c.text(8, 96, stat);
@@ -98,7 +104,9 @@ void survey(Canvas& c, const Model& m, uint32_t now) {
         std::snprintf(stat, sizeof(stat), "GPS / NO CURRENT POSITION");
     boundedText(c, 8, 144, stat, sizeof(stat), 36);
     boundedText(c, 8, 164, m.status, sizeof(m.status), 35);
-    if (!m.storageReady) c.text(8, 180, "INSERT SD TO KEEP RECORDS", Soft);
+    if (!m.storageReady) c.text(8, 180, "SD UNAVAILABLE / SEE JOURNAL", Soft);
+    else if (m.uploadBusy) c.text(8, 180, "SURVEY HELD FOR SYNC", Soft);
+    else if (!m.scanning) c.text(8, 180, "SURVEY IDLE", Soft);
     else c.text(8, 180, m.gpsFresh ? "RECORDING TO SD" : "SCANNING / AWAITING POSITION", Soft);
     button(c, 240, 159, 72, m.uploadBusy ? "SYNCING" : (m.scanning ? "PAUSE" : "RESUME"), !m.uploadBusy);
 }
@@ -132,8 +140,9 @@ void avatar(Canvas& c, const Model& m, uint32_t now, bool sleeping, bool reactin
     for (uint64_t bits = m.achievements; bits; bits >>= 1u) earned += static_cast<unsigned>(bits & 1u);
     std::snprintf(value, sizeof(value), "PR00F %u/13", earned);
     button(c, 8, 163, 96, value);
-    button(c, 112, 163, 96, Cosmetics[std::min<unsigned>(m.selectedCosmetic, 7)]);
-    button(c, 216, 163, 96, m.level >= 100 ? "REBIRTH" : "LV100 REBIRTH", m.level >= 100);
+    button(c, 112, 163, 96, Cosmetics[std::min<unsigned>(m.selectedCosmetic, 7)], canChangeCosmetic(m));
+    const char* rebirthLabel = m.level < 100 ? "LV100 REBIRTH" : (!m.storageReady ? "SD REQUIRED" : "REBIRTH");
+    button(c, 216, 163, 96, rebirthLabel, canReincarnate(m));
 }
 void journal(Canvas& c, const Model& m) {
     c.text(8, 39, "FIELD JOURNAL");
@@ -143,7 +152,7 @@ void journal(Canvas& c, const Model& m) {
     rule(c, 110);
     boundedText(c, 8, 120, m.storageStatus, sizeof(m.storageStatus), 50);
     boundedText(c, 8, 139, m.uploadStatus, sizeof(m.uploadStatus), 50, Soft);
-    button(c, 8, 163, 148, "EXPORT CSV", m.storageReady);
+    button(c, 8, 163, 148, "EXPORT CSV", m.storageReady && !m.uploadBusy);
     button(c, 164, 163, 148, m.uploadBusy ? "SYNCING..." : "SYNC WIGLE", m.storageReady && !m.uploadBusy);
 }
 void settings(Canvas& c, const Model& m) {
@@ -153,7 +162,7 @@ void settings(Canvas& c, const Model& m) {
     row(c, 95, "WIFI", m.wifiConnected ? "CONNECTED" : "OFFLINE");
     rule(c, 110);
     c.text(8, 120, "EDIT SD:/warhog.json", Pink);
-    c.text(8, 137, "WIFI / WIGLE / GPS / COUNTRY", Soft);
+    boundedText(c, 8, 137, m.uploadStatus, sizeof(m.uploadStatus), 50, Soft);
     boundedText(c, 8, 151, m.setupStatus, sizeof(m.setupStatus), 50, Pink);
     button(c, 8, 163, 148, m.uploadBusy ? "SYNCING..." : (m.scanning ? "PAUSE SURVEY" : "RESUME SURVEY"), !m.uploadBusy);
     button(c, 164, 163, 148, m.uploadBusy ? "SYNCING..." : "SYNC NOW", !m.uploadBusy);
@@ -175,7 +184,7 @@ void achievements(Canvas& c, const Model& m) {
     }
     c.text(14, 183, "TAP TO RETURN", Soft);
 }
-void rebirth(Canvas& c) {
+void rebirth(Canvas& c, const Model& m) {
     c.fillRect(10, 38, 300, 155, Black);
     c.drawRect(10, 38, 300, 155, Pink);
     c.text(24, 52, "ONE MORE LIFE?", Pink, 2);
@@ -183,7 +192,7 @@ void rebirth(Canvas& c) {
     c.text(24, 96, "NETWORKS AND ACHIEVEMENTS STAY.");
     c.text(24, 112, "YOUR NEXT LOOK STAYS UNLOCKED.");
     button(c, 22, 145, 130, "CANCEL");
-    button(c, 168, 145, 130, "REINCARNATE");
+    button(c, 168, 145, 130, "REINCARNATE", canReincarnate(m));
 }
 } // namespace
 
@@ -244,16 +253,19 @@ void Ui::render(Canvas& c, const Model& m, uint32_t now) {
         case Page::Journal: journal(c, m); break;
         case Page::Settings: settings(c, m); break;
     }
-    if (rebirthConfirmation_) rebirth(c);
+    if (rebirthConfirmation_) rebirth(c, m);
     if (achievementsVisible_) achievements(c, m);
 }
 Action Ui::touch(int x, int y, const Model& m) {
     if (x < 0 || y < 0 || x >= Width || y >= Height) return Action::None;
     if (achievementsVisible_) { achievementsVisible_ = false; return Action::None; }
     if (rebirthConfirmation_) {
-        if (y >= 145 && y < 177 && x >= 22 && x < 298) {
-            rebirthConfirmation_ = false;
-            if (x >= 168 && m.level >= 100) return Action::Reincarnate;
+        if (y >= 145 && y < 177) {
+            if (x >= 22 && x < 152) rebirthConfirmation_ = false;
+            else if (x >= 168 && x < 298 && canReincarnate(m)) {
+                rebirthConfirmation_ = false;
+                return Action::Reincarnate;
+            }
         }
         return Action::None;
     }
@@ -269,12 +281,12 @@ Action Ui::touch(int x, int y, const Model& m) {
             }
             if (y >= 163 && y < 195) {
                 if (x >= 8 && x < 104) achievementsVisible_ = true;
-                else if (x >= 112 && x < 208) return Action::NextCosmetic;
-                else if (x >= 216 && x < 312 && m.level >= 100) rebirthConfirmation_ = true;
+                else if (x >= 112 && x < 208 && canChangeCosmetic(m)) return Action::NextCosmetic;
+                else if (x >= 216 && x < 312 && canReincarnate(m)) rebirthConfirmation_ = true;
             }
             break;
         case Page::Journal:
-            if (y >= 163 && y < 195 && x >= 8 && x < 312 && m.storageReady) {
+            if (y >= 163 && y < 195 && x >= 8 && x < 312 && m.storageReady && !m.uploadBusy) {
                 if (x < 156) return Action::Export;
                 if (x >= 164 && !m.uploadBusy) return Action::Sync;
             }

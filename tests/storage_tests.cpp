@@ -61,6 +61,29 @@ int main() {
         r.state = 'D';
         assert(store.saveReceipt(b[0], r));
         assert(store.receipt(b[0]).state == 'D');
+        // Reject values that cannot round-trip through the receipt grammar,
+        // without replacing an already durable acknowledgement.
+        Receipt invalid = r;
+        invalid.state = '\0';
+        assert(!store.saveReceipt(b[0], invalid));
+        assert(store.receipt(b[0]).state == 'D');
+        for (const auto &id : {std::string("-"), std::string("bad/id"), std::string(91, 'a')}) {
+            invalid = r;
+            invalid.transaction = id;
+            assert(!store.saveReceipt(b[0], invalid));
+            assert(store.receipt(b[0]).state == 'D');
+        }
+        for (const std::string &id : {std::string("bad/id"), std::string(91, 'a')}) {
+            char line[200];
+            const int used = snprintf(line, sizeof(line), "R1 P %llu %08x %s",
+                                      (unsigned long long)b[0].bytes, unsigned(b[0].checksum),
+                                      id.c_str());
+            const auto checksum = crc32(reinterpret_cast<const uint8_t *>(line), used);
+            snprintf(line + used, sizeof(line) - used, " %08x\n", unsigned(checksum));
+            assert(durableFile(store.path(b[0]) + ".receipt", line));
+            assert(store.receipt(b[0]).state == 'U');
+        }
+        assert(store.saveReceipt(b[0], r));
         {
             std::fstream corruptReceipt(store.path(b[0]) + ".receipt",
                                         std::ios::in | std::ios::out | std::ios::binary);

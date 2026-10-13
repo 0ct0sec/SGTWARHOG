@@ -80,6 +80,18 @@ void receiptCounts(const Store &store) {
     if (!readable)
         copy(model.uploadStatus, "SD EXPORTS UNAVAILABLE");
 }
+bool clockReady() {
+    Lock l(gpsMutex);
+    return trustedClock.utc(nowMs()) > 0;
+}
+void receiveNetworkTime(int64_t utc, uint64_t receivedMs) {
+    Lock l(gpsMutex);
+    if (trustedClock.sync(utc, receivedMs, TimeSource::Ntp)) {
+        timeval tv{};
+        tv.tv_sec = trustedClock.utc(nowMs());
+        settimeofday(&tv, nullptr);
+    }
+}
 void gpsTask(void *) {
     uint8_t bytes[256];
     uint64_t lastUtc = UINT64_MAX;
@@ -252,6 +264,10 @@ void surveyTask(void *) {
             action = ui::Action::Sync;
         switch (action) {
         case ui::Action::PauseResume:
+            if (!radioReady) {
+                status("RADIO UNAVAILABLE");
+                break;
+            }
             paused = !paused;
             status(paused ? "SURVEY PAUSED" : "AUTO SURVEY");
             break;
@@ -277,16 +293,7 @@ void surveyTask(void *) {
                 model.scanning = false;
                 copy(model.uploadStatus, "CONNECTING / SYNCING");
             }
-            bool valid;
-            {
-                Lock l(gpsMutex);
-                valid = trustedClock.utc(nowMs()) > 0;
-            }
-            auto result = synchronize(config, store, valid);
-            if (result.ntpUtc) {
-                Lock l(gpsMutex);
-                trustedClock.sync(result.ntpUtc, result.ntpReceivedMs, TimeSource::Ntp);
-            }
+            auto result = synchronize(config, store, {clockReady, receiveNetworkTime});
             {
                 Lock l(modelMutex);
                 model.uploadBusy = false;
@@ -315,7 +322,7 @@ void surveyTask(void *) {
             break;
         }
         updateModel(engine, store, radioReady && !paused);
-        if (engine.ledgerFull())
+        if (engine.ledgerFull() && radioReady && !paused && store.ready())
             status("CAPTURE ON / XP LEDGER FULL");
         if (!radioReady || paused) {
             vTaskDelay(pdMS_TO_TICKS(40));
@@ -325,11 +332,14 @@ void surveyTask(void *) {
         // rather than assigning one late fix to a whole multi-second sweep.
         Position position;
         TrustedClock clock;
-        const uint64_t captured = nowMs();
+        uint64_t captured;
         {
             Lock l(gpsMutex);
             position = gps.position();
             clock = trustedClock;
+            // Timestamp the same locked snapshot. A GPS update received while
+            // waiting for this lock must not look newer than the observation.
+            captured = nowMs();
         }
         wifi_scan_config_t scan{};
         scan.channel = channels[channelIndex];
@@ -353,11 +363,12 @@ void surveyTask(void *) {
                 obs.auth = convertAuth(ap.authmode);
                 if (!config.ssid.empty() && config.ssid == obs.ssid.data())
                     homeSeen = true;
+                const auto networksBefore = engine.progress().totalNetworks;
                 auto result = engine.observe(obs, position, clock, captured, Store::append, &store);
                 {
                     Lock l(modelMutex);
                     copy(model.lastSsid, obs.ssid[0] ? obs.ssid.data() : "<HIDDEN>");
-                    if (result == ObserveResult::Stored)
+                    if (engine.progress().totalNetworks > networksBefore)
                         model.lastDiscoveryMs = uint32_t(captured);
                 }
                 if (result == ObserveResult::LedgerFull)
@@ -386,6 +397,8 @@ void surveyTask(void *) {
         if (engine.sequence() - lastExport >= 256 && store.ready()) {
             if (store.exportBatches(engine.sequence()))
                 lastExport = engine.sequence();
+            else
+                status(store.error().c_str());
             receiptCounts(store);
         }
         vTaskDelay(pdMS_TO_TICKS(1));
@@ -418,6 +431,11 @@ extern "C" void app_main() {
             copy(model.setupStatus, "GPS TRANSPORT UNAVAILABLE");
         ESP_LOGW(Tag, "GPS transport unavailable");
     }
+    model.scanning = false;
+    copy(model.uploadStatus, config.ssid.empty()       ? "ADD WIFI TO WARHOG.JSON"
+                             : !config.credentials() ? "WIFI READY / ADD WIGLE KEY"
+                                                     : "WIGLE READY TO SYNC");
+    status("LOADING SD JOURNAL");
     if (xTaskCreate(uiTask, "ui", 6144, nullptr, 3, nullptr) != pdPASS)
         ESP_LOGE(Tag, "UI task allocation failed");
     if (xTaskCreate(gpsTask, "gps", 6144, nullptr, 5, nullptr) != pdPASS) {
@@ -425,6 +443,8 @@ extern "C" void app_main() {
         copy(model.setupStatus, "GPS TASK ALLOCATION FAILED");
         ESP_LOGE(Tag, "GPS task allocation failed");
     }
-    if (xTaskCreate(surveyTask, "survey", 12288, nullptr, 4, nullptr) != pdPASS)
+    if (xTaskCreate(surveyTask, "survey", 12288, nullptr, 4, nullptr) != pdPASS) {
+        status("SURVEY TASK ALLOCATION FAILED");
         ESP_LOGE(Tag, "Survey task allocation failed");
+    }
 }

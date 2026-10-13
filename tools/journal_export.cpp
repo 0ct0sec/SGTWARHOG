@@ -7,6 +7,14 @@
 #include <cstring>
 #include <filesystem>
 #include <string>
+#if defined(_WIN32)
+#define NOMINMAX
+#include <windows.h>
+#elif defined(__linux__)
+#include <fcntl.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
 
 namespace {
 void usage() {
@@ -17,6 +25,36 @@ void usage() {
 int error(const char* message) {
     std::fprintf(stderr, "journal_export: %s\n", message);
     return 1;
+}
+bool entryExists(const std::string& path, std::error_code& ec) {
+    const auto status = std::filesystem::symlink_status(path, ec);
+    if (ec == std::errc::no_such_file_or_directory) ec.clear();
+    return std::filesystem::exists(status);
+}
+bool publish(const std::string& temporary, const std::string& output, std::error_code& ec) {
+    // A separate existence check followed by rename can replace another
+    // writer's file. Publish the validated CSV with one no-replace operation.
+#if defined(_WIN32)
+    if (MoveFileExW(std::filesystem::path(temporary).c_str(),
+                    std::filesystem::path(output).c_str(), MOVEFILE_WRITE_THROUGH)) return true;
+    ec = std::error_code(GetLastError(), std::system_category());
+    return false;
+#elif defined(__linux__) && defined(SYS_renameat2)
+    constexpr unsigned noReplace = 1; // RENAME_NOREPLACE
+    if (syscall(SYS_renameat2, AT_FDCWD, temporary.c_str(), AT_FDCWD, output.c_str(),
+                noReplace) == 0) return true;
+    if (errno != ENOSYS && errno != EINVAL && errno != EOPNOTSUPP) {
+        ec = std::error_code(errno, std::generic_category());
+        return false;
+    }
+#endif
+    // Older/non-Linux POSIX systems can publish safely using a hard link.
+    // If unsupported, retain the validated temporary rather than overwrite.
+    std::filesystem::create_hard_link(temporary, output, ec);
+    if (ec) return false;
+    std::error_code ignored;
+    std::filesystem::remove(temporary, ignored);
+    return true;
 }
 } // namespace
 
@@ -35,11 +73,11 @@ int main(int argc, char** argv) {
         usage(); return 2;
     }
     std::error_code ec;
-    const bool outputExists = std::filesystem::exists(output, ec);
+    const bool outputExists = entryExists(output, ec);
     if (ec) return error("cannot inspect output path");
     if (outputExists) return error("output exists; choose a new filename");
     const std::string temporary = output + ".tmp";
-    const bool tempExists = std::filesystem::exists(temporary, ec);
+    const bool tempExists = entryExists(temporary, ec);
     if (ec || tempExists) return error("temporary output path is unavailable; choose a new filename");
     FILE* source = std::fopen(input.c_str(), "rb");
     if (!source) return error("cannot read input journal");
@@ -85,13 +123,12 @@ int main(int argc, char** argv) {
         std::remove(temporary.c_str());
         return error(failure.c_str());
     }
-    // Recheck rather than replacing a file created while validation ran.
-    if (std::filesystem::exists(output, ec) || ec) {
+    if (entryExists(output, ec) || ec) {
         std::remove(temporary.c_str());
         return error("output path became unavailable during export");
     }
-    std::filesystem::rename(temporary, output, ec);
-    if (ec) return error("cannot publish output; validated CSV retained at output.tmp");
+    if (!publish(temporary, output, ec))
+        return error("cannot publish output without replacement; validated CSV retained at output.tmp");
     std::printf("Validated %llu journal events; exported %llu of %llu observations (%s).\n",
                 static_cast<unsigned long long>(replay.sequence()), static_cast<unsigned long long>(rows),
                 static_cast<unsigned long long>(observations), format.c_str());

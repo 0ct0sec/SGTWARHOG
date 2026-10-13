@@ -15,3 +15,18 @@ target_include_directories(wigle_tests PRIVATE ../main)
 target_link_libraries(wigle_tests PRIVATE warhog_test_json)
 target_compile_options(wigle_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
 add_test(NAME wigle_receipts COMMAND wigle_tests)
+
+# Compile the production network owner against a bounded host SDK surface.
+set(network_fake_dir "${CMAKE_CURRENT_BINARY_DIR}/network_fake")
+foreach(header IN ITEMS esp_crt_bundle.h esp_event.h esp_http_client.h esp_netif.h
+        esp_sntp.h esp_timer.h esp_wifi.h freertos/FreeRTOS.h freertos/event_groups.h
+        mbedtls/base64.h)
+    get_filename_component(header_dir "${network_fake_dir}/${header}" DIRECTORY)
+    file(MAKE_DIRECTORY "${header_dir}")
+    file(WRITE "${network_fake_dir}/${header}" "#include \"network_fake.hpp\"\n")
+endforeach()
+add_executable(network_tests network_tests.cpp ../main/network.cpp ../main/storage.cpp)
+target_include_directories(network_tests PRIVATE ../main "${CMAKE_CURRENT_SOURCE_DIR}" "${network_fake_dir}")
+target_link_libraries(network_tests PRIVATE warhog_core warhog_test_json)
+target_compile_options(network_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+add_test(NAME network_lifecycle COMMAND network_tests)

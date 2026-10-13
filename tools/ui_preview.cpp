@@ -43,34 +43,96 @@ static void checks() {
     assert(ui.touch(270, 177, m) == Action::None); // below level 100 cannot arm
     assert(ui.touch(230, 160, m) == Action::None);
     m.level = 100;
+    assert(ui.touch(270, 177, m) == Action::None); // no SD cannot arm
+    m.storageReady = true;
+    assert(ui.touch(230, 160, m) == Action::None);
     assert(ui.touch(270, 177, m) == Action::None); // arm only
+    assert(ui.touch(160, 160, m) == Action::None); // gap does not cancel
     assert(ui.touch(230, 160, m) == Action::Reincarnate);
     assert(ui.touch(230, 160, m) == Action::None); // cannot replay confirmation
     ui.touch(270, 177, m);
+    m.storageReady = false;
+    assert(ui.touch(230, 160, m) == Action::None); // recheck durable storage
+    m.storageReady = true;
     m.level = 1;
     assert(ui.touch(230, 160, m) == Action::None); // recheck state at confirmation
+    ui.touch(40, 160, m); // cancel remains available when confirmation is disabled
+    assert(ui.touch(150, 180, m) == Action::None); // only CLASSIC is unlocked
+    m.unlockedCosmetics = 3;
+    assert(ui.touch(150, 180, m) == Action::NextCosmetic);
+    m.storageReady = false;
+    assert(ui.touch(150, 180, m) == Action::None); // no unsavable cosmetic changes
     ui.setPage(Page::Journal);
     assert(ui.touch(45, 180, m) == Action::None); // no SD cannot promise export
     m.storageReady = true;
     assert(ui.touch(45, 180, m) == Action::Export);
     m.uploadBusy = true;
+    assert(ui.touch(45, 180, m) == Action::None); // no export queued during sync
     assert(ui.touch(240, 180, m) == Action::None); // no duplicate sync dispatch
+    ui.setPage(Page::Avatar);
+    m.level = 100;
+    assert(ui.touch(150, 180, m) == Action::None);
+    assert(ui.touch(270, 180, m) == Action::None);
+    m.uploadBusy = false;
+    assert(ui.touch(230, 160, m) == Action::None); // sync did not arm rebirth
+    ui.touch(270, 180, m);
+    m.uploadBusy = true;
+    assert(ui.touch(230, 160, m) == Action::None); // sync starting disables confirmation
     ui.setPage(Page::Survey);
     assert(ui.touch(275, 177, m) == Action::None); // temporary sync pause is not user pause
     ui.setPage(Page::Settings);
     assert(ui.touch(45, 180, m) == Action::None);
+    assert(ui.touch(240, 180, m) == Action::None);
+    m.uploadBusy = false;
+    m.storageReady = false;
+    assert(ui.touch(240, 180, m) == Action::Sync); // config can still request NTP
+    ui.render(c, m, 2100);
+    const auto beforeSyncFailure = target;
+    std::strcpy(m.uploadStatus, "WIFI CONNECT FAILED");
+    ui.render(c, m, 2100);
+    assert(target != beforeSyncFailure); // sync results are visible on Config
+    for (int y = 151; y < 159; ++y)
+        for (int x = 0; x < Width; ++x)
+            assert(target[1 + y * Width + x] == beforeSyncFailure[1 + y * Width + x]);
     m.reducedMotion = true;
     c.clear(); drawPig(c, 100, 100, 0, 0, true, true, 0, true);
     const auto staticFrame = target;
     c.clear(); drawPig(c, 100, 100, 7000, 0, true, true, 0, true);
     assert(target == staticFrame);
+    // Reduced motion freezes every decorative layer, including HYPE and grass.
+    for (Page page : {Page::Survey, Page::Avatar, Page::Journal, Page::Settings}) {
+        ui.setPage(page);
+        for (uint8_t look : {0, 1, 5, 7}) {
+            m.selectedCosmetic = look;
+            ui.render(c, m, 2100);
+            const auto first = target;
+            ui.render(c, m, 7000);
+            assert(target == first);
+        }
+    }
+    // Headwear and wings must stay clear of the shared chrome and band totals.
+    ui.setPage(Page::Survey);
+    m.networks5 = 999999;
+    m.selectedCosmetic = 0;
+    ui.render(c, m, 2100);
+    const auto noAccessory = target;
+    for (uint8_t look : {4, 6, 7}) {
+        m.selectedCosmetic = look;
+        ui.render(c, m, 2100);
+        for (int y = 0; y < 29; ++y)
+            for (int x = 0; x < Width; ++x)
+                assert(target[1 + y * Width + x] == noAccessory[1 + y * Width + x]);
+        for (int y = 51; y < 65; ++y)
+            for (int x = 112; x < 184; ++x)
+                assert(target[1 + y * Width + x] == noAccessory[1 + y * Width + x]);
+    }
     // Companion touch is visual-only and cannot dispatch a core action.
     ui.setPage(Page::Avatar);
     ui.render(c, m, 1000);
     assert(ui.touch(180, 120, m) == Action::None);
     ui.render(c, m, 1400);
     assert(target.front() == 0xBEEF && target.back() == 0xBEEF);
-    std::cout << "UI checks passed: clipped pig poses, guarded framebuffer, page routes, rebirth confirmation, export/sync gates, reduced motion\n";
+    std::cout << "UI checks passed: clipped poses, guarded framebuffer, page routes, durable action gates, modal boundaries, all-page reduced motion, accessory clearance\n";
 }
 int main(int argc, char** argv) {
     checks();
@@ -108,10 +170,27 @@ int main(int argc, char** argv) {
         ui.render(c, m, 2100);
         ppm(dir / (std::string(names[page]) + ".ppm"), data.data(), Width, Height);
     }
+    Model failedSync = m;
+    failedSync.wifiConnected = false;
+    std::strcpy(failedSync.uploadStatus, "WIFI CONNECT FAILED");
+    ui.setPage(Page::Settings); ui.render(c, failedSync, 2100);
+    ppm(dir / "settings-sync-error.ppm", data.data(), Width, Height);
     ui.setPage(Page::Avatar); ui.touch(40, 177, m); ui.render(c, m, 2100);
     ppm(dir / "achievements.ppm", data.data(), Width, Height);
     ui.setPage(Page::Avatar); m.level = 100; ui.touch(270, 177, m); ui.render(c, m, 2100);
     ppm(dir / "rebirth.ppm", data.data(), Width, Height);
+    ui.setPage(Page::Survey); m.scanning = false; std::strcpy(m.status, "SURVEY PAUSED"); ui.render(c, m, 2100);
+    ppm(dir / "paused.ppm", data.data(), Width, Height);
+    m.uploadBusy = true; std::strcpy(m.status, "CONNECTING / SYNCING"); ui.render(c, m, 2100);
+    ppm(dir / "syncing.ppm", data.data(), Width, Height);
+    m.uploadBusy = false; m.storageReady = false; std::strcpy(m.storageStatus, "JOURNAL WRITE FAILED");
+    ui.setPage(Page::Avatar); ui.render(c, m, 2100);
+    ppm(dir / "avatar-sd-unavailable.ppm", data.data(), Width, Height);
+    m.storageReady = true; m.scanning = true; m.selectedCosmetic = 7;
+    m.networks5 = 999999; m.networks24 = UINT32_MAX;
+    std::strcpy(m.status, "CAPTURE ON / XP LEDGER FULL");
+    ui.setPage(Page::Survey); ui.render(c, m, 2100);
+    ppm(dir / "survey-ascended.ppm", data.data(), Width, Height);
     ui.setPage(Page::Survey); m = Model{}; ui.render(c, m, 0);
     ppm(dir / "first-boot.ppm", data.data(), Width, Height);
     // The atlas is drawn by the firmware's real renderer, no approximation.

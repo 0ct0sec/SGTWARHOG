@@ -36,7 +36,8 @@ inline cJSON* parse(const std::string& text) {
 }
 
 inline bool validTransaction(const char* id) {
-    if (!id || !*id || std::strlen(id) > 90) return false;
+    // The durable receipt format reserves "-" for an absent transaction.
+    if (!id || !*id || std::strcmp(id, "-") == 0 || std::strlen(id) > 90) return false;
     for (; *id; ++id) {
         if (!((*id >= 'a' && *id <= 'z') || (*id >= 'A' && *id <= 'Z') ||
               (*id >= '0' && *id <= '9') || *id == '-' || *id == '_')) return false;

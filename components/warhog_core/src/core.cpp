@@ -234,7 +234,11 @@ ObserveResult SurveyEngine::observe(const ScanObservation& scan, const Position&
             moved = (dx * dx + dy * dy) * 111320.0 * 111320.0 >= 625.0;
         }
         const bool newlyLocated = event.record.exportable() && !(identity.flags & 1);
-        if (!moved && !newlyLocated && identity.radioHash == radioHash(scan)) return ObserveResult::Duplicate;
+        // A stationary receiver may acquire fusion after this BSSID was
+        // mapped. Keep that first proof so its achievement can be durable.
+        const bool newlyFused = event.record.exportable() &&
+            event.record.position.source == PositionSource::Fused && !(progress_.achievements & FusedTrail);
+        if (!moved && !newlyLocated && !newlyFused && identity.radioHash == radioHash(scan)) return ObserveResult::Duplicate;
     }
     if (!writer || !writer(event, context)) return ObserveResult::StorageError;
     apply(event);
