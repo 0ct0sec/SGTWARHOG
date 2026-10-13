@@ -2,6 +2,8 @@
 
 Porkchop, promoted to road duty. A touch companion and automatic dual-band Wi-Fi survey logger for **Waveshare ESP32-C5-Touch-LCD-2.8**.
 
+[Two-piece enclosure](docs/ENCLOSURE.md): screwless housing for the display board and SparkFun NEO-M8U, with internal SMA/U.FL and Qwiic routing, CAD checks, and Ender-3 V3 KE / black Hyper PLA print settings.
+
 The pig comes from the **latest local M5PORKCHOP avatar renderer**. The interface uses M5PORKCHOP's exact **P1NK `0xF92A` on black** palette and classic pixel font. Touch navigation is adapted to landscape 320×240; the character is ported directly from Porkchop source.
 
 ## Daily use
