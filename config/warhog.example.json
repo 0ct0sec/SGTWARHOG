@@ -1,0 +1,13 @@
+{
+  "country": "PL",
+  "gps_baud": 9600,
+  "gps_transport": "uart",
+  "brightness": 75,
+  "reduced_motion": false,
+  "wifi_ssid": "",
+  "wifi_password": "",
+  "wigle_api_name": "",
+  "wigle_api_token": "",
+  "auto_sync": false,
+  "donate": false
+}

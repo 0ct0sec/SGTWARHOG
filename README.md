@@ -1,0 +1,90 @@
+# SGT. WARHOG
+
+Porkchop, promoted to road duty. A touch companion and automatic dual-band Wi-Fi survey logger for **Waveshare ESP32-C5-Touch-LCD-2.8**.
+
+The pig comes from the **latest local M5PORKCHOP avatar renderer**. The interface uses M5PORKCHOP's exact **P1NK `0xF92A` on black** palette and classic pixel font. Touch navigation is adapted to landscape 320×240; the character is ported directly from Porkchop source.
+
+## Daily use
+
+1. Insert a FAT32 microSD before powering on. The firmware creates `/warhog` and recovers its journal.
+2. Connect the NEO-M8U by UART, or select its DDC/I²C transport. [Exact wiring and connector details](docs/HARDWARE.md#gps-wiring).
+3. Power on. Passive 2.4/5 GHz surveys start automatically and keep running. The four tabs are **Survey, Avatar, Journal, Config**. No start ceremony, daily limit, session countdown or level gate.
+4. New networks feed progression. A location fix is optional for discovery; WiGLE CSV requires fresh usable coordinates and valid UTC. GPS and NTP provide UTC time.
+5. Tap **Export CSV** for immutable files in `/warhog`; tap **Sync WiGLE** to use configured home Wi-Fi. Survey resumes after synchronization.
+
+The pig reacts to discoveries and movement, rests when quiet, and responds to a tap. These animation timers never limit scanning or rewards. There is no offline neglect penalty.
+
+## One-time configuration
+
+Copy [config/warhog.example.json](config/warhog.example.json) to the SD root as **`warhog.json`**, edit it, then reboot. A blank configuration works for UART GPS and local logging. Default country is `PL`; set your operating country before use.
+
+| Setting | Meaning |
+| --- | --- |
+| `gps_transport` | `uart` on RX GPIO12/TX GPIO11, or `ddc` at address `0x42` on SDA0/SCL1 |
+| `gps_baud` | UART receive baud; default 9600; also 19200, 38400, 57600, 115200 |
+| `wifi_ssid`, `wifi_password` | Your upload/time-sync network; credentials stay off firmware source |
+| `wigle_api_name`, `wigle_api_token` | WiGLE API credentials from your account, not your website password |
+| `auto_sync` | Opt in to sync when the configured home SSID is observed; retries at most every five minutes |
+| `donate` | WiGLE commercial-use donation flag; defaults false |
+| `brightness` | 5–100 percent |
+| `reduced_motion` | Stops decorative animation |
+
+Credentials are plaintext on your removable SD card. They are not printed to logs. The example has no credentials and the local config path is ignored by Git. HTTPS uses the ESP-IDF CA bundle with clock validation.
+
+**The I²C socket is not a UART socket.** Use the separate UART header for UART GPS; use the M8U DDC interface for the I²C route. Check the connector signal order. USB-C supports power, flashing and serial/JTAG; this C5 cannot directly host a USB GPS.
+
+## Progress and reincarnation
+
+- Levels **1–100**: cumulative XP threshold `25 × (level−1) × level`.
+- First-seen BSSIDs earn XP. Repeated scans, rebooting, changing screens and tapping the pig do not farm it. Mapping and discovery milestones unlock persistent achievements.
+- Thirteen persistent achievements cover discovery, both bands, mapping, fused fixes, security types, reaching 100 and rebirth.
+- Rose, Ice and Gold unlock at levels 10, 25 and 50. At level 100, confirmed reincarnation returns the current level to 1 while retaining the network ledger, achievements and cosmetics. Successive lives unlock Fedora, Hype, Star Crown and Ascended.
+- Exact lifetime identity memory holds 131,072 BSSIDs. After it fills, capture/export continues and new identities earn no further XP; the screen makes this visible. Existing identities still update. There is no timed eligibility restriction.
+
+## Records and recovery
+
+`/warhog/journal.bin` is authoritative. Every 144-byte event is versioned, sequenced and CRC checked. Only durable records change progression. An incomplete final write is trimmed on boot; a complete corrupt frame stops writes and preserves the original journal. SD failure is shown in the UI. The board is not hot-swap mounted: insert/remove cards with power off.
+
+Exports are deterministic `survey-FIRST-LAST.csv` batches. They contain WiGLE v1.6 fields, 2.4/5 GHz channel/frequency, escaped SSID/security text and capture-time location. A later GPS fix never rewrites earlier evidence. GNSS, fused and receiver-reported dead reckoning retain provenance in the journal; freshness is capped at 2.5 seconds and accuracy at 100 metres. The application does not invent a dead-reckoning track. Single-channel scans use the fix at the beginning of a 140ms dwell.
+
+Uploads distinguish **accepted/pending** from **processed**. A durable sending marker prevents automatic resubmission after a reset or ambiguous network response. Unknown and rejected receipts remain on SD for inspection; consult your WiGLE transaction history before deliberately clearing a receipt. The `UPLOADED` counter advances only when WiGLE reports processing status `D`.
+
+Keep the journal, CSVs and their receipt files together. Existing CSVs are checked against the journal before export or synchronization. Damaged files or missing ranges fail visibly instead of silently skipping data. Preserve originals before repairing an SD card. Available space ultimately bounds capture duration.
+
+For a full diagnostic CSV, including observations ineligible for WiGLE, use the host tool:
+
+```sh
+./build-host/components/warhog_core/journal_export --input /path/to/journal.bin --output records.csv --format diagnostic
+# --format wigle exports only eligible location records.
+```
+
+## Build
+
+Use **ESP-IDF v5.5.4**, target `esp32c5`. This project has no managed component dependencies.
+
+```powershell
+git clone --depth 1 --branch v5.5.4 --recursive --shallow-submodules https://github.com/espressif/esp-idf.git .tools/esp-idf
+& .\.tools\esp-idf\install.ps1 esp32c5
+& .\tools\build.ps1
+# Only after confirming the attached board and port:
+& .\tools\build.ps1 -Flash -Port COM9
+```
+
+`COM9` above is an example, not an identified board. Alternatively activate your existing IDF 5.5.4 installation and run `idf.py build`. Build artifacts live under `build/`; `merged-binary.bin` is generated by the script. Console output uses USB Serial/JTAG.
+
+Host verification (Linux/WSL):
+
+```sh
+cmake -S . -B build-host -DWARHOG_HOST=ON -DCMAKE_BUILD_TYPE=Debug
+cmake --build build-host -j4
+ctest --test-dir build-host --output-on-failure
+./build-host/components/warhog_ui/warhog_ui_preview output/ui
+python3 tools/ui_preview.py output/ui
+python3 tools/verify_porkchop.py /path/to/m5porkchop
+```
+
+Open `output/ui/index.html` for rendered firmware screens and animation previews. Their telemetry is synthetic. [Renderer provenance](components/warhog_ui/PROVENANCE.md) records donor revisions and exact pixel-parity scope.
+
+## Delivery boundary
+
+This repository provides the implementation, host verification and C5 build. Panel/touch orientation, SD concurrency and power-loss behavior, both RF bands, GPS wiring/fusion calibration, endurance and a credentialed WiGLE upload require physical acceptance. No generated preview establishes those results. See [architecture](docs/ARCHITECTURE.md), [hardware](docs/HARDWARE.md), and [validation](docs/VALIDATION.md).

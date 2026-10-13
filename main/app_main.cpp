@@ -1,0 +1,430 @@
+#include "network.hpp"
+#include "storage.hpp"
+#include "warhog/ui.hpp"
+#include "warhog_board.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include <algorithm>
+#include <cstring>
+#include <sys/time.h>
+
+using namespace warhog;
+namespace {
+constexpr const char *Tag = "warhog";
+SemaphoreHandle_t modelMutex, gpsMutex;
+QueueHandle_t commands;
+ui::Model model;
+Config config;
+GnssParser gps;
+TrustedClock trustedClock;
+bool gpsAvailable = false;
+uint64_t nowMs() {
+    return uint64_t(esp_timer_get_time() / 1000);
+}
+struct Lock {
+    SemaphoreHandle_t m;
+    explicit Lock(SemaphoreHandle_t h) : m(h) {
+        xSemaphoreTake(m, portMAX_DELAY);
+    }
+    ~Lock() {
+        xSemaphoreGive(m);
+    }
+};
+template <size_t N> void copy(char (&to)[N], const char *from) {
+    snprintf(to, N, "%s", from);
+}
+void status(const char *s) {
+    Lock l(modelMutex);
+    copy(model.status, s);
+}
+void updateModel(const SurveyEngine &engine, const Store &store, bool scanning) {
+    const auto &p = engine.progress();
+    Lock l(modelMutex);
+    model.scanning = scanning;
+    model.storageReady = store.ready();
+    model.level = p.level();
+    model.levelPercent = p.levelPercent();
+    model.networks24 = p.totalNetworks - p.networks5G;
+    model.networks5 = p.networks5G;
+    model.geotagged = p.geoNetworks;
+    model.observations = uint32_t(std::min(engine.observationCount(), uint64_t(UINT32_MAX)));
+    model.reincarnations = uint16_t(std::min(p.reincarnations, uint32_t(UINT16_MAX)));
+    model.achievements = p.achievements;
+    model.unlockedCosmetics = p.cosmetics;
+    model.selectedCosmetic = p.selectedCosmetic;
+    copy(model.title, p.title());
+    copy(model.storageStatus, store.ready()           ? "SD JOURNAL OK"
+                              : store.error().empty() ? "INSERT SD AND REBOOT"
+                                                      : store.error().c_str());
+}
+void receiptCounts(const Store &store) {
+    bool readable = false;
+    const auto batches = store.batches(&readable);
+    uint32_t pending = 0, done = 0;
+    for (const auto &b : batches) {
+        auto r = store.receipt(b);
+        if (r.state == 'D')
+            ++done;
+        else
+            ++pending;
+    }
+    Lock l(modelMutex);
+    model.queuedFiles = pending;
+    model.uploadedFiles = done;
+    if (!readable)
+        copy(model.uploadStatus, "SD EXPORTS UNAVAILABLE");
+}
+void gpsTask(void *) {
+    uint8_t bytes[256];
+    uint64_t lastUtc = UINT64_MAX;
+    bool transportReady = gpsAvailable;
+    while (true) {
+        if (!transportReady) {
+            transportReady = (config.ddc ? warhog_board_gps_ddc_init(0x42)
+                                         : warhog_board_gps_uart_init(config.gpsBaud)) == ESP_OK;
+            if (!transportReady) {
+                vTaskDelay(pdMS_TO_TICKS(2000));
+                continue;
+            }
+            Lock l(modelMutex);
+            if (strcmp(model.setupStatus, "GPS TRANSPORT UNAVAILABLE") == 0)
+                copy(model.setupStatus, "GPS TRANSPORT READY");
+        }
+        int n = config.ddc ? warhog_board_gps_ddc_read(bytes, sizeof(bytes))
+                           : warhog_board_gps_uart_read(bytes, sizeof(bytes), 30);
+        if (n > 0) {
+            Lock l(gpsMutex);
+            const auto now = nowMs();
+            for (int i = 0; i < n; ++i)
+                gps.feed(bytes[i], now);
+            if (gps.utc() > 0 && gps.utcReceivedMs() != lastUtc) {
+                lastUtc = gps.utcReceivedMs();
+                if (trustedClock.sync(gps.utc(), lastUtc, TimeSource::Gnss)) {
+                    timeval tv{};
+                    tv.tv_sec = gps.utc();
+                    settimeofday(&tv, nullptr);
+                }
+            }
+        }
+        if (config.ddc || n < 0)
+            vTaskDelay(pdMS_TO_TICKS(20));
+    }
+}
+void uiTask(void *) {
+    auto *pixels = static_cast<uint16_t *>(
+        heap_caps_malloc(ui::Width * ui::Height * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!pixels) {
+        ESP_LOGE(Tag, "No framebuffer PSRAM");
+        vTaskDelete(nullptr);
+        return;
+    }
+    ui::Canvas canvas(pixels);
+    ui::Ui view;
+    bool down = false, drag = false, lit = false;
+    int startX = 0, startY = 0;
+    uint64_t pressedMs = 0;
+    TickType_t wake = xTaskGetTickCount();
+    while (true) {
+        const auto now = nowMs();
+        ui::Model snapshot;
+        {
+            Lock l(modelMutex);
+            snapshot = model;
+        }
+        {
+            Lock l(gpsMutex);
+            const auto &pos = gps.position();
+            snapshot.gpsFresh = pos.usable(now);
+            snapshot.satellites = pos.satellites;
+            snapshot.fixSource =
+                snapshot.gpsFresh ? static_cast<ui::FixSource>(pos.source) : ui::FixSource::None;
+            snapshot.speedKph = snapshot.gpsFresh ? pos.speedMps * 3.6f : 0;
+            snapshot.accuracyM = pos.accuracyM;
+            const int64_t utc = trustedClock.utc(now);
+            snapshot.timeValid = utc > 0;
+            snapshot.timeFromGps = trustedClock.source(now) == TimeSource::Gnss;
+            if (utc > 0) {
+                time_t t = utc;
+                tm tmUtc{};
+                gmtime_r(&t, &tmUtc);
+                snprintf(snapshot.time, sizeof(snapshot.time), "%02d:%02d", tmUtc.tm_hour,
+                         tmUtc.tm_min);
+            }
+        }
+        snapshot.wifiConnected = networkConnected();
+        snapshot.reducedMotion = config.reducedMotion;
+        warhog_touch_t touch{};
+        if (warhog_board_touch_read(&touch) == ESP_OK) {
+            if (touch.pressed) {
+                if (!down) {
+                    down = true;
+                    drag = false;
+                    startX = touch.x;
+                    startY = touch.y;
+                    pressedMs = now;
+                } else if (abs(int(touch.x) - startX) > 16 || abs(int(touch.y) - startY) > 16)
+                    drag = true;
+            } else if (down) {
+                down = false;
+                if (!drag && now - pressedMs < 1500) {
+                    auto action = view.touch(startX, startY, snapshot);
+                    if (action != ui::Action::None && xQueueSend(commands, &action, 0) != pdTRUE)
+                        status("BUSY - TRY AGAIN");
+                }
+            }
+        } else {
+            down = false;
+            drag = false;
+        }
+        view.render(canvas, snapshot, uint32_t(now));
+        if (warhog_board_present(pixels) != ESP_OK) {
+            ESP_LOGE(Tag, "Display submit failed");
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        } else if (!lit) {
+            lit = warhog_board_set_brightness(config.brightness) == ESP_OK;
+        }
+        vTaskDelayUntil(&wake, pdMS_TO_TICKS(40));
+    }
+}
+Auth convertAuth(wifi_auth_mode_t mode) {
+    switch (mode) {
+    case WIFI_AUTH_OPEN:
+        return Auth::Open;
+    case WIFI_AUTH_WEP:
+        return Auth::Wep;
+    case WIFI_AUTH_WPA_PSK:
+        return Auth::Wpa;
+    case WIFI_AUTH_WPA2_PSK:
+        return Auth::Wpa2;
+    case WIFI_AUTH_WPA_WPA2_PSK:
+        return Auth::WpaWpa2;
+    case WIFI_AUTH_WPA2_ENTERPRISE:
+        return Auth::Enterprise;
+    case WIFI_AUTH_WPA3_PSK:
+        return Auth::Wpa3;
+    case WIFI_AUTH_WPA2_WPA3_PSK:
+        return Auth::Wpa2Wpa3;
+    default:
+        return Auth::Unknown;
+    }
+}
+void surveyTask(void *) {
+    // Construct after PSRAM is initialized. Exact lifetime identities, no
+    // eviction/reward farming; bounded 131072 entries (~3 MiB in PSRAM).
+    SurveyEngine engine(131072);
+    Store store("/sdcard/warhog");
+    if (warhog_board_sd_ready())
+        store.open(engine);
+    bool radioReady = radioInit(config), paused = false;
+    std::vector<uint8_t> channels;
+    wifi_country_t country{};
+    if (radioReady && esp_wifi_get_country(&country) == ESP_OK) {
+        for (uint8_t c = country.schan; c < country.schan + country.nchan && c <= 14; ++c)
+            channels.push_back(c);
+        constexpr uint8_t five[] = {36,  40,  44,  48,  52,  56,  60,  64,  100, 104,
+                                    108, 112, 116, 120, 124, 128, 132, 136, 140, 144,
+                                    149, 153, 157, 161, 165, 169, 173, 177};
+        for (size_t i = 0; i < sizeof(five); ++i)
+            if (country.wifi_5g_channel_mask == 0 ||
+                (country.wifi_5g_channel_mask & (1u << (i + 1))))
+                channels.push_back(five[i]);
+    }
+    if (channels.empty())
+        radioReady = false;
+    updateModel(engine, store, radioReady);
+    receiptCounts(store);
+    status(radioReady ? "AUTO SURVEY" : "RADIO INIT FAILED");
+    size_t channelIndex = 0;
+    uint64_t lastSync = 0, lastExport = engine.sequence();
+    bool homeSeen = false;
+    while (true) {
+        ui::Action action = ui::Action::None;
+        xQueueReceive(commands, &action, 0);
+        const auto now = nowMs();
+        if (config.autoSync && homeSeen && (lastSync == 0 || now - lastSync >= 300000) &&
+            action == ui::Action::None)
+            action = ui::Action::Sync;
+        switch (action) {
+        case ui::Action::PauseResume:
+            paused = !paused;
+            status(paused ? "SURVEY PAUSED" : "AUTO SURVEY");
+            break;
+        case ui::Action::Export:
+            status(store.exportBatches(engine.sequence()) ? "CSV SAVED TO SD /WARHOG"
+                                                          : store.error().c_str());
+            receiptCounts(store);
+            break;
+        case ui::Action::Sync: {
+            lastSync = now;
+            homeSeen = false;
+            if (!radioReady) {
+                status("RADIO UNAVAILABLE");
+                break;
+            }
+            if (store.ready() && !store.exportBatches(engine.sequence())) {
+                status(store.error().c_str());
+                break;
+            }
+            {
+                Lock l(modelMutex);
+                model.uploadBusy = true;
+                model.scanning = false;
+                copy(model.uploadStatus, "CONNECTING / SYNCING");
+            }
+            bool valid;
+            {
+                Lock l(gpsMutex);
+                valid = trustedClock.utc(nowMs()) > 0;
+            }
+            auto result = synchronize(config, store, valid);
+            if (result.ntpUtc) {
+                Lock l(gpsMutex);
+                trustedClock.sync(result.ntpUtc, result.ntpReceivedMs, TimeSource::Ntp);
+            }
+            {
+                Lock l(modelMutex);
+                model.uploadBusy = false;
+                copy(model.uploadStatus, result.message.c_str());
+            }
+            receiptCounts(store);
+            status(paused ? "SURVEY PAUSED" : "AUTO SURVEY");
+            break;
+        }
+        case ui::Action::Reincarnate:
+            status(engine.reincarnate(Store::append, &store) ? "REBORN - NEW LOOK UNLOCKED"
+                                                             : "REBIRTH NEEDS LV100 + SD");
+            break;
+        case ui::Action::NextCosmetic: {
+            uint8_t c = engine.progress().selectedCosmetic;
+            for (int i = 0; i < 32; ++i) {
+                c = (c + 1) % 32;
+                if (engine.progress().cosmetics & (1u << c))
+                    break;
+            }
+            if (!engine.selectCosmetic(c, Store::append, &store))
+                status("COSMETIC SAVE FAILED");
+            break;
+        }
+        default:
+            break;
+        }
+        updateModel(engine, store, radioReady && !paused);
+        if (engine.ledgerFull())
+            status("CAPTURE ON / XP LEDGER FULL");
+        if (!radioReady || paused) {
+            vTaskDelay(pdMS_TO_TICKS(40));
+            continue;
+        }
+        // Single-channel dwell limits position/time uncertainty to ~140ms,
+        // rather than assigning one late fix to a whole multi-second sweep.
+        Position position;
+        TrustedClock clock;
+        const uint64_t captured = nowMs();
+        {
+            Lock l(gpsMutex);
+            position = gps.position();
+            clock = trustedClock;
+        }
+        wifi_scan_config_t scan{};
+        scan.channel = channels[channelIndex];
+        scan.show_hidden = true;
+        scan.scan_type = WIFI_SCAN_TYPE_PASSIVE;
+        scan.scan_time.passive = 140;
+        const auto scanned = esp_wifi_scan_start(&scan, true);
+        if (scanned == ESP_OK) {
+            uint16_t count = 0;
+            esp_wifi_scan_get_ap_num(&count);
+            for (uint16_t i = 0; i < count; ++i) {
+                wifi_ap_record_t ap{};
+                if (esp_wifi_scan_get_ap_record(&ap) != ESP_OK)
+                    break;
+                ScanObservation obs;
+                std::copy(ap.bssid, ap.bssid + 6, obs.bssid.begin());
+                memcpy(obs.ssid.data(), ap.ssid, 32);
+                obs.ssid[32] = 0;
+                obs.channel = ap.primary;
+                obs.rssi = ap.rssi;
+                obs.auth = convertAuth(ap.authmode);
+                if (!config.ssid.empty() && config.ssid == obs.ssid.data())
+                    homeSeen = true;
+                auto result = engine.observe(obs, position, clock, captured, Store::append, &store);
+                {
+                    Lock l(modelMutex);
+                    copy(model.lastSsid, obs.ssid[0] ? obs.ssid.data() : "<HIDDEN>");
+                    if (result == ObserveResult::Stored)
+                        model.lastDiscoveryMs = uint32_t(captured);
+                }
+                if (result == ObserveResult::LedgerFull)
+                    status("IDENTITY LEDGER FULL");
+                else if (result == ObserveResult::StorageError)
+                    status("NO PERSISTENCE - CHECK SD");
+            }
+            esp_wifi_clear_ap_list();
+        } else if (scanned == ESP_ERR_INVALID_ARG) {
+            // A zero country mask delegates 5GHz regulatory filtering to the
+            // driver. Remove rejected candidates from this boot's sweep.
+            channels.erase(channels.begin() + channelIndex);
+            if (channels.empty()) {
+                radioReady = false;
+                status("NO ALLOWED CHANNELS");
+                continue;
+            }
+            channelIndex %= channels.size();
+            continue;
+        } else {
+            status("SCAN ERROR - RETRYING");
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
+        channelIndex = (channelIndex + 1) % channels.size();
+        // Export by accumulated work, never wall-clock eligibility.
+        if (engine.sequence() - lastExport >= 256 && store.ready()) {
+            if (store.exportBatches(engine.sequence()))
+                lastExport = engine.sequence();
+            receiptCounts(store);
+        }
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+}
+} // namespace
+
+extern "C" void app_main() {
+    modelMutex = xSemaphoreCreateMutex();
+    gpsMutex = xSemaphoreCreateMutex();
+    commands = xQueueCreate(8, sizeof(ui::Action));
+    if (!modelMutex || !gpsMutex || !commands) {
+        ESP_LOGE(Tag, "Runtime allocation failed");
+        return;
+    }
+    if (warhog_board_init() != ESP_OK) {
+        ESP_LOGE(Tag, "Board initialization failed");
+        return;
+    }
+    std::string configError;
+    if (!loadConfig(config, "/sdcard/warhog.json", configError)) {
+        status(configError.c_str());
+        copy(model.setupStatus, configError.c_str());
+        ESP_LOGE(Tag, "Invalid configuration; safe defaults in use");
+    }
+    gpsAvailable = (config.ddc ? warhog_board_gps_ddc_init(0x42)
+                               : warhog_board_gps_uart_init(config.gpsBaud)) == ESP_OK;
+    if (!gpsAvailable) {
+        if (configError.empty())
+            copy(model.setupStatus, "GPS TRANSPORT UNAVAILABLE");
+        ESP_LOGW(Tag, "GPS transport unavailable");
+    }
+    if (xTaskCreate(uiTask, "ui", 6144, nullptr, 3, nullptr) != pdPASS)
+        ESP_LOGE(Tag, "UI task allocation failed");
+    if (xTaskCreate(gpsTask, "gps", 6144, nullptr, 5, nullptr) != pdPASS) {
+        Lock lock(modelMutex);
+        copy(model.setupStatus, "GPS TASK ALLOCATION FAILED");
+        ESP_LOGE(Tag, "GPS task allocation failed");
+    }
+    if (xTaskCreate(surveyTask, "survey", 12288, nullptr, 4, nullptr) != pdPASS)
+        ESP_LOGE(Tag, "Survey task allocation failed");
+}

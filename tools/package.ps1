@@ -1,0 +1,71 @@
+[CmdletBinding()]
+param()
+$ErrorActionPreference = 'Stop'
+$projectRoot = Split-Path -Parent $PSScriptRoot
+Push-Location -LiteralPath $projectRoot
+try {
+    $dirty = & git status --porcelain
+    if ($LASTEXITCODE -ne 0 -or $dirty) { throw 'Commit the verified source before packaging.' }
+    $revision = (& git rev-parse HEAD).Trim()
+    $short = $revision.Substring(0, 8)
+    $buildRoot = Join-Path $projectRoot 'build'
+    $receipt = Get-Content -LiteralPath (Join-Path $buildRoot 'build-receipt.json') -Raw | ConvertFrom-Json
+    if (!$receipt.clean_source -or $receipt.revision -ne $revision -or $receipt.idf -ne 'v5.5.4') {
+        throw 'Rebuild this clean revision with ESP-IDF v5.5.4 before packaging.'
+    }
+    $flash = Get-Content -LiteralPath (Join-Path $buildRoot 'flasher_args.json') -Raw | ConvertFrom-Json
+    $destination = Join-Path $projectRoot "output\sgtwarhog-$short"
+    if (Test-Path -LiteralPath $destination) { throw "Package already exists: $destination" }
+    New-Item -ItemType Directory -Path $destination | Out-Null
+    $files = @()
+    foreach ($entry in $flash.flash_files.PSObject.Properties) {
+        $source = [IO.Path]::GetFullPath((Join-Path $buildRoot $entry.Value))
+        if (!$source.StartsWith($buildRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { throw 'Invalid build artifact path' }
+        $name = Split-Path -Leaf $source
+        Copy-Item -LiteralPath $source -Destination (Join-Path $destination $name)
+        $files += [ordered]@{ offset = $entry.Name; file = $name; bytes = (Get-Item -LiteralPath $source).Length; sha256 = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant() }
+    }
+    foreach ($name in @('sgtwarhog.elf', 'merged-binary.bin')) {
+        $source = Join-Path $buildRoot $name
+        Copy-Item -LiteralPath $source -Destination (Join-Path $destination $name)
+        $files += [ordered]@{ file = $name; bytes = (Get-Item -LiteralPath $source).Length; sha256 = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant() }
+    }
+    New-Item -ItemType Directory -Path (Join-Path $destination 'docs'), (Join-Path $destination 'config'), (Join-Path $destination 'licenses') | Out-Null
+    Copy-Item -LiteralPath 'README.md', 'THIRD_PARTY.md' -Destination $destination
+    Copy-Item -LiteralPath 'config\warhog.example.json' -Destination (Join-Path $destination 'config')
+    Copy-Item -LiteralPath 'docs\HARDWARE.md', 'docs\VALIDATION.md', 'docs\ARCHITECTURE.md', 'docs\WIGLE.md' -Destination (Join-Path $destination 'docs')
+    Copy-Item -LiteralPath 'components\warhog_board\LICENSE' -Destination (Join-Path $destination 'licenses\Apache-2.0.txt')
+    Copy-Item -LiteralPath 'components\warhog_ui\donor\LICENSE-M5PORKCHOP' -Destination (Join-Path $destination 'licenses\M5PORKCHOP-MIT.txt')
+    Copy-Item -LiteralPath 'components\warhog_ui\donor\glcdfont.h' -Destination (Join-Path $destination 'licenses\Adafruit-font.h')
+    Copy-Item -LiteralPath 'tests\vendor\cjson\LICENSE' -Destination (Join-Path $destination 'licenses\cJSON-MIT.txt')
+    $provenanceRoot = Join-Path $destination 'components\warhog_ui'
+    New-Item -ItemType Directory -Path (Join-Path $provenanceRoot 'donor') -Force | Out-Null
+    Copy-Item -LiteralPath 'components\warhog_ui\PROVENANCE.md' -Destination $provenanceRoot
+    Copy-Item -LiteralPath 'components\warhog_ui\donor\provenance.json' -Destination (Join-Path $provenanceRoot 'donor')
+    & git -c core.autocrlf=false -c core.eol=lf archive --format=zip "--output=$(Join-Path $destination 'source.zip')" HEAD
+    if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
+    @'
+SGT WARHOG / Waveshare ESP32-C5-Touch-LCD-2.8 ONLY
+
+Install esptool with ESP32-C5 support (the build used esptool 4.12.0).
+Replace PORT with the confirmed device port; close serial monitors first.
+Run from this extracted directory:
+
+python -m esptool --chip esp32c5 --port PORT --no-stub write_flash --flash_mode dio --flash_freq 80m --flash_size 32MB 0x2000 bootloader.bin 0x8000 partition-table.bin 0x10000 sgtwarhog.bin
+
+This writes bootloader, partition table and application. No flash was performed
+during delivery. Copy config/warhog.example.json to SD:/warhog.json and configure
+your GPS transport and optional WiGLE credentials. Insert FAT32 SD before boot.
+The manifest records SHA-256 checksums of all binary artifacts.
+'@ | Set-Content -LiteralPath (Join-Path $destination 'FLASH.txt') -Encoding utf8
+    $manifest = [ordered]@{
+        project = 'SGT WARHOG'; version = '0.1.0'; revision = $revision
+        board = 'Waveshare ESP32-C5-Touch-LCD-2.8'; chip = 'esp32c5'
+        idf = 'v5.5.4'; flash_size = '32MB'; psram = '8MB'; files = $files
+        hardware_verified = $false; wigle_upload_verified = $false
+    }
+    $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $destination 'manifest.json') -Encoding utf8
+    $zip = "$destination.zip"
+    Compress-Archive -LiteralPath $destination -DestinationPath $zip
+    Get-FileHash -LiteralPath $zip -Algorithm SHA256 | Format-List Path,Hash
+} finally { Pop-Location }

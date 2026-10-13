@@ -1,0 +1,92 @@
+#pragma once
+#include <cstdint>
+#include <cstddef>
+
+namespace warhog::ui {
+constexpr int Width = 320;
+constexpr int Height = 240;
+constexpr uint16_t Pink = 0xF92A; // Exact M5PORKCHOP P1NK foreground.
+constexpr uint16_t Black = 0x0000;
+
+// A single UI task owns this non-owning RGB565 target. Storage is caller owned.
+class Canvas {
+public:
+    Canvas(uint16_t* pixels, int width = Width, int height = Height)
+        : pixels_(pixels), width_(width), height_(height) {}
+    int width() const { return width_; }
+    int height() const { return height_; }
+    void* getBuffer() { return pixels_; }
+    uint16_t readPixel(int x, int y) const;
+    void drawPixel(int x, int y, uint16_t color);
+    void fillRect(int x, int y, int w, int h, uint16_t color);
+    void drawRect(int x, int y, int w, int h, uint16_t color);
+    void drawLine(int x0, int y0, int x1, int y1, uint16_t color);
+    void text(int x, int y, const char* value, uint16_t color = Pink, int scale = 1);
+    void clear(uint16_t color = Black) { fillRect(0, 0, width_, height_, color); }
+private:
+    uint16_t* pixels_;
+    int width_, height_;
+};
+
+enum class Page : uint8_t { Survey, Avatar, Journal, Settings };
+enum class Action : uint8_t {
+    None, PauseResume, Sync, Export, Reincarnate, NextCosmetic, DismissNotice
+};
+enum class FixSource : uint8_t { None, Gnss, Fused, DeadReckoning };
+struct Model {
+    bool scanning = true;
+    bool storageReady = false;
+    bool wifiConnected = false;
+    bool uploadBusy = false;
+    bool gpsFresh = false;
+    bool timeValid = false;
+    bool timeFromGps = false;
+    bool reducedMotion = false;
+    FixSource fixSource = FixSource::None;
+    uint8_t satellites = 0;
+    uint8_t level = 1;
+    uint8_t levelPercent = 0;
+    uint8_t selectedCosmetic = 0;
+    int8_t batteryPercent = -1;
+    uint16_t reincarnations = 0;
+    uint32_t unlockedCosmetics = 1;
+    uint64_t achievements = 0;
+    uint32_t networks24 = 0;
+    uint32_t networks5 = 0;
+    uint32_t geotagged = 0;
+    uint32_t observations = 0;
+    uint32_t queuedFiles = 0;
+    uint32_t uploadedFiles = 0;
+    uint32_t lastDiscoveryMs = 0;
+    float speedKph = 0;
+    float accuracyM = 0;
+    char time[6] = "--:--";
+    char title[24] = "RECRUIT";
+    char lastSsid[33] = "WAITING FOR FIRST SCAN";
+    char status[48] = "AUTO SURVEY";
+    char storageStatus[32] = "NO SD CARD";
+    char uploadStatus[32] = "WIGLE NOT CONFIGURED";
+    char setupStatus[48] = "GPS / NTP TIME SYNC AUTOMATIC";
+};
+
+class Ui {
+public:
+    Page page() const { return page_; }
+    void setPage(Page page) { page_ = page; rebirthConfirmation_ = false; achievementsVisible_ = false; }
+    void render(Canvas& canvas, const Model& model, uint32_t nowMs);
+    // Call once on touch release; touch controller handles contact/drag rejection.
+    Action touch(int x, int y, const Model& model);
+private:
+    Page page_ = Page::Survey;
+    bool rebirthConfirmation_ = false;
+    bool achievementsVisible_ = false;
+    bool companionInitialized_ = false, petActive_ = false;
+    uint32_t lastRenderMs_ = 0, companionActivityMs_ = 0, lastDiscoverySeen_ = 0, petStartedMs_ = 0;
+};
+
+// Native-size current M5PORKCHOP renderer. Useful for parity fixtures and previews.
+// mood: 0 neutral, 1 happy, 2 excited, 3 hunting, 4 sleepy, 5 sad, 6 angry.
+void drawPig(Canvas& canvas, int x, int y, uint32_t nowMs, uint8_t mood = 0,
+             bool faceRight = true, bool walking = false, uint8_t cosmetic = 0,
+             bool reducedMotion = false);
+} // namespace warhog::ui

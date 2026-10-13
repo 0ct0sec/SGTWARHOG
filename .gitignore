@@ -1,0 +1,10 @@
+.tools/
+build/
+build-host/
+sdkconfig
+sdkconfig.old
+managed_components/
+config/warhog.json
+output/
+__pycache__/
+*.pyc

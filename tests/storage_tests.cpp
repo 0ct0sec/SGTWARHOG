@@ -1,0 +1,216 @@
+#include "storage.hpp"
+#include <cassert>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <unistd.h>
+
+using namespace warhog;
+namespace fs = std::filesystem;
+static ScanObservation network(int n) {
+    ScanObservation s;
+    s.bssid = {2, 0, 0, 0, uint8_t(n >> 8), uint8_t(n)};
+    strcpy(s.ssid.data(), "pig,\"house\"");
+    s.channel = 36;
+    s.rssi = -42;
+    s.auth = Auth::Wpa2;
+    return s;
+}
+static Position fix() {
+    Position p;
+    p.valid = true;
+    p.latitude = 52;
+    p.longitude = 21;
+    p.accuracyM = 5;
+    p.altitudeM = 100;
+    p.altitudeValid = true;
+    p.source = PositionSource::Gnss;
+    p.receivedMs = 1000;
+    p.satellites = 9;
+    return p;
+}
+int main() {
+    char temp[] = "/tmp/sgtwarhog-storage-XXXXXX";
+    assert(mkdtemp(temp));
+    const std::string root = temp;
+    TrustedClock clock;
+    assert(clock.sync(1791882000, 1000, TimeSource::Gnss));
+    {
+        SurveyEngine engine(500);
+        Store store(root);
+        assert(store.open(engine));
+        for (int i = 1; i <= 260; ++i)
+            assert(engine.observe(network(i), fix(), clock, 1000, Store::append, &store) ==
+                   ObserveResult::Stored);
+        assert(engine.progress().totalNetworks == 260);
+        assert(store.exportBatches(engine.sequence()));
+        auto b = store.batches();
+        assert(b.size() == 2 && b[0].first == 1 && b[0].last == 256 && b[1].last == 260);
+        assert(store.exportBatches(engine.sequence()));
+        assert(store.batches().size() == 2);
+        assert(store.receipt(b[0]).state == 'N');
+        Receipt r;
+        r.state = 'S';
+        assert(store.saveReceipt(b[0], r));
+        assert(store.receipt(b[0]).state == 'S');
+        r.state = 'P';
+        r.transaction = "1234-5678";
+        assert(store.saveReceipt(b[0], r));
+        assert(store.receipt(b[0]).transaction == r.transaction);
+        r.state = 'D';
+        assert(store.saveReceipt(b[0], r));
+        assert(store.receipt(b[0]).state == 'D');
+        {
+            std::fstream corruptReceipt(store.path(b[0]) + ".receipt",
+                                        std::ios::in | std::ios::out | std::ios::binary);
+            corruptReceipt.seekp(3);
+            corruptReceipt.put('P');
+        }
+        assert(store.receipt(b[0]).state == 'U');
+        assert(store.saveReceipt(b[0], r));
+    }
+    {
+        std::ofstream tail(root + "/journal.bin", std::ios::binary | std::ios::app);
+        tail << "TORN TAIL";
+    }
+    {
+        SurveyEngine engine(500);
+        Store store(root);
+        assert(store.open(engine));
+        assert(engine.sequence() == 260);
+        assert(engine.progress().totalNetworks == 260);
+        assert(fs::file_size(root + "/journal.bin") == 260 * kJournalFrameSize);
+        assert(engine.observe(network(1), fix(), clock, 1000, Store::append, &store) ==
+               ObserveResult::Duplicate);
+        auto b = store.batches();
+        assert(store.receipt(b[0]).state == 'D');
+        std::ofstream tmp(store.path(b[1]) + ".receipt.tmp");
+        tmp << "S";
+        tmp.close();
+        assert(store.receipt(b[1]).state == 'U');
+        std::ofstream changed(store.path(b[0]), std::ios::app);
+        changed << "tampered\n";
+        changed.close();
+        auto changedB = store.batches();
+        assert(store.receipt(changedB[0]).state == 'U');
+        assert(!store.exportBatches(engine.sequence()));
+        assert(store.error() == "CSV JOURNAL MISMATCH");
+    }
+    {
+        std::fstream corrupt(root + "/journal.bin",
+                             std::ios::in | std::ios::out | std::ios::binary);
+        corrupt.seekp(30);
+        corrupt.put('\xff');
+    }
+    {
+        SurveyEngine engine(500);
+        Store store(root);
+        assert(!store.open(engine));
+        assert(!store.ready());
+        assert(fs::file_size(root + "/journal.bin") == 260 * kJournalFrameSize);
+    }
+    const auto empty = root + "/empty";
+    {
+        SurveyEngine engine;
+        Store store(empty);
+        assert(store.open(engine));
+        Position none;
+        assert(engine.observe(network(7), none, clock, 1000, Store::append, &store) ==
+               ObserveResult::Stored);
+        assert(store.exportBatches(engine.sequence()));
+        assert(store.batches().empty());
+        assert(fs::exists(empty + "/empty-0000000000000001-0000000000000001.end"));
+        assert(engine.observe(network(7), fix(), clock, 1000, Store::append, &store) ==
+               ObserveResult::Stored);
+        assert(store.exportBatches(engine.sequence()));
+        assert(store.batches().size() == 1 && store.batches()[0].first == 2);
+    }
+    {
+        const auto target = root + "/bad-marker";
+        SurveyEngine engine(10);
+        Store store(target);
+        assert(store.open(engine));
+        assert(engine.observe(network(1), {}, clock, 1000, Store::append, &store) ==
+               ObserveResult::Stored);
+        std::ofstream marker(target + "/empty-0000000000000001-0000000000000001.end");
+        marker << "TRUNCATED";
+        marker.close();
+        assert(!store.exportBatches(engine.sequence()));
+        assert(store.error() == "EMPTY EXPORT PROOF INVALID");
+        assert(fs::file_size(target + "/journal.bin") == kJournalFrameSize);
+    }
+    {
+        const auto target = root + "/false-marker";
+        SurveyEngine engine(10);
+        Store store(target);
+        assert(store.open(engine));
+        assert(engine.observe(network(1), fix(), clock, 1000, Store::append, &store) ==
+               ObserveResult::Stored);
+        std::ofstream marker(target + "/empty-0000000000000001-0000000000000001.end");
+        marker << "NO GEOREFERENCED ROWS\n";
+        marker.close();
+        assert(!store.exportBatches(engine.sequence()));
+        assert(store.error() == "EMPTY EXPORT PROOF INVALID");
+        assert(fs::file_size(target + "/journal.bin") == kJournalFrameSize);
+    }
+    {
+        const auto target = root + "/gap";
+        SurveyEngine engine(10);
+        Store store(target);
+        assert(store.open(engine));
+        assert(engine.observe(network(1), {}, clock, 1000, Store::append, &store) ==
+               ObserveResult::Stored);
+        assert(engine.observe(network(2), {}, clock, 1000, Store::append, &store) ==
+               ObserveResult::Stored);
+        std::ofstream marker(target + "/empty-0000000000000002-0000000000000002.end");
+        marker << "NO GEOREFERENCED ROWS\n";
+        marker.close();
+        assert(!store.exportBatches(engine.sequence()));
+        assert(store.error() == "EXPORT GAP - KEEP JOURNAL");
+        assert(fs::file_size(target + "/journal.bin") == 2 * kJournalFrameSize);
+    }
+    {
+        const auto target = root + "/unreadable";
+        SurveyEngine engine(10);
+        Store store(target);
+        assert(store.open(engine));
+        assert(engine.observe(network(1), fix(), clock, 1000, Store::append, &store) ==
+               ObserveResult::Stored);
+        const auto bad = target + "/survey-0000000000000001-0000000000000001.csv";
+        fs::create_directory(bad);
+        bool readable = true;
+        assert(store.batches(&readable).empty() && !readable);
+        assert(!store.exportBatches(engine.sequence()));
+        assert(store.error() == "EXPORT FILE UNREADABLE");
+        assert(fs::is_directory(bad));
+        assert(fs::file_size(target + "/journal.bin") == kJournalFrameSize);
+    }
+    for (const auto mode : {"empty-csv", "truncated-csv", "changed-csv"}) {
+        const auto target = root + "/" + mode;
+        SurveyEngine engine(10);
+        Store store(target);
+        assert(store.open(engine));
+        assert(engine.observe(network(1), fix(), clock, 1000, Store::append, &store) ==
+               ObserveResult::Stored);
+        assert(store.exportBatches(engine.sequence()));
+        const auto batch = store.batches().front();
+        assert(store.receipt(batch).state == 'N');
+        const auto file = store.path(batch);
+        if (!strcmp(mode, "changed-csv")) {
+            std::fstream changed(file, std::ios::in | std::ios::out | std::ios::binary);
+            changed.seekp(0);
+            changed.put('X');
+        } else {
+            fs::resize_file(file, !strcmp(mode, "empty-csv") ? 0 : batch.bytes - 1);
+        }
+        const auto damagedBytes = fs::file_size(file);
+        assert(!store.exportBatches(engine.sequence()));
+        assert(store.error() == "CSV JOURNAL MISMATCH");
+        assert(fs::file_size(file) == damagedBytes); // Preserve evidence for repair.
+        assert(fs::file_size(target + "/journal.bin") == kJournalFrameSize);
+    }
+    fs::remove_all(root);
+    std::cout << "storage replay, torn-tail recovery, immutable exports, receipt ambiguity and "
+                 "content binding passed\n";
+}

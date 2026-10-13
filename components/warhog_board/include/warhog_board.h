@@ -1,0 +1,52 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "esp_err.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define WARHOG_SCREEN_WIDTH 320
+#define WARHOG_SCREEN_HEIGHT 240
+#define WARHOG_SD_MOUNT_POINT "/sdcard"
+#define WARHOG_GPS_DEFAULT_BAUD 9600
+
+typedef struct {
+    bool pressed;
+    uint16_t x;
+    uint16_t y;
+} warhog_touch_t;
+
+/* Initialize once before starting application tasks. SD failure is nonfatal.
+ * The boot-time SD probe precedes LCD traffic on the shared SPI bus. */
+esp_err_t warhog_board_init(void);
+
+/* Present a complete landscape, native-endian RGB565 frame. Synchronous: the
+ * source pixels may be reused on return. This function serializes callers. */
+esp_err_t warhog_board_present(const uint16_t *rgb565);
+esp_err_t warhog_board_touch_read(warhog_touch_t *sample);
+esp_err_t warhog_board_set_brightness(uint8_t percent);
+
+/* Returns the boot-time mount result; never formats the card. Insert FAT32
+ * media before boot. Runtime removal/insertion requires reboot. */
+esp_err_t warhog_board_sd_mount(void);
+bool warhog_board_sd_ready(void);
+
+/* UART1 is routed to the board UART header: IO11 TX, IO12 RX, 3.3 V logic.
+ * RX is pulled high when unplugged. Console must use USB Serial/JTAG. */
+esp_err_t warhog_board_gps_uart_init(uint32_t baud);
+esp_err_t warhog_board_gps_uart_set_baud(uint32_t baud);
+int warhog_board_gps_uart_read(uint8_t *data, size_t capacity, uint32_t timeout_ms);
+
+/* Optional u-blox DDC input over the board I2C header, GPIO0 SDA / GPIO1 SCL.
+ * Probe/read only: no receiver settings are changed. 0x42 is the default M8U
+ * address. The connector must be wired by signal; it is not a UART socket. */
+esp_err_t warhog_board_gps_ddc_init(uint8_t address);
+int warhog_board_gps_ddc_read(uint8_t *data, size_t capacity);
+
+#ifdef __cplusplus
+}
+#endif

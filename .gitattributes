@@ -1,0 +1,2 @@
+# Retain vendor formatting; source receipts identify the imported version.
+tests/vendor/cjson/* -whitespace

@@ -1,0 +1,18 @@
+{
+  "donor": "M5PORKCHOP",
+  "revision": "a634cc2d3c10034c9189169b89244b6031ccdd8c",
+  "font": ".pio/libdeps/m5cardputer/M5GFX/src/lgfx/Fonts/glcdfont.h",
+  "files": {
+    "src/piglet/avatar.cpp": "9f49fe1d0d05f9fbefbd1d9a25bc4fe595b4455e6a858d9ff40c79675e67cdaa",
+    "src/piglet/avatar.h": "2095267f1e5082efcbf9e2687f7f757bd2ee4e162b9089c1db081c1061ab6e9c",
+    "src/ui/display.cpp": "a06ea066e017c309e44fc21fc299cff08b34df8fd1145f436a42eb1a0b5d9d51",
+    "LICENSE": "5904ae9836c874faeb2ef136b4dc7e3b2af197e5525dbb6b70a569f58f06bb5e",
+    ".pio/libdeps/m5cardputer/M5GFX/src/lgfx/Fonts/glcdfont.h": "f11beeaa06b8eb7605e9192636bbe6f9f810f7281aa24406f26109a7011e9ceb"
+  },
+  "port_files": {
+    "donor/porkchop_renderer.inc": "3d0af39e3a81acc63f98e5167148130fc53b99b270a04598a58ce305522b9b85",
+    "donor/porkchop_grass.inc": "c6a0276bc1acc4d2ff48b615c25b8ce4d43e1f7c151629188e04249bec3f5395",
+    "donor/glcdfont.h": "64db391d31ee7a9087a9f9ad57e84be8cca8c48cc151ef659973ac4c2d3377bb",
+    "donor/LICENSE-M5PORKCHOP": "5904ae9836c874faeb2ef136b4dc7e3b2af197e5525dbb6b70a569f58f06bb5e"
+  }
+}

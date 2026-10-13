@@ -1,0 +1,76 @@
+"""Independent journal wire-format and CLI failure/publication checks."""
+import csv
+import pathlib
+import struct
+import subprocess
+import sys
+import tempfile
+import zlib
+
+
+def frame(sequence, located):
+    data = bytearray(144)
+    data[:4] = b"WHJ1"
+    data[4:8] = bytes((1, 1, 0, 1))
+    struct.pack_into("<QQq", data, 8, sequence, 1000, 1791892800)
+    data[32:34] = bytes((2, 3))  # GNSS clock, WPA2
+    struct.pack_into("<HHh", data, 34, 36, 5180, -57)
+    data[40:46] = bytes((2, 17, 0, 0, 0, sequence))
+    ssid = b'comma,"snout"'
+    data[46:46 + len(ssid)] = ssid
+    if located:
+        data[79:82] = bytes((1, 3, 0))  # valid receiver DR, zero satellites
+        struct.pack_into("<Qddfff", data, 84, 1000, 50.06143, 19.93658, 0, 4, 12)
+    struct.pack_into("<I", data, 140, zlib.crc32(data[:140]))
+    return data
+
+
+def main():
+    binary = pathlib.Path(sys.argv[1]).resolve()
+    with tempfile.TemporaryDirectory(prefix="warhog-export-") as temporary:
+        directory = pathlib.Path(temporary)
+        source = directory / "journal.bin"
+        source.write_bytes(frame(1, False) + frame(2, True))
+
+        def run(name, fmt="diagnostic", success=True):
+            output = directory / name
+            result = subprocess.run([str(binary), "--input", str(source), "--output", str(output),
+                                     "--format", fmt], capture_output=True, text=True)
+            assert (result.returncode == 0) == success, result.stderr
+            if not success:
+                assert not output.exists(), result.stdout
+                assert not pathlib.Path(str(output) + ".tmp").exists()
+            return output
+
+        diagnostic = run("all.csv")
+        with diagnostic.open(newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        assert len(rows) == 2
+        assert rows[0]["Latitude"] == "" and rows[0]["Exportable"] == "0"
+        assert rows[1]["PositionSource"] == "DR" and rows[1]["Exportable"] == "1"
+        assert rows[0]["SSID"] == 'comma,"snout"'
+        wigle = run("wigle.csv", "wigle")
+        with wigle.open(newline="") as stream:
+            assert stream.readline().startswith("WigleWifi-1.6,")
+            rows = list(csv.DictReader(stream))
+        assert len(rows) == 1 and rows[0]["Frequency"] == "5180"
+        assert rows[0]["FirstSeen"] == "2026-10-13 12:00:00"
+        before = diagnostic.read_bytes()
+        result = subprocess.run([str(binary), "--input", str(source), "--output", str(diagnostic)],
+                                capture_output=True)
+        assert result.returncode != 0 and diagnostic.read_bytes() == before
+        corrupt = frame(2, True)
+        corrupt[95] ^= 1
+        source.write_bytes(frame(1, False) + corrupt)
+        run("corrupt.csv", success=False)
+        source.write_bytes(frame(1, False) + frame(2, True)[:-1])
+        run("truncated.csv", success=False)
+        source.write_bytes(frame(1, False) + frame(3, True))
+        run("gap.csv", success=False)
+        source.write_bytes(b"")
+        run("empty.csv")
+    print("journal export: diagnostic/WiGLE rows and failure publication checks passed")
+
+
+if __name__ == "__main__":
+    main()
