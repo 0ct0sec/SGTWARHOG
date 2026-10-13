@@ -71,7 +71,7 @@ void selectedNetwork(const std::string &root) {
     Config config;
     Store store(root);
     initialize(config);
-    assert(synchronize(config, store, clockOwner).message == "ADD WIFI IN CONFIG");
+    assert(synchronize(config, store, clockOwner).message == "ADD WIFI IN COMMS");
     assert(!fake::called("wifi_config") && !fake::called("wifi_connect"));
     config.wifiNetworks = {{"other", "password", false}, {std::string(32, 'x'), "secret123", true}};
     config.activeWifi = 1;

@@ -147,8 +147,8 @@ uint8_t Progress::levelPercent() const {
                                (xpForLevel(current + 1) - xpForLevel(current)));
 }
 const char* Progress::title() const {
-    static const char* names[] = {"SH0AT", "SN1FF3R", "R0AD P1G", "D4TA H0G", "S1GNAL SGT",
-        "TR4IL B0AR", "B4ND R4NGER", "M4P M4ST3R", "W4RH0G", "B4C0NM4NC3R"};
+    static const char* names[] = {"BOOT PIG", "PACKET PRIVATE", "RF SCOUT", "BSSID CLERK", "SIGNAL SGT",
+        "FIELD SCRIBE", "SPECTRUM NCO", "WIRELESS WARRANT", "WARHOG ACTUAL", "BRASS LIABILITY"};
     return names[(level() - 1) / 10];
 }
 

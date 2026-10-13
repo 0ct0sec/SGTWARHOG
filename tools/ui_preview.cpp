@@ -124,16 +124,42 @@ static void checks() {
             for (int x = 0; x < Width; ++x)
                 assert(target[1 + y * Width + x] == noAccessory[1 + y * Width + x]);
         for (int y = 51; y < 65; ++y)
-            for (int x = 112; x < 184; ++x)
+            for (int x = 100; x < 174; ++x)
                 assert(target[1 + y * Width + x] == noAccessory[1 + y * Width + x]);
     }
+    // Even a full status buffer must leave the pause button and footer intact.
+    // Previously the status shared the button's row and was limited to 35 chars.
+    m.status[0] = '\0';
+    ui.render(c, m, 2100);
+    const auto noStatus = target;
+    std::memset(m.status, 'M', sizeof(m.status) - 1);
+    m.status[sizeof(m.status) - 1] = '\0';
+    ui.render(c, m, 2100);
+    assert(target != noStatus);
+    for (int y = 159; y < Height; ++y)
+        for (int x = 0; x < Width; ++x)
+            assert(target[1 + y * Width + x] == noStatus[1 + y * Width + x]);
+    // Runtime retains the last survey status while the network owner works.
+    // RECON must show the current uplink status throughout that temporary hold.
+    m.uploadBusy = true;
+    std::strcpy(m.uploadStatus, "CONNECTING / SYNCING");
+    std::strcpy(m.status, "PASSIVE RECON");
+    ui.render(c, m, 2100);
+    const auto syncing = target;
+    std::strcpy(m.status, "RECON PAUSED");
+    ui.render(c, m, 2100);
+    assert(target == syncing);
+    std::strcpy(m.uploadStatus, "CHECKING RECEIPT");
+    ui.render(c, m, 2100);
+    assert(target != syncing);
+    m.uploadBusy = false;
     // Companion touch is visual-only and cannot dispatch a core action.
     ui.setPage(Page::Avatar);
     ui.render(c, m, 1000);
     assert(ui.touch(180, 120, m) == Action::None);
     ui.render(c, m, 1400);
     assert(target.front() == 0xBEEF && target.back() == 0xBEEF);
-    std::cout << "UI checks passed: clipped poses, guarded framebuffer, page routes, durable action gates, modal boundaries, all-page reduced motion, accessory clearance\n";
+    std::cout << "UI checks passed: clipped poses, guarded framebuffer, page routes, durable action gates, modal boundaries, all-page reduced motion, accessory and full-status clearance\n";
 }
 int main(int argc, char** argv) {
     checks();
@@ -160,11 +186,11 @@ int main(int argc, char** argv) {
     m.achievements = 63;
     m.unlockedCosmetics = 7;
     std::strcpy(m.time, "14:32");
-    std::strcpy(m.title, "STREET VETERAN");
+    std::strcpy(m.title, "SIGNAL SGT");
     std::strcpy(m.lastSsid, "COFFEE_AND_POOR_DECISIONS");
     std::strcpy(m.storageStatus, "SD READY / CSV JOURNALED");
     std::strcpy(m.uploadStatus, "3 FILES WAITING FOR WIFI");
-    std::strcpy(m.status, "SCANNING 2.4 + 5 GHZ");
+    std::strcpy(m.status, "PASSIVE RECON");
     const char* names[] = {"survey", "avatar", "journal", "settings"};
     for (unsigned page = 0; page < 4; ++page) {
         ui.setPage(static_cast<Page>(page));
@@ -201,9 +227,9 @@ int main(int argc, char** argv) {
     ppm(dir / "achievements.ppm", data.data(), Width, Height);
     ui.setPage(Page::Avatar); m.level = 100; ui.touch(270, 177, m); ui.render(c, m, 2100);
     ppm(dir / "rebirth.ppm", data.data(), Width, Height);
-    ui.setPage(Page::Survey); m.scanning = false; std::strcpy(m.status, "SURVEY PAUSED"); ui.render(c, m, 2100);
+    ui.setPage(Page::Survey); m.scanning = false; std::strcpy(m.status, "RECON PAUSED"); ui.render(c, m, 2100);
     ppm(dir / "paused.ppm", data.data(), Width, Height);
-    m.uploadBusy = true; std::strcpy(m.status, "CONNECTING / SYNCING"); ui.render(c, m, 2100);
+    m.uploadBusy = true; std::strcpy(m.uploadStatus, "CONNECTING / SYNCING"); ui.render(c, m, 2100);
     ppm(dir / "syncing.ppm", data.data(), Width, Height);
     m.uploadBusy = false; m.storageReady = false; std::strcpy(m.storageStatus, "JOURNAL WRITE FAILED");
     ui.setPage(Page::Avatar); ui.render(c, m, 2100);
@@ -213,7 +239,22 @@ int main(int argc, char** argv) {
     std::strcpy(m.status, "CAPTURE ON / XP LEDGER FULL");
     ui.setPage(Page::Survey); ui.render(c, m, 2100);
     ppm(dir / "survey-ascended.ppm", data.data(), Width, Height);
-    ui.setPage(Page::Survey); m = Model{}; ui.render(c, m, 0);
+    m.gpsFresh = false; m.fixSource = FixSource::None;
+    std::strcpy(m.status, "RECORD NOT SAVED / CHECK SD");
+    m.storageReady = false;
+    ui.render(c, m, 2100);
+    ppm(dir / "survey-sd-error.ppm", data.data(), Width, Height);
+    m = Model{}; m.storageReady = true;
+    m.queuedFiles = m.uploadedFiles = m.geotagged = m.observations = UINT32_MAX;
+    std::strcpy(m.storageStatus, "SD READY / JOURNAL OPEN");
+    std::strcpy(m.uploadStatus, "UPLOAD UNKNOWN - CHECK RECEIPTS");
+    ui.setPage(Page::Journal); ui.render(c, m, 2100);
+    ppm(dir / "journal-max-counters.ppm", data.data(), Width, Height);
+    m = Model{}; m.storageReady = true; m.reducedMotion = true;
+    ui.setPage(Page::Avatar); ui.render(c, m, 100000);
+    ppm(dir / "avatar-resting.ppm", data.data(), Width, Height);
+    ui.setPage(Page::Survey); m = Model{}; m.scanning = false;
+    std::strcpy(m.status, "LOADING SD JOURNAL"); ui.render(c, m, 0);
     ppm(dir / "first-boot.ppm", data.data(), Width, Height);
     // The atlas is drawn by the firmware's real renderer, no approximation.
     std::array<uint16_t, 1008 * 192> atlas{};

@@ -209,7 +209,7 @@ void uiTask(void *) {
                         editorOpen = editor.active();
                         if (result == ui::SettingsEditor::Result::Save && !configPending) {
                             if (!surveyOwnerReady.load()) {
-                                editor.saveFinished(false, "STORAGE OWNER UNAVAILABLE / RETRY");
+                                editor.saveFinished(false, "STORAGE UNAVAILABLE / RETRY");
                             } else {
                                 pendingConfig = editor.draft();
                                 configPending = true;
@@ -305,7 +305,7 @@ void surveyTask(void *) {
         radioReady = false;
     updateModel(engine, store, radioReady);
     receiptCounts(store);
-    status(radioReady ? "AUTO SURVEY" : "RADIO INIT FAILED");
+    status(radioReady ? "PASSIVE RECON" : "RADIO INIT FAILED");
     size_t channelIndex = 0;
     uint64_t lastSync = 0, lastExport = engine.sequence();
     bool homeSeen = false;
@@ -338,11 +338,11 @@ void surveyTask(void *) {
                 config = candidate;
                 homeSeen = false;
                 Lock l(modelMutex);
-                copy(model.uploadStatus, !config.wifi()          ? "ADD WIFI IN CONFIG"
+                copy(model.uploadStatus, !config.wifi()          ? "ADD WIFI IN COMMS"
                                          : !config.credentials() ? "WIFI READY / ADD WIGLE KEY"
                                                                  : "WIGLE READY TO SYNC");
                 if (!bootConfigError.empty() && bootConfigError == model.setupStatus)
-                    copy(model.setupStatus, gpsAvailable ? "GPS / NTP TIME SYNC AUTOMATIC"
+                    copy(model.setupStatus, gpsAvailable ? "GPS / NTP AUTO TIME SYNC"
                                                          : "GPS TRANSPORT UNAVAILABLE");
             }
             {
@@ -364,7 +364,7 @@ void surveyTask(void *) {
                 break;
             }
             paused = !paused;
-            status(paused ? "SURVEY PAUSED" : "AUTO SURVEY");
+            status(paused ? "RECON PAUSED" : "PASSIVE RECON");
             break;
         case ui::Action::Export:
             status(store.exportBatches(engine.sequence()) ? "CSV SAVED TO SD /WARHOG"
@@ -395,12 +395,12 @@ void surveyTask(void *) {
                 copy(model.uploadStatus, result.message.c_str());
             }
             receiptCounts(store);
-            status(paused ? "SURVEY PAUSED" : "AUTO SURVEY");
+            status(paused ? "RECON PAUSED" : "PASSIVE RECON");
             break;
         }
         case ui::Action::Reincarnate:
-            status(engine.reincarnate(Store::append, &store) ? "REBORN - NEW LOOK UNLOCKED"
-                                                             : "REBIRTH NEEDS LV100 + SD");
+            status(engine.reincarnate(Store::append, &store) ? "REBORN / XP RESET / SAME PIG"
+                                                             : "REBIRTH FAILED / CHECK LV100 + SD");
             break;
         case ui::Action::NextCosmetic: {
             uint8_t c = engine.progress().selectedCosmetic;
@@ -469,7 +469,7 @@ void surveyTask(void *) {
                 if (result == ObserveResult::LedgerFull)
                     status("IDENTITY LEDGER FULL");
                 else if (result == ObserveResult::StorageError)
-                    status("NO PERSISTENCE - CHECK SD");
+                    status("RECORD NOT SAVED / CHECK SD");
             }
             esp_wifi_clear_ap_list();
         } else if (scanned == ESP_ERR_INVALID_ARG) {
@@ -484,7 +484,7 @@ void surveyTask(void *) {
             channelIndex %= channels.size();
             continue;
         } else {
-            status("SCAN ERROR - RETRYING");
+            status("SCAN ERROR / RETRYING");
             vTaskDelay(pdMS_TO_TICKS(100));
         }
         channelIndex = (channelIndex + 1) % channels.size();
@@ -530,7 +530,7 @@ extern "C" void app_main() {
         ESP_LOGW(Tag, "GPS transport unavailable");
     }
     model.scanning = false;
-    copy(model.uploadStatus, !config.wifi()          ? "ADD WIFI IN CONFIG"
+    copy(model.uploadStatus, !config.wifi()          ? "ADD WIFI IN COMMS"
                              : !config.credentials() ? "WIFI READY / ADD WIGLE KEY"
                                                      : "WIGLE READY TO SYNC");
     status("LOADING SD JOURNAL");

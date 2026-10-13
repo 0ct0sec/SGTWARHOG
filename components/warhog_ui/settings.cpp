@@ -15,8 +15,21 @@ void text(Canvas& c, int x, int y, const std::string& value, size_t limit = 48, 
     if (value.size() > limit && limit > 2) line.replace(limit - 2, 2, "..");
     c.text(x, y, line.c_str(), color);
 }
+void frame(Canvas& c, int x, int y, int w, int h, bool enabled = true) {
+    c.drawRect(x, y, w, h, Dim);
+    const uint16_t edge = enabled ? Pink : Dim;
+    constexpr int corner = 5;
+    for (const int dx : {0, w - corner}) {
+        c.fillRect(x + dx, y, corner, 1, edge);
+        c.fillRect(x + dx, y + h - 1, corner, 1, edge);
+    }
+    for (const int dy : {0, h - corner}) {
+        c.fillRect(x, y + dy, 1, corner, edge);
+        c.fillRect(x + w - 1, y + dy, 1, corner, edge);
+    }
+}
 void button(Canvas& c, int x, int y, int w, const char* label, bool enabled = true, int h = 32) {
-    c.drawRect(x, y, w, h, enabled ? Pink : Dim);
+    frame(c, x, y, w, h, enabled);
     c.text(x + (w - int(strlen(label)) * 6) / 2, y + (h - 8) / 2, label, enabled ? Pink : Soft);
 }
 bool same(const WifiProfile& a, const WifiProfile& b) {
@@ -167,37 +180,41 @@ void SettingsEditor::render(Canvas& c) const {
         c.text(38,228,"SHARES PASSWORD / TAP TO CLOSE");
         return;
     }
-    const char* title = "CONFIG / EDIT ON DEVICE";
-    if (screen_ == Screen::WifiList) title = "WIFI PROFILES / * = SYNC NETWORK";
-    if (screen_ == Screen::WifiEdit) title = "WIFI / EDIT PROFILE";
+    const char* title = "COMMS / LOCAL CONFIG";
+    if (screen_ == Screen::WifiList) title = "WIFI / * = SYNC PROFILE";
+    if (screen_ == Screen::WifiEdit) title = "WIFI / PROFILE SETUP";
     if (screen_ == Screen::Wigle) title = "WIGLE / API CREDENTIALS";
-    if (screen_ == Screen::Delete) title = "FORGET THIS WIFI?";
-    c.text(8,10,title);
+    if (screen_ == Screen::Delete) title = "FORGET WIFI PROFILE?";
+    c.fillRect(8,8,3,12,Pink);
+    c.text(18,10,title);
     c.fillRect(8,26,304,1,Dim);
+    c.fillRect(8,26,24,1,Pink);
+    c.fillRect(8,195,304,1,Dim);
     switch (screen_) {
     case Screen::Home: {
-        char label[48]; snprintf(label,sizeof(label),"WIFI NETWORKS / %u PROFILES",unsigned(draft_.wifiNetworks.size()));
-        button(c,8,36,304,label); button(c,8,76,304,"WIGLE API");
+        char label[48]; snprintf(label,sizeof(label),"WIFI / %u PROFILES",unsigned(draft_.wifiNetworks.size()));
+        button(c,8,36,304,label); button(c,8,76,304,"WIGLE / API CREDENTIALS");
         button(c,8,116,304,draft_.autoSync ? "AUTO SYNC / ON" : "AUTO SYNC / OFF");
-        c.text(8,160,"SAVE APPLIES ALL CHANGES TO SD",Soft);
-        button(c,8,200,148,"CLOSE / DISCARD"); button(c,164,200,148,saving_ ? "SAVING..." : "SAVE CHANGES",!saving_);
+        c.text(8,160,"SAVE WRITES ALL CHANGES TO SD",Soft);
+        c.text(8,174,"MY CHAIN OF COMMAND IS A FILE.",Soft);
+        button(c,8,200,148,"CANCEL / DISCARD"); button(c,164,200,148,saving_ ? "SAVING..." : "SAVE CHANGES",!saving_);
         break;
     }
     case Screen::WifiList:
-        if (draft_.wifiNetworks.empty()) { c.text(8,50,"NO SAVED WIFI YET"); c.text(8,70,"ADD YOUR UPLOAD NETWORK BELOW",Soft); }
+        if (draft_.wifiNetworks.empty()) { c.text(8,50,"NO WIFI PROFILES"); c.text(8,70,"ADD AN UPLOAD NETWORK BELOW",Soft); }
         for (size_t i=0;i<draft_.wifiNetworks.size();++i) {
             const int y = 36 + int(i)*29;
-            c.drawRect(8,y,236,26,Pink);
+            frame(c,8,y,236,26);
             c.text(14,y+9,i==draft_.activeWifi ? "*" : " ");
             text(c,26,y+9,draft_.wifiNetworks[i].ssid,35);
             const bool saved = std::any_of(original_.wifiNetworks.begin(), original_.wifiNetworks.end(),
                                           [&](const WifiProfile& p) { return same(p,draft_.wifiNetworks[i]); });
-            button(c,250,y,62,"QR",saved,26);
+            button(c,250,y,62,"SHARE QR",saved,26);
         }
         button(c,8,200,148,"BACK"); button(c,164,200,148,"ADD WIFI",draft_.wifiNetworks.size()<Config::MaxWifiNetworks);
         break;
     case Screen::WifiEdit:
-        c.drawRect(8,36,304,32,Pink); text(c,16,48,"SSID: " + (profile_.ssid.empty() ? "TAP TO ENTER" : profile_.ssid),48);
+        frame(c,8,36,304,32); text(c,16,48,"SSID: " + (profile_.ssid.empty() ? "TAP TO ENTER" : profile_.ssid),48);
         button(c,8,76,304,profile_.password.empty() ? "PASSWORD / OPEN NETWORK" : "PASSWORD / ********");
         button(c,8,116,148,profile_.hidden ? "HIDDEN / YES" : "HIDDEN / NO");
         button(c,164,116,148,"FORGET",index_<draft_.wifiNetworks.size());

@@ -281,7 +281,7 @@ bool networkConnected() {
 }
 SyncResult synchronize(const Config &c, Store &store, const NetworkClock &clock) {
     SyncResult out;
-    out.message = "ADD WIFI IN CONFIG";
+    out.message = "ADD WIFI IN COMMS";
     const auto *wifi = c.wifi();
     if (!wifi)
         return out;

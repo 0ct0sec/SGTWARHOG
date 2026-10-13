@@ -33,7 +33,7 @@ try {
     New-Item -ItemType Directory -Path (Join-Path $destination 'docs'), (Join-Path $destination 'config'), (Join-Path $destination 'licenses') | Out-Null
     Copy-Item -LiteralPath 'README.md', 'THIRD_PARTY.md' -Destination $destination
     Copy-Item -LiteralPath 'config\warhog.example.json' -Destination (Join-Path $destination 'config')
-    Copy-Item -LiteralPath 'docs\HARDWARE.md', 'docs\VALIDATION.md', 'docs\ARCHITECTURE.md', 'docs\WIGLE.md' -Destination (Join-Path $destination 'docs')
+    Copy-Item -LiteralPath 'docs\HARDWARE.md', 'docs\VALIDATION.md', 'docs\ARCHITECTURE.md', 'docs\WIGLE.md', 'docs\UI_VOICE.md' -Destination (Join-Path $destination 'docs')
     Copy-Item -LiteralPath 'components\warhog_board\LICENSE' -Destination (Join-Path $destination 'licenses\Apache-2.0.txt')
     Copy-Item -LiteralPath 'components\warhog_ui\donor\LICENSE-M5PORKCHOP' -Destination (Join-Path $destination 'licenses\M5PORKCHOP-MIT.txt')
     Copy-Item -LiteralPath 'components\warhog_ui\donor\glcdfont.h' -Destination (Join-Path $destination 'licenses\Adafruit-font.h')

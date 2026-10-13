@@ -11,6 +11,7 @@ constexpr const char* Symbols[] = {"!@#$%^&*()", "-_+={}[]|\\", ":;\"'<>,.?", "/
 constexpr int Pad = 6, Gap = 3, KeyY = 40, RowHeight = 37, KeyWidth = 28;
 constexpr int CommandY = 200, CommandUnits[] = {2, 2, 4, 2, 2};
 constexpr int CommandUnitWidth = 24, RevealX = 266, RevealWidth = 50;
+constexpr uint16_t Soft = 0xC109, Dim = 0x7805;
 
 bool inside(int px, int py, int x, int y, int w, int h) {
     return px >= x && px < x + w && py >= y && py < y + h;
@@ -49,6 +50,18 @@ std::string glyphPreview(const std::string& text, bool masked) {
 void centered(Canvas& c, int x, int y, int w, int h, const char* label, uint16_t color, int scale) {
     c.text(x + (w - static_cast<int>(std::strlen(label)) * 6 * scale) / 2,
            y + (h - 8 * scale) / 2, label, color, scale);
+}
+void keyFrame(Canvas& c, int x, int y, int w, int h) {
+    c.drawRect(x, y, w, h, Dim);
+    constexpr int corner = 4;
+    for (const int dx : {0, w - corner}) {
+        c.fillRect(x + dx, y, corner, 1, Pink);
+        c.fillRect(x + dx, y + h - 1, corner, 1, Pink);
+    }
+    for (const int dy : {0, h - corner}) {
+        c.fillRect(x, y + dy, 1, corner, Pink);
+        c.fillRect(x + w - 1, y + dy, 1, corner, Pink);
+    }
 }
 } // namespace
 
@@ -138,9 +151,9 @@ void SoftKeyboard::render(Canvas& c) const {
     std::string heading = glyphPreview(title_, false);
     if (heading.size() > titleCells) heading.resize(titleCells);
     c.text(Pad, 6, heading.c_str());
-    c.text(countX, 6, count);
+    c.text(countX, 6, count, Soft);
     if (secret_) {
-        c.drawRect(RevealX, 0, RevealWidth, 20, Pink);
+        keyFrame(c, RevealX, 0, RevealWidth, 20);
         centered(c, RevealX, 0, RevealWidth, 20, revealed_ ? "HIDE" : "SHOW", Pink, 1);
     }
     // Keep the insertion tail and a steady caret visible. Non-ASCII imported
@@ -150,7 +163,7 @@ void SoftKeyboard::render(Canvas& c) const {
     const bool scrolled = preview.size() > Visible;
     if (scrolled) preview.erase(0, preview.size() - (Visible - 1));
     const int textX = scrolled ? 20 : 8;
-    c.drawRect(4, 20, Width - 8, 20, Pink);
+    keyFrame(c, 4, 20, Width - 8, 20);
     if (scrolled) {
         c.drawLine(8, 29, 15, 29, Pink);
         c.drawLine(8, 29, 11, 26, Pink);
@@ -166,18 +179,19 @@ void SoftKeyboard::render(Canvas& c) const {
         const int left = (Width - (n * KeyWidth + (n - 1) * Gap)) / 2;
         for (int i = 0; i < n; ++i) {
             const int x = left + i * (KeyWidth + Gap), y = KeyY + row * (RowHeight + Gap);
-            c.drawRect(x, y, KeyWidth, RowHeight, Pink);
+            keyFrame(c, x, y, KeyWidth, RowHeight);
             const char label[] = {keyCharacter(keys[i], page_, row), '\0'};
             centered(c, x, y, KeyWidth, RowHeight, label, Pink, 2);
         }
     }
     const char* labels[] = {page_ == 0 ? "ABC" : page_ == 1 ? "!@#" : "abc", "BKSP", "SPACE", "OK", "CANCEL"};
+    c.fillRect(Pad, CommandY - 2, Width - 2 * Pad, 1, Dim);
     int left = Pad;
     for (int i = 0; i < 5; ++i) {
         const int w = CommandUnits[i] * CommandUnitWidth;
         const bool highlight = i == 0 && page_ != 0;
         if (highlight) c.fillRect(left, CommandY, w, RowHeight, Pink);
-        c.drawRect(left, CommandY, w, RowHeight, Pink);
+        keyFrame(c, left, CommandY, w, RowHeight);
         centered(c, left, CommandY, w, RowHeight, labels[i], highlight ? Black : Pink, 1);
         left += w + Gap;
     }

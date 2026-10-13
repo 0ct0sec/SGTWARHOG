@@ -62,12 +62,12 @@ struct Model {
     float speedKph = 0;
     float accuracyM = 0;
     char time[6] = "--:--";
-    char title[24] = "RECRUIT";
+    char title[24] = "BOOT PIG";
     char lastSsid[33] = "WAITING FOR FIRST SCAN";
-    char status[48] = "AUTO SURVEY";
+    char status[48] = "PASSIVE RECON";
     char storageStatus[32] = "NO SD CARD";
     char uploadStatus[32] = "WIGLE NOT CONFIGURED";
-    char setupStatus[48] = "GPS / NTP TIME SYNC AUTOMATIC";
+    char setupStatus[48] = "GPS / NTP AUTO TIME SYNC";
 };
 
 class Ui {
