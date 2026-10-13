@@ -156,15 +156,15 @@ void journal(Canvas& c, const Model& m) {
     button(c, 164, 163, 148, m.uploadBusy ? "SYNCING..." : "SYNC WIGLE", m.storageReady && !m.uploadBusy);
 }
 void settings(Canvas& c, const Model& m) {
-    c.text(8, 39, "CONFIG / ONE-TIME SETUP");
+    c.text(8, 39, "CONFIG / CONNECTIONS");
     row(c, 59, "TIME SOURCE", m.timeValid ? (m.timeFromGps ? "GPS UTC" : "NTP UTC") : "WAITING");
     row(c, 77, "GPS", fixLabel(m));
     row(c, 95, "WIFI", m.wifiConnected ? "CONNECTED" : "OFFLINE");
     rule(c, 110);
-    c.text(8, 120, "EDIT SD:/warhog.json", Pink);
-    boundedText(c, 8, 137, m.uploadStatus, sizeof(m.uploadStatus), 50, Soft);
-    boundedText(c, 8, 151, m.setupStatus, sizeof(m.setupStatus), 50, Pink);
-    button(c, 8, 163, 148, m.uploadBusy ? "SYNCING..." : (m.scanning ? "PAUSE SURVEY" : "RESUME SURVEY"), !m.uploadBusy);
+    boundedText(c, 8, 120, m.uploadStatus, sizeof(m.uploadStatus), 50, Soft);
+    boundedText(c, 8, 137, m.setupStatus, sizeof(m.setupStatus), 50, Pink);
+    c.text(8, 151, "WIFI / WIGLE / SAVED WIFI QR", Soft);
+    button(c, 8, 163, 148, "EDIT SETTINGS", !m.uploadBusy);
     button(c, 164, 163, 148, m.uploadBusy ? "SYNCING..." : "SYNC NOW", !m.uploadBusy);
 }
 void achievements(Canvas& c, const Model& m) {
@@ -293,7 +293,7 @@ Action Ui::touch(int x, int y, const Model& m) {
             break;
         case Page::Settings:
             if (y >= 163 && y < 195 && x >= 8 && x < 312) {
-                if (x < 156 && !m.uploadBusy) return Action::PauseResume;
+                if (x < 156 && !m.uploadBusy) return Action::Configure;
                 if (x >= 164 && !m.uploadBusy) return Action::Sync;
             }
             break;

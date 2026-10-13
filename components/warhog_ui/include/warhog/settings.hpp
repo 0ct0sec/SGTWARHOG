@@ -1,0 +1,33 @@
+#pragma once
+#include "warhog/config.hpp"
+#include "warhog/keyboard.hpp"
+#include "warhog/wifi_qr.hpp"
+
+namespace warhog::ui {
+// UI-owned transaction. Only the storage owner may publish a successful save.
+class SettingsEditor {
+public:
+    enum class Result { None, Close, Save };
+    void start(const Config& config);
+    bool active() const { return active_; }
+    const Config& draft() const { return draft_; }
+    Result touch(int x, int y);
+    void render(Canvas& canvas) const;
+    void saving() { saving_ = true; notice_ = "SAVING TO SD..."; }
+    void saveFinished(bool success, const char* message);
+private:
+    enum class Screen { Home, WifiList, WifiEdit, Wigle, Delete, Qr };
+    enum class Field { Ssid, Password, ApiName, ApiToken };
+    void edit(Field field);
+    void close();
+    Config original_, draft_;
+    WifiProfile profile_;
+    SoftKeyboard keyboard_;
+    WifiQr qr_;
+    Screen screen_ = Screen::Home;
+    Field field_ = Field::Ssid;
+    size_t index_ = 0;
+    bool active_ = false, saving_ = false;
+    std::string notice_, qrSsid_;
+};
+} // namespace warhog::ui

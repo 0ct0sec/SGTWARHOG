@@ -38,9 +38,10 @@ try {
     Copy-Item -LiteralPath 'components\warhog_ui\donor\LICENSE-M5PORKCHOP' -Destination (Join-Path $destination 'licenses\M5PORKCHOP-MIT.txt')
     Copy-Item -LiteralPath 'components\warhog_ui\donor\glcdfont.h' -Destination (Join-Path $destination 'licenses\Adafruit-font.h')
     Copy-Item -LiteralPath 'tests\vendor\cjson\LICENSE' -Destination (Join-Path $destination 'licenses\cJSON-MIT.txt')
+    Copy-Item -LiteralPath 'components\warhog_ui\donor\qr\LICENSE' -Destination (Join-Path $destination 'licenses\Nayuki-QR-MIT.txt')
     $provenanceRoot = Join-Path $destination 'components\warhog_ui'
     New-Item -ItemType Directory -Path (Join-Path $provenanceRoot 'donor') -Force | Out-Null
-    Copy-Item -LiteralPath 'components\warhog_ui\PROVENANCE.md' -Destination $provenanceRoot
+    Copy-Item -LiteralPath 'components\warhog_ui\PROVENANCE.md', 'components\warhog_ui\KEYBOARD_PROVENANCE.md', 'components\warhog_ui\QR_PROVENANCE.md' -Destination $provenanceRoot
     Copy-Item -LiteralPath 'components\warhog_ui\donor\provenance.json' -Destination (Join-Path $provenanceRoot 'donor')
     & git -c core.autocrlf=false -c core.eol=lf archive --format=zip "--output=$(Join-Path $destination 'source.zip')" HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }

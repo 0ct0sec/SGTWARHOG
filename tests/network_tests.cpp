@@ -50,47 +50,8 @@ void startup() {
         assert(fake::state.calls == std::vector<std::string>(order.begin(), order.begin() + i + 1));
     }
 }
-void configFiles(const std::string &root) {
-    Config config;
-    config.ssid = "existing"; config.brightness = 42;
-    std::string error;
-    const auto path = root + "/warhog.json";
-    assert(loadConfig(config, path.c_str(), error));
-    assert(config.ssid == "existing" && config.brightness == 42);
-    const auto write = [&](const std::string &text) {
-        std::ofstream out(path, std::ios::binary);
-        out.write(text.data(), text.size());
-        assert(out.good());
-    };
-    std::vector<std::string> invalid{
-        "", "[]", "{} trailing", R"({"wifi_ssid":"a","wifi_ssid":"b"})",
-        R"({"unknown":1,"unknown":2})", R"({"wifi_ssid":"a\u0000b"})",
-        R"({"brightness":5.5})", R"({"brightness":101})", R"({"brightness":4})",
-        R"({"gps_baud":9601})", R"({"gps_baud":9600.5})", R"({"gps_transport":"usb"})",
-        R"({"country":"pl"})", R"({"country":"POL"})", R"({"auto_sync":1})",
-        R"({"donate":"true"})", R"({"reduced_motion":null})", std::string(2049, ' '),
-        std::string("{\"wifi_ssid\":\"") + std::string(33, 'a') + "\"}",
-        std::string("{\"wifi_password\":\"") + std::string(64, 'a') + "\"}"};
-    invalid.emplace_back("{}\0{}", 5);
-    for (const auto &text : invalid) {
-        write(text);
-        assert(!loadConfig(config, path.c_str(), error));
-        assert(!error.empty());
-        assert(config.ssid == "existing" && config.brightness == 42 && config.country == "PL");
-    }
-    write(R"({"wifi_ssid":"home","wifi_password":"password","wigle_api_name":"name","wigle_api_token":"token","country":"US","gps_transport":"ddc","gps_baud":115200,"brightness":100,"auto_sync":true,"donate":true,"reduced_motion":true})");
-    assert(loadConfig(config, path.c_str(), error));
-    assert(config.ssid == "home" && config.password == "password" && config.credentials());
-    assert(config.apiName == "name" && config.apiToken == "token" && config.country == "US");
-    assert(config.ddc && config.gpsBaud == 115200 && config.brightness == 100);
-    assert(config.autoSync && config.donate && config.reducedMotion);
-    write("{}");
-    assert(loadConfig(config, path.c_str(), error));
-    assert(config.ssid.empty() && !config.credentials() && config.country == "PL");
-    assert(!config.ddc && config.gpsBaud == 9600 && config.brightness == 75);
-}
 void syncFailures(const std::string &root) {
-    Config config; config.ssid = "home";
+    Config config; config.wifiNetworks.push_back({"home", "", false});
     Store store(root);
     for (const char *failure : {"wifi_config", "wifi_connect"}) {
         initialize(config); fake::state.failAt = failure;
@@ -106,8 +67,26 @@ void syncFailures(const std::string &root) {
         assert(fake::state.disconnects == 1 && !networkConnected() && !fake::state.sntpStarts);
     }
 }
+void selectedNetwork(const std::string &root) {
+    Config config;
+    Store store(root);
+    initialize(config);
+    assert(synchronize(config, store, clockOwner).message == "ADD WIFI IN CONFIG");
+    assert(!fake::called("wifi_config") && !fake::called("wifi_connect"));
+    config.wifiNetworks = {{"other", "password", false}, {std::string(32, 'x'), "secret123", true}};
+    config.activeWifi = 1;
+    initialize(config); gps();
+    assert(synchronize(config, store, clockOwner).message == "TIME READY - SD UNAVAILABLE");
+    assert(std::memcmp(fake::state.wifiConfig.sta.ssid, config.wifi()->ssid.data(), 32) == 0);
+    assert(std::string(reinterpret_cast<char *>(fake::state.wifiConfig.sta.password)) == "secret123");
+    assert(fake::state.disconnects == 1);
+    config.wifiNetworks[1].ssid.push_back('x');
+    initialize(config);
+    assert(synchronize(config, store, clockOwner).message == "SSID NEEDS 1-32 UTF-8 BYTES");
+    assert(!fake::called("wifi_config"));
+}
 void timeOwnership(const std::string &root) {
-    Config config; config.ssid = "home";
+    Config config; config.wifiNetworks.push_back({"home", "", false});
     Store store(root);
     initialize(config); gps();
     assert(synchronize(config, store, clockOwner).message == "TIME READY - SD UNAVAILABLE");
@@ -139,7 +118,7 @@ void timeOwnership(const std::string &root) {
     }
 }
 void uploadFailure(const std::string &root) {
-    Config config; config.ssid = "home";
+    Config config; config.wifiNetworks.push_back({"home", "", false});
     initialize(config); gps();
     SurveyEngine engine;
     Store store(root + "/capture");
@@ -169,7 +148,7 @@ void uploadFailure(const std::string &root) {
 int main() {
     char temp[] = "/tmp/sgtwarhog-network-XXXXXX";
     assert(mkdtemp(temp));
-    startup(); configFiles(temp); syncFailures(temp); timeOwnership(temp); uploadFailure(temp);
+    startup(); syncFailures(temp); selectedNetwork(temp); timeOwnership(temp); uploadFailure(temp);
     fs::remove_all(temp);
     std::cout << "network lifecycle/configuration contracts passed\n";
 }

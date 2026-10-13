@@ -16,20 +16,24 @@ The pig reacts to discoveries and movement, rests when quiet, and responds to a 
 
 ## One-time configuration
 
-Copy [config/warhog.example.json](config/warhog.example.json) to the SD root as **`warhog.json`**, edit it, then reboot. A blank configuration works for UART GPS and local logging. Default country is `PL`; set your operating country before use.
+Open **Config → Edit Settings** to enter Wi-Fi and WiGLE credentials with Pancetta's touchscreen keyboard. It has lowercase, uppercase and symbol pages; passwords and API tokens are masked until **Show** is tapped. **OK** keeps a field edit, **Cancel** discards it. Add up to five Wi-Fi profiles, select **Use for sync / Keep edits**, then **Back → Save changes** to persist the configuration on SD. Closing without saving discards the draft. Surveying continues while editing; automatic sync waits until the editor closes.
+
+Each saved Wi-Fi profile has a **QR** button. Scan it with the iPhone Camera/Code Scanner or a compatible Android scanner to join that network. The code shares its password, uses black modules on white with a four-module quiet zone, and disappears on tap. New or changed credentials must be saved before sharing. Open networks and WPA/WPA2/WPA3 Personal passphrases are supported; enterprise login, WEP profiles and raw 64-character PSKs are not offered by the editor. Actual phone/panel acceptance is still required; see [QR validation and format](components/warhog_ui/QR_PROVENANCE.md).
+
+For GPS, operating country and other hardware settings, copy [config/warhog.example.json](config/warhog.example.json) to the SD root as **`warhog.json`**, edit it, then reboot. A blank configuration works for UART GPS and local logging. Default country is `PL`; set your operating country before use. Legacy `wifi_ssid` / `wifi_password` files import as one profile.
 
 | Setting | Meaning |
 | --- | --- |
 | `gps_transport` | `uart` on RX GPIO12/TX GPIO11, or `ddc` at address `0x42` on SDA0/SCL1 |
 | `gps_baud` | UART receive baud; default 9600; also 19200, 38400, 57600, 115200 |
-| `wifi_ssid`, `wifi_password` | Your upload/time-sync network; credentials stay off firmware source |
+| `wifi_networks`, `active_wifi` | Up to five `{ssid, password, hidden}` profiles and the zero-based index used for upload/time sync; empty password means open Wi-Fi |
 | `wigle_api_name`, `wigle_api_token` | WiGLE API credentials from your account, not your website password |
-| `auto_sync` | Opt in to sync when the configured home SSID is observed; retries at most every five minutes |
+| `auto_sync` | Opt in to sync when the selected SSID is observed; a selected hidden network gets a bounded connection attempt instead. Retries at most every five minutes; waits while editing |
 | `donate` | WiGLE commercial-use donation flag; defaults false |
 | `brightness` | 5–100 percent |
 | `reduced_motion` | Stops decorative animation |
 
-Credentials are plaintext on your removable SD card. They are not printed to logs. The example has no credentials and the local config path is ignored by Git. HTTPS uses the ESP-IDF CA bundle with clock validation.
+Credentials are plaintext on your removable SD card, including configuration recovery files. They are not printed to logs. The example has no credentials and the local config path is ignored by Git. HTTPS uses the ESP-IDF CA bundle with clock validation. Failed saves retain the editor draft and leave the active settings unchanged. Non-ASCII imported SSIDs retain their UTF-8 bytes for connection and sharing; the small panel font displays unsupported characters as `?`, and the keyboard enters printable ASCII.
 
 **The I²C socket is not a UART socket.** Use the separate UART header for UART GPS; use the M8U DDC interface for the I²C route. Check the connector signal order. USB-C supports power, flashing and serial/JTAG; this C5 cannot directly host a USB GPS.
 

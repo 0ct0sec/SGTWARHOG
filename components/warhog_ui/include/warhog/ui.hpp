@@ -30,7 +30,8 @@ private:
 
 enum class Page : uint8_t { Survey, Avatar, Journal, Settings };
 enum class Action : uint8_t {
-    None, PauseResume, Sync, Export, Reincarnate, NextCosmetic, DismissNotice
+    None, PauseResume, Sync, Export, Reincarnate, NextCosmetic, DismissNotice,
+    Configure, SaveConfig
 };
 enum class FixSource : uint8_t { None, Gnss, Fused, DeadReckoning };
 struct Model {

@@ -1,0 +1,234 @@
+#include "warhog/settings.hpp"
+#include <algorithm>
+#include <array>
+#include <cassert>
+#include <cstring>
+#include <iostream>
+#include <string>
+
+using namespace warhog;
+using namespace warhog::ui;
+using Result = SettingsEditor::Result;
+using Frame = std::array<uint16_t, Width * Height + 2>;
+
+static void tap(SettingsEditor& editor, int x, int y) {
+    assert(editor.touch(x, y) == Result::None);
+}
+static Frame frame(const SettingsEditor& editor) {
+    Frame pixels{};
+    pixels.front() = pixels.back() = 0xBEEF;
+    Canvas canvas(pixels.data() + 1);
+    editor.render(canvas);
+    assert(pixels.front() == 0xBEEF && pixels.back() == 0xBEEF);
+    return pixels;
+}
+static bool isQr(const SettingsEditor& editor) {
+    const auto pixels = frame(editor);
+    return std::count(pixels.begin(), pixels.end(), uint16_t(0xFFFF)) > 1000;
+}
+static bool same(const Config& a, const Config& b) {
+    if (a.activeWifi != b.activeWifi || a.wifiNetworks.size() != b.wifiNetworks.size() ||
+        a.apiName != b.apiName || a.apiToken != b.apiToken || a.country != b.country ||
+        a.gpsBaud != b.gpsBaud || a.brightness != b.brightness || a.ddc != b.ddc ||
+        a.autoSync != b.autoSync || a.donate != b.donate || a.reducedMotion != b.reducedMotion) return false;
+    for (size_t i = 0; i < a.wifiNetworks.size(); ++i) {
+        const auto& x = a.wifiNetworks[i]; const auto& y = b.wifiNetworks[i];
+        if (x.ssid != y.ssid || x.password != y.password || x.hidden != y.hidden) return false;
+    }
+    return true;
+}
+static Config initial() {
+    Config config;
+    config.wifiNetworks = {{"home;2.4", "p4ss;word\\", false}, {"open cafe", "", false}};
+    config.apiName = "api-user";
+    config.apiToken = "api-secret";
+    config.country = "DE";
+    config.gpsBaud = 115200;
+    config.brightness = 42;
+    config.ddc = config.reducedMotion = true;
+    return config;
+}
+static void wifi(SettingsEditor& editor) { tap(editor, 10, 40); }
+static void profile(SettingsEditor& editor, size_t index) { tap(editor, 10, 40 + int(index) * 29); }
+static void keepProfile(SettingsEditor& editor) { tap(editor, 10, 160); }
+static void back(SettingsEditor& editor) { tap(editor, 10, 205); }
+// Drive the real keyboard, including shifts and symbol pages. Each field starts
+// at page zero; no test-only mutator bypasses the editor or keyboard owners.
+static void type(SettingsEditor& editor, const std::string& text) {
+    const char* const pages[3][4] = {
+        {"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm_"},
+        {"1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM_"},
+        {"!@#$%^&*()", "-_+={}[]|\\", ":;\"'<>,.?", "/~`"}
+    };
+    int page = 0;
+    for (char ch : text) {
+        if (ch == ' ') { tap(editor, 120, 210); continue; }
+        bool found = false;
+        for (int step = 0; step < 3 && !found; ++step) {
+            for (int row = 0; row < 4 && !found; ++row) {
+                const char* keys = pages[page][row];
+                const char* key = std::strchr(keys, ch);
+                if (!key) continue;
+                const int n = int(std::strlen(keys));
+                const int left = (320 - (n * 28 + (n - 1) * 3)) / 2;
+                tap(editor, left + int(key - keys) * 31 + 14, 40 + row * 40 + 18);
+                found = true;
+            }
+            if (!found) { tap(editor, 10, 210); page = (page + 1) % 3; }
+        }
+        assert(found);
+    }
+}
+static void replaceField(SettingsEditor& editor, int fieldY, size_t oldLength, const std::string& text, bool accept = true) {
+    tap(editor, 10, fieldY);
+    for (size_t i = 0; i < oldLength; ++i) tap(editor, 70, 210);
+    type(editor, text);
+    tap(editor, accept ? 220 : 280, 210);
+}
+static void assertQr(const SettingsEditor& editor, const WifiProfile& profile) {
+    assert(isQr(editor));
+    const auto actual = frame(editor);
+    Frame expected{};
+    Canvas canvas(expected.data() + 1);
+    WifiQr qr;
+    assert(qr.encode(profile.ssid, profile.password,
+                     profile.password.empty() ? WifiQrSecurity::Open : WifiQrSecurity::Wpa, profile.hidden));
+    assert(qr.draw(canvas, 56, 16, 208));
+    for (int y = 16; y < 224; ++y)
+        for (int x = 56; x < 264; ++x)
+            assert(actual[1 + y * Width + x] == expected[1 + y * Width + x]);
+}
+
+int main() {
+    SettingsEditor editor;
+    const Config source = initial();
+    tap(editor, 10, 40);
+    assert(!editor.active());
+    editor.start(source);
+    const auto home = frame(editor);
+    for (const auto& point : {std::array<int, 2>{-1, 40}, {320, 40}, {10, -1}, {10, 240}, {7, 40}, {312, 40}, {10, 68}})
+        tap(editor, point[0], point[1]);
+    assert(frame(editor) == home && same(editor.draft(), source));
+
+    // Cancel only the SSID field, then keep the profile: the original survives.
+    wifi(editor); profile(editor, 0);
+    replaceField(editor, 40, source.wifiNetworks[0].ssid.size(), "cancelled", false);
+    keepProfile(editor);
+    assert(same(editor.draft(), source));
+    // Accepted field changes remain local to a profile until KEEP.
+    profile(editor, 0);
+    replaceField(editor, 80, source.wifiNetworks[0].password.size(), "changedpass");
+    tap(editor, 10, 120);
+    assert(same(editor.draft(), source));
+    back(editor);
+    assert(same(editor.draft(), source));
+
+    // Select an existing sync profile without altering its saved credentials.
+    profile(editor, 1); keepProfile(editor);
+    assert(editor.draft().activeWifi == 1);
+    tap(editor, 275, 69);
+    assertQr(editor, source.wifiNetworks[1]);
+    tap(editor, 0, 0);
+    assert(!isQr(editor));
+    back(editor);
+    assert(editor.touch(165, 200) == Result::Save);
+    const Config selection = editor.draft();
+    editor.saving();
+    const auto pending = frame(editor);
+    for (int y = 0; y < Height; y += 8)
+        for (int x = 0; x < Width; x += 8) tap(editor, x, y);
+    assert(editor.active() && same(editor.draft(), selection) && frame(editor) == pending);
+    editor.saveFinished(false, "SD WRITE FAILED");
+    assert(editor.active() && same(editor.draft(), selection));
+    assert(editor.touch(165, 200) == Result::Save); // retry remains available
+    editor.saving(); editor.saveFinished(true, "SAVED");
+    assert(same(editor.draft(), selection));
+
+    // Changed credentials and hidden state cannot share an unsaved QR.
+    editor.start(source); wifi(editor); profile(editor, 0);
+    replaceField(editor, 80, source.wifiNetworks[0].password.size(), "new;pass\\");
+    tap(editor, 10, 120); keepProfile(editor);
+    const auto changed = editor.draft().wifiNetworks[0];
+    assert(changed.password == "new;pass\\" && changed.hidden);
+    tap(editor, 275, 40);
+    assert(!isQr(editor));
+    back(editor);
+    assert(editor.touch(165, 200) == Result::Save);
+    editor.saving(); editor.saveFinished(false, "SD FULL");
+    wifi(editor); tap(editor, 275, 40);
+    assert(!isQr(editor));
+    back(editor);
+    assert(editor.touch(165, 200) == Result::Save);
+    editor.saving(); editor.saveFinished(true, "SAVED");
+    wifi(editor); tap(editor, 275, 40);
+    assertQr(editor, changed);
+    tap(editor, 0, 0);
+    assert(!isQr(editor));
+
+    // WiGLE fields use the same draft transaction and preserve exact whitespace.
+    editor.start(source); tap(editor, 10, 80);
+    replaceField(editor, 40, source.apiName.size(), " name:with spaces ");
+    replaceField(editor, 80, source.apiToken.size(), " token;with\\symbols ");
+    assert(editor.draft().apiName == " name:with spaces ");
+    assert(editor.draft().apiToken == " token;with\\symbols ");
+    replaceField(editor, 80, editor.draft().apiToken.size(), "cancelled token", false);
+    assert(editor.draft().apiToken == " token;with\\symbols ");
+    tap(editor, 10, 120); back(editor); tap(editor, 10, 120);
+    assert(editor.draft().donate && editor.draft().autoSync);
+    assert(editor.touch(8, 200) == Result::Close);
+    assert(!editor.active() && editor.draft().wifiNetworks.empty() && editor.draft().apiToken.empty());
+    editor.start(source);
+    assert(same(editor.draft(), source)); // global cancel did not modify caller
+
+    // Empty/short credentials and duplicate names cannot enter the draft list.
+    wifi(editor); tap(editor, 165, 200); keepProfile(editor);
+    assert(editor.draft().wifiNetworks.size() == 2);
+    replaceField(editor, 40, 0, source.wifiNetworks[0].ssid);
+    keepProfile(editor);
+    assert(editor.draft().wifiNetworks.size() == 2);
+    replaceField(editor, 40, source.wifiNetworks[0].ssid.size(), "new wifi");
+    replaceField(editor, 80, 0, "short"); keepProfile(editor);
+    assert(editor.draft().wifiNetworks.size() == 2);
+    replaceField(editor, 80, 5, ""); keepProfile(editor);
+    assert(editor.draft().wifiNetworks.size() == 3 && editor.draft().activeWifi == 2);
+    tap(editor, 275, 98);
+    assert(!isQr(editor));
+
+    // Add up to the stored capacity, and prove the disabled ADD cannot become
+    // an invisible sixth profile or accidentally route to a list row.
+    for (int i = 3; i < int(Config::MaxWifiNetworks); ++i) {
+        tap(editor, 165, 200);
+        replaceField(editor, 40, 0, "wifi" + std::to_string(i));
+        keepProfile(editor);
+        assert(editor.draft().wifiNetworks.size() == size_t(i + 1));
+    }
+    const Config full = editor.draft();
+    const auto fullList = frame(editor);
+    tap(editor, 165, 200);
+    // No transition: the next tap still opens row zero of the existing list.
+    profile(editor, 0); back(editor);
+    assert(same(editor.draft(), full));
+    assert(!isQr(editor));
+    (void)fullList;
+
+    // Forget has a separate confirmation, adjusts the active selection when a
+    // preceding row vanishes, and remains an unsaved transaction.
+    profile(editor, 0); tap(editor, 165, 120); back(editor); back(editor);
+    assert(same(editor.draft(), full));
+    profile(editor, 0); tap(editor, 165, 120); tap(editor, 165, 200);
+    assert(editor.draft().wifiNetworks.size() == Config::MaxWifiNetworks - 1);
+    assert(editor.draft().activeWifi == full.activeWifi - 1);
+    while (!editor.draft().wifiNetworks.empty()) {
+        const size_t selected = editor.draft().activeWifi;
+        profile(editor, selected); tap(editor, 165, 120); tap(editor, 165, 200);
+        assert(editor.draft().activeWifi == 0);
+    }
+    frame(editor);
+    back(editor);
+    assert(editor.touch(8, 200) == Result::Close);
+    editor.start(source);
+    assert(same(editor.draft(), source));
+    wifi(editor); tap(editor, 275, 40);
+    assertQr(editor, source.wifiNetworks[0]);
+    std::cout << "Settings checks passed: transactional field/profile/global edits, profile capacity/selection/removal, durable QR identity, save retry and touch exclusion\n";
+}

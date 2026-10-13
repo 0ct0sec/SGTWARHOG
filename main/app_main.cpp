@@ -1,6 +1,7 @@
 #include "network.hpp"
 #include "storage.hpp"
 #include "warhog/ui.hpp"
+#include "warhog/settings.hpp"
 #include "warhog_board.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -11,16 +12,24 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <sys/time.h>
 
 using namespace warhog;
 namespace {
 constexpr const char *Tag = "warhog";
-SemaphoreHandle_t modelMutex, gpsMutex;
+SemaphoreHandle_t modelMutex, gpsMutex, configMutex;
 QueueHandle_t commands;
 ui::Model model;
 Config config;
+// Boot-only hardware settings remain immutable for GPS/display readers.
+// The survey task alone persists/publishes mutable connection settings.
+Config savedConfig, pendingConfig;
+bool configPending = false, configComplete = false, configSuccess = false, editorOpen = false;
+std::string configMessage;
+std::string bootConfigError;
+std::atomic<bool> surveyOwnerReady{false};
 GnssParser gps;
 TrustedClock trustedClock;
 bool gpsAvailable = false;
@@ -138,6 +147,7 @@ void uiTask(void *) {
     }
     ui::Canvas canvas(pixels);
     ui::Ui view;
+    ui::SettingsEditor editor;
     bool down = false, drag = false, lit = false;
     int startX = 0, startY = 0;
     uint64_t pressedMs = 0;
@@ -171,6 +181,14 @@ void uiTask(void *) {
         }
         snapshot.wifiConnected = networkConnected();
         snapshot.reducedMotion = config.reducedMotion;
+        {
+            Lock l(configMutex);
+            if (configComplete) {
+                editor.saveFinished(configSuccess, configMessage.c_str());
+                configComplete = false;
+                pendingConfig = {};
+            }
+        }
         warhog_touch_t touch{};
         if (warhog_board_touch_read(&touch) == ESP_OK) {
             if (touch.pressed) {
@@ -185,16 +203,46 @@ void uiTask(void *) {
             } else if (down) {
                 down = false;
                 if (!drag && now - pressedMs < 1500) {
-                    auto action = view.touch(startX, startY, snapshot);
-                    if (action != ui::Action::None && xQueueSend(commands, &action, 0) != pdTRUE)
-                        status("BUSY - TRY AGAIN");
+                    if (editor.active()) {
+                        const auto result = editor.touch(startX, startY);
+                        Lock l(configMutex);
+                        editorOpen = editor.active();
+                        if (result == ui::SettingsEditor::Result::Save && !configPending) {
+                            if (!surveyOwnerReady.load()) {
+                                editor.saveFinished(false, "STORAGE OWNER UNAVAILABLE / RETRY");
+                            } else {
+                                pendingConfig = editor.draft();
+                                configPending = true;
+                                const auto action = ui::Action::SaveConfig;
+                                if (xQueueSend(commands, &action, 0) == pdTRUE)
+                                    editor.saving();
+                                else {
+                                    configPending = false;
+                                    pendingConfig = {};
+                                    editor.saveFinished(false, "BUSY - TRY SAVE AGAIN");
+                                }
+                            }
+                        }
+                    } else {
+                        auto action = view.touch(startX, startY, snapshot);
+                        if (action == ui::Action::Configure) {
+                            Lock l(configMutex);
+                            editor.start(savedConfig);
+                            editorOpen = true;
+                        } else if (action != ui::Action::None &&
+                                   xQueueSend(commands, &action, 0) != pdTRUE)
+                            status("BUSY - TRY AGAIN");
+                    }
                 }
             }
         } else {
             down = false;
             drag = false;
         }
-        view.render(canvas, snapshot, uint32_t(now));
+        if (editor.active())
+            editor.render(canvas);
+        else
+            view.render(canvas, snapshot, uint32_t(now));
         if (warhog_board_present(pixels) != ESP_OK) {
             ESP_LOGE(Tag, "Display submit failed");
             vTaskDelay(pdMS_TO_TICKS(1000));
@@ -227,6 +275,12 @@ Auth convertAuth(wifi_auth_mode_t mode) {
     }
 }
 void surveyTask(void *) {
+    surveyOwnerReady.store(true);
+    Config config;
+    {
+        Lock l(configMutex);
+        config = savedConfig;
+    }
     // Construct after PSRAM is initialized. Exact lifetime identities, no
     // eviction/reward farming; bounded 131072 entries (~3 MiB in PSRAM).
     SurveyEngine engine(131072);
@@ -259,10 +313,51 @@ void surveyTask(void *) {
         ui::Action action = ui::Action::None;
         xQueueReceive(commands, &action, 0);
         const auto now = nowMs();
-        if (config.autoSync && homeSeen && (lastSync == 0 || now - lastSync >= 300000) &&
-            action == ui::Action::None)
+        bool editing;
+        {
+            Lock l(configMutex);
+            editing = editorOpen;
+        }
+        const bool hiddenSync = config.wifi() && config.wifi()->hidden;
+        if (!editing && config.autoSync && (homeSeen || hiddenSync) &&
+            (lastSync == 0 || now - lastSync >= 300000) && action == ui::Action::None)
             action = ui::Action::Sync;
         switch (action) {
+        case ui::Action::SaveConfig: {
+            Config candidate;
+            {
+                Lock l(configMutex);
+                if (!configPending)
+                    break;
+                candidate = pendingConfig;
+            }
+            std::string error;
+            const bool saved =
+                warhog_board_sd_ready() && saveConfig(candidate, "/sdcard/warhog.json", error);
+            if (saved) {
+                config = candidate;
+                homeSeen = false;
+                Lock l(modelMutex);
+                copy(model.uploadStatus, !config.wifi()          ? "ADD WIFI IN CONFIG"
+                                         : !config.credentials() ? "WIFI READY / ADD WIGLE KEY"
+                                                                 : "WIGLE READY TO SYNC");
+                if (!bootConfigError.empty() && bootConfigError == model.setupStatus)
+                    copy(model.setupStatus, gpsAvailable ? "GPS / NTP TIME SYNC AUTOMATIC"
+                                                         : "GPS TRANSPORT UNAVAILABLE");
+            }
+            {
+                Lock l(configMutex);
+                if (saved)
+                    savedConfig = config;
+                configSuccess = saved;
+                configMessage = saved           ? "SETTINGS SAVED"
+                                : error.empty() ? "SD REQUIRED / NOT SAVED"
+                                                : error;
+                configPending = false;
+                configComplete = true;
+            }
+            break;
+        }
         case ui::Action::PauseResume:
             if (!radioReady) {
                 status("RADIO UNAVAILABLE");
@@ -361,7 +456,7 @@ void surveyTask(void *) {
                 obs.channel = ap.primary;
                 obs.rssi = ap.rssi;
                 obs.auth = convertAuth(ap.authmode);
-                if (!config.ssid.empty() && config.ssid == obs.ssid.data())
+                if (config.wifi() && config.wifi()->ssid == obs.ssid.data())
                     homeSeen = true;
                 const auto networksBefore = engine.progress().totalNetworks;
                 auto result = engine.observe(obs, position, clock, captured, Store::append, &store);
@@ -409,8 +504,9 @@ void surveyTask(void *) {
 extern "C" void app_main() {
     modelMutex = xSemaphoreCreateMutex();
     gpsMutex = xSemaphoreCreateMutex();
+    configMutex = xSemaphoreCreateMutex();
     commands = xQueueCreate(8, sizeof(ui::Action));
-    if (!modelMutex || !gpsMutex || !commands) {
+    if (!modelMutex || !gpsMutex || !configMutex || !commands) {
         ESP_LOGE(Tag, "Runtime allocation failed");
         return;
     }
@@ -420,10 +516,12 @@ extern "C" void app_main() {
     }
     std::string configError;
     if (!loadConfig(config, "/sdcard/warhog.json", configError)) {
+        bootConfigError = configError;
         status(configError.c_str());
         copy(model.setupStatus, configError.c_str());
         ESP_LOGE(Tag, "Invalid configuration; safe defaults in use");
     }
+    savedConfig = config;
     gpsAvailable = (config.ddc ? warhog_board_gps_ddc_init(0x42)
                                : warhog_board_gps_uart_init(config.gpsBaud)) == ESP_OK;
     if (!gpsAvailable) {
@@ -432,7 +530,7 @@ extern "C" void app_main() {
         ESP_LOGW(Tag, "GPS transport unavailable");
     }
     model.scanning = false;
-    copy(model.uploadStatus, config.ssid.empty()       ? "ADD WIFI TO WARHOG.JSON"
+    copy(model.uploadStatus, !config.wifi()          ? "ADD WIFI IN CONFIG"
                              : !config.credentials() ? "WIFI READY / ADD WIGLE KEY"
                                                      : "WIGLE READY TO SYNC");
     status("LOADING SD JOURNAL");

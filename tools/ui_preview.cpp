@@ -1,4 +1,5 @@
 #include "warhog/ui.hpp"
+#include "warhog/settings.hpp"
 #include <array>
 #include <cassert>
 #include <cstdio>
@@ -170,6 +171,27 @@ int main(int argc, char** argv) {
         ui.render(c, m, 2100);
         ppm(dir / (std::string(names[page]) + ".ppm"), data.data(), Width, Height);
     }
+    // Fixture credentials only: previews never read the user's SD configuration.
+    warhog::Config config;
+    config.wifiNetworks = {{"COFFEE_AND_POOR_DECISIONS", "test-pass;123", false},
+                           {"Guest WiFi", "", false}, {"Hidden Lab", "not-a-real-key", true}};
+    SettingsEditor editor;
+    editor.start(config);
+    auto editorFrame = [&](const char* name) {
+        editor.render(c); ppm(dir / (std::string(name) + ".ppm"), data.data(), Width, Height);
+    };
+    editorFrame("config-editor");
+    editor.touch(20,48); editorFrame("wifi-profiles");
+    editor.touch(270,48); editorFrame("wifi-qr");
+    editor.touch(10,10); editor.touch(20,48); editorFrame("wifi-edit");
+    editor.touch(20,48); editorFrame("keyboard-ssid");
+    editor.touch(20,215); editorFrame("keyboard-upper");
+    editor.touch(20,215); editorFrame("keyboard-symbols");
+    editor.touch(280,215); editor.touch(20,88); editorFrame("keyboard-password-masked");
+    editor.touch(280,10); editorFrame("keyboard-password-shown");
+    editor.touch(280,215); editor.touch(180,128); editorFrame("wifi-forget");
+    editor.start(config); editor.touch(20,88); editorFrame("wigle-edit");
+    editor.touch(20,88); editorFrame("keyboard-api-token");
     Model failedSync = m;
     failedSync.wifiConnected = false;
     std::strcpy(failedSync.uploadStatus, "WIFI CONNECT FAILED");

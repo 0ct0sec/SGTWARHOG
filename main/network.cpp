@@ -42,15 +42,6 @@ void timeSynced(const timeval *t) {
     ntpReceived.store(uint64_t(esp_timer_get_time() / 1000));
     ntpEpoch.store(t->tv_sec);
 }
-bool jsonString(cJSON *root, const char *key, std::string &value, size_t max) {
-    auto *v = cJSON_GetObjectItemCaseSensitive(root, key);
-    if (!v)
-        return true;
-    if (!cJSON_IsString(v) || !v->valuestring || strlen(v->valuestring) > max)
-        return false;
-    value = v->valuestring;
-    return true;
-}
 std::string auth(const Config &c) {
     auto plain = c.apiName + ":" + c.apiToken;
     unsigned char encoded[512];
@@ -259,85 +250,6 @@ bool reconcile(const Config &c, Store &store, std::string &message) {
 }
 } // namespace
 
-bool loadConfig(Config &c, const char *path, std::string &error) {
-    FILE *f = fopen(path, "rb");
-    if (!f) {
-        if (errno == ENOENT)
-            return true;
-        error = "CONFIG READ FAILED";
-        return false;
-    }
-    char data[2049];
-    size_t n = fread(data, 1, sizeof(data), f);
-    bool io = ferror(f);
-    fclose(f);
-    if (io || n >= sizeof(data)) {
-        error = "CONFIG TOO LARGE / READ ERROR";
-        return false;
-    }
-    data[n] = 0;
-    cJSON *root = wigle::parse(std::string(data, n));
-    if (!root) {
-        error = "INVALID WARHOG.JSON";
-        return false;
-    }
-    for (auto *item = root->child; item; item = item->next) {
-        if (!item->string || wigle::unique(root, item->string) != item) {
-            cJSON_Delete(root);
-            error = "DUPLICATE CONFIG FIELD";
-            return false;
-        }
-    }
-    Config parsed;
-    bool ok = jsonString(root, "wifi_ssid", parsed.ssid, 32) &&
-              jsonString(root, "wifi_password", parsed.password, 63) &&
-              jsonString(root, "wigle_api_name", parsed.apiName, 128) &&
-              jsonString(root, "wigle_api_token", parsed.apiToken, 128) &&
-              jsonString(root, "country", parsed.country, 2);
-    ok = ok && parsed.country.size() == 2 && isupper((unsigned char)parsed.country[0]) &&
-         isupper((unsigned char)parsed.country[1]);
-    std::string transport = "uart";
-    ok = ok && jsonString(root, "gps_transport", transport, 4) &&
-         (transport == "uart" || transport == "ddc");
-    parsed.ddc = transport == "ddc";
-    auto *v = cJSON_GetObjectItemCaseSensitive(root, "gps_baud");
-    if (v) {
-        unsigned baud = 0;
-        const bool valid =
-            wigle::unsignedInteger(v, 9600, 115200, baud) &&
-            (baud == 9600 || baud == 19200 || baud == 38400 || baud == 57600 || baud == 115200);
-        ok = ok && valid;
-        if (valid)
-            parsed.gpsBaud = baud;
-    }
-    v = cJSON_GetObjectItemCaseSensitive(root, "brightness");
-    if (v) {
-        unsigned brightness = 0;
-        const bool valid = wigle::unsignedInteger(v, 5, 100, brightness);
-        ok = ok && valid;
-        if (valid)
-            parsed.brightness = uint8_t(brightness);
-    }
-    for (const auto &key : {"auto_sync", "donate", "reduced_motion"}) {
-        v = cJSON_GetObjectItemCaseSensitive(root, key);
-        if (v && !cJSON_IsBool(v))
-            ok = false;
-        bool value = cJSON_IsTrue(v);
-        if (!strcmp(key, "auto_sync"))
-            parsed.autoSync = value;
-        else if (!strcmp(key, "donate"))
-            parsed.donate = value;
-        else
-            parsed.reducedMotion = value;
-    }
-    cJSON_Delete(root);
-    if (!ok) {
-        error = "CONFIG FIELD INVALID";
-        return false;
-    }
-    c = std::move(parsed);
-    return true;
-}
 bool radioInit(const Config &c) {
     // Wi-Fi NVS is disabled in sdkconfig; all credentials live in RAM after
     // reading the SD config. Unrelated factory NVS cannot block surveying.
@@ -369,16 +281,19 @@ bool networkConnected() {
 }
 SyncResult synchronize(const Config &c, Store &store, const NetworkClock &clock) {
     SyncResult out;
-    out.message = "ADD WIFI TO WARHOG.JSON";
-    if (c.ssid.empty())
+    out.message = "ADD WIFI IN CONFIG";
+    const auto *wifi = c.wifi();
+    if (!wifi)
+        return out;
+    if (!validateConfig(c, out.message))
         return out;
     if (!events) {
         out.message = "RADIO UNAVAILABLE";
         return out;
     }
     wifi_config_t cfg{};
-    memcpy(cfg.sta.ssid, c.ssid.data(), c.ssid.size());
-    memcpy(cfg.sta.password, c.password.data(), c.password.size());
+    memcpy(cfg.sta.ssid, wifi->ssid.data(), wifi->ssid.size());
+    memcpy(cfg.sta.password, wifi->password.data(), wifi->password.size());
     cfg.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
     cfg.sta.pmf_cfg.capable = true;
     xEventGroupClearBits(events, Connected | Disconnected);

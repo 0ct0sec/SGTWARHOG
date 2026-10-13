@@ -48,6 +48,7 @@ struct State {
     esp_event_handler_t handler = nullptr;
     bool initialized = false, started = false, sntpRunning = false;
     unsigned disconnects = 0, delays = 0, sntpStarts = 0, sntpStops = 0;
+    wifi_config_t wifiConfig{};
     int64_t monotonicUs = 1000000;
     std::function<void()> onConnect, onDelay, onSntpStop;
 };
@@ -92,7 +93,10 @@ inline esp_err_t esp_wifi_set_band_mode(int) {
     return network_fake::state.started ? result : ESP_FAIL;
 }
 inline esp_err_t esp_wifi_set_ps(int) { return network_fake::call("wifi_power_save"); }
-inline esp_err_t esp_wifi_set_config(int, const wifi_config_t *) { return network_fake::call("wifi_config"); }
+inline esp_err_t esp_wifi_set_config(int, const wifi_config_t *config) {
+    network_fake::state.wifiConfig = *config;
+    return network_fake::call("wifi_config");
+}
 inline esp_err_t esp_wifi_connect() {
     const auto result = network_fake::call("wifi_connect");
     if (result == ESP_OK) {

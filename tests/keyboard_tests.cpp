@@ -1,0 +1,125 @@
+#include "warhog/keyboard.hpp"
+#include <array>
+#include <cassert>
+#include <iostream>
+#include <set>
+#include <string>
+
+using warhog::ui::SoftKeyboard;
+using Result = SoftKeyboard::Result;
+using Frame = std::array<uint16_t, warhog::ui::Width * warhog::ui::Height + 2>;
+static Frame frame(const SoftKeyboard& keyboard) {
+    Frame data{};
+    data.front() = data.back() = 0xBEEF;
+    warhog::ui::Canvas canvas(data.data() + 1);
+    keyboard.render(canvas);
+    assert(data.front() == 0xBEEF && data.back() == 0xBEEF);
+    return data;
+}
+static void tap(SoftKeyboard& keyboard, int x, int y) {
+    assert(keyboard.touch(x, y) == Result::None);
+}
+int main() {
+    SoftKeyboard keyboard;
+    assert(!keyboard.active());
+    tap(keyboard, 6, 40);
+    keyboard.start("WIFI SSID", "", 32);
+    // Exact edges and the three-pixel donor gaps must agree with drawing.
+    for (const auto& p : {std::array<int, 2>{-1, 40}, {320, 40}, {6, -1}, {6, 240},
+                          {5, 40}, {34, 40}, {36, 40}, {6, 39}, {6, 77}, {6, 79},
+                          {54, 200}, {56, 200}, {255, 200}, {257, 200}, {258, 237}})
+        tap(keyboard, p[0], p[1]);
+    assert(keyboard.value().empty());
+    tap(keyboard, 6, 40);
+    tap(keyboard, 33, 76);
+    tap(keyboard, 37, 40);
+    assert(keyboard.value() == "112");
+    const auto keys = frame(keyboard);
+    assert(keys[1 + 40 * 320 + 6] == warhog::ui::Pink);
+    assert(keys[1 + 40 * 320 + 34] == warhog::ui::Black);
+    assert(keys[1 + 77 * 320 + 6] == warhog::ui::Black);
+    tap(keyboard, 57, 200);
+    assert(keyboard.value() == "11");
+    assert(keyboard.touch(207, 200) == Result::Accepted);
+    assert(!keyboard.active() && keyboard.value() == "11");
+    tap(keyboard, 6, 40);
+    assert(keyboard.value() == "11");
+
+    // Collect the actual touch outputs, not just the static row definitions.
+    keyboard.start("ASCII", "", 200);
+    std::set<char> available;
+    for (int page = 0; page < 3; ++page) {
+        const int lengths[] = {10, 10, 9, page == 2 ? 3 : 8};
+        for (int row = 0; row < 4; ++row) {
+            const int left = (320 - (lengths[row] * 28 + (lengths[row] - 1) * 3)) / 2;
+            for (int i = 0; i < lengths[row]; ++i) {
+                tap(keyboard, left + i * 31 + 14, 40 + row * 40 + 18);
+                available.insert(keyboard.value().back());
+            }
+        }
+        tap(keyboard, 6, 200);
+    }
+    tap(keyboard, 108, 200);
+    available.insert(keyboard.value().back());
+    assert(available.size() == 95);
+    for (int ch = 32; ch <= 126; ++ch) assert(available.count(static_cast<char>(ch)) == 1);
+    tap(keyboard, 6, 80);
+    assert(keyboard.value().back() == 'q'); // full cycle returns to lower
+
+    const std::string external = "saved";
+    keyboard.start("PASSWORD", external, 6, true);
+    tap(keyboard, 6, 40);
+    tap(keyboard, 37, 40);
+    assert(keyboard.value() == "saved1");
+    assert(keyboard.touch(305, 236) == Result::Cancelled);
+    assert(!keyboard.active() && keyboard.value().empty() && external == "saved");
+    keyboard.start("EMPTY", "abc", 0);
+    tap(keyboard, 6, 40);
+    tap(keyboard, 57, 200);
+    assert(keyboard.value().empty());
+    frame(keyboard);
+
+    // An imported SSID keeps complete code points when bounded or backspaced.
+    const std::string unicode = "A\xC5\xBC\xF0\x9F\x90\xB7";
+    keyboard.start("SSID", unicode, 6);
+    assert(keyboard.value() == "A\xC5\xBC");
+    keyboard.start("SSID", unicode, 32);
+    tap(keyboard, 57, 200);
+    assert(keyboard.value() == "A\xC5\xBC");
+    tap(keyboard, 57, 200);
+    assert(keyboard.value() == "A");
+    tap(keyboard, 57, 200);
+    tap(keyboard, 57, 200);
+    assert(keyboard.value().empty());
+    keyboard.start("SSID", std::string("A\x80", 2), 32);
+    tap(keyboard, 57, 200);
+    assert(keyboard.value() == "A");
+
+    keyboard.start("TOKEN", "secretA", 64, true);
+    const auto masked = frame(keyboard);
+    tap(keyboard, 266, 0);
+    const auto visible = frame(keyboard);
+    assert(masked != visible);
+    tap(keyboard, 315, 19);
+    assert(frame(keyboard) == masked);
+    tap(keyboard, 316, 19); // reveal's outer boundary cannot toggle
+    assert(frame(keyboard) == masked);
+    tap(keyboard, 6, 200); // page state is reset on a fresh edit
+    keyboard.start("TOKEN", "secretB", 64, true);
+    assert(frame(keyboard) == masked); // same-length secret content is not painted
+    tap(keyboard, 6, 80);
+    assert(keyboard.value() == "secretBq");
+
+    keyboard.start("LONG TOKEN HEADING THAT MUST NOT OVERLAP THE COUNT", std::string(64, 'a'), 64, true);
+    const auto full = frame(keyboard);
+    tap(keyboard, 6, 40);
+    assert(frame(keyboard) == full && keyboard.value().size() == 64);
+    tap(keyboard, 57, 200);
+    assert(frame(keyboard) != full && keyboard.value().size() == 63);
+    assert(keyboard.touch(254, 236) == Result::Accepted);
+    keyboard.start(nullptr, keyboard.value(), 63); // accepted value can be reused
+    assert(keyboard.value() == std::string(63, 'a'));
+    keyboard.stop();
+    assert(!keyboard.active() && keyboard.value().empty());
+    std::cout << "Keyboard checks passed: Pancetta geometry, ASCII pages, draft isolation, UTF-8 bounds, secret masking\n";
+}
