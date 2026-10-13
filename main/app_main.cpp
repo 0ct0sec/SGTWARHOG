@@ -5,6 +5,7 @@
 #include "warhog_board.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
@@ -14,6 +15,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <inttypes.h>
 #include <sys/time.h>
 
 using namespace warhog;
@@ -104,12 +106,35 @@ void receiveNetworkTime(int64_t utc, uint64_t receivedMs) {
 void gpsTask(void *) {
     uint8_t bytes[256];
     uint64_t lastUtc = UINT64_MAX;
+    uint64_t receivedBytes = 0, lastReport = nowMs();
+    uint32_t readErrors = 0, initErrors = 0;
     bool transportReady = gpsAvailable;
     while (true) {
+        const auto now = nowMs();
+        if (now - lastReport >= 30000) {
+            lastReport = now;
+            uint32_t valid, rejected;
+            {
+                Lock l(gpsMutex);
+                valid = gps.validMessages();
+                rejected = gps.rejectedMessages();
+            }
+            // No coordinates or credentials: retain enough evidence to
+            // distinguish GPS traffic/errors, memory pressure and real resets.
+            ESP_LOGI(Tag, "Health uptime=%" PRIu64 "s gps=%s ready=%d bytes=%" PRIu64
+                     " valid=%" PRIu32 " rejected=%" PRIu32 " read_errors=%" PRIu32
+                     " init_errors=%" PRIu32 " internal_free=%u internal_min=%u gps_stack_min_bytes=%u",
+                     now / 1000, config.ddc ? "ddc" : "uart", int(transportReady), receivedBytes,
+                     valid, rejected, readErrors, initErrors,
+                     unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                     unsigned(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                     unsigned(uxTaskGetStackHighWaterMark(nullptr)));
+        }
         if (!transportReady) {
             transportReady = (config.ddc ? warhog_board_gps_ddc_init(0x42)
                                          : warhog_board_gps_uart_init(config.gpsBaud)) == ESP_OK;
             if (!transportReady) {
+                ++initErrors;
                 vTaskDelay(pdMS_TO_TICKS(2000));
                 continue;
             }
@@ -119,7 +144,10 @@ void gpsTask(void *) {
         }
         int n = config.ddc ? warhog_board_gps_ddc_read(bytes, sizeof(bytes))
                            : warhog_board_gps_uart_read(bytes, sizeof(bytes), 30);
+        if (n < 0)
+            ++readErrors;
         if (n > 0) {
+            receivedBytes += unsigned(n);
             Lock l(gpsMutex);
             const auto now = nowMs();
             for (int i = 0; i < n; ++i)
@@ -502,6 +530,7 @@ void surveyTask(void *) {
 } // namespace
 
 extern "C" void app_main() {
+    ESP_LOGI(Tag, "Boot reset_reason=%d", int(esp_reset_reason()));
     modelMutex = xSemaphoreCreateMutex();
     gpsMutex = xSemaphoreCreateMutex();
     configMutex = xSemaphoreCreateMutex();
@@ -522,6 +551,7 @@ extern "C" void app_main() {
         ESP_LOGE(Tag, "Invalid configuration; safe defaults in use");
     }
     savedConfig = config;
+    ESP_LOGI(Tag, "GPS configured: %s", config.ddc ? "I2C/DDC at 0x42" : "UART");
     gpsAvailable = (config.ddc ? warhog_board_gps_ddc_init(0x42)
                                : warhog_board_gps_uart_init(config.gpsBaud)) == ESP_OK;
     if (!gpsAvailable) {

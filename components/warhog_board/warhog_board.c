@@ -216,10 +216,11 @@ esp_err_t warhog_board_present(const uint16_t *rgb565)
     esp_err_t result = display_fault ? ESP_ERR_INVALID_STATE : ESP_OK;
     for (unsigned y = 0; result == ESP_OK && y < NATIVE_HEIGHT; y += STRIP_ROWS) {
         /* Keep vendor portrait address mode and rotate in a DMA staging strip.
-         * Physical (px,py) -> logical (319-py,px), shared with touch below. */
+         * Physical (px,py) -> logical (py,239-px), shared with touch below.
+         * This turns the original landscape orientation upside down. */
         for (unsigned row = 0; row < STRIP_ROWS; ++row) {
             for (unsigned x = 0; x < NATIVE_WIDTH; ++x) {
-                uint16_t pixel = rgb565[x * WARHOG_SCREEN_WIDTH + (WARHOG_SCREEN_WIDTH - 1U - y - row)];
+                uint16_t pixel = rgb565[(WARHOG_SCREEN_HEIGHT - 1U - x) * WARHOG_SCREEN_WIDTH + y + row];
                 dma_strip[row * NATIVE_WIDTH + x] = (uint16_t)((pixel << 8) | (pixel >> 8));
             }
         }
@@ -269,8 +270,8 @@ esp_err_t warhog_board_touch_read(warhog_touch_t *sample)
     const unsigned native_y = data[5] | ((data[7] & 0xF0) << 4);
     if (native_x >= NATIVE_WIDTH || native_y >= NATIVE_HEIGHT) return ESP_OK;
     sample->pressed = true;
-    sample->x = WARHOG_SCREEN_WIDTH - 1U - native_y;
-    sample->y = native_x;
+    sample->x = native_y;
+    sample->y = WARHOG_SCREEN_HEIGHT - 1U - native_x;
     return ESP_OK;
 }
 
