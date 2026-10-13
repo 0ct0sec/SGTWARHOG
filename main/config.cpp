@@ -183,7 +183,7 @@ bool parseConfig(const std::string &text, Config &config, std::string &error) {
         ok = ok && wigle::unsignedInteger(v, 0, Config::MaxWifiNetworks - 1, selected);
         parsed.activeWifi = selected;
     }
-    std::string transport = "uart";
+    std::string transport = parsed.ddc ? "ddc" : "uart";
     ok = ok && jsonString(root, "gps_transport", transport, 4) &&
          (transport == "uart" || transport == "ddc");
     parsed.ddc = transport == "ddc";

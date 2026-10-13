@@ -18,7 +18,7 @@ struct Config {
     std::string apiName, apiToken, country = "PL";
     uint32_t gpsBaud = 9600;
     uint8_t brightness = 75;
-    bool ddc = false, autoSync = false, donate = false, reducedMotion = false;
+    bool ddc = true, autoSync = false, donate = false, reducedMotion = false;
     const WifiProfile *wifi() const {
         return activeWifi < wifiNetworks.size() ? &wifiNetworks[activeWifi] : nullptr;
     }

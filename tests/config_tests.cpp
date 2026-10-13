@@ -96,11 +96,28 @@ void parsing(const std::string &root) {
     write(path, R"({"wifi_ssid":"","wifi_password":""})");
     assert(loadConfig(config, path.c_str(), error));
     assert(!config.wifi() && !config.credentials() && config.country == "PL");
-    assert(!config.ddc && config.gpsBaud == 9600 && config.brightness == 75);
+    assert(config.ddc && config.gpsBaud == 9600 && config.brightness == 75);
     write(path, R"({"wigle_api_name":"partial"})");
     assert(loadConfig(config, path.c_str(), error) && !config.credentials());
     write(path, "{}");
-    assert(loadConfig(config, path.c_str(), error) && config.apiName.empty());
+    assert(loadConfig(config, path.c_str(), error) && config.apiName.empty() && config.ddc);
+}
+
+void gpsTransport(const std::string &root) {
+    const auto path = scenario(root, "gps-transport");
+    Config config;
+    std::string error;
+    assert(config.ddc);
+    assert(loadConfig(config, path.c_str(), error) && config.ddc);
+    // Explicit UART wiring must survive parsing and subsequent settings saves.
+    write(path, R"({"gps_transport":"uart","gps_baud":38400})");
+    assert(loadConfig(config, path.c_str(), error) && !config.ddc && config.gpsBaud == 38400);
+    assert(saveConfig(config, path.c_str(), error));
+    Config restored;
+    assert(loadConfig(restored, path.c_str(), error) && !restored.ddc && restored.gpsBaud == 38400);
+    // An omitted field uses the same default as a device without a config file.
+    write(path, "{}");
+    assert(loadConfig(config, path.c_str(), error) && config.ddc && config.gpsBaud == 9600);
 }
 
 void roundTrip(const std::string &root) {
@@ -251,7 +268,7 @@ extern "C" int __wrap_fsync(int descriptor) {
 int main() {
     char temp[] = "/tmp/sgtwarhog-config-XXXXXX";
     assert(mkdtemp(temp));
-    parsing(temp); roundTrip(temp); failures(temp); recovery(temp);
+    parsing(temp); gpsTransport(temp); roundTrip(temp); failures(temp); recovery(temp);
     fs::remove_all(temp);
     std::cout << "configuration profiles, validation and persistence recovery passed\n";
 }

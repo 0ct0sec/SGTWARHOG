@@ -9,7 +9,7 @@ The pig comes from the **latest local M5PORKCHOP avatar renderer**. The interfac
 ## Daily use
 
 1. Insert a FAT32 microSD before powering on. The firmware creates `/warhog` and recovers its journal.
-2. Connect the NEO-M8U by UART, or select its DDC/I²C transport. [Exact wiring and connector details](docs/HARDWARE.md#gps-wiring).
+2. Connect the NEO-M8U by DDC/I²C, or select UART in the configuration for UART wiring. [Exact wiring and connector details](docs/HARDWARE.md#gps-wiring).
 3. Power on. Passive 2.4/5 GHz surveys start automatically and keep running. The four tabs are **RECON, WARHOG, AAR LOG, COMMS**: survey, companion, after-action report log and connection settings. No start ceremony, daily limit, session countdown or level gate.
 4. New networks feed progression. A location fix is optional for discovery; WiGLE CSV requires fresh usable coordinates and valid UTC. GPS and NTP provide UTC time.
 5. Open **AAR LOG → Export CSV** for immutable files in `/warhog`; tap **Sync WiGLE** to use configured home Wi-Fi. Survey resumes after synchronization.
@@ -22,11 +22,11 @@ Open **COMMS → Edit Settings** to enter Wi-Fi and WiGLE credentials with Pance
 
 Each saved Wi-Fi profile has a **Share QR** button. Scan it with the iPhone Camera/Code Scanner or a compatible Android scanner to join that network. The code shares its password, uses black modules on white with a four-module quiet zone, and disappears on tap. New or changed credentials must be saved before sharing. Open networks and WPA/WPA2/WPA3 Personal passphrases are supported; enterprise login, WEP profiles and raw 64-character PSKs are not offered by the editor. Actual phone/panel acceptance is still required; see [QR validation and format](components/warhog_ui/QR_PROVENANCE.md).
 
-For GPS, operating country and other hardware settings, copy [config/warhog.example.json](config/warhog.example.json) to the SD root as **`warhog.json`**, edit it, then reboot. A blank configuration works for UART GPS and local logging. Default country is `PL`; set your operating country before use. Legacy `wifi_ssid` / `wifi_password` files import as one profile.
+For GPS, operating country and other hardware settings, copy [config/warhog.example.json](config/warhog.example.json) to the SD root as **`warhog.json`**, edit it, then reboot. A missing configuration or omitted `gps_transport` field defaults to DDC/I²C GPS and local logging; an explicit saved `"gps_transport": "uart"` remains UART. Default country is `PL`; set your operating country before use. Legacy `wifi_ssid` / `wifi_password` files import as one profile.
 
 | Setting | Meaning |
 | --- | --- |
-| `gps_transport` | `uart` on RX GPIO12/TX GPIO11, or `ddc` at address `0x42` on SDA0/SCL1 |
+| `gps_transport` | Default `ddc` at address `0x42` on SDA0/SCL1; select `uart` for RX GPIO12/TX GPIO11 |
 | `gps_baud` | UART receive baud; default 9600; also 19200, 38400, 57600, 115200 |
 | `wifi_networks`, `active_wifi` | Up to five `{ssid, password, hidden}` profiles and the zero-based index used for upload/time sync; empty password means open Wi-Fi |
 | `wigle_api_name`, `wigle_api_token` | WiGLE API credentials from your account, not your website password |

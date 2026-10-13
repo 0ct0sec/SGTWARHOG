@@ -1,7 +1,7 @@
 {
   "country": "PL",
   "gps_baud": 9600,
-  "gps_transport": "uart",
+  "gps_transport": "ddc",
   "brightness": 75,
   "reduced_motion": false,
   "wifi_networks": [],
