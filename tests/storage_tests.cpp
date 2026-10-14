@@ -1,9 +1,11 @@
 #include "storage.hpp"
 #include <cassert>
+#include <csignal>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <sys/resource.h>
 #include <unistd.h>
 
 using namespace warhog;
@@ -29,6 +31,18 @@ static Position fix() {
     p.receivedMs = 1000;
     p.satellites = 9;
     return p;
+}
+static std::string contents(const std::string &path) {
+    std::ifstream file(path, std::ios::binary);
+    assert(file);
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+static void captureContinues(SurveyEngine &engine, Store &store, const TrustedClock &clock) {
+    assert(store.ready());
+    const auto before = engine.sequence();
+    assert(engine.observe(network(int(before + 1000)), fix(), clock, 1000, Store::append,
+                          &store) == ObserveResult::Stored);
+    assert(engine.sequence() == before + 1);
 }
 int main() {
     char temp[] = "/tmp/sgtwarhog-storage-XXXXXX";
@@ -66,6 +80,7 @@ int main() {
         Receipt invalid = r;
         invalid.state = '\0';
         assert(!store.saveReceipt(b[0], invalid));
+        assert(store.error() == "INVALID UPLOAD RECEIPT" && store.ready());
         assert(store.receipt(b[0]).state == 'D');
         for (const auto &id : {std::string("-"), std::string("bad/id"), std::string(91, 'a')}) {
             invalid = r;
@@ -119,6 +134,7 @@ int main() {
         assert(store.receipt(changedB[0]).state == 'U');
         assert(!store.exportBatches(engine.sequence()));
         assert(store.error() == "CSV JOURNAL MISMATCH");
+        assert(store.ready());
     }
     {
         std::fstream corrupt(root + "/journal.bin",
@@ -162,6 +178,7 @@ int main() {
         assert(!store.exportBatches(engine.sequence()));
         assert(store.error() == "EMPTY EXPORT PROOF INVALID");
         assert(fs::file_size(target + "/journal.bin") == kJournalFrameSize);
+        captureContinues(engine, store, clock);
     }
     {
         const auto target = root + "/false-marker";
@@ -176,6 +193,7 @@ int main() {
         assert(!store.exportBatches(engine.sequence()));
         assert(store.error() == "EMPTY EXPORT PROOF INVALID");
         assert(fs::file_size(target + "/journal.bin") == kJournalFrameSize);
+        captureContinues(engine, store, clock);
     }
     {
         const auto target = root + "/gap";
@@ -192,6 +210,7 @@ int main() {
         assert(!store.exportBatches(engine.sequence()));
         assert(store.error() == "EXPORT GAP - KEEP JOURNAL");
         assert(fs::file_size(target + "/journal.bin") == 2 * kJournalFrameSize);
+        captureContinues(engine, store, clock);
     }
     {
         const auto target = root + "/unreadable";
@@ -208,6 +227,10 @@ int main() {
         assert(store.error() == "EXPORT FILE UNREADABLE");
         assert(fs::is_directory(bad));
         assert(fs::file_size(target + "/journal.bin") == kJournalFrameSize);
+        captureContinues(engine, store, clock);
+        assert(fs::remove(bad));
+        assert(store.exportBatches(engine.sequence()));
+        assert(store.error().empty());
     }
     for (const auto mode : {"empty-csv", "truncated-csv", "changed-csv"}) {
         const auto target = root + "/" + mode;
@@ -232,8 +255,156 @@ int main() {
         assert(store.error() == "CSV JOURNAL MISMATCH");
         assert(fs::file_size(file) == damagedBytes); // Preserve evidence for repair.
         assert(fs::file_size(target + "/journal.bin") == kJournalFrameSize);
+        captureContinues(engine, store, clock);
+        assert(!store.exportBatches(engine.sequence()));
+        assert(store.error() == "CSV JOURNAL MISMATCH" && store.ready());
+        assert(fs::file_size(file) == damagedBytes);
+    }
+    {
+        const auto target = root + "/output-retry";
+        SurveyEngine engine(10);
+        Store store(target);
+        assert(store.open(engine));
+        captureContinues(engine, store, clock);
+        const auto blocked = target + "/survey-0000000000000001-0000000000000001.csv.tmp";
+        assert(fs::create_directory(blocked));
+        assert(!store.exportBatches(engine.sequence()));
+        assert(store.error() == "EXPORT WRITE FAILED" && store.ready());
+        assert(fs::is_directory(blocked));
+        captureContinues(engine, store, clock);
+        assert(fs::remove(blocked));
+        assert(store.exportBatches(engine.sequence()));
+        assert(store.error().empty() && store.ready());
+        const auto batches = store.batches();
+        assert(batches.size() == 1 && batches[0].first == 1 && batches[0].last == 2);
+    }
+    {
+        const auto target = root + "/receipt-retry";
+        SurveyEngine engine(10);
+        Store store(target);
+        assert(store.open(engine));
+        captureContinues(engine, store, clock);
+        assert(store.exportBatches(engine.sequence()));
+        const auto batch = store.batches().front();
+        Receipt accepted{'D', "confirmed-transaction", batch.bytes, batch.checksum};
+        assert(store.saveReceipt(batch, accepted));
+        const auto receiptPath = store.path(batch) + ".receipt";
+        const auto original = contents(receiptPath);
+        assert(fs::create_directory(receiptPath + ".tmp"));
+        Receipt submitted;
+        submitted.state = 'S';
+        assert(!store.saveReceipt(batch, submitted));
+        assert(store.error() == "RECEIPT WRITE FAILED" && store.ready());
+        assert(contents(receiptPath) == original);
+        assert(store.receipt(batch).state == 'D');
+        captureContinues(engine, store, clock);
+        assert(fs::remove(receiptPath + ".tmp"));
+        assert(store.saveReceipt(batch, accepted));
+        assert(store.error().empty());
+        assert(contents(receiptPath) == original);
+    }
+    // A separate export reader may be temporarily unavailable while the capture
+    // handle is still healthy. Cover new output and both existing proof paths.
+    for (const auto exported : {"new", "csv", "empty"}) {
+        for (const auto failure : {"missing", "read-error"}) {
+            const auto target = root + "/reader-retry-" + exported + "-" + failure;
+            SurveyEngine engine(10);
+            Store store(target);
+            assert(store.open(engine));
+            assert(engine.observe(network(1), !strcmp(exported, "empty") ? Position{} : fix(),
+                                  clock, 1000, Store::append, &store) == ObserveResult::Stored);
+            if (strcmp(exported, "new"))
+                assert(store.exportBatches(engine.sequence()));
+            const auto journal = target + "/journal.bin";
+            fs::rename(journal, journal + ".held");
+            const bool readError = !strcmp(failure, "read-error");
+            if (readError)
+                assert(fs::create_directory(journal)); // fopen succeeds; fread reports EISDIR.
+            assert(!store.exportBatches(engine.sequence()));
+            assert(store.error() == (!strcmp(exported, "new") && !readError
+                                         ? "EXPORT OPEN FAILED"
+                                         : "EXPORT READ FAILED"));
+            captureContinues(engine, store, clock);
+            if (readError)
+                assert(fs::remove(journal));
+            fs::rename(journal + ".held", journal);
+            assert(store.exportBatches(engine.sequence()));
+            assert(store.error().empty() && store.ready());
+            assert(fs::file_size(journal) == 2 * kJournalFrameSize);
+        }
+    }
+    // The operation/capture split must never turn proved journal damage into a
+    // retryable export fault. All three paths must preserve the damaged bytes.
+    for (const auto exported : {"new", "csv", "empty"}) {
+        for (const auto damage : {"crc", "truncated", "sequence"}) {
+            const auto target = root + "/fatal-" + exported + "-" + damage;
+            SurveyEngine engine(10);
+            Store store(target);
+            assert(store.open(engine));
+            assert(engine.observe(network(1), !strcmp(exported, "empty") ? Position{} : fix(),
+                                  clock, 1000, Store::append, &store) == ObserveResult::Stored);
+            if (strcmp(exported, "new"))
+                assert(store.exportBatches(engine.sequence()));
+            const auto journal = target + "/journal.bin";
+            if (!strcmp(damage, "truncated")) {
+                fs::resize_file(journal, kJournalFrameSize - 1);
+            } else {
+                auto bytes = contents(journal);
+                if (!strcmp(damage, "crc")) {
+                    bytes[30] ^= 0x7f;
+                } else {
+                    JournalEvent event;
+                    assert(decodeEvent(reinterpret_cast<const uint8_t *>(bytes.data()),
+                                       bytes.size(), event));
+                    event.sequence = 2;
+                    const auto frame = encodeEvent(event);
+                    bytes.assign(reinterpret_cast<const char *>(frame.data()), frame.size());
+                }
+                std::ofstream file(journal, std::ios::binary | std::ios::trunc);
+                file.write(bytes.data(), bytes.size());
+                assert(file.good());
+            }
+            const auto damaged = contents(journal);
+            assert(!store.exportBatches(engine.sequence()));
+            assert(store.error() == "JOURNAL CORRUPT - PRESERVED" && !store.ready());
+            assert(engine.observe(network(2), fix(), clock, 1000, Store::append, &store) ==
+                   ObserveResult::StorageError);
+            assert(engine.sequence() == 1 && contents(journal) == damaged);
+            if (!strcmp(exported, "csv")) {
+                const auto batch = store.batches().front();
+                Receipt accepted{'D', "confirmed-transaction", batch.bytes, batch.checksum};
+                assert(store.saveReceipt(batch, accepted));
+                assert(store.error() == "JOURNAL CORRUPT - PRESERVED" && !store.ready());
+            }
+        }
+    }
+    {
+        const auto target = root + "/append-failure";
+        SurveyEngine engine(10);
+        Store store(target);
+        assert(store.open(engine));
+        captureContinues(engine, store, clock);
+        // Force the real journal flush to fail without changing production I/O.
+        // Restore the process limit and signal handler before asserting results.
+        struct rlimit original;
+        assert(getrlimit(RLIMIT_FSIZE, &original) == 0);
+        auto limited = original;
+        limited.rlim_cur = kJournalFrameSize;
+        const auto previousSignal = std::signal(SIGXFSZ, SIG_IGN);
+        assert(previousSignal != SIG_ERR);
+        assert(setrlimit(RLIMIT_FSIZE, &limited) == 0);
+        const auto result = engine.observe(network(2), fix(), clock, 1000, Store::append, &store);
+        assert(setrlimit(RLIMIT_FSIZE, &original) == 0);
+        std::signal(SIGXFSZ, previousSignal);
+        assert(result == ObserveResult::StorageError);
+        assert(!store.ready() && store.error() == "SD WRITE FAILED - REBOOT");
+        assert(engine.sequence() == 1);
+        assert(engine.observe(network(3), fix(), clock, 1000, Store::append, &store) ==
+               ObserveResult::StorageError);
+        assert(!store.exportBatches(engine.sequence()));
+        assert(store.error() == "SD WRITE FAILED - REBOOT");
     }
     fs::remove_all(root);
     std::cout << "storage replay, torn-tail recovery, immutable exports, receipt ambiguity and "
-                 "content binding passed\n";
+                 "content binding, recoverable export faults and fatal journal faults passed\n";
 }

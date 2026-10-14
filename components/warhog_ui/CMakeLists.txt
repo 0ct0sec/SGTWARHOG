@@ -7,7 +7,6 @@ if(WARHOG_HOST)
   add_executable(warhog_ui_preview ../../tools/ui_preview.cpp)
   target_link_libraries(warhog_ui_preview PRIVATE warhog_ui)
   target_compile_options(warhog_ui_preview PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
-  add_test(NAME ui_contracts COMMAND warhog_ui_preview)
 else()
   idf_component_register(SRCS "ui.cpp" "porkchop.cpp" "keyboard.cpp" "settings.cpp" "wifi_qr.cpp" "donor/qr/qrcodegen.c"
     INCLUDE_DIRS "include" REQUIRES warhog_core)

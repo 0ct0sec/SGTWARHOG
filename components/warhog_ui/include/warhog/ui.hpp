@@ -34,8 +34,26 @@ enum class Action : uint8_t {
     Configure, SaveConfig
 };
 enum class FixSource : uint8_t { None, Gnss, Fused, DeadReckoning };
+enum class Activity : uint8_t { Starting, Surveying, Paused, Exporting, Synchronizing, Saving, RadioError, Retrying };
 struct Model {
-    bool scanning = true;
+    Activity activity = Activity::Starting;
+    bool ownerReady = false;
+    bool radioReady = false;
+    bool commandPending = false;
+    bool wifiConfigured = false;
+    bool wigleConfigured = false;
+    bool receiptCountsValid = false;
+    bool ledgerFull = false;
+    bool noticeVisible = false;
+    bool lastSeen = false;
+    bool lastSaved = false;
+    bool lastUnchanged = false;
+    uint8_t scanChannel = 0;
+    uint8_t channelCount = 0;
+    uint8_t channelIndex = 0;
+    uint8_t lastChannel = 0;
+    int8_t lastRssi = 0;
+    bool scanning = false;
     bool storageReady = false;
     bool wifiConnected = false;
     bool uploadBusy = false;
@@ -57,6 +75,8 @@ struct Model {
     uint32_t geotagged = 0;
     uint32_t observations = 0;
     uint32_t queuedFiles = 0;
+    uint32_t processingFiles = 0;
+    uint32_t reviewFiles = 0;
     uint32_t uploadedFiles = 0;
     uint32_t lastDiscoveryMs = 0;
     float speedKph = 0;
@@ -69,6 +89,9 @@ struct Model {
     char uploadStatus[32] = "WIGLE NOT CONFIGURED";
     char setupStatus[48] = "GPS / NTP AUTO TIME SYNC";
 };
+
+// The renderer and input dispatcher share the same availability decisions.
+bool actionAvailable(Action action, const Model& model);
 
 class Ui {
 public:

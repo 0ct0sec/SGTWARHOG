@@ -23,10 +23,10 @@ class Store {
     ~Store();
     bool open(SurveyEngine &engine);
     bool ready() const {
-        return journal_ && error_.empty();
+        return journal_ && journalError_.empty();
     }
     const std::string &error() const {
-        return error_;
+        return journalError_.empty() ? operationError_ : journalError_;
     }
     const std::string &root() const {
         return root_;
@@ -42,7 +42,9 @@ class Store {
 
   private:
     bool fail(const char *message);
-    std::string root_, error_;
+    bool operationFail(const char *message);
+    // Export/receipt faults must not disable an otherwise durable capture journal.
+    std::string root_, journalError_, operationError_;
     FILE *journal_ = nullptr;
 };
 bool durableFile(const std::string &path, const std::string &data);

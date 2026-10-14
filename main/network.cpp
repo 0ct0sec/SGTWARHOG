@@ -26,6 +26,10 @@ std::atomic<EventGroupHandle_t> events{nullptr};
 constexpr EventBits_t Connected = 1, Disconnected = 2;
 std::atomic<int64_t> ntpEpoch{0};
 std::atomic<uint64_t> ntpReceived{0};
+void report(const NetworkObserver &observer, const char *message) {
+    if (observer.progress)
+        observer.progress(message, observer.context);
+}
 void wifiEvent(void *, esp_event_base_t base, int32_t event, void *) {
     if (base == IP_EVENT && event == IP_EVENT_STA_GOT_IP) {
         xEventGroupClearBits(events, Disconnected);
@@ -95,7 +99,8 @@ struct Http {
             esp_http_client_cleanup(h);
     }
 };
-bool upload(const Config &c, Store &store, const Batch &b, std::string &message) {
+bool upload(const Config &c, Store &store, const Batch &b, std::string &message,
+            const NetworkObserver &observer) {
     const auto authorization = auth(c);
     if (authorization.empty()) {
         message = "CREDENTIAL FORMAT ERROR";
@@ -150,6 +155,7 @@ bool upload(const Config &c, Store &store, const Batch &b, std::string &message)
     int status = 0;
     std::string body;
     if (ok) {
+        report(observer, "WAITING FOR UPLOAD RECEIPT");
         ok = esp_http_client_fetch_headers(http.h) >= 0;
         if (ok) {
             status = esp_http_client_get_status_code(http.h);
@@ -176,7 +182,8 @@ bool upload(const Config &c, Store &store, const Batch &b, std::string &message)
     }
     return receipt.state == 'P';
 }
-bool reconcile(const Config &c, Store &store, std::string &message) {
+bool reconcile(const Config &c, Store &store, std::string &message,
+               const NetworkObserver &observer) {
     bool readable = false;
     auto batches = store.batches(&readable);
     if (!readable) {
@@ -199,6 +206,9 @@ bool reconcile(const Config &c, Store &store, std::string &message) {
     const auto authorization = auth(c);
     constexpr int pageSize = 10; // Full server rows must fit the 16 KiB body bound.
     for (int start = 0; start < 200; start += pageSize) {
+        char progress[40];
+        snprintf(progress, sizeof(progress), "CHECKING RECEIPTS / PAGE %d", start / pageSize + 1);
+        report(observer, progress);
         // WiGLE 'pageend' is a count from offset, not an ending index.
         char url[160];
         snprintf(url, sizeof(url),
@@ -279,7 +289,8 @@ bool radioInit(const Config &c) {
 bool networkConnected() {
     return events && (xEventGroupGetBits(events) & Connected);
 }
-SyncResult synchronize(const Config &c, Store &store, const NetworkClock &clock) {
+SyncResult synchronize(const Config &c, Store &store, const NetworkClock &clock,
+                       const NetworkObserver &observer) {
     SyncResult out;
     out.message = "ADD WIFI IN COMMS";
     const auto *wifi = c.wifi();
@@ -300,8 +311,10 @@ SyncResult synchronize(const Config &c, Store &store, const NetworkClock &clock)
     struct Disconnect {
         ~Disconnect() {
             esp_wifi_disconnect();
+            xEventGroupClearBits(events, Connected);
         }
     } disconnect;
+    report(observer, "CONNECTING TO SAVED WIFI");
     if (esp_wifi_set_config(WIFI_IF_STA, &cfg) != ESP_OK || esp_wifi_connect() != ESP_OK) {
         out.message = "WIFI CONNECT FAILED";
         return out;
@@ -316,6 +329,7 @@ SyncResult synchronize(const Config &c, Store &store, const NetworkClock &clock)
     // The SNTP hook below captures candidates without stepping system time.
     // Only the shared clock owner can admit one, retaining concurrent GPS.
     if (!clock.ready()) {
+        report(observer, "GETTING UTC FOR SECURE SYNC");
         ntpEpoch.store(0);
         ntpReceived.store(0);
         esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
@@ -335,7 +349,8 @@ SyncResult synchronize(const Config &c, Store &store, const NetworkClock &clock)
         out.message = "TIME READY - ADD WIGLE KEY";
     else {
         out.message = "NO NEW GEOREFERENCED FILES";
-        if (!reconcile(c, store, out.message))
+        report(observer, "READING UPLOAD RECEIPTS");
+        if (!reconcile(c, store, out.message, observer))
             return out;
         bool readable = false;
         const auto batches = store.batches(&readable);
@@ -344,18 +359,23 @@ SyncResult synchronize(const Config &c, Store &store, const NetworkClock &clock)
             return out;
         }
         unsigned accepted = 0;
+        bool needsReview = false;
         for (const auto &b : batches) {
             auto r = store.receipt(b);
             if (r.state == 'N') {
-                if (!upload(c, store, b, out.message))
-                    break;
-                if (++accepted >= 4)
-                    break;
-            } else if (r.state == 'S' || r.state == 'U')
-                out.message = "UNKNOWN RECEIPT - CHECK ACCOUNT";
-            else if (r.state == 'E')
-                out.message = "REJECTED RECEIPT - CHECK ACCOUNT";
+                if (accepted >= 4)
+                    continue;
+                char progress[40];
+                snprintf(progress, sizeof(progress), "UPLOADING CSV / FILE %u", accepted + 1);
+                report(observer, progress);
+                if (!upload(c, store, b, out.message, observer))
+                    return out;
+                ++accepted;
+            } else if (r.state == 'S' || r.state == 'U' || r.state == 'E')
+                needsReview = true;
         }
+        if (needsReview)
+            out.message = accepted ? "ACCEPTED / REVIEW RECEIPTS" : "RECEIPTS NEED ACCOUNT REVIEW";
     }
     return out;
 }

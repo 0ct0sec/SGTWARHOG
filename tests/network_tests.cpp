@@ -23,6 +23,20 @@ void receiveTime(int64_t epoch, uint64_t receivedMs) {
     if (trusted.sync(epoch, receivedMs, TimeSource::Ntp)) wallTime = trusted.utc(now());
 }
 const NetworkClock clockOwner{clockReady, receiveTime};
+struct ProgressLog {
+    const Config &config;
+    std::vector<std::string> messages;
+    static void record(const char *message, void *context) {
+        auto &log = *static_cast<ProgressLog *>(context);
+        const std::string value = message;
+        assert(!value.empty() && value.size() < 32); // Fits the live status model.
+        for (const auto &secret : {log.config.apiName, log.config.apiToken,
+                                  log.config.wifi()->ssid, log.config.wifi()->password})
+            if (!secret.empty()) assert(value.find(secret) == std::string::npos);
+        log.messages.push_back(value);
+    }
+    NetworkObserver observer() { return {record, this}; }
+};
 void ntp(int64_t epoch) {
     timeval tv{};
     tv.tv_sec = epoch;
@@ -144,11 +158,112 @@ void uploadFailure(const std::string &root) {
     assert(fake::state.disconnects == 3 && !networkConnected());
     assert(store.receipt(batches[0]).state == 'P');
 }
+Config privateConfig() {
+    Config config;
+    config.wifiNetworks.push_back({"private-home-ssid", "private-password", false});
+    config.apiName = "private-api-name";
+    config.apiToken = "private-api-token";
+    return config;
+}
+void addBatch(SurveyEngine &engine, Store &store, unsigned identity) {
+    ScanObservation scan;
+    scan.bssid = {2, 1, 2, 3, uint8_t(identity >> 8), uint8_t(identity)};
+    std::strcpy(scan.ssid.data(), "surveyed-network");
+    scan.channel = 6; scan.rssi = -40;
+    Position position;
+    position.valid = true; position.source = PositionSource::Gnss; position.accuracyM = 5;
+    position.receivedMs = now(); position.latitude = 52; position.longitude = 21;
+    assert(engine.observe(scan, position, trusted, now(), Store::append, &store) == ObserveResult::Stored);
+    assert(store.exportBatches(engine.sequence()));
+}
+void progressLifecycle(const std::string &root) {
+    const auto config = privateConfig();
+    SurveyEngine engine;
+    Store store(root + "/progress");
+    assert(store.open(engine));
+    ProgressLog progress{config, {}};
+    initialize(config);
+    fake::state.onDelay = [] { ntp(1791892800); };
+    assert(synchronize(config, store, clockOwner, progress.observer()).message == "NO NEW GEOREFERENCED FILES");
+    assert((progress.messages == std::vector<std::string>{
+        "CONNECTING TO SAVED WIFI", "GETTING UTC FOR SECURE SYNC", "READING UPLOAD RECEIPTS"}));
+    assert(!networkConnected() && fake::state.disconnects == 1 && !fake::state.sntpRunning);
+    progress.messages.clear();
+    initialize(config); gps();
+    fake::state.failAt = "wifi_config";
+    assert(synchronize(config, store, clockOwner, progress.observer()).message == "WIFI CONNECT FAILED");
+    assert((progress.messages == std::vector<std::string>{"CONNECTING TO SAVED WIFI"}));
+    assert(fake::state.disconnects == 1 && !networkConnected());
+}
+void mixedReceiptsAndUploadBound(const std::string &root) {
+    const auto config = privateConfig();
+    initialize(config); gps();
+    SurveyEngine engine;
+    Store store(root + "/mixed-receipts");
+    assert(store.open(engine));
+    for (unsigned i = 1; i <= 9; ++i) addBatch(engine, store, i);
+    const auto batches = store.batches();
+    assert(batches.size() == 9);
+    Receipt receipt;
+    receipt.state = 'U'; assert(store.saveReceipt(batches[0], receipt));
+    receipt.state = 'E'; assert(store.saveReceipt(batches[1], receipt));
+    receipt.state = 'P'; receipt.transaction = "existing-transaction";
+    assert(store.saveReceipt(batches[2], receipt));
+    fake::state.httpReplies.push_back({200,
+        R"({"success":true,"results":[{"transid":"existing-transaction","status":"D"}]})", true});
+    for (unsigned i = 1; i <= 4; ++i)
+        fake::state.httpReplies.push_back({200,
+            "{\"success\":true,\"results\":{\"transids\":[{\"transId\":\"new-" + std::to_string(i) + "\"}]}}", true});
+    unsigned uploadsStarted = 0;
+    fake::state.onHttpInit = [&](const std::string &url) {
+        assert(networkConnected());
+        if (url.find("/upload") != std::string::npos) {
+            // The durable unknown/in-flight receipt precedes all request bytes.
+            assert(store.receipt(batches[3 + uploadsStarted]).state == 'S');
+            ++uploadsStarted;
+        }
+    };
+    ProgressLog progress{config, {}};
+    assert(synchronize(config, store, clockOwner, progress.observer()).message == "ACCEPTED / REVIEW RECEIPTS");
+    assert(uploadsStarted == 4 && fake::state.httpUrls.size() == 5 && fake::state.httpCleanups == 5);
+    assert(fake::state.httpUrls.front().find("pagestart=0&pageend=10") != std::string::npos);
+    assert(store.receipt(batches[0]).state == 'U' && store.receipt(batches[1]).state == 'E');
+    assert(store.receipt(batches[2]).state == 'D');
+    for (size_t i = 3; i < 7; ++i) assert(store.receipt(batches[i]).state == 'P');
+    assert(store.receipt(batches[7]).state == 'N' && store.receipt(batches[8]).state == 'N');
+    std::vector<std::string> expected{
+        "CONNECTING TO SAVED WIFI", "READING UPLOAD RECEIPTS", "CHECKING RECEIPTS / PAGE 1"};
+    for (unsigned i = 1; i <= 4; ++i) {
+        expected.push_back("UPLOADING CSV / FILE " + std::to_string(i));
+        expected.push_back("WAITING FOR UPLOAD RECEIPT");
+    }
+    assert(progress.messages == expected);
+    assert(!networkConnected() && fake::state.disconnects == 1 && store.ready());
+}
+void incompleteReceiptIsNeverRetried(const std::string &root) {
+    const auto config = privateConfig();
+    initialize(config); gps();
+    SurveyEngine engine;
+    Store store(root + "/incomplete-receipt");
+    assert(store.open(engine));
+    addBatch(engine, store, 1);
+    const auto batch = store.batches().front();
+    fake::state.httpReplies.push_back({200,
+        R"({"success":true,"results":{"transids":[{"transId":"unsafe-partial"}]}})", false});
+    ProgressLog progress{config, {}};
+    assert(synchronize(config, store, clockOwner, progress.observer()).message == "UPLOAD UNKNOWN - CHECK ACCOUNT");
+    assert(store.receipt(batch).state == 'U' && store.ready());
+    assert(fake::state.httpUrls.size() == 1 && fake::state.httpCleanups == 1);
+    assert(synchronize(config, store, clockOwner, progress.observer()).message == "RECEIPTS NEED ACCOUNT REVIEW");
+    assert(fake::state.httpUrls.size() == 1 && store.receipt(batch).state == 'U');
+    assert(!networkConnected() && fake::state.disconnects == 2);
+}
 } // namespace
 int main() {
     char temp[] = "/tmp/sgtwarhog-network-XXXXXX";
     assert(mkdtemp(temp));
     startup(); syncFailures(temp); selectedNetwork(temp); timeOwnership(temp); uploadFailure(temp);
+    progressLifecycle(temp); mixedReceiptsAndUploadBound(temp); incompleteReceiptIsNeverRetried(temp);
     fs::remove_all(temp);
     std::cout << "network lifecycle/configuration contracts passed\n";
 }

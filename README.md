@@ -4,7 +4,7 @@ Porkchop, promoted to road duty. A touch companion and automatic dual-band Wi-Fi
 
 [Two-piece enclosure](docs/ENCLOSURE.md): screwless housing for the display board and SparkFun NEO-M8U, with internal SMA/U.FL and Qwiic routing, CAD checks, and Ender-3 V3 KE / black Hyper PLA print settings.
 
-The pig comes from the **latest local M5PORKCHOP avatar renderer**. The interface uses M5PORKCHOP's exact **P1NK `0xF92A` on black** palette and classic pixel font. The landscape 320×240 HUD groups real telemetry into bracketed panels with numbered touch tabs; the character is ported directly from Porkchop source. Warhog supplies the signals-sergeant commentary. His rank exceeds his antenna. [Voice and HUD contract](docs/UI_VOICE.md).
+The pig comes from the **latest local M5PORKCHOP avatar renderer**. The interface uses M5PORKCHOP's exact **P1NK `0xF92A` on black** palette and classic pixel font. The landscape 320×240 UI uses large page titles, a prominent saved-network total, quiet metric cards, and four touch tabs. The character is ported directly from Porkchop source. Warhog supplies the signals-sergeant commentary. His rank exceeds his antenna. [Voice and UI contract](docs/UI_VOICE.md).
 
 ## Daily use
 
@@ -18,7 +18,7 @@ The pig reacts to discoveries and movement, rests when quiet, and responds to a 
 
 ## One-time configuration
 
-Open **COMMS → Edit Settings** to enter Wi-Fi and WiGLE credentials with Pancetta's touchscreen keyboard. It has lowercase, uppercase and symbol pages; passwords and API tokens are masked until **Show** is tapped. **OK** keeps a field edit, **Cancel** discards it. Add up to five Wi-Fi profiles, select **Use for sync / Keep edits**, then **Back → Save changes** to persist the configuration on SD. **Cancel / Discard** closes the editor without saving its draft. Surveying continues while editing; automatic sync waits until the editor closes.
+Open **COMMS → Edit Settings** to enter Wi-Fi and WiGLE credentials with Pancetta's touchscreen keyboard. It has lowercase, uppercase and symbol pages; passwords and API tokens are masked until **Show** is tapped. **OK** keeps a field edit, **Cancel** discards it. Add up to five Wi-Fi profiles. **Keep edits** updates the draft; choose **Use for sync** explicitly to change the upload network. Then **Back → Save changes** persists the configuration on SD. An **UNSAVED** indicator marks changed drafts; closing one requires **Discard** or **Keep editing**. The Motion card takes effect after a successful save. Surveying continues while editing; automatic sync waits until the editor closes.
 
 Each saved Wi-Fi profile has a **Share QR** button. Scan it with the iPhone Camera/Code Scanner or a compatible Android scanner to join that network. The code shares its password, uses black modules on white with a four-module quiet zone, and disappears on tap. New or changed credentials must be saved before sharing. Open networks and WPA/WPA2/WPA3 Personal passphrases are supported; enterprise login, WEP profiles and raw 64-character PSKs are not offered by the editor. Actual phone/panel acceptance is still required; see [QR validation and format](components/warhog_ui/QR_PROVENANCE.md).
 
@@ -53,7 +53,9 @@ Credentials are plaintext on your removable SD card, including configuration rec
 
 Exports are deterministic `survey-FIRST-LAST.csv` batches. They contain WiGLE v1.6 fields, 2.4/5 GHz channel/frequency, escaped SSID/security text and capture-time location. A later GPS fix never rewrites earlier evidence. GNSS, fused and receiver-reported dead reckoning retain provenance in the journal; freshness is capped at 2.5 seconds and accuracy at 100 metres. The application does not invent a dead-reckoning track. Single-channel scans use the fix at the beginning of a 140ms dwell.
 
-Uploads distinguish **accepted/pending** from **processed**. A durable sending marker prevents automatic resubmission after a reset or ambiguous network response. Unknown and rejected receipts remain on SD for inspection; consult your WiGLE transaction history before deliberately clearing a receipt. The `PROCESSED FILES` counter advances only when WiGLE reports processing status `D`.
+The AAR log separates **READY FILES** (unsent), **PROCESSING** (accepted), **CHECK FILES** (sending/unknown/rejected receipts), and **PROCESSED** (WiGLE status `D`). Unreadable receipt inventories show `--`. A durable sending marker prevents automatic resubmission after a reset or ambiguous network response. Unknown and rejected receipts remain on SD for inspection; consult your WiGLE transaction history before deliberately clearing a receipt.
+
+Export and receipt failures remain visible without disabling a healthy journal. Proven journal corruption or a failed durable append still stops capture persistence. Recovered journal work is exported during startup, even if the next survey only sees unchanged networks. Export, save and sync reserve their action immediately; page navigation remains available while duplicate work is blocked. Sync shows connection, UTC, receipt and file progress, then restores the previous survey/pause state.
 
 Keep the journal, CSVs and their receipt files together. Existing CSVs are checked against the journal before export or synchronization. Damaged files or missing ranges fail visibly instead of silently skipping data. Preserve originals before repairing an SD card. Available space ultimately bounds capture duration.
 

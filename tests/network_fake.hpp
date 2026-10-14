@@ -41,6 +41,15 @@ struct esp_http_client_config_t {
 };
 
 namespace network_fake {
+struct HttpReply {
+    int status = 200;
+    std::string body;
+    bool complete = true;
+};
+struct HttpSession {
+    HttpReply reply;
+    size_t offset = 0;
+};
 struct State {
     std::vector<std::string> calls;
     std::string failAt;
@@ -51,6 +60,11 @@ struct State {
     wifi_config_t wifiConfig{};
     int64_t monotonicUs = 1000000;
     std::function<void()> onConnect, onDelay, onSntpStop;
+    std::function<void(const std::string &)> onHttpInit;
+    std::vector<HttpReply> httpReplies;
+    std::vector<std::string> httpUrls;
+    size_t httpNext = 0;
+    unsigned httpCleanups = 0;
 };
 inline State state;
 inline esp_err_t call(const char *name) {
@@ -135,22 +149,45 @@ inline void vTaskDelay(unsigned ms) {
     if (network_fake::state.onDelay) network_fake::state.onDelay();
 }
 inline esp_err_t esp_crt_bundle_attach(void *) { return ESP_OK; }
-inline esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *) {
+inline esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *config) {
     network_fake::call("http_init");
-    return nullptr; // Connection failure is the only HTTP outcome needed here.
+    auto &state = network_fake::state;
+    state.httpUrls.emplace_back(config->url);
+    if (state.onHttpInit) state.onHttpInit(config->url);
+    if (state.httpNext == state.httpReplies.size()) return nullptr;
+    return new network_fake::HttpSession{state.httpReplies[state.httpNext++]};
 }
-inline esp_err_t esp_http_client_cleanup(esp_http_client_handle_t) { return ESP_OK; }
+inline esp_err_t esp_http_client_cleanup(esp_http_client_handle_t client) {
+    delete static_cast<network_fake::HttpSession *>(client);
+    ++network_fake::state.httpCleanups;
+    return ESP_OK;
+}
 inline esp_err_t esp_http_client_set_header(esp_http_client_handle_t, const char *, const char *) { return ESP_OK; }
 inline esp_err_t esp_http_client_set_method(esp_http_client_handle_t, int) { return ESP_OK; }
-inline esp_err_t esp_http_client_open(esp_http_client_handle_t, int) { return ESP_FAIL; }
-inline int esp_http_client_write(esp_http_client_handle_t, const char *, int) { return -1; }
-inline int esp_http_client_read(esp_http_client_handle_t, char *, int) { return -1; }
-inline int64_t esp_http_client_fetch_headers(esp_http_client_handle_t) { return -1; }
-inline int esp_http_client_get_status_code(esp_http_client_handle_t) { return 0; }
-inline bool esp_http_client_is_complete_data_received(esp_http_client_handle_t) { return false; }
+inline esp_err_t esp_http_client_open(esp_http_client_handle_t client, int) { return client ? ESP_OK : ESP_FAIL; }
+inline int esp_http_client_write(esp_http_client_handle_t client, const char *, int count) { return client ? count : -1; }
+inline int esp_http_client_read(esp_http_client_handle_t client, char *out, int capacity) {
+    if (!client) return -1;
+    auto &session = *static_cast<network_fake::HttpSession *>(client);
+    const size_t count = std::min(size_t(capacity), session.reply.body.size() - session.offset);
+    std::memcpy(out, session.reply.body.data() + session.offset, count);
+    session.offset += count;
+    return int(count);
+}
+inline int64_t esp_http_client_fetch_headers(esp_http_client_handle_t client) {
+    return client ? int64_t(static_cast<network_fake::HttpSession *>(client)->reply.body.size()) : -1;
+}
+inline int esp_http_client_get_status_code(esp_http_client_handle_t client) {
+    return client ? static_cast<network_fake::HttpSession *>(client)->reply.status : 0;
+}
+inline bool esp_http_client_is_complete_data_received(esp_http_client_handle_t client) {
+    if (!client) return false;
+    const auto &session = *static_cast<network_fake::HttpSession *>(client);
+    return session.reply.complete && session.offset == session.reply.body.size();
+}
 inline int mbedtls_base64_encode(unsigned char *out, size_t size, size_t *used, const unsigned char *, size_t) {
     if (size < 4) return -1;
-    std::memcpy(out, "test", 4); // Credentials are immaterial to simulated connection failure.
+    std::memcpy(out, "test", 4); // Encoding correctness belongs to mbedTLS, not this lifecycle fake.
     *used = 4;
     return 0;
 }

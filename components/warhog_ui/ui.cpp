@@ -6,51 +6,46 @@
 #include <cstdlib>
 
 namespace warhog::ui {
-void drawPorkchopGrass(Canvas&, uint32_t, bool, bool);
 namespace {
 #include "donor/glcdfont.h"
-constexpr uint16_t Dim = 0x7805;
-constexpr uint16_t Soft = 0xC109;
-constexpr int NavY = 200;
+constexpr uint16_t Dim = 0x7805, Soft = 0xC109, Panel = 0x2001;
+constexpr int NavY = 204, ActionY = 164;
 const char* const Tabs[] = {"RECON", "WARHOG", "AAR LOG", "COMMS"};
 const char* const Cosmetics[] = {"CLASSIC", "ROSE", "ICE", "GOLD", "FEDORA", "HYPE", "STAR CROWN", "ASCENDED"};
-bool canReincarnate(const Model& m) { return m.level >= 100 && m.storageReady && !m.uploadBusy; }
-bool canChangeCosmetic(const Model& m) {
-    const uint32_t looks = m.unlockedCosmetics & 0xFFu;
-    return m.storageReady && !m.uploadBusy && (looks & (looks - 1u)) != 0;
+struct Rect {
+    int x, y, w, h;
+    bool contains(int px, int py) const { return px >= x && px < x+w && py >= y && py < y+h; }
+};
+constexpr Rect Pause{232, ActionY, 80, 32};
+constexpr Rect Left{8, ActionY, 148, 32}, Right{164, ActionY, 148, 32};
+constexpr Rect Record{8, ActionY, 96, 32}, Look{112, ActionY, 96, 32}, Rebirth{216, ActionY, 96, 32};
+bool working(const Model& m) {
+    return m.commandPending || m.uploadBusy || m.activity == Activity::Exporting ||
+           m.activity == Activity::Synchronizing || m.activity == Activity::Saving;
 }
 void textRight(Canvas& c, int right, int y, const char* s, uint16_t col = Pink, int scale = 1) {
     c.text(right - static_cast<int>(std::strlen(s)) * 6 * scale, y, s, col, scale);
 }
-void boundedText(Canvas& c, int x, int y, const char* s, size_t sourceCapacity,
+void boundedText(Canvas& c, int x, int y, const char* s, size_t capacity,
                  int maxChars, uint16_t color = Pink, int scale = 1) {
     char line[64]{};
+    const int limit = std::min(maxChars, 63);
     int count = 0;
-    while (count < maxChars && count < static_cast<int>(sourceCapacity) && s[count]) {
+    while (count < limit && count < static_cast<int>(capacity) && s[count]) {
         const auto ch = static_cast<unsigned char>(s[count]);
         line[count] = ch >= 32 && ch < 127 ? s[count] : '?';
         ++count;
     }
-    if (count == maxChars && count < static_cast<int>(sourceCapacity) && s[count] && count > 2) {
-        line[count - 1] = '.';
-        line[count - 2] = '.';
+    if (count == limit && count < static_cast<int>(capacity) && s[count] && count > 2) {
+        line[count-1] = '.'; line[count-2] = '.';
     }
-    line[count] = 0;
     c.text(x, y, line, color, scale);
 }
-void button(Canvas& c, int x, int y, int w, const char* label, bool enabled = true) {
-    c.drawRect(x, y, w, 32, Dim);
-    const uint16_t edge = enabled ? Pink : Dim;
-    for (int bx : {x, x + w - 6}) {
-        c.fillRect(bx, y, 6, 1, edge);
-        c.fillRect(bx, y + 31, 6, 1, edge);
-    }
-    for (int by : {y, y + 26}) {
-        c.fillRect(x, by, 1, 6, edge);
-        c.fillRect(x + w - 1, by, 1, 6, edge);
-    }
-    const int tx = x + (w - static_cast<int>(std::strlen(label)) * 6) / 2;
-    c.text(tx, y + 12, label, enabled ? Pink : Soft);
+void button(Canvas& c, Rect r, const char* label, bool enabled = true, bool primary = false) {
+    c.fillRect(r.x, r.y, r.w, r.h, enabled && primary ? Pink : Panel);
+    if (!primary || !enabled) c.drawRect(r.x, r.y, r.w, r.h, enabled ? Soft : Dim);
+    c.text(r.x + (r.w - static_cast<int>(std::strlen(label))*6)/2, r.y + (r.h-8)/2,
+           label, !enabled ? Soft : primary ? Black : Pink);
 }
 const char* fixLabel(const Model& m) {
     if (!m.gpsFresh) return "NO FIX";
@@ -61,188 +56,196 @@ const char* fixLabel(const Model& m) {
         default: return "NO FIX";
     }
 }
-void rule(Canvas& c, int y) { c.fillRect(8, y, 304, 1, Dim); }
-void heading(Canvas& c, int y, const char* label, const char* index) {
-    rule(c, y + 4);
-    c.fillRect(6, y - 1, static_cast<int>(std::strlen(label)) * 6 + 12, 10, Black);
-    c.text(8, y, label);
-    c.fillRect(290, y - 1, 24, 10, Black);
-    c.text(298, y, index, Soft);
-}
-void brackets(Canvas& c, int x, int y, int w, int h) {
-    for (int bx : {x, x + w - 8}) {
-        c.fillRect(bx, y, 8, 1, Dim);
-        c.fillRect(bx, y + h - 1, 8, 1, Dim);
+const char* activityLabel(const Model& m) {
+    if (m.commandPending && m.activity != Activity::Exporting &&
+        m.activity != Activity::Synchronizing && m.activity != Activity::Saving) return "WORKING";
+    switch (m.activity) {
+        case Activity::Starting: return "STARTING";
+        case Activity::Surveying: return "SCANNING";
+        case Activity::Paused: return "PAUSED";
+        case Activity::Exporting: return "EXPORTING";
+        case Activity::Synchronizing: return "SYNCING";
+        case Activity::Saving: return "SAVING";
+        case Activity::RadioError: return "RADIO ERROR";
+        case Activity::Retrying: return "RETRYING";
     }
-    for (int by : {y, y + h - 8}) {
-        c.fillRect(x, by, 1, 8, Soft);
-        c.fillRect(x + w - 1, by, 1, 8, Soft);
-    }
+    return "STARTING";
 }
-void row(Canvas& c, int y, const char* label, const char* value) {
-    c.text(8, y, label, Soft);
-    textRight(c, 310, y, value);
+void badge(Canvas& c, const char* label) {
+    c.fillRect(216, 25, 96, 20, Panel);
+    c.text(216 + (96-static_cast<int>(std::strlen(label))*6)/2, 31, label);
 }
-void number(char* out, size_t size, uint32_t value) { std::snprintf(out, size, "%lu", static_cast<unsigned long>(value)); }
-void count(Canvas& c, int x, int y, uint32_t n) {
-    char s[16]; number(s, sizeof(s), n); c.text(x, y, s, Pink, n > 999999 ? 1 : 2);
+void number(char* out, size_t size, uint64_t n) {
+    std::snprintf(out, size, "%llu", static_cast<unsigned long long>(n));
 }
 void chrome(Canvas& c, const Model& m, Page page) {
     c.clear();
-    c.text(6, 4, "SGT.WARHOG");
-    c.fillRect(78, 6, 3, 3, m.scanning && !m.uploadBusy ? Pink : Dim);
-    c.text(86, 4, m.uploadBusy ? "SYNC" : (m.scanning ? "RECON" : "IDLE"), m.scanning ? Pink : Soft);
-    char right[40];
-    if (m.batteryPercent >= 0) std::snprintf(right, sizeof(right), "%d%% %s %.5s", m.batteryPercent, fixLabel(m), m.time);
-    else std::snprintf(right, sizeof(right), "%s %.5s", fixLabel(m), m.time);
-    textRight(c, 314, 4, right);
-    c.fillRect(0, 16, Width, 13, Pink);
-    char lv[20]; std::snprintf(lv, sizeof(lv), "LV %03u", static_cast<unsigned>(m.level));
-    c.text(6, 19, lv, Black);
-    boundedText(c, 54, 19, m.title, sizeof(m.title), 24, Black);
-    c.drawRect(220, 19, 92, 7, Black);
-    c.fillRect(222, 21, (88 * std::min<unsigned>(m.levelPercent, 100)) / 100, 3, Black);
-    for (int i = 1; i < 10; ++i) c.fillRect(222 + i * 88 / 10, 21, 1, 3, Pink);
-    for (int i = 0; i < 4; ++i) {
+    c.fillRect(0, 0, Width, 17, Pink);
+    c.text(8, 5, "SGT.WARHOG", Black);
+    char clock[32];
+    const char* source = !m.timeValid ? "UTC" : m.timeFromGps ? "GPS UTC" : "NTP UTC";
+    if (m.batteryPercent >= 0)
+        std::snprintf(clock, sizeof(clock), "%d%%  %.5s %s", m.batteryPercent, m.timeValid ? m.time : "--:--", source);
+    else std::snprintf(clock, sizeof(clock), "%.5s %s", m.timeValid ? m.time : "--:--", source);
+    textRight(c, 312, 5, clock, Black);
+    c.text(8, 27, Tabs[static_cast<unsigned>(page)], Pink, 2);
+    badge(c, activityLabel(m));
+    for (int i=0; i<4; ++i) {
         const bool selected = static_cast<int>(page) == i;
-        c.fillRect(i * 80, NavY, 80, 40, selected ? Pink : Black);
-        c.fillRect(i * 80, NavY, 80, 1, Pink);
-        if (i) c.fillRect(i * 80, NavY + 5, 1, 30, selected ? Black : Dim);
-        char index[4]; std::snprintf(index, sizeof(index), "%02d", i + 1);
-        c.text(i * 80 + 8, NavY + 6, index, selected ? Black : Soft);
-        c.fillRect(i * 80 + 28, NavY + 9, 44, 1, selected ? Black : Dim);
-        c.text(i * 80 + (80 - static_cast<int>(std::strlen(Tabs[i])) * 6) / 2,
-               NavY + 23, Tabs[i], selected ? Black : Pink);
+        c.fillRect(i*80, NavY, 80, 36, selected ? Panel : Black);
+        c.fillRect(i*80+8, NavY, 64, selected ? 3 : 1, selected ? Pink : Dim);
+        char n[4]; std::snprintf(n, sizeof(n), "%02d", i+1);
+        c.text(i*80+8, 212, n, selected ? Pink : Dim);
+        c.text(i*80+8, 226, Tabs[i], selected ? Pink : Soft);
     }
+}
+void notice(Canvas& c, const Model& m, const char* fallback, uint16_t color = Soft) {
+    const char* value = m.noticeVisible ? m.status : fallback;
+    size_t capacity = m.noticeVisible ? sizeof(m.status) : std::strlen(fallback)+1;
+    if (m.activity == Activity::Synchronizing || m.uploadBusy) {
+        value = m.uploadStatus; capacity = sizeof(m.uploadStatus);
+    }
+    boundedText(c, 8, 151, value, capacity, 50, m.noticeVisible ? Pink : color);
 }
 void survey(Canvas& c, const Model& m, uint32_t now) {
-    brackets(c, 6, 34, 80, 42);
-    brackets(c, 94, 34, 80, 42);
-    c.text(12, 39, "2.4 GHZ", Soft);
-    c.text(100, 39, "5 GHZ", Soft);
-    count(c, 12, 51, m.networks24);
-    count(c, 100, 51, m.networks5);
-    const bool discovery = m.lastDiscoveryMs != 0 && static_cast<uint32_t>(now - m.lastDiscoveryMs) < 1300;
-    // Leave room above for unlocked headwear without painting over the XP bar.
-    drawPig(c, 184, 48, now, discovery ? 2 : (m.scanning ? 3 : 0), true, m.scanning, m.selectedCosmetic, m.reducedMotion);
-    c.text(8, 84, "BSSIDS / SAVED", Soft);
-    char stat[48]; std::snprintf(stat, sizeof(stat), "%lu GEOTAGGED", static_cast<unsigned long>(m.geotagged));
-    c.text(8, 98, stat);
-    c.fillRect(304, 37, 8, 1, Soft);
-    c.fillRect(311, 37, 1, 8, Soft);
-    heading(c, 118, "LAST SSID", "01");
-    boundedText(c, 8, 130, m.lastSsid, sizeof(m.lastSsid), 50);
+    char line[64];
+    number(line, sizeof(line), uint64_t(m.networks24) + m.networks5);
+    c.text(8, 55, line, Pink, std::strlen(line) > 6 ? 2 : 3);
+    c.text(8, 83, "NETWORKS ON FILE", Soft);
+    c.text(8, 100, "2.4 GHZ", Soft);
+    number(line, sizeof(line), m.networks24); textRight(c, 158, 100, line);
+    c.text(8, 113, "5 GHZ", Soft);
+    number(line, sizeof(line), m.networks5); textRight(c, 158, 113, line);
+    const bool discovery = m.lastDiscoveryMs && static_cast<uint32_t>(now-m.lastDiscoveryMs) < 1300;
+    drawPig(c, 188, 65, now, discovery ? 2 : m.scanning ? 3 : 0, true, m.scanning,
+            m.selectedCosmetic, m.reducedMotion);
+    c.text(8, 127, m.lastSeen ? (m.lastSaved ? "LAST RX / SAVED" : m.lastUnchanged ? "LAST RX / UNCHANGED" : "LAST RX / NOT SAVED") : "WAITING FOR FIRST RX", Soft);
+    boundedText(c, 8, 139, m.lastSsid, sizeof(m.lastSsid), m.lastSeen ? 30 : 50);
+    if (m.lastSeen) {
+        std::snprintf(line, sizeof(line), "%u / %dDBM", unsigned(m.lastChannel), int(m.lastRssi));
+        textRight(c, 312, 139, line, Soft);
+    }
+    const char* state = m.activity == Activity::RadioError ? "RADIO / SURVEY OWNER UNAVAILABLE" :
+        m.activity == Activity::Exporting ? "EXPORTING CSV / SURVEY HELD" :
+        m.activity == Activity::Saving ? "SAVING CHANGES / SURVEY HELD" :
+        !m.ownerReady ? "LOADING JOURNAL / PLEASE WAIT" :
+        !m.storageReady ? m.storageStatus : !m.radioReady ? "RADIO UNAVAILABLE" :
+        m.activity == Activity::Retrying ? "SCAN FAILED / RETRYING" :
+        m.activity == Activity::Paused ? "SURVEY PAUSED BY YOU" :
+        m.ledgerFull ? "CAPTURE CONTINUES / XP LEDGER FULL" : "PASSIVE SURVEY / RECORDING TO SD";
+    notice(c, m, state);
     if (m.gpsFresh)
-        std::snprintf(stat, sizeof(stat), "%s / %u SAT / %.0fM", fixLabel(m), static_cast<unsigned>(m.satellites), static_cast<double>(m.accuracyM));
-    else
-        std::snprintf(stat, sizeof(stat), "GPS / NO CURRENT POSITION");
-    boundedText(c, 8, 142, stat, sizeof(stat), 50, Soft);
-    // Faults get the full width, clear of the pause control below.
-    if (m.uploadBusy) boundedText(c, 8, 151, m.uploadStatus, sizeof(m.uploadStatus), 50);
-    else boundedText(c, 8, 151, m.status, sizeof(m.status), 50);
-    const char* state = !m.storageReady ? "SD UNAVAILABLE / SEE AAR LOG" :
-                        m.uploadBusy ? "RECON HELD FOR SYNC" :
-                        !m.scanning ? "RECON IDLE" :
-                        m.gpsFresh ? "RECORDING TO SD" : "RECON / AWAITING POSITION";
-    c.text(8, 174, state, Soft);
-    c.text(8, 186, m.uploadBusy ? "WIFI UPLINK / RECON HELD" : "PASSIVE WIFI SURVEY", Dim);
-    button(c, 240, 159, 72, m.uploadBusy ? "SYNCING" : (m.scanning ? "PAUSE" : "RESUME"), !m.uploadBusy);
+        std::snprintf(line, sizeof(line), "%s %u SAT / %.0fM", fixLabel(m), unsigned(m.satellites), double(m.accuracyM));
+    else std::snprintf(line, sizeof(line), "GPS / WAITING FOR FIX");
+    boundedText(c, 8, 170, line, sizeof(line), 36, Soft);
+    if (m.scanning && m.scanChannel)
+        std::snprintf(line, sizeof(line), "CH %u  /  %u OF %u", unsigned(m.scanChannel), unsigned(m.channelIndex), unsigned(m.channelCount));
+    else std::snprintf(line, sizeof(line), "%s", working(m) ? "SURVEY HELD FOR WORK" : "AUTOMATIC 2.4 + 5 GHZ");
+    boundedText(c, 8, 185, line, sizeof(line), 36, Soft);
+    button(c, Pause, working(m) ? "WORKING" : m.activity == Activity::Paused ? "RESUME" : "PAUSE",
+           actionAvailable(Action::PauseResume,m));
 }
-void avatar(Canvas& c, const Model& m, uint32_t now, bool sleeping, bool reacting, uint32_t reactionAge) {
-    // A personnel viewport, not a target reticle. Only real model values appear.
-    heading(c, 36, "PERSONNEL / SGT.WARHOG", "02");
-    brackets(c, 6, 50, 308, 98);
-    for (int y = 65; y < 138; y += 12) {
-        c.fillRect(7, y, 4, 1, Dim);
-        c.fillRect(309, y, 4, 1, Dim);
-    }
-    char value[40];
-    c.text(18, 58, "TOUR", Soft);
-    std::snprintf(value, sizeof(value), "%u", static_cast<unsigned>(m.reincarnations + 1));
-    c.text(18, 72, value);
-    textRight(c, 302, 58, "DUTY", Soft);
-    textRight(c, 302, 72, sleeping ? "REST" : "MORALE");
-    // Companion interactions change a bounded pose, never survey/progression.
-    const bool discovery = m.lastDiscoveryMs != 0 && static_cast<uint32_t>(now - m.lastDiscoveryMs) < 1300;
-    const bool walk = !sleeping && m.speedKph > 2.0f;
-    const float t = std::min<uint32_t>(reactionAge, 400u) / 400.0f;
-    const int hop = !m.reducedMotion && reacting ? static_cast<int>(4.0f*t*(1.0f-t)*8.0f) : 0;
-    drawPig(c, 106, 78-hop, now, sleeping ? 4 : ((reacting || discovery) ? 2 : 1),
-            true, walk, m.selectedCosmetic, m.reducedMotion);
-    drawPorkchopGrass(c, now, walk, m.reducedMotion);
-    if (reacting && !m.reducedMotion) {
-        for (int side : {-1, 1}) {
-            const int x=160+side*(68+static_cast<int>(reactionAge/30u)), y=92-static_cast<int>(reactionAge/40u);
-            c.fillRect(x-3,y,9,3,Pink); c.fillRect(x,y-3,3,9,Pink);
-        }
-    }
-    const char* remark = sleeping ? "TAP TO WAKE / DREAMING OF ROOT" :
-                         reacting ? "MORALE UP. SKILLS UNCHANGED." :
-                         "TAP WARHOG / EGO NEEDS PATCHING";
-    c.text((Width - static_cast<int>(std::strlen(remark)) * 6) / 2, 151, remark, Soft);
-    unsigned earned = 0;
-    for (uint64_t bits = m.achievements; bits; bits >>= 1u) earned += static_cast<unsigned>(bits & 1u);
-    std::snprintf(value, sizeof(value), "RECORD %u/13", earned);
-    button(c, 8, 163, 96, value);
-    button(c, 112, 163, 96, Cosmetics[std::min<unsigned>(m.selectedCosmetic, 7)], canChangeCosmetic(m));
-    const char* rebirthLabel = m.level < 100 ? "LV100 REBIRTH" : (!m.storageReady ? "SD REQUIRED" : "REBIRTH");
-    button(c, 216, 163, 96, rebirthLabel, canReincarnate(m));
+void avatar(Canvas& c, const Model& m, uint32_t now, bool sleeping, bool reacting, uint32_t age) {
+    char line[48]; std::snprintf(line, sizeof(line), "TOUR %u", unsigned(m.reincarnations)+1);
+    badge(c, line);
+    const bool discovery = m.lastDiscoveryMs && static_cast<uint32_t>(now-m.lastDiscoveryMs) < 1300;
+    const float t = std::min<uint32_t>(age,400u)/400.0f;
+    const int hop = !m.reducedMotion && reacting ? int(4.0f*t*(1.0f-t)*8.0f) : 0;
+    drawPig(c, 30, 77-hop, now, sleeping ? 4 : reacting || discovery ? 2 : 1,
+            true, !sleeping && m.speedKph>2.0f, m.selectedCosmetic, m.reducedMotion);
+    c.fillRect(8, 145, 152, 1, Dim);
+    boundedText(c, 178, 58, m.title, sizeof(m.title), 22, Soft);
+    std::snprintf(line, sizeof(line), "%03u", unsigned(m.level));
+    c.text(178, 76, line, Pink, 3); c.text(238, 91, "LEVEL", Soft);
+    c.fillRect(178, 108, 134, 5, Dim);
+    c.fillRect(178, 108, 134*std::min<unsigned>(m.levelPercent,100)/100, 5, Pink);
+    std::snprintf(line, sizeof(line), "%u%% TO NEXT RANK", unsigned(std::min<uint8_t>(m.levelPercent,100)));
+    c.text(178, 122, m.level>=100 ? "MAX RANK / REBIRTH" : line, Soft);
+    const char* caption = sleeping ? "RESTING / TAP WARHOG TO WAKE" :
+        reacting ? "MORALE UP. SKILLS UNCHANGED." : "TAP WARHOG / MY RANK EXCEEDS MY ANTENNA.";
+    notice(c, m, !m.storageReady ? m.storageStatus : working(m) ? "WORK IN PROGRESS / PLEASE WAIT" : caption);
+    unsigned earned=0;
+    for (uint64_t bits=m.achievements & 0x1FFFu; bits; bits>>=1u) earned+=unsigned(bits&1u);
+    std::snprintf(line, sizeof(line), "RECORD %u/13", earned);
+    button(c, Record, line);
+    button(c, Look, Cosmetics[std::min<unsigned>(m.selectedCosmetic,7)], actionAvailable(Action::NextCosmetic,m));
+    button(c, Rebirth, m.level<100 ? "LV100 REBIRTH" : !m.storageReady ? "SD REQUIRED" : "REBIRTH", actionAvailable(Action::Reincarnate,m));
+}
+void metric(Canvas& c, int x, int y, const char* title, uint32_t value, bool valid=true) {
+    c.fillRect(x, y, 96, 40, Panel);
+    c.text(x+6, y+5, title, Soft);
+    char s[16]; number(s,sizeof(s),value);
+    c.text(x+6, y+19, valid ? s : "--", Pink, valid && value>999999 ? 1 : 2);
 }
 void journal(Canvas& c, const Model& m) {
-    heading(c, 39, "AAR / FIELD JOURNAL", "03");
-    char v[40]; number(v, sizeof(v), m.observations); row(c, 60, "OBSERVATIONS", v);
-    number(v, sizeof(v), m.geotagged); row(c, 77, "GEOTAGGED NETWORKS", v);
-    // Separate the two receipt counters so ten-digit values cannot hit labels.
-    number(v, sizeof(v), m.queuedFiles); row(c, 94, "QUEUED FILES", v);
-    number(v, sizeof(v), m.uploadedFiles); row(c, 111, "PROCESSED FILES", v);
-    rule(c, 125);
-    boundedText(c, 8, 133, m.storageStatus, sizeof(m.storageStatus), 50);
-    boundedText(c, 8, 148, m.uploadStatus, sizeof(m.uploadStatus), 50, Soft);
-    button(c, 8, 163, 148, "EXPORT CSV", m.storageReady && !m.uploadBusy);
-    button(c, 164, 163, 148, m.uploadBusy ? "SYNCING..." : "SYNC WIGLE", m.storageReady && !m.uploadBusy);
+    metric(c,8,54,"OBSERVATIONS",m.observations);
+    metric(c,112,54,"MAPPED NETS",m.geotagged);
+    metric(c,216,54,"READY FILES",m.queuedFiles,m.receiptCountsValid);
+    metric(c,8,99,"PROCESSING",m.processingFiles,m.receiptCountsValid);
+    metric(c,112,99,"CHECK FILES",m.reviewFiles,m.receiptCountsValid);
+    metric(c,216,99,"PROCESSED",m.uploadedFiles,m.receiptCountsValid);
+    notice(c,m,!m.storageReady ? m.storageStatus : m.uploadStatus);
+    button(c,Left,"EXPORT CSV",actionAvailable(Action::Export,m));
+    button(c,Right,working(m) ? "WORKING..." : m.wigleConfigured ? "SYNC WIGLE" : "SYNC NOW",actionAvailable(Action::Sync,m),true);
+}
+void linkRow(Canvas& c, int y, const char* title, const char* value, const char* marker) {
+    c.fillRect(8,y,304,26,Panel);
+    c.text(16,y+9,marker,Soft); c.text(40,y+9,title,Soft); textRight(c,304,y+9,value);
 }
 void settings(Canvas& c, const Model& m) {
-    heading(c, 39, "COMMS / LINK STATUS", "04");
-    row(c, 59, "TIME SOURCE", m.timeValid ? (m.timeFromGps ? "GPS UTC" : "NTP UTC") : "WAITING");
-    row(c, 77, "GPS", fixLabel(m));
-    row(c, 95, "WIFI UPLINK", m.wifiConnected ? "CONNECTED" : "OFFLINE");
-    rule(c, 110);
-    boundedText(c, 8, 120, m.uploadStatus, sizeof(m.uploadStatus), 50, Soft);
-    boundedText(c, 8, 137, m.setupStatus, sizeof(m.setupStatus), 50, Pink);
-    c.text(8, 151, "WIFI / WIGLE / SHARE SAVED QR", Soft);
-    button(c, 8, 163, 148, "EDIT SETTINGS", !m.uploadBusy);
-    button(c, 164, 163, 148, m.uploadBusy ? "SYNCING..." : "SYNC NOW", !m.uploadBusy);
+    linkRow(c,54,"WIFI",m.wifiConnected ? "CONNECTED" : m.wifiConfigured ? "SAVED / OFFLINE" : "ADD A NETWORK","01");
+    linkRow(c,84,"WIGLE",m.wigleConfigured ? "KEY SAVED" : "ADD API KEY","02");
+    char gps[40];
+    if (m.gpsFresh) std::snprintf(gps,sizeof(gps),"%s / %u SAT",fixLabel(m),unsigned(m.satellites));
+    else std::snprintf(gps,sizeof(gps),"WAITING FOR FIX");
+    linkRow(c,114,"GPS",gps,"03");
+    const bool setupFault = std::strcmp(m.setupStatus,"GPS / NTP AUTO TIME SYNC") != 0 &&
+                            std::strcmp(m.setupStatus,"GPS TRANSPORT READY") != 0;
+    notice(c,m,setupFault ? m.setupStatus : m.uploadStatus);
+    button(c,Left,"EDIT SETTINGS",actionAvailable(Action::Configure,m),true);
+    button(c,Right,working(m) ? "WORKING..." : "SYNC NOW",actionAvailable(Action::Sync,m));
 }
 void achievements(Canvas& c, const Model& m) {
-    static const char* const names[] = {
-        "FIRST CONTACT", "TEN ON FILE", "CENTURION", "1K FIELD NOTES",
-        "5K PAPER TRAIL", "5 GHZ SCOUT", "DUAL BAND", "MAP DETAIL",
-        "FUSED FIX", "HIDDEN SSID", "WPA3 SPOTTER", "LEVEL 100", "RE-ENLISTED"
-    };
-    c.fillRect(4, 34, 312, 162, Black);
-    c.drawRect(4, 34, 312, 162, Pink);
-    c.text(14, 44, "SERVICE RECORD", Pink, 2);
-    for (unsigned i = 0; i < 13; ++i) {
-        const bool earned = (m.achievements & (uint64_t{1} << i)) != 0;
-        const int x = 14 + (i / 7) * 152, y = 67 + (i % 7) * 16;
-        c.text(x, y, earned ? "+" : "-", earned ? Pink : Dim);
-        c.text(x + 12, y, names[i], earned ? Pink : Soft);
+    static const char* const names[]={"FIRST CONTACT","TEN ON FILE","CENTURION","1K FIELD NOTES","5K PAPER TRAIL","5 GHZ SCOUT","DUAL BAND","MAP DETAIL","FUSED FIX","HIDDEN SSID","WPA3 SPOTTER","LEVEL 100","RE-ENLISTED"};
+    c.fillRect(0,17,Width,NavY-17,Black);
+    c.text(8,29,"SERVICE RECORD",Pink,2);
+    c.text(8,52,"EARNED, NOT ISSUED.",Soft);
+    for (unsigned i=0;i<13;++i) {
+        const bool earned=m.achievements&(uint64_t{1}<<i);
+        const int x=8+(i/7)*156,y=72+(i%7)*16;
+        c.fillRect(x,y,8,8,earned ? Pink : Panel);
+        c.text(x+14,y,names[i],earned ? Pink : Soft);
     }
-    c.text(14, 183, "EARNED, NOT ISSUED. / TAP TO RETURN", Soft);
+    c.text(8,191,"TAP ANYWHERE TO RETURN",Soft);
 }
 void rebirth(Canvas& c, const Model& m) {
-    // Clear the whole content area so the personnel rails and heading do not
-    // peek around the modal. Shared top telemetry and navigation remain visible.
-    c.fillRect(0, 29, Width, NavY - 29, Black);
-    c.drawRect(10, 38, 300, 155, Pink);
-    c.text(24, 52, "RE-ENLIST?", Pink, 2);
-    c.text(24, 80, "LEVEL RETURNS TO 1.");
-    c.text(24, 96, "NETWORKS AND ACHIEVEMENTS STAY.");
-    c.text(24, 112, "UNLOCKED LOOKS STAY AVAILABLE.");
-    button(c, 22, 145, 130, "CANCEL");
-    button(c, 168, 145, 130, "REINCARNATE", canReincarnate(m));
+    c.fillRect(0,17,Width,NavY-17,Black);
+    c.text(8,29,"RE-ENLIST?",Pink,2);
+    c.fillRect(8,58,304,88,Panel);
+    c.text(16,69,"LEVEL RETURNS TO 1.");
+    c.text(16,92,"NETWORKS AND ACHIEVEMENTS STAY.",Soft);
+    c.text(16,115,"UNLOCKED LOOKS STAY AVAILABLE.",Soft);
+    button(c,Left,"CANCEL");
+    button(c,Right,"REINCARNATE",actionAvailable(Action::Reincarnate,m),true);
 }
 } // namespace
+
+bool actionAvailable(Action action, const Model& m) {
+    if (working(m)) return false;
+    if (action==Action::Configure) return true;
+    if (!m.ownerReady) return false;
+    switch (action) {
+        case Action::PauseResume: return m.radioReady;
+        case Action::Sync: return m.radioReady && m.wifiConfigured;
+        case Action::Export: return m.storageReady;
+        case Action::Reincarnate: return m.storageReady && m.level>=100;
+        case Action::NextCosmetic: {
+            const uint32_t looks=m.unlockedCosmetics&0xFFu;
+            return m.storageReady && (looks&(looks-1u))!=0;
+        }
+        default: return false;
+    }
+}
 
 uint16_t Canvas::readPixel(int x, int y) const {
     if (!pixels_ || x < 0 || y < 0 || x >= width_ || y >= height_) return 0;
@@ -285,65 +288,55 @@ void Canvas::text(int x, int y, const char* value, uint16_t color, int scale) {
         if (x >= width_) break;
     }
 }
+
+
 void Ui::render(Canvas& c, const Model& m, uint32_t now) {
-    lastRenderMs_ = now;
-    if (!companionInitialized_) { companionInitialized_ = true; companionActivityMs_ = now; }
-    if (m.lastDiscoveryMs != lastDiscoverySeen_ || m.speedKph > 2.0f) {
-        companionActivityMs_ = now;
-        lastDiscoverySeen_ = m.lastDiscoveryMs;
+    lastRenderMs_=now;
+    if (!companionInitialized_) { companionInitialized_=true; companionActivityMs_=now; }
+    if (m.lastDiscoveryMs!=lastDiscoverySeen_ || m.speedKph>2.0f) {
+        companionActivityMs_=now; lastDiscoverySeen_=m.lastDiscoveryMs;
     }
-    if (petActive_ && static_cast<uint32_t>(now - petStartedMs_) >= 400u) petActive_ = false;
-    const bool sleeping = static_cast<uint32_t>(now - companionActivityMs_) >= 90000u;
-    chrome(c, m, page_);
+    if (petActive_ && static_cast<uint32_t>(now-petStartedMs_)>=400u) petActive_=false;
+    const bool sleeping=static_cast<uint32_t>(now-companionActivityMs_)>=90000u;
+    chrome(c,m,page_);
     switch (page_) {
-        case Page::Survey: survey(c, m, now); break;
-        case Page::Avatar: avatar(c, m, now, sleeping, petActive_, static_cast<uint32_t>(now - petStartedMs_)); break;
-        case Page::Journal: journal(c, m); break;
-        case Page::Settings: settings(c, m); break;
+        case Page::Survey: survey(c,m,now); break;
+        case Page::Avatar: avatar(c,m,now,sleeping,petActive_,static_cast<uint32_t>(now-petStartedMs_)); break;
+        case Page::Journal: journal(c,m); break;
+        case Page::Settings: settings(c,m); break;
     }
-    if (rebirthConfirmation_) rebirth(c, m);
-    if (achievementsVisible_) achievements(c, m);
+    if (rebirthConfirmation_) rebirth(c,m);
+    if (achievementsVisible_) achievements(c,m);
 }
 Action Ui::touch(int x, int y, const Model& m) {
-    if (x < 0 || y < 0 || x >= Width || y >= Height) return Action::None;
-    if (achievementsVisible_) { achievementsVisible_ = false; return Action::None; }
+    if (x<0 || y<0 || x>=Width || y>=Height) return Action::None;
+    if (achievementsVisible_) { achievementsVisible_=false; return Action::None; }
     if (rebirthConfirmation_) {
-        if (y >= 145 && y < 177) {
-            if (x >= 22 && x < 152) rebirthConfirmation_ = false;
-            else if (x >= 168 && x < 298 && canReincarnate(m)) {
-                rebirthConfirmation_ = false;
-                return Action::Reincarnate;
-            }
+        if (Left.contains(x,y)) rebirthConfirmation_=false;
+        else if (Right.contains(x,y) && actionAvailable(Action::Reincarnate,m)) {
+            rebirthConfirmation_=false; return Action::Reincarnate;
         }
         return Action::None;
     }
-    if (y >= NavY) { setPage(static_cast<Page>(x / 80)); return Action::None; }
+    if (y>=NavY) { setPage(static_cast<Page>(x/80)); return Action::None; }
     switch (page_) {
         case Page::Survey:
-            if (x >= 240 && x < 312 && y >= 159 && y < 191 && !m.uploadBusy) return Action::PauseResume;
+            if (Pause.contains(x,y) && actionAvailable(Action::PauseResume,m)) return Action::PauseResume;
             break;
         case Page::Avatar:
-            if (x >= 88 && x < 232 && y >= 64 && y < 149) {
-                petActive_ = true; petStartedMs_ = lastRenderMs_; companionActivityMs_ = lastRenderMs_;
-                break;
-            }
-            if (y >= 163 && y < 195) {
-                if (x >= 8 && x < 104) achievementsVisible_ = true;
-                else if (x >= 112 && x < 208 && canChangeCosmetic(m)) return Action::NextCosmetic;
-                else if (x >= 216 && x < 312 && canReincarnate(m)) rebirthConfirmation_ = true;
-            }
+            if (Rect{8,50,152,96}.contains(x,y)) {
+                petActive_=true; petStartedMs_=lastRenderMs_; companionActivityMs_=lastRenderMs_;
+            } else if (Record.contains(x,y)) achievementsVisible_=true;
+            else if (Look.contains(x,y) && actionAvailable(Action::NextCosmetic,m)) return Action::NextCosmetic;
+            else if (Rebirth.contains(x,y) && actionAvailable(Action::Reincarnate,m)) rebirthConfirmation_=true;
             break;
         case Page::Journal:
-            if (y >= 163 && y < 195 && x >= 8 && x < 312 && m.storageReady && !m.uploadBusy) {
-                if (x < 156) return Action::Export;
-                if (x >= 164 && !m.uploadBusy) return Action::Sync;
-            }
+            if (Left.contains(x,y) && actionAvailable(Action::Export,m)) return Action::Export;
+            if (Right.contains(x,y) && actionAvailable(Action::Sync,m)) return Action::Sync;
             break;
         case Page::Settings:
-            if (y >= 163 && y < 195 && x >= 8 && x < 312) {
-                if (x < 156 && !m.uploadBusy) return Action::Configure;
-                if (x >= 164 && !m.uploadBusy) return Action::Sync;
-            }
+            if (Left.contains(x,y) && actionAvailable(Action::Configure,m)) return Action::Configure;
+            if (Right.contains(x,y) && actionAvailable(Action::Sync,m)) return Action::Sync;
             break;
     }
     return Action::None;

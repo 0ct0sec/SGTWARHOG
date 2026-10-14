@@ -18,5 +18,12 @@ struct NetworkClock {
     bool (*ready)();
     void (*receive)(int64_t utc, uint64_t receivedMs);
 };
-SyncResult synchronize(const Config &, Store &, const NetworkClock &);
+// Called synchronously by the radio owner. Messages contain no credentials or
+// location data; observers must not start another radio/storage operation.
+struct NetworkObserver {
+    void (*progress)(const char *message, void *context) = nullptr;
+    void *context = nullptr;
+};
+SyncResult synchronize(const Config &, Store &, const NetworkClock &,
+                       const NetworkObserver & = {});
 } // namespace warhog

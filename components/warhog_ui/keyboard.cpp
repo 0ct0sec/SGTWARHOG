@@ -11,7 +11,7 @@ constexpr const char* Symbols[] = {"!@#$%^&*()", "-_+={}[]|\\", ":;\"'<>,.?", "/
 constexpr int Pad = 6, Gap = 3, KeyY = 40, RowHeight = 37, KeyWidth = 28;
 constexpr int CommandY = 200, CommandUnits[] = {2, 2, 4, 2, 2};
 constexpr int CommandUnitWidth = 24, RevealX = 266, RevealWidth = 50;
-constexpr uint16_t Soft = 0xC109, Dim = 0x7805;
+constexpr uint16_t Soft = 0xC109, Dim = 0x7805, Panel = 0x2001;
 
 bool inside(int px, int py, int x, int y, int w, int h) {
     return px >= x && px < x + w && py >= y && py < y + h;
@@ -52,16 +52,8 @@ void centered(Canvas& c, int x, int y, int w, int h, const char* label, uint16_t
            y + (h - 8 * scale) / 2, label, color, scale);
 }
 void keyFrame(Canvas& c, int x, int y, int w, int h) {
+    c.fillRect(x, y, w, h, Panel);
     c.drawRect(x, y, w, h, Dim);
-    constexpr int corner = 4;
-    for (const int dx : {0, w - corner}) {
-        c.fillRect(x + dx, y, corner, 1, Pink);
-        c.fillRect(x + dx, y + h - 1, corner, 1, Pink);
-    }
-    for (const int dy : {0, h - corner}) {
-        c.fillRect(x, y + dy, 1, corner, Pink);
-        c.fillRect(x + w - 1, y + dy, 1, corner, Pink);
-    }
 }
 } // namespace
 
@@ -189,9 +181,9 @@ void SoftKeyboard::render(Canvas& c) const {
     int left = Pad;
     for (int i = 0; i < 5; ++i) {
         const int w = CommandUnits[i] * CommandUnitWidth;
-        const bool highlight = i == 0 && page_ != 0;
-        if (highlight) c.fillRect(left, CommandY, w, RowHeight, Pink);
+        const bool highlight = i == 3 || (i == 0 && page_ != 0);
         keyFrame(c, left, CommandY, w, RowHeight);
+        if (highlight) c.fillRect(left, CommandY, w, RowHeight, Pink);
         centered(c, left, CommandY, w, RowHeight, labels[i], highlight ? Black : Pink, 1);
         left += w + Gap;
     }

@@ -28,7 +28,7 @@ Config config;
 // Boot-only hardware settings remain immutable for GPS/display readers.
 // The survey task alone persists/publishes mutable connection settings.
 struct HardwareConfig {
-    bool ddc = true, reducedMotion = false;
+    bool ddc = true;
     uint32_t gpsBaud = WARHOG_GPS_DEFAULT_BAUD;
     uint8_t brightness = 100;
 } hardwareConfig;
@@ -36,6 +36,7 @@ Config savedConfig, pendingConfig;
 bool configPending = false, configComplete = false, configSuccess = false, editorOpen = false;
 std::string configMessage;
 std::string bootConfigError;
+uint64_t noticeUntilMs = 0; // Protected by modelMutex, like model.status.
 std::atomic<bool> surveyOwnerReady{false};
 GnssParser gps;
 TrustedClock trustedClock;
@@ -58,12 +59,60 @@ template <size_t N> void copy(char (&to)[N], const char *from) {
 void status(const char *s) {
     Lock l(modelMutex);
     copy(model.status, s);
+    model.noticeVisible = s && *s;
+    noticeUntilMs = model.noticeVisible ? nowMs() + 8000 : 0;
 }
-void updateModel(const SurveyEngine &engine, const Store &store, bool scanning) {
+void activity(ui::Activity value) {
+    Lock l(modelMutex);
+    model.activity = value;
+    model.scanning = value == ui::Activity::Surveying;
+    model.uploadBusy = value == ui::Activity::Synchronizing;
+}
+void surveyActivity(bool radioReady, bool paused) {
+    Lock l(modelMutex);
+    model.radioReady = radioReady;
+    model.activity = !radioReady ? ui::Activity::RadioError
+                     : paused   ? ui::Activity::Paused
+                                : ui::Activity::Surveying;
+    model.scanning = radioReady && !paused;
+    model.uploadBusy = false;
+}
+void publishConfig(const Config &value) {
+    Lock l(modelMutex);
+    model.wifiConfigured = value.wifi() != nullptr;
+    model.wigleConfigured = value.credentials();
+}
+bool reserveCommand(ui::Action action) {
+    Lock l(modelMutex);
+    const bool allowed = action == ui::Action::SaveConfig
+                             ? model.ownerReady && !model.commandPending
+                             : ui::actionAvailable(action, model);
+    if (!allowed)
+        return false;
+    model.commandPending = true;
+    return true;
+}
+void releaseCommand() {
+    Lock l(modelMutex);
+    model.commandPending = false;
+}
+bool enqueueCommand(ui::Action action) {
+    if (!reserveCommand(action))
+        return false;
+    if (xQueueSend(commands, &action, 0) == pdTRUE)
+        return true;
+    releaseCommand();
+    return false;
+}
+void networkProgress(const char *message, void *) {
+    Lock l(modelMutex);
+    copy(model.uploadStatus, message);
+}
+void updateModel(const SurveyEngine &engine, const Store &store) {
     const auto &p = engine.progress();
     Lock l(modelMutex);
-    model.scanning = scanning;
     model.storageReady = store.ready();
+    model.ledgerFull = engine.ledgerFull();
     model.level = p.level();
     model.levelPercent = p.levelPercent();
     model.networks24 = p.totalNetworks - p.networks5G;
@@ -82,17 +131,24 @@ void updateModel(const SurveyEngine &engine, const Store &store, bool scanning) 
 void receiptCounts(const Store &store) {
     bool readable = false;
     const auto batches = store.batches(&readable);
-    uint32_t pending = 0, done = 0;
+    uint32_t pending = 0, processing = 0, review = 0, done = 0;
     for (const auto &b : batches) {
         auto r = store.receipt(b);
         if (r.state == 'D')
             ++done;
-        else
+        else if (r.state == 'N')
             ++pending;
+        else if (r.state == 'P')
+            ++processing;
+        else
+            ++review;
     }
     Lock l(modelMutex);
     model.queuedFiles = pending;
+    model.processingFiles = processing;
+    model.reviewFiles = review;
     model.uploadedFiles = done;
+    model.receiptCountsValid = readable;
     if (!readable)
         copy(model.uploadStatus, "SD EXPORTS UNAVAILABLE");
 }
@@ -218,6 +274,8 @@ void uiTask(void *) {
         ui::Model snapshot;
         {
             Lock l(modelMutex);
+            if (model.noticeVisible && now >= noticeUntilMs)
+                model.noticeVisible = false;
             snapshot = model;
         }
         {
@@ -243,9 +301,9 @@ void uiTask(void *) {
             }
         }
         snapshot.wifiConnected = networkConnected();
-        snapshot.reducedMotion = hardwareConfig.reducedMotion;
         {
             Lock l(configMutex);
+            snapshot.reducedMotion = savedConfig.reducedMotion;
             if (configComplete) {
                 editor.saveFinished(configSuccess, configMessage.c_str());
                 configComplete = false;
@@ -277,7 +335,7 @@ void uiTask(void *) {
                                 pendingConfig = editor.draft();
                                 configPending = true;
                                 const auto action = ui::Action::SaveConfig;
-                                if (xQueueSend(commands, &action, 0) == pdTRUE)
+                                if (enqueueCommand(action))
                                     editor.saving();
                                 else {
                                     configPending = false;
@@ -290,10 +348,17 @@ void uiTask(void *) {
                         auto action = view.touch(startX, startY, snapshot);
                         if (action == ui::Action::Configure) {
                             Lock l(configMutex);
-                            editor.start(savedConfig);
-                            editorOpen = true;
+                            bool available;
+                            {
+                                Lock modelLock(modelMutex);
+                                available = ui::actionAvailable(action, model);
+                            }
+                            if (available) {
+                                editor.start(savedConfig);
+                                editorOpen = true;
+                            }
                         } else if (action != ui::Action::None &&
-                                   xQueueSend(commands, &action, 0) != pdTRUE)
+                                   !enqueueCommand(action))
                             status("BUSY - TRY AGAIN");
                     }
                 }
@@ -301,6 +366,12 @@ void uiTask(void *) {
         } else {
             down = false;
             drag = false;
+        }
+        // Reflect admission and save completion in the frame submitted now,
+        // rather than leaving an actionable-looking button for one extra frame.
+        {
+            Lock l(modelMutex);
+            snapshot.commandPending = model.commandPending;
         }
         if (editor.active())
             editor.render(canvas);
@@ -338,7 +409,6 @@ Auth convertAuth(wifi_auth_mode_t mode) {
     }
 }
 void surveyTask(void *) {
-    surveyOwnerReady.store(true);
     Config config;
     {
         Lock l(configMutex);
@@ -350,6 +420,17 @@ void surveyTask(void *) {
     Store store("/sdcard/warhog");
     if (warhog_board_sd_ready())
         store.open(engine);
+    updateModel(engine, store);
+    // Replay can recover records that were never exported before power loss.
+    // Seal that work now even when the next survey sees only duplicates.
+    if (store.ready() && engine.sequence() != 0) {
+        activity(ui::Activity::Exporting);
+        if (!store.exportBatches(engine.sequence())) {
+            status(store.error().c_str());
+            networkProgress(store.error().c_str(), nullptr);
+        }
+    }
+    activity(ui::Activity::Starting);
     bool radioReady = radioInit(config), paused = false;
     std::vector<uint8_t> channels;
     wifi_country_t country{};
@@ -366,27 +447,54 @@ void surveyTask(void *) {
     }
     if (channels.empty())
         radioReady = false;
-    updateModel(engine, store, radioReady);
+    updateModel(engine, store);
     receiptCounts(store);
-    status(radioReady ? "PASSIVE RECON" : "RADIO INIT FAILED");
+    surveyActivity(radioReady, false);
+    {
+        Lock l(modelMutex);
+        model.ownerReady = true;
+        model.channelCount = uint8_t(channels.size());
+        if (strcmp(model.status, "LOADING SD JOURNAL") == 0)
+            model.noticeVisible = false;
+    }
+    surveyOwnerReady.store(true);
+    if (!radioReady)
+        status("RADIO INIT FAILED");
     size_t channelIndex = 0;
-    uint64_t lastSync = 0, lastExport = engine.sequence();
-    bool homeSeen = false;
+    uint64_t lastSync = 0, lastExportAttempt = engine.sequence();
+    bool homeSeen = false, scanRetrying = false;
     while (true) {
+        // The previous dwell may have advanced progression or failed a
+        // journal write. Revalidate queued actions against that current state.
+        updateModel(engine, store);
         ui::Action action = ui::Action::None;
         xQueueReceive(commands, &action, 0);
         const auto now = nowMs();
-        bool editing;
-        {
-            Lock l(configMutex);
-            editing = editorOpen;
-        }
         const bool hiddenSync = config.wifi() && config.wifi()->hidden;
-        if (!editing && config.autoSync && (homeSeen || hiddenSync) &&
-            (lastSync == 0 || now - lastSync >= 300000) && action == ui::Action::None)
-            action = ui::Action::Sync;
+        if (config.autoSync && (homeSeen || hiddenSync) &&
+            (lastSync == 0 || now - lastSync >= 300000) && action == ui::Action::None) {
+            // Serialize with opening the editor; a stale UI snapshot may not
+            // start editing while the owner reserves an automatic sync.
+            Lock l(configMutex);
+            if (!editorOpen && reserveCommand(ui::Action::Sync))
+                action = ui::Action::Sync;
+        }
+        if (action != ui::Action::None && action != ui::Action::SaveConfig) {
+            ui::Model current;
+            {
+                Lock l(modelMutex);
+                current = model;
+            }
+            current.commandPending = false;
+            if (!ui::actionAvailable(action, current)) {
+                status("ACTION UNAVAILABLE / TRY AGAIN");
+                releaseCommand();
+                action = ui::Action::None;
+            }
+        }
         switch (action) {
         case ui::Action::SaveConfig: {
+            activity(ui::Activity::Saving);
             Config candidate;
             {
                 Lock l(configMutex);
@@ -400,6 +508,7 @@ void surveyTask(void *) {
             if (saved) {
                 config = candidate;
                 homeSeen = false;
+                publishConfig(config);
                 Lock l(modelMutex);
                 copy(model.uploadStatus, !config.wifi()          ? "ADD WIFI IN COMMS"
                                          : !config.credentials() ? "WIFI READY / ADD WIGLE KEY"
@@ -430,42 +539,50 @@ void surveyTask(void *) {
             status(paused ? "RECON PAUSED" : "PASSIVE RECON");
             break;
         case ui::Action::Export:
-            status(store.exportBatches(engine.sequence()) ? "CSV SAVED TO SD /WARHOG"
-                                                          : store.error().c_str());
+            activity(ui::Activity::Exporting);
+            lastExportAttempt = engine.sequence();
+            if (store.exportBatches(engine.sequence())) {
+                status("CSV SAVED TO SD /WARHOG");
+                networkProgress("CSV EXPORT READY", nullptr);
+            } else {
+                status(store.error().c_str());
+                networkProgress(store.error().c_str(), nullptr);
+            }
             receiptCounts(store);
             break;
         case ui::Action::Sync: {
-            lastSync = now;
             homeSeen = false;
             if (!radioReady) {
                 status("RADIO UNAVAILABLE");
                 break;
             }
+            activity(ui::Activity::Exporting);
+            networkProgress("PREPARING CSV EXPORTS", nullptr);
+            lastExportAttempt = engine.sequence();
             if (store.ready() && !store.exportBatches(engine.sequence())) {
                 status(store.error().c_str());
+                networkProgress(store.error().c_str(), nullptr);
+                receiptCounts(store);
+                lastSync = nowMs();
                 break;
             }
-            {
-                Lock l(modelMutex);
-                model.uploadBusy = true;
-                model.scanning = false;
-                copy(model.uploadStatus, "CONNECTING / SYNCING");
-            }
-            auto result = synchronize(config, store, {clockReady, receiveNetworkTime});
-            {
-                Lock l(modelMutex);
-                model.uploadBusy = false;
-                copy(model.uploadStatus, result.message.c_str());
-            }
+            activity(ui::Activity::Synchronizing);
+            auto result = synchronize(config, store, {clockReady, receiveNetworkTime},
+                                      {networkProgress, nullptr});
+            networkProgress(result.message.c_str(), nullptr);
+            status(result.message.c_str());
             receiptCounts(store);
-            status(paused ? "RECON PAUSED" : "PASSIVE RECON");
+            // Long network operations must not consume their own cooldown.
+            lastSync = nowMs();
             break;
         }
         case ui::Action::Reincarnate:
+            activity(ui::Activity::Saving);
             status(engine.reincarnate(Store::append, &store) ? "REBORN / XP RESET / SAME PIG"
                                                              : "REBIRTH FAILED / CHECK LV100 + SD");
             break;
         case ui::Action::NextCosmetic: {
+            activity(ui::Activity::Saving);
             uint8_t c = engine.progress().selectedCosmetic;
             for (int i = 0; i < 32; ++i) {
                 c = (c + 1) % 32;
@@ -479,9 +596,12 @@ void surveyTask(void *) {
         default:
             break;
         }
-        updateModel(engine, store, radioReady && !paused);
-        if (engine.ledgerFull() && radioReady && !paused && store.ready())
-            status("CAPTURE ON / XP LEDGER FULL");
+        updateModel(engine, store);
+        surveyActivity(radioReady, paused);
+        if (scanRetrying && radioReady && !paused)
+            activity(ui::Activity::Retrying);
+        if (action != ui::Action::None)
+            releaseCommand();
         if (!radioReady || paused) {
             vTaskDelay(pdMS_TO_TICKS(40));
             continue;
@@ -501,11 +621,24 @@ void surveyTask(void *) {
         }
         wifi_scan_config_t scan{};
         scan.channel = channels[channelIndex];
+        {
+            Lock l(modelMutex);
+            model.scanChannel = scan.channel;
+            model.channelIndex = uint8_t(channelIndex + 1);
+            model.channelCount = uint8_t(channels.size());
+        }
         scan.show_hidden = true;
         scan.scan_type = WIFI_SCAN_TYPE_PASSIVE;
         scan.scan_time.passive = 140;
         const auto scanned = esp_wifi_scan_start(&scan, true);
         if (scanned == ESP_OK) {
+            if (scanRetrying) {
+                scanRetrying = false;
+                surveyActivity(radioReady, paused);
+                Lock l(modelMutex);
+                if (strcmp(model.status, "SCAN ERROR / RETRYING") == 0)
+                    model.noticeVisible = false;
+            }
             uint16_t count = 0;
             esp_wifi_scan_get_ap_num(&count);
             for (uint16_t i = 0; i < count; ++i) {
@@ -522,16 +655,22 @@ void surveyTask(void *) {
                 if (config.wifi() && config.wifi()->ssid == obs.ssid.data())
                     homeSeen = true;
                 const auto networksBefore = engine.progress().totalNetworks;
+                const bool couldRecord = store.ready();
                 auto result = engine.observe(obs, position, clock, captured, Store::append, &store);
                 {
                     Lock l(modelMutex);
                     copy(model.lastSsid, obs.ssid[0] ? obs.ssid.data() : "<HIDDEN>");
+                    model.lastSeen = true;
+                    model.lastSaved = result == ObserveResult::Stored;
+                    model.lastUnchanged = result == ObserveResult::Duplicate;
+                    model.lastChannel = uint8_t(obs.channel);
+                    model.lastRssi = int8_t(obs.rssi);
                     if (engine.progress().totalNetworks > networksBefore)
                         model.lastDiscoveryMs = uint32_t(captured);
                 }
                 if (result == ObserveResult::LedgerFull)
                     status("IDENTITY LEDGER FULL");
-                else if (result == ObserveResult::StorageError)
+                else if (result == ObserveResult::StorageError && couldRecord)
                     status("RECORD NOT SAVED / CHECK SD");
             }
             esp_wifi_clear_ap_list();
@@ -539,25 +678,45 @@ void surveyTask(void *) {
             // A zero country mask delegates 5GHz regulatory filtering to the
             // driver. Remove rejected candidates from this boot's sweep.
             channels.erase(channels.begin() + channelIndex);
+            {
+                Lock l(modelMutex);
+                model.channelCount = uint8_t(channels.size());
+                model.channelIndex = 0;
+                model.scanChannel = 0;
+            }
             if (channels.empty()) {
                 radioReady = false;
+                surveyActivity(false, paused);
                 status("NO ALLOWED CHANNELS");
                 continue;
             }
             channelIndex %= channels.size();
             continue;
         } else {
-            status("SCAN ERROR / RETRYING");
+            activity(ui::Activity::Retrying);
+            if (!scanRetrying)
+                status("SCAN ERROR / RETRYING");
+            scanRetrying = true;
             vTaskDelay(pdMS_TO_TICKS(100));
         }
         channelIndex = (channelIndex + 1) % channels.size();
         // Export by accumulated work, never wall-clock eligibility.
-        if (engine.sequence() - lastExport >= 256 && store.ready()) {
-            if (store.exportBatches(engine.sequence()))
-                lastExport = engine.sequence();
-            else
-                status(store.error().c_str());
-            receiptCounts(store);
+        if (engine.sequence() - lastExportAttempt >= 256 && store.ready()) {
+            // Reserve before SD work so a tap cannot queue an operation that
+            // was admitted against a stale idle-looking frame.
+            if (reserveCommand(ui::Action::Export)) {
+                activity(ui::Activity::Exporting);
+                lastExportAttempt = engine.sequence();
+                if (!store.exportBatches(engine.sequence())) {
+                    status(store.error().c_str());
+                    networkProgress(store.error().c_str(), nullptr);
+                } else
+                    networkProgress("CSV EXPORT READY", nullptr);
+                receiptCounts(store);
+                updateModel(engine, store);
+                surveyActivity(radioReady, paused);
+                releaseCommand();
+            }
         }
         vTaskDelay(pdMS_TO_TICKS(1));
     }
@@ -586,7 +745,8 @@ extern "C" void app_main() {
         ESP_LOGE(Tag, "Invalid configuration; safe defaults in use");
     }
     savedConfig = config;
-    hardwareConfig = {config.ddc, config.reducedMotion, config.gpsBaud, config.brightness};
+    hardwareConfig = {config.ddc, config.gpsBaud, config.brightness};
+    publishConfig(config);
     ESP_LOGI(Tag, "GPS configured: %s", config.ddc ? "I2C/DDC at 0x42" : "UART");
     gpsAvailable = (config.ddc ? warhog_board_gps_ddc_init(0x42)
                                : warhog_board_gps_uart_init(config.gpsBaud)) == ESP_OK;
@@ -609,6 +769,7 @@ extern "C" void app_main() {
         ESP_LOGE(Tag, "GPS task allocation failed");
     }
     if (xTaskCreate(surveyTask, "survey", 12288, nullptr, 4, nullptr) != pdPASS) {
+        activity(ui::Activity::RadioError);
         status("SURVEY TASK ALLOCATION FAILED");
         ESP_LOGE(Tag, "Survey task allocation failed");
     }
