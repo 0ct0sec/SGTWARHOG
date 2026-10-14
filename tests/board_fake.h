@@ -1,0 +1,163 @@
+#pragma once
+
+/* Bounded SDK stand-in for the production board driver's GPS paths. This does
+ * not emulate electrical I2C, UART interrupts, or physical bus arbitration. */
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef int esp_err_t;
+enum { ESP_OK = 0, ESP_FAIL = -1, ESP_ERR_INVALID_ARG = 2, ESP_ERR_INVALID_STATE = 3,
+       ESP_ERR_NO_MEM = 4, ESP_ERR_TIMEOUT = 5 };
+#define ESP_RETURN_ON_FALSE(check, err, tag, ...) do { (void)(tag); if (!(check)) return err; } while (0)
+#define ESP_RETURN_ON_ERROR(expr, tag, ...) do { (void)(tag); esp_err_t e = (expr); if (e != ESP_OK) return e; } while (0)
+#define ESP_LOGW(...) ((void)0)
+static inline const char *esp_err_to_name(esp_err_t err) { (void)err; return "fake"; }
+
+typedef unsigned TickType_t;
+typedef int BaseType_t;
+typedef void *SemaphoreHandle_t;
+typedef void *QueueHandle_t;
+enum { pdTRUE = 1, pdFALSE = 0 };
+#define pdMS_TO_TICKS(ms) (ms)
+static bool fake_mutex_busy;
+static unsigned fake_lock_calls, fake_unlock_calls;
+static inline SemaphoreHandle_t xSemaphoreCreateMutex(void) { return (void *)1; }
+static inline SemaphoreHandle_t xSemaphoreCreateBinary(void) { return (void *)2; }
+static inline int xSemaphoreTake(SemaphoreHandle_t m, unsigned ticks) {
+    (void)m; (void)ticks; ++fake_lock_calls; return !fake_mutex_busy;
+}
+static inline void xSemaphoreGive(SemaphoreHandle_t m) { (void)m; ++fake_unlock_calls; }
+static inline void xSemaphoreGiveFromISR(SemaphoreHandle_t m, BaseType_t *wake) { (void)m; *wake = 0; }
+static inline void vTaskDelay(unsigned ticks) { (void)ticks; }
+
+typedef struct { int type; size_t size; bool timeout_flag; } uart_event_t;
+enum { UART_DATA, UART_BREAK, UART_BUFFER_FULL, UART_FIFO_OVF, UART_FRAME_ERR, UART_PARITY_ERR };
+enum { UART_NUM_1 = 1, UART_DATA_8_BITS, UART_PARITY_DISABLE, UART_STOP_BITS_1,
+       UART_HW_FLOWCTRL_DISABLE, UART_SCLK_DEFAULT, UART_PIN_NO_CHANGE };
+typedef struct { int baud_rate, data_bits, parity, stop_bits, flow_ctrl, source_clk; } uart_config_t;
+static uart_event_t fake_events[128];
+static unsigned fake_event_count, fake_queue_resets, fake_uart_install_count, fake_uart_queue_capacity;
+static unsigned fake_uart_read_count, fake_uart_flush_count, fake_uart_timeout;
+static int fake_uart_result = 4, fake_uart_during_read_event = -1, fake_uart_during_flush_event = -1;
+static esp_err_t fake_uart_flush_result;
+static inline void fake_push_event(int type) { fake_events[fake_event_count++].type = type; }
+static inline unsigned uxQueueMessagesWaiting(QueueHandle_t queue) { (void)queue; return fake_event_count; }
+static inline int xQueueReceive(QueueHandle_t queue, uart_event_t *event, unsigned ticks) {
+    (void)queue; (void)ticks;
+    if (!fake_event_count) return pdFALSE;
+    *event = fake_events[0];
+    memmove(fake_events, fake_events + 1, (--fake_event_count) * sizeof(*fake_events));
+    return pdTRUE;
+}
+static inline void xQueueReset(QueueHandle_t queue) { (void)queue; fake_event_count = 0; ++fake_queue_resets; }
+static inline esp_err_t uart_param_config(int n, const uart_config_t *c) { (void)n; (void)c; return ESP_OK; }
+static inline esp_err_t uart_set_pin(int n, int tx, int rx, int rts, int cts) {
+    (void)n; (void)tx; (void)rx; (void)rts; (void)cts; return ESP_OK;
+}
+static inline esp_err_t uart_driver_install(int n, int rx, int tx, int capacity, QueueHandle_t *queue, int flags) {
+    (void)n; (void)rx; (void)tx; (void)flags;
+    ++fake_uart_install_count; fake_uart_queue_capacity = capacity; *queue = fake_events; return ESP_OK;
+}
+static inline esp_err_t uart_flush_input(int n) {
+    (void)n; ++fake_uart_flush_count;
+    if (fake_uart_during_flush_event >= 0) {
+        fake_push_event(fake_uart_during_flush_event); fake_uart_during_flush_event = -1;
+    }
+    return fake_uart_flush_result;
+}
+static inline esp_err_t uart_set_baudrate(int n, uint32_t baud) { (void)n; (void)baud; return ESP_OK; }
+static inline int uart_read_bytes(int n, uint8_t *data, uint32_t size, unsigned timeout) {
+    (void)n; ++fake_uart_read_count; fake_uart_timeout = timeout;
+    if (fake_uart_during_read_event >= 0) {
+        fake_push_event(fake_uart_during_read_event); fake_uart_during_read_event = -1;
+    }
+    int count = fake_uart_result;
+    if (count > 0) { if ((uint32_t)count > size) count = (int)size; memset(data, '$', (size_t)count); }
+    return count;
+}
+
+typedef void *i2c_master_bus_handle_t;
+typedef void *i2c_master_dev_handle_t;
+enum { I2C_NUM_0, I2C_CLK_SRC_DEFAULT, I2C_ADDR_BIT_LEN_7 };
+typedef struct { int i2c_port, sda_io_num, scl_io_num, clk_source, glitch_ignore_cnt;
+                 struct { bool enable_internal_pullup; } flags; } i2c_master_bus_config_t;
+typedef struct { int dev_addr_length, device_address, scl_speed_hz; } i2c_device_config_t;
+static unsigned fake_i2c_probe_count, fake_i2c_add_count, fake_i2c_count_reads, fake_i2c_stream_reads;
+static size_t fake_i2c_stream_size;
+static uint16_t fake_i2c_available;
+static esp_err_t fake_i2c_probe_result, fake_i2c_count_result, fake_i2c_stream_result;
+static inline esp_err_t i2c_new_master_bus(const i2c_master_bus_config_t *c, i2c_master_bus_handle_t *b) {
+    (void)c; *b = (void *)3; return ESP_OK;
+}
+static inline esp_err_t i2c_master_bus_add_device(i2c_master_bus_handle_t b, const i2c_device_config_t *c,
+                                                i2c_master_dev_handle_t *d) {
+    (void)b; (void)c; ++fake_i2c_add_count; *d = (void *)4; return ESP_OK;
+}
+static inline esp_err_t i2c_master_probe(i2c_master_bus_handle_t b, uint8_t a, int timeout) {
+    (void)b; (void)a; (void)timeout; ++fake_i2c_probe_count; return fake_i2c_probe_result;
+}
+static inline esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t d, const uint8_t *tx,
+                         size_t tx_len, uint8_t *rx, size_t rx_len, int timeout) {
+    (void)d; (void)tx_len; (void)timeout;
+    if (*tx == 0xFD) {
+        ++fake_i2c_count_reads;
+        rx[0] = fake_i2c_available >> 8; rx[1] = fake_i2c_available & 255;
+        return fake_i2c_count_result;
+    }
+    ++fake_i2c_stream_reads; fake_i2c_stream_size = rx_len; memset(rx, '$', rx_len);
+    return fake_i2c_stream_result;
+}
+static inline esp_err_t i2c_master_transmit(i2c_master_dev_handle_t d, const uint8_t *tx, size_t n, int t) {
+    (void)d; (void)tx; (void)n; (void)t; return ESP_OK;
+}
+static inline esp_err_t i2c_master_receive(i2c_master_dev_handle_t d, uint8_t *rx, size_t n, int t) {
+    (void)d; (void)t; memset(rx, 0, n); return ESP_OK;
+}
+
+/* Unused display/storage SDK entry points keep the complete board translation
+ * unit compilable; the tests below exercise only its real GPS transport code. */
+enum { GPIO_PULLUP_ONLY, GPIO_MODE_INPUT, GPIO_PULLUP_ENABLE, GPIO_MODE_OUTPUT,
+       MALLOC_CAP_DMA = 1, MALLOC_CAP_INTERNAL = 2, MALLOC_CAP_SPIRAM = 4, MALLOC_CAP_8BIT = 8,
+       SPI2_HOST = 2, SPI_DMA_CH_AUTO = 0, LCD_RGB_ELEMENT_ORDER_RGB = 0, LCD_RGB_DATA_ENDIAN_BIG = 0 };
+typedef struct { uint64_t pin_bit_mask; int mode, pull_up_en; } gpio_config_t;
+static inline esp_err_t gpio_config(const gpio_config_t *c) { (void)c; return ESP_OK; }
+static inline esp_err_t gpio_set_level(int pin, int val) { (void)pin; (void)val; return ESP_OK; }
+static inline esp_err_t gpio_set_pull_mode(int pin, int val) { (void)pin; (void)val; return ESP_OK; }
+static inline void *heap_caps_malloc(size_t n, int caps) { (void)caps; return malloc(n); }
+typedef struct { int slot, max_freq_khz; } sdmmc_host_t;
+typedef struct { int unused; } sdmmc_card_t;
+typedef struct { int host_id, gpio_cs; } sdspi_device_config_t;
+typedef struct { bool format_if_mount_failed; int max_files, allocation_unit_size; } esp_vfs_fat_sdmmc_mount_config_t;
+#define SDSPI_HOST_DEFAULT() ((sdmmc_host_t){0})
+#define SDSPI_DEVICE_CONFIG_DEFAULT() ((sdspi_device_config_t){0})
+static inline esp_err_t esp_vfs_fat_sdspi_mount(const char *p, const sdmmc_host_t *h,
+                const sdspi_device_config_t *s, const esp_vfs_fat_sdmmc_mount_config_t *c, sdmmc_card_t **card) {
+    (void)p; (void)h; (void)s; (void)c; (void)card; return ESP_OK;
+}
+typedef struct { int sclk_io_num, mosi_io_num, miso_io_num, quadwp_io_num, quadhd_io_num, max_transfer_sz; } spi_bus_config_t;
+static inline esp_err_t spi_bus_initialize(int b, const spi_bus_config_t *c, int dma) { (void)b; (void)c; (void)dma; return ESP_OK; }
+typedef void *esp_lcd_panel_handle_t;
+typedef void *esp_lcd_panel_io_handle_t;
+typedef intptr_t esp_lcd_spi_bus_handle_t;
+typedef struct { int unused; } esp_lcd_panel_io_event_data_t;
+typedef struct { int dc_gpio_num, cs_gpio_num, pclk_hz, lcd_cmd_bits, lcd_param_bits, spi_mode, trans_queue_depth;
+    bool (*on_color_trans_done)(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t *, void *);
+    void *user_ctx; } esp_lcd_panel_io_spi_config_t;
+typedef struct { int reset_gpio_num, rgb_ele_order, data_endian, bits_per_pixel; } esp_lcd_panel_dev_config_t;
+static inline esp_err_t esp_lcd_new_panel_io_spi(esp_lcd_spi_bus_handle_t b,
+                      const esp_lcd_panel_io_spi_config_t *c, esp_lcd_panel_io_handle_t *io) {
+    (void)b; (void)c; (void)io; return ESP_OK;
+}
+static inline esp_err_t esp_lcd_new_panel_st7789(esp_lcd_panel_io_handle_t io,
+                       const esp_lcd_panel_dev_config_t *c, esp_lcd_panel_handle_t *p) {
+    (void)io; (void)c; (void)p; return ESP_OK;
+}
+static inline esp_err_t esp_lcd_panel_init(esp_lcd_panel_handle_t p) { (void)p; return ESP_OK; }
+static inline esp_err_t esp_lcd_panel_invert_color(esp_lcd_panel_handle_t p, bool b) { (void)p; (void)b; return ESP_OK; }
+static inline esp_err_t esp_lcd_panel_disp_on_off(esp_lcd_panel_handle_t p, bool b) { (void)p; (void)b; return ESP_OK; }
+static inline esp_err_t esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t p, int a, int b, int c, int d, const void *pixels) {
+    (void)p; (void)a; (void)b; (void)c; (void)d; (void)pixels; return ESP_OK;
+}

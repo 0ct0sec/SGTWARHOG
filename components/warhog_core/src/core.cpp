@@ -106,9 +106,9 @@ bool Position::usable(uint64_t nowMs) const {
            (!altitudeValid || std::isfinite(altitudeM));
 }
 
-bool TrustedClock::sync(int64_t value, uint64_t nowMs, TimeSource source) {
+bool TrustedClock::sync(int64_t value, uint64_t nowMs, TimeSource source, uint16_t fractionMs) {
     if (value < kMinEpoch || value >= kMaxEpoch || source == TimeSource::None ||
-        static_cast<unsigned>(source) > static_cast<unsigned>(TimeSource::Gnss)) return false;
+        static_cast<unsigned>(source) > static_cast<unsigned>(TimeSource::Gnss) || fractionMs >= 1000) return false;
     // Synchronization may finish after a newer sample arrived on another
     // task. Use receipt order, not completion order, to retain that sample.
     if (source_ != TimeSource::None && nowMs < syncMs_) return false;
@@ -116,12 +116,13 @@ bool TrustedClock::sync(int64_t value, uint64_t nowMs, TimeSource source) {
         nowMs >= syncMs_ && nowMs - syncMs_ < 120000) return false;
     epoch_ = value;
     syncMs_ = nowMs;
+    fractionMs_ = fractionMs;
     source_ = source;
     return true;
 }
 int64_t TrustedClock::utc(uint64_t nowMs) const {
     if (!epoch_ || nowMs < syncMs_ || nowMs - syncMs_ > kClockHoldMs) return 0;
-    const int64_t value = epoch_ + static_cast<int64_t>((nowMs - syncMs_) / 1000);
+    const int64_t value = epoch_ + static_cast<int64_t>((nowMs - syncMs_ + fractionMs_) / 1000);
     return value < kMaxEpoch ? value : 0;
 }
 TimeSource TrustedClock::source(uint64_t nowMs) const { return utc(nowMs) ? source_ : TimeSource::None; }

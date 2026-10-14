@@ -13,6 +13,14 @@ extern "C" {
 #define WARHOG_SCREEN_HEIGHT 240
 #define WARHOG_SD_MOUNT_POINT "/sdcard"
 #define WARHOG_GPS_DEFAULT_BAUD 9600
+#define WARHOG_GPS_DDC_CHUNK 128
+
+/* Reads return bytes, 0 for idle/busy, or a negative value. STREAM_LOST means
+ * UART input was discarded after an overflow/line error; the installed driver
+ * remains usable. ERROR requires transport reinitialization. Both negatives
+ * require the caller to discard parser state before accepting more bytes. */
+#define WARHOG_GPS_READ_ERROR (-1)
+#define WARHOG_GPS_STREAM_LOST (-2)
 
 typedef struct {
     bool pressed;
@@ -36,7 +44,9 @@ esp_err_t warhog_board_sd_mount(void);
 bool warhog_board_sd_ready(void);
 
 /* UART1 is routed to the board UART header: IO11 TX, IO12 RX, 3.3 V logic.
- * RX is pulled high when unplugged. Console must use USB Serial/JTAG. */
+ * RX is pulled high when unplugged. Console must use USB Serial/JTAG.
+ * Init, baud changes and reads have one owner; never call them concurrently.
+ * A baud change discards input and requires a parser reset by the caller. */
 esp_err_t warhog_board_gps_uart_init(uint32_t baud);
 esp_err_t warhog_board_gps_uart_set_baud(uint32_t baud);
 int warhog_board_gps_uart_read(uint8_t *data, size_t capacity, uint32_t timeout_ms);

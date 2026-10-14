@@ -27,6 +27,11 @@ ui::Model model;
 Config config;
 // Boot-only hardware settings remain immutable for GPS/display readers.
 // The survey task alone persists/publishes mutable connection settings.
+struct HardwareConfig {
+    bool ddc = true, reducedMotion = false;
+    uint32_t gpsBaud = WARHOG_GPS_DEFAULT_BAUD;
+    uint8_t brightness = 100;
+} hardwareConfig;
 Config savedConfig, pendingConfig;
 bool configPending = false, configComplete = false, configSuccess = false, editorOpen = false;
 std::string configMessage;
@@ -34,7 +39,7 @@ std::string bootConfigError;
 std::atomic<bool> surveyOwnerReady{false};
 GnssParser gps;
 TrustedClock trustedClock;
-bool gpsAvailable = false;
+std::atomic<bool> gpsAvailable{false};
 uint64_t nowMs() {
     return uint64_t(esp_timer_get_time() / 1000);
 }
@@ -103,12 +108,22 @@ void receiveNetworkTime(int64_t utc, uint64_t receivedMs) {
         settimeofday(&tv, nullptr);
     }
 }
+void publishGpsTransport(bool ready) {
+    gpsAvailable.store(ready);
+    Lock l(modelMutex);
+    if (strcmp(model.setupStatus, "GPS / NTP AUTO TIME SYNC") == 0 ||
+        strcmp(model.setupStatus, "GPS TRANSPORT READY") == 0 ||
+        strcmp(model.setupStatus, "GPS TRANSPORT UNAVAILABLE") == 0)
+        copy(model.setupStatus, ready ? "GPS TRANSPORT READY" : "GPS TRANSPORT UNAVAILABLE");
+}
 void gpsTask(void *) {
     uint8_t bytes[256];
     uint64_t lastUtc = UINT64_MAX;
+    int64_t lastUtcValue = 0;
+    uint16_t lastUtcFraction = 0;
     uint64_t receivedBytes = 0, lastReport = nowMs();
     uint32_t readErrors = 0, initErrors = 0;
-    bool transportReady = gpsAvailable;
+    bool transportReady = gpsAvailable.load();
     while (true) {
         const auto now = nowMs();
         if (now - lastReport >= 30000) {
@@ -124,45 +139,63 @@ void gpsTask(void *) {
             ESP_LOGI(Tag, "Health uptime=%" PRIu64 "s gps=%s ready=%d bytes=%" PRIu64
                      " valid=%" PRIu32 " rejected=%" PRIu32 " read_errors=%" PRIu32
                      " init_errors=%" PRIu32 " internal_free=%u internal_min=%u gps_stack_min_bytes=%u",
-                     now / 1000, config.ddc ? "ddc" : "uart", int(transportReady), receivedBytes,
+                     now / 1000, hardwareConfig.ddc ? "ddc" : "uart", int(transportReady), receivedBytes,
                      valid, rejected, readErrors, initErrors,
                      unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
                      unsigned(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
                      unsigned(uxTaskGetStackHighWaterMark(nullptr)));
         }
         if (!transportReady) {
-            transportReady = (config.ddc ? warhog_board_gps_ddc_init(0x42)
-                                         : warhog_board_gps_uart_init(config.gpsBaud)) == ESP_OK;
+            transportReady = (hardwareConfig.ddc ? warhog_board_gps_ddc_init(0x42)
+                                  : warhog_board_gps_uart_init(hardwareConfig.gpsBaud)) == ESP_OK;
             if (!transportReady) {
                 ++initErrors;
                 vTaskDelay(pdMS_TO_TICKS(2000));
                 continue;
             }
-            Lock l(modelMutex);
-            if (strcmp(model.setupStatus, "GPS TRANSPORT UNAVAILABLE") == 0)
-                copy(model.setupStatus, "GPS TRANSPORT READY");
+            publishGpsTransport(true);
         }
-        int n = config.ddc ? warhog_board_gps_ddc_read(bytes, sizeof(bytes))
-                           : warhog_board_gps_uart_read(bytes, sizeof(bytes), 30);
-        if (n < 0)
+        int n = hardwareConfig.ddc ? warhog_board_gps_ddc_read(bytes, sizeof(bytes))
+                                   : warhog_board_gps_uart_read(bytes, sizeof(bytes), 30);
+        if (n < 0) {
             ++readErrors;
+            {
+                Lock l(gpsMutex);
+                gps.resetStream();
+                lastUtc = UINT64_MAX;
+            }
+            if (n == WARHOG_GPS_READ_ERROR) {
+                transportReady = false;
+                publishGpsTransport(false);
+                vTaskDelay(pdMS_TO_TICKS(2000));
+                continue;
+            }
+        }
         if (n > 0) {
             receivedBytes += unsigned(n);
             Lock l(gpsMutex);
             const auto now = nowMs();
             for (int i = 0; i < n; ++i)
                 gps.feed(bytes[i], now);
-            if (gps.utc() > 0 && gps.utcReceivedMs() != lastUtc) {
+            if (gps.utc() > 0 && (gps.utcReceivedMs() != lastUtc || gps.utc() != lastUtcValue ||
+                                 gps.utcFractionMs() != lastUtcFraction)) {
                 lastUtc = gps.utcReceivedMs();
-                if (trustedClock.sync(gps.utc(), lastUtc, TimeSource::Gnss)) {
+                lastUtcValue = gps.utc();
+                lastUtcFraction = gps.utcFractionMs();
+                if (trustedClock.sync(gps.utc(), lastUtc, TimeSource::Gnss, gps.utcFractionMs())) {
                     timeval tv{};
                     tv.tv_sec = gps.utc();
+                    tv.tv_usec = gps.utcFractionMs() * 1000;
                     settimeofday(&tv, nullptr);
                 }
             }
         }
-        if (config.ddc || n < 0)
+        if (n < 0 || (hardwareConfig.ddc && n < WARHOG_GPS_DDC_CHUNK))
             vTaskDelay(pdMS_TO_TICKS(20));
+        else
+            // Drain a full DDC chunk promptly; yield even under continuous
+            // UART traffic so this higher-priority task cannot starve the UI.
+            vTaskDelay(1);
     }
 }
 void uiTask(void *) {
@@ -189,16 +222,18 @@ void uiTask(void *) {
         }
         {
             Lock l(gpsMutex);
+            const auto fixNow = nowMs();
             const auto &pos = gps.position();
-            snapshot.gpsFresh = pos.usable(now);
-            snapshot.satellites = pos.satellites;
+            snapshot.gpsFresh = pos.usable(fixNow);
+            snapshot.satellites = fixNow >= pos.receivedMs &&
+                                  fixNow - pos.receivedMs <= kPositionMaxAgeMs ? pos.satellites : 0;
             snapshot.fixSource =
                 snapshot.gpsFresh ? static_cast<ui::FixSource>(pos.source) : ui::FixSource::None;
             snapshot.speedKph = snapshot.gpsFresh ? pos.speedMps * 3.6f : 0;
-            snapshot.accuracyM = pos.accuracyM;
-            const int64_t utc = trustedClock.utc(now);
+            snapshot.accuracyM = snapshot.gpsFresh ? pos.accuracyM : 0;
+            const int64_t utc = trustedClock.utc(fixNow);
             snapshot.timeValid = utc > 0;
-            snapshot.timeFromGps = trustedClock.source(now) == TimeSource::Gnss;
+            snapshot.timeFromGps = trustedClock.source(fixNow) == TimeSource::Gnss;
             if (utc > 0) {
                 time_t t = utc;
                 tm tmUtc{};
@@ -208,7 +243,7 @@ void uiTask(void *) {
             }
         }
         snapshot.wifiConnected = networkConnected();
-        snapshot.reducedMotion = config.reducedMotion;
+        snapshot.reducedMotion = hardwareConfig.reducedMotion;
         {
             Lock l(configMutex);
             if (configComplete) {
@@ -275,7 +310,7 @@ void uiTask(void *) {
             ESP_LOGE(Tag, "Display submit failed");
             vTaskDelay(pdMS_TO_TICKS(1000));
         } else if (!lit) {
-            lit = warhog_board_set_brightness(config.brightness) == ESP_OK;
+            lit = warhog_board_set_brightness(hardwareConfig.brightness) == ESP_OK;
         }
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(40));
     }
@@ -370,7 +405,7 @@ void surveyTask(void *) {
                                          : !config.credentials() ? "WIFI READY / ADD WIGLE KEY"
                                                                  : "WIGLE READY TO SYNC");
                 if (!bootConfigError.empty() && bootConfigError == model.setupStatus)
-                    copy(model.setupStatus, gpsAvailable ? "GPS / NTP AUTO TIME SYNC"
+                    copy(model.setupStatus, gpsAvailable.load() ? "GPS / NTP AUTO TIME SYNC"
                                                          : "GPS TRANSPORT UNAVAILABLE");
             }
             {
@@ -551,6 +586,7 @@ extern "C" void app_main() {
         ESP_LOGE(Tag, "Invalid configuration; safe defaults in use");
     }
     savedConfig = config;
+    hardwareConfig = {config.ddc, config.reducedMotion, config.gpsBaud, config.brightness};
     ESP_LOGI(Tag, "GPS configured: %s", config.ddc ? "I2C/DDC at 0x42" : "UART");
     gpsAvailable = (config.ddc ? warhog_board_gps_ddc_init(0x42)
                                : warhog_board_gps_uart_init(config.gpsBaud)) == ESP_OK;
@@ -567,6 +603,7 @@ extern "C" void app_main() {
     if (xTaskCreate(uiTask, "ui", 6144, nullptr, 3, nullptr) != pdPASS)
         ESP_LOGE(Tag, "UI task allocation failed");
     if (xTaskCreate(gpsTask, "gps", 6144, nullptr, 5, nullptr) != pdPASS) {
+        gpsAvailable.store(false);
         Lock lock(modelMutex);
         copy(model.setupStatus, "GPS TASK ALLOCATION FAILED");
         ESP_LOGE(Tag, "GPS task allocation failed");

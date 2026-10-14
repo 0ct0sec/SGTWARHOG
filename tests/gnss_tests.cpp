@@ -1,0 +1,321 @@
+#include "warhog/core.hpp"
+
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <string>
+#include <vector>
+
+using namespace warhog;
+namespace {
+constexpr int64_t utcNoon = 1791892800; // 2026-10-13 12:00:00Z
+using Bytes = std::vector<uint8_t>;
+
+std::string nmea(const std::string& body) {
+    uint8_t sum = 0;
+    for (unsigned char c : body) sum ^= c;
+    char suffix[8];
+    std::snprintf(suffix, sizeof(suffix), "*%02X\r\n", sum);
+    return "$" + body + suffix;
+}
+std::string gga(const std::string& time = "120000.00", const std::string& lat = "5003.68580",
+                const std::string& quality = "1", const std::string& satellites = "10",
+                const std::string& hdop = "0.8", const std::string& altitude = "220.0",
+                const std::string& talker = "GN") {
+    return nmea(talker + "GGA," + time + "," + lat + ",N,01956.19480,E," + quality + "," +
+                satellites + "," + hdop + "," + altitude + ",M,39.0,M,,");
+}
+std::string rmc(const std::string& time = "120000.00", const std::string& date = "131026",
+                const std::string& lat = "5003.68580", const std::string& talker = "GN") {
+    return nmea(talker + "RMC," + time + ",A," + lat + ",N,01956.19480,E,10.0,0.0," + date + ",,,A");
+}
+template <typename T> void feed(GnssParser& p, const T& bytes, uint64_t now) {
+    for (auto byte : bytes) p.feed(static_cast<uint8_t>(byte), now);
+}
+void set32(Bytes& bytes, size_t offset, uint32_t value) {
+    for (unsigned i = 0; i < 4; ++i) bytes[offset + i] = uint8_t(value >> (8 * i));
+}
+void checksum(Bytes& bytes) {
+    uint8_t a = 0, b = 0;
+    for (size_t i = 2; i < bytes.size() - 2; ++i) { a += bytes[i]; b += a; }
+    bytes[bytes.size() - 2] = a; bytes.back() = b;
+}
+Bytes pvt(uint32_t tow = 172800000, int32_t nano = 0) {
+    Bytes bytes(100);
+    bytes[0] = 0xb5; bytes[1] = 0x62; bytes[2] = 1; bytes[3] = 7; bytes[4] = 92;
+    const size_t p = 6;
+    set32(bytes, p, tow);
+    bytes[p + 4] = uint8_t(2026); bytes[p + 5] = uint8_t(2026 >> 8);
+    bytes[p + 6] = 10; bytes[p + 7] = 13; bytes[p + 8] = 12; bytes[p + 11] = 7;
+    set32(bytes, p + 16, static_cast<uint32_t>(nano));
+    bytes[p + 20] = 4; bytes[p + 21] = 1; bytes[p + 23] = 10;
+    set32(bytes, p + 24, 199365800); set32(bytes, p + 28, 500614300);
+    set32(bytes, p + 36, 220000); set32(bytes, p + 40, 3000); set32(bytes, p + 60, 12000);
+    checksum(bytes);
+    return bytes;
+}
+
+void strictNmea() {
+    const std::vector<std::string> invalid = {
+        gga("120000", "5.0036858e3"), gga("120000", "0x138bp0"),
+        gga("120000", "+5003.68580"), gga("120000", " 5003.68580"),
+        gga("120000", "503.68580"), gga("120000", "5003.68580", "1e0"),
+        gga("120000", "5003.68580", "1", "1e1"),
+        gga("120000", "5003.68580", "1", "10", "8e-1"),
+        gga("240000"), gga("126000"), gga("120060"), gga("120000."),
+        gga("120000", "9000.00001"), gga("120000", "5060.00000")
+    };
+    for (const auto& bytes : invalid) {
+        GnssParser parser;
+        feed(parser, bytes, 1000);
+        assert(!parser.position().usable(1000));
+        assert(parser.rejectedMessages() > 0);
+        feed(parser, gga("120001"), 1010);
+        assert(parser.position().usable(1010));
+    }
+    for (const auto& date : {"310226", "290225", "000026", "131000", "13e003", "+11026"}) {
+        GnssParser parser;
+        feed(parser, gga(), 1000);
+        feed(parser, rmc("120000.00", date), 1010);
+        assert(parser.utc() == 0);
+        assert(!parser.position().usable(1010));
+        // A later valid RMC cannot revive quality evidence rejected above.
+        feed(parser, rmc(), 1020);
+        assert(!parser.position().usable(1020));
+    }
+    GnssParser altitude;
+    feed(altitude, gga("120000", "5003.68580", "1", "10", "0.8", "1e100"), 1000);
+    assert(!altitude.position().altitudeValid);
+    assert(std::isfinite(altitude.position().altitudeM));
+}
+
+void matchingAndFractions() {
+    GnssParser parser;
+    feed(parser, gga("120000.875"), 1000);
+    feed(parser, rmc("120000.8750"), 1010);
+    assert(parser.position().receivedMs == 1000);
+    assert(parser.position().speedMps > 5);
+    assert(parser.utc() == utcNoon && parser.utcFractionMs() == 875);
+    TrustedClock clock;
+    assert(clock.sync(parser.utc(), parser.utcReceivedMs(), TimeSource::Gnss, parser.utcFractionMs()));
+    assert(clock.utc(1134) == utcNoon);
+    assert(clock.utc(1135) == utcNoon + 1);
+    assert(!clock.sync(utcNoon, 1200, TimeSource::Gnss, 1000));
+    assert(clock.utc(1135) == utcNoon + 1);
+
+    GnssParser mismatch;
+    feed(mismatch, gga(), 1000);
+    feed(mismatch, rmc("120000.00", "131026", "5103.68580"), 1010);
+    assert(std::fabs(mismatch.position().latitude - 50.06143) < 1e-7);
+    assert(mismatch.position().speedMps == 0);
+    feed(mismatch, rmc("120000.00", "131026", "5003.68580", "GP"), 1020);
+    assert(mismatch.position().speedMps == 0);
+}
+
+void ubxValidityAndTime() {
+    for (int32_t nano : {-900000000, -1, 0, 123456789, 999999999}) {
+        GnssParser parser;
+        feed(parser, pvt(172800000, nano), 1000);
+        assert(parser.position().usable(1000));
+        assert(parser.utc() == utcNoon - (nano < 0));
+        const auto ms = nano < 0 ? (int64_t(nano) + 1000000000) / 1000000 : nano / 1000000;
+        assert(parser.utcFractionMs() == ms);
+    }
+    GnssParser boundary;
+    auto midnight = pvt(172800000, -200000000);
+    midnight[6 + 6] = 1; midnight[6 + 7] = 1; midnight[6 + 8] = 0;
+    checksum(midnight); feed(boundary, midnight, 1000);
+    assert(boundary.utc() == 1767225599 && boundary.utcFractionMs() == 800);
+    for (int32_t nano : {std::numeric_limits<int32_t>::min(), std::numeric_limits<int32_t>::max()}) {
+        GnssParser parser;
+        feed(parser, pvt(172800000, nano), 1000);
+        assert(parser.utc() == 0);
+    }
+    GnssParser invalidLlh;
+    auto packet = pvt(); packet[6 + 78] = 1; checksum(packet);
+    feed(invalidLlh, packet, 1000);
+    assert(!invalidLlh.position().usable(1000));
+    GnssParser altitude;
+    packet = pvt(); set32(packet, 6 + 36, uint32_t(std::numeric_limits<int32_t>::max())); checksum(packet);
+    feed(altitude, packet, 1000);
+    assert(altitude.position().usable(1000));
+    assert(!altitude.position().altitudeValid && altitude.position().altitudeM == 0);
+    for (int32_t speed : {-1, std::numeric_limits<int32_t>::max()}) {
+        GnssParser parser;
+        packet = pvt(); set32(packet, 6 + 60, static_cast<uint32_t>(speed)); checksum(packet);
+        feed(parser, packet, 1000);
+        assert(parser.position().usable(1000));
+        assert(parser.position().speedMps == 0);
+    }
+    GnssParser ownership;
+    feed(ownership, pvt(172800000, 750000000), 1000);
+    feed(ownership, rmc("115959.00"), 1010);
+    assert(ownership.utc() == utcNoon && ownership.utcFractionMs() == 750);
+    assert(ownership.utcReceivedMs() == 1000);
+    assert(ownership.position().source == PositionSource::Fused);
+}
+
+void duplicateEvidence() {
+    GnssParser nmeaParser;
+    feed(nmeaParser, gga(), 1000); feed(nmeaParser, rmc(), 1010);
+    feed(nmeaParser, gga(), 2000); feed(nmeaParser, rmc(), 2010);
+    assert(nmeaParser.position().receivedMs == 1000);
+    assert(nmeaParser.utcReceivedMs() == 1010);
+    assert(!nmeaParser.position().usable(3501));
+    feed(nmeaParser, gga("120001"), 4000);
+    assert(nmeaParser.position().usable(4000));
+
+    GnssParser ubxParser;
+    feed(ubxParser, pvt(), 1000); feed(ubxParser, pvt(), 2000);
+    assert(ubxParser.position().receivedMs == 1000 && ubxParser.utcReceivedMs() == 1000);
+    assert(!ubxParser.position().usable(3501));
+    feed(ubxParser, pvt(172801000), 4000);
+    assert(ubxParser.position().usable(4000));
+    // Receiver navigation week rollover must recover normally.
+    GnssParser week;
+    feed(week, pvt(604799000), 1000); feed(week, pvt(0), 2000);
+    assert(week.position().receivedMs == 2000);
+}
+
+void epochOrderingAndFallback() {
+    GnssParser fallback;
+    feed(fallback, pvt(), 1000);
+    feed(fallback, pvt(172800000, 500000000), 2000);
+    assert(fallback.utc() == utcNoon && fallback.utcFractionMs() == 0);
+    assert(fallback.utcReceivedMs() == 1000);
+    feed(fallback, pvt(), 4000);
+    feed(fallback, gga("120004"), 4010);
+    feed(fallback, rmc("120004"), 4020);
+    assert(fallback.position().usable(4020));
+    assert(fallback.position().source == PositionSource::Gnss);
+    assert(fallback.position().receivedMs == 4010 && fallback.utc() == utcNoon + 4);
+    // Further expired UBX duplicates cannot clobber the fresh fallback.
+    feed(fallback, pvt(), 4100);
+    assert(fallback.position().source == PositionSource::Gnss);
+    assert(fallback.position().receivedMs == 4010 && fallback.utc() == utcNoon + 4);
+
+    auto newer = pvt(172804000);
+    newer[6 + 10] = 4; checksum(newer);
+    auto older = pvt(172803000);
+    older[6 + 10] = 3;
+    set32(older, 6 + 28, 510614300); checksum(older);
+    GnssParser ubx;
+    feed(ubx, newer, 1000);
+    for (uint64_t now = 2000; now <= 15000; now += 1000) feed(ubx, older, now);
+    assert(ubx.position().receivedMs == 1000);
+    assert(std::fabs(ubx.position().latitude - 50.06143) < 1e-7);
+    assert(ubx.utc() == utcNoon + 4 && ubx.utcReceivedMs() == 1000);
+    // A receiver can reacquire after ten seconds without valid NAV traffic.
+    feed(ubx, older, 25001);
+    assert(ubx.position().usable(25001) && ubx.position().receivedMs == 25001);
+    assert(ubx.utc() == utcNoon + 3 && ubx.utcReceivedMs() == 25001);
+
+    GnssParser startup;
+    auto unsolved = pvt(300000000);
+    unsolved[6 + 11] = 0; unsolved[6 + 21] = 0; checksum(unsolved);
+    feed(startup, unsolved, 1000);
+    feed(startup, newer, 2000);
+    assert(startup.position().usable(2000) && startup.utc() == utcNoon + 4);
+
+    GnssParser nmeaParser;
+    feed(nmeaParser, gga("120004.250"), 1000);
+    feed(nmeaParser, rmc("120004.250"), 1010);
+    for (uint64_t now = 2000; now <= 15000; now += 1000) {
+        feed(nmeaParser, gga("120004.249", "5103.68580"), now);
+        feed(nmeaParser, rmc("120003.999", "131026", "5103.68580"), now + 10);
+    }
+    assert(nmeaParser.position().receivedMs == 1000);
+    assert(std::fabs(nmeaParser.position().latitude - 50.06143) < 1e-7);
+    assert(nmeaParser.utc() == utcNoon + 4 && nmeaParser.utcFractionMs() == 250);
+    assert(nmeaParser.utcReceivedMs() == 1010);
+    feed(nmeaParser, gga("120003.999"), 25011);
+    feed(nmeaParser, rmc("120003.999"), 25021);
+    assert(nmeaParser.position().usable(25021));
+    assert(nmeaParser.utc() == utcNoon + 3 && nmeaParser.utcFractionMs() == 999);
+
+    GnssParser midnight;
+    feed(midnight, gga("235959.900"), 1000);
+    feed(midnight, gga("000000.100"), 2000);
+    assert(midnight.position().receivedMs == 2000);
+    for (const char status : std::string("SCVU?")) {
+        GnssParser parser;
+        feed(parser, gga(), 1000);
+        feed(parser, nmea(std::string("GNRMC,120000.00,A,5003.68580,N,01956.19480,E,10,0,131026,,,A,") + status), 1010);
+        const bool usable = status == 'S' || status == 'C' || status == 'V';
+        assert(parser.position().usable(1010) == usable);
+        assert((parser.utc() == utcNoon) == usable);
+    }
+}
+
+void framingAndRecovery() {
+    const auto good = gga();
+    for (size_t split = 1; split < good.size() - 2; ++split) {
+        GnssParser parser;
+        feed(parser, good.substr(0, split), 1000);
+        feed(parser, good.substr(split), 1601); // incomplete packet expires
+        assert(!parser.position().valid);
+        feed(parser, good, 1700);
+        assert(parser.position().usable(1700));
+    }
+    GnssParser interrupted;
+    feed(interrupted, good.substr(0, 40), 1000);
+    interrupted.resetStream();
+    feed(interrupted, good.substr(40), 1010);
+    assert(!interrupted.position().valid);
+    feed(interrupted, good, 1020); feed(interrupted, rmc(), 1030);
+    const auto valid = interrupted.validMessages();
+    interrupted.resetStream();
+    assert(!interrupted.position().valid && interrupted.utc() == 0);
+    assert(interrupted.validMessages() == valid);
+    feed(interrupted, rmc(), 1040);
+    assert(!interrupted.position().valid);
+
+    // A valid long, unsupported UBX message can contain arbitrary payload;
+    // embedded framing-looking bytes are not a second navigation packet.
+    Bytes opaque(308, 0);
+    opaque[0] = 0xb5; opaque[1] = 0x62; opaque[2] = 1; opaque[3] = 0x35;
+    opaque[4] = 44; opaque[5] = 1;
+    std::copy(good.begin(), good.end(), opaque.begin() + 10);
+    const auto nested = pvt();
+    std::copy(nested.begin(), nested.end(), opaque.begin() + 120);
+    checksum(opaque);
+    GnssParser unsupported;
+    feed(unsupported, opaque, 1000);
+    assert(unsupported.utc() == 0 && !unsupported.position().valid);
+    feed(unsupported, good, 1010);
+    assert(unsupported.position().usable(1010));
+
+    // Frequent individual bytes cannot keep a single partial frame alive.
+    GnssParser slow;
+    uint64_t now = 1000;
+    for (uint8_t c : good) { slow.feed(c, now); now += 100; }
+    assert(!slow.position().valid);
+    feed(slow, good, now + 600);
+    assert(slow.position().usable(now + 600));
+}
+
+void deterministicNoise() {
+    uint32_t rng = 0x70a15eed;
+    GnssParser parser;
+    uint64_t now = 1000;
+    for (unsigned round = 0; round < 2000; ++round) {
+        for (unsigned i = 0; i < 128; ++i) {
+            rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+            parser.feed(static_cast<uint8_t>(rng), now++);
+        }
+        now += 2501;
+        feed(parser, pvt(round * 1000), now);
+        assert(parser.position().usable(now));
+        assert(std::isfinite(parser.position().latitude));
+        assert(parser.position().source == PositionSource::Fused);
+    }
+}
+} // namespace
+
+int main() {
+    strictNmea(); matchingAndFractions(); ubxValidityAndTime(); duplicateEvidence(); epochOrderingAndFallback();
+    framingAndRecovery(); deterministicNoise();
+    std::puts("GPS stability regressions and deterministic stream stress passed");
+}

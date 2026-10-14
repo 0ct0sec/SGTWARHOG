@@ -52,9 +52,12 @@ void set32(std::vector<uint8_t>& b, size_t offset, uint32_t value) {
     for (unsigned i = 0; i < 4; ++i) b[offset + i] = uint8_t(value >> (8 * i));
 }
 std::vector<uint8_t> navPvt(uint8_t type, bool valid = true, uint32_t accuracyMm = 3000) {
+    static uint32_t nextTow = 172800000;
     std::vector<uint8_t> packet(100, 0);
     packet[0] = 0xb5; packet[1] = 0x62; packet[2] = 1; packet[3] = 7; packet[4] = 92;
     const size_t p = 6;
+    set32(packet, p, nextTow);
+    nextTow += 100;
     packet[p + 4] = uint8_t(2026); packet[p + 5] = uint8_t(2026 >> 8);
     packet[p + 6] = 10; packet[p + 7] = 13; packet[p + 8] = 12; packet[p + 11] = 7;
     packet[p + 20] = type; packet[p + 21] = valid ? 1 : 0; packet[p + 23] = type == 1 ? 0 : 10;
@@ -128,12 +131,14 @@ void nmeaPolicy() {
     const auto time = parser.utc();
     feed(parser, nmea("GNRMC,120005.00,A,5003.68580,N,01956.19480,E,0,0,310226,,,A"), 5020);
     CHECK(parser.utc() == time); // impossible date is never adopted
+    uint64_t now = 6000;
     for (const char mode : std::string("NMS")) {
-        feed(parser, nmea("GNGGA,120006.00,5003.68580,N,01956.19480,E,1,10,0.8,220.0,M,39.0,M,,"), 6000);
-        CHECK(parser.position().usable(6000));
-        feed(parser, nmea(std::string("GNRMC,120006.00,A,5003.68580,N,01956.19480,E,0,0,131026,,,") + mode), 6010);
-        CHECK(!parser.position().usable(6010));
+        feed(parser, nmea("GNGGA,120006.00,5003.68580,N,01956.19480,E,1,10,0.8,220.0,M,39.0,M,,"), now);
+        CHECK(parser.position().usable(now));
+        feed(parser, nmea(std::string("GNRMC,120006.00,A,5003.68580,N,01956.19480,E,0,0,131026,,,") + mode), now + 10);
+        CHECK(!parser.position().usable(now + 10));
         CHECK(parser.utc() == time);
+        now += 100;
     }
 }
 

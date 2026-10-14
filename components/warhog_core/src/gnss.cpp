@@ -6,26 +6,47 @@
 
 namespace warhog {
 namespace {
+constexpr uint64_t kEpochRestartSilenceMs = 10000;
 int hex(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
     return -1;
 }
-bool number(const char* s, double& result) {
+bool number(const char* s, double& result, bool signedValue = false) {
     if (!s || !*s) return false;
+    const char* p = s;
+    if (signedValue && *p == '-') ++p;
+    bool digits = false;
+    while (*p >= '0' && *p <= '9') { digits = true; ++p; }
+    if (!digits) return false;
+    if (*p == '.') {
+        ++p;
+        const char* fraction = p;
+        while (*p >= '0' && *p <= '9') ++p;
+        if (p == fraction) return false;
+    }
+    if (*p) return false;
     char* end;
     result = std::strtod(s, &end);
     return end != s && *end == '\0' && std::isfinite(result);
 }
 bool integer(const char* s, unsigned& result, unsigned max) {
-    double value;
-    if (!number(s, value) || value < 0 || value > max || std::floor(value) != value) return false;
-    result = static_cast<unsigned>(value);
+    if (!s || !*s) return false;
+    unsigned value = 0;
+    for (const char* p = s; *p; ++p) {
+        if (*p < '0' || *p > '9') return false;
+        const unsigned digit = unsigned(*p - '0');
+        if (digit > max || value > (max - digit) / 10) return false;
+        value = value * 10 + digit;
+    }
+    result = value;
     return true;
 }
 bool coord(const char* s, const char* hemisphere, bool latitude, double& out) {
     double raw;
+    const char* dot = s ? std::strchr(s, '.') : nullptr;
+    if (!s || (dot ? size_t(dot - s) : std::strlen(s)) != (latitude ? 4u : 5u)) return false;
     if (!number(s, raw) || raw < 0 || raw > (latitude ? 9000 : 18000) || !hemisphere || hemisphere[1]) return false;
     const int degrees = static_cast<int>(raw / 100);
     const double minutes = raw - degrees * 100;
@@ -62,40 +83,93 @@ int secondOfDay(const char* s) {
     const int ss = (s[4] - '0') * 10 + s[5] - '0';
     return hh < 24 && mm < 60 && ss < 60 ? hh * 3600 + mm * 60 + ss : -1;
 }
-bool sameTime(const char* a, const char* b) {
+int compareFraction(const char* a, const char* b) {
     // Both inputs are validated hhmmss[.fraction] fields. Preserve all of the
     // fractional precision, but allow receivers to omit trailing zeroes.
-    if (std::strncmp(a, b, 6) != 0) return false;
     a += 6; b += 6;
     if (*a == '.') ++a;
     if (*b == '.') ++b;
     while (*a || *b) {
-        if ((*a ? *a : '0') != (*b ? *b : '0')) return false;
+        const char av = *a ? *a : '0', bv = *b ? *b : '0';
+        if (av != bv) return av < bv ? -1 : 1;
         if (*a) ++a;
         if (*b) ++b;
     }
-    return true;
+    return 0;
+}
+bool sameTime(const char* a, const char* b) {
+    return std::strncmp(a, b, 6) == 0 && compareFraction(a, b) == 0;
+}
+uint16_t fractionMs(const char* time) {
+    uint16_t value = 0;
+    if (time[6] == '.') {
+        const char* p = time + 7;
+        for (unsigned place = 100; place; place /= 10) {
+            if (!*p) break;
+            value = static_cast<uint16_t>(value + unsigned(*p++ - '0') * place);
+        }
+    }
+    return value;
 }
 uint16_t u16(const uint8_t* p) { return uint16_t(p[0]) | uint16_t(p[1]) << 8; }
 uint32_t u32(const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; }
 int32_t i32(const uint8_t* p) { return static_cast<int32_t>(u32(p)); }
 } // namespace
 
+void GnssParser::resetFrame() {
+    nmeaLength_ = ubxLength_ = ubxExpected_ = ubxSkipRemaining_ = 0;
+    ubxResync_ = false;
+}
+
+void GnssParser::resetStream() {
+    resetFrame();
+    position_ = {}; gga_ = {};
+    ggaTime_.fill(0); ggaTalker_.fill(0);
+    utc_ = 0; utcFractionMs_ = 0; utcReceivedMs_ = 0;
+    lastByteMs_ = frameStartMs_ = lastUbxPositionMs_ = lastUbxTimeMs_ = ubxEpochReceivedMs_ = 0;
+    lastUbxMessageMs_ = lastUtcMessageMs_ = lastGgaMessageMs_ = 0;
+    ubxTow_ = ubxTimeTow_ = 0; haveUbxPosition_ = haveUbxTime_ = haveUbxEpoch_ = false;
+}
+
+bool GnssParser::updateUtc(int64_t value, uint16_t fraction, uint64_t nowMs) {
+    // Repeated/reordered receiver epochs cannot rejuvenate or rewind a running
+    // clock. A long quiet interval permits a restarted receiver to reacquire.
+    const bool continuous = utc_ && nowMs - lastUtcMessageMs_ <= kEpochRestartSilenceMs;
+    lastUtcMessageMs_ = nowMs;
+    if (value == utc_ && fraction == utcFractionMs_) return true;
+    if (continuous && (value < utc_ || (value == utc_ && fraction < utcFractionMs_))) return false;
+    utc_ = value; utcFractionMs_ = fraction; utcReceivedMs_ = nowMs;
+    return true;
+}
+
 bool GnssParser::feed(uint8_t byte, uint64_t nowMs) {
-    if (nowMs < lastByteMs_ || nowMs - lastByteMs_ > 500) {
-        nmeaLength_ = ubxLength_ = ubxExpected_ = 0;
+    if (nowMs < lastByteMs_) resetStream();
+    const bool active = nmeaLength_ || ubxLength_ || ubxSkipRemaining_ || ubxResync_;
+    if (active && (nowMs - lastByteMs_ > 500 || nowMs - frameStartMs_ > 2000)) {
+        ++rejectedMessages_;
+        resetFrame();
     }
     lastByteMs_ = nowMs;
+    if (ubxSkipRemaining_) { --ubxSkipRemaining_; return false; }
+    // An impossible length enters bounded binary resynchronization. Do not
+    // reinterpret its payload as standalone NMEA, but permit the next UBX sync.
+    if (ubxResync_ && !ubxLength_ && byte != 0xb5) return false;
     if (ubxLength_) {
         if (ubxLength_ == 1 && byte != 0x62) {
             ubxLength_ = 0;
             if (byte == 0xb5) { ubx_[0] = byte; ubxLength_ = 1; return false; }
+            if (ubxResync_) return false;
         } else {
+            if (ubxLength_ == 1) ubxResync_ = false;
             ubx_[ubxLength_++] = byte;
             if (ubxLength_ == 6) {
                 ubxExpected_ = u16(ubx_.data() + 4) + 8;
                 if (ubxExpected_ > ubx_.size()) {
-                    ++rejectedMessages_; ubxLength_ = ubxExpected_ = 0;
+                    // Unknown long messages are consumed without allocating a
+                    // payload buffer. Typical M8 NAV-SAT frames exceed 104 bytes.
+                    if (ubxExpected_ <= 1032) ubxSkipRemaining_ = ubxExpected_ - 6;
+                    else { ++rejectedMessages_; ubxResync_ = true; }
+                    ubxLength_ = ubxExpected_ = 0;
                     return false;
                 }
             }
@@ -107,8 +181,8 @@ bool GnssParser::feed(uint8_t byte, uint64_t nowMs) {
             return false;
         }
     }
-    if (byte == 0xb5) { nmeaLength_ = 0; ubx_[0] = byte; ubxLength_ = 1; return false; }
-    if (byte == '$') { nmea_[0] = '$'; nmeaLength_ = 1; return false; }
+    if (byte == 0xb5) { nmeaLength_ = 0; frameStartMs_ = nowMs; ubx_[0] = byte; ubxLength_ = 1; return false; }
+    if (byte == '$') { frameStartMs_ = nowMs; nmea_[0] = '$'; nmeaLength_ = 1; return false; }
     if (!nmeaLength_) return false;
     if (byte == '\r' || byte == '\n') {
         nmea_[nmeaLength_] = '\0';
@@ -144,64 +218,90 @@ bool GnssParser::parseNmea(uint64_t nowMs) {
             fields[count++] = p + 1;
         }
     }
-    if (std::strlen(fields[0]) != 5) return false;
+    if (std::strlen(fields[0]) != 5 || fields[0][0] < 'A' || fields[0][0] > 'Z' ||
+        fields[0][1] < 'A' || fields[0][1] > 'Z') return false;
     const char* kind = fields[0] + 2;
     const bool ubxOwnsPosition = haveUbxPosition_ && nowMs >= lastUbxPositionMs_ &&
                                  nowMs - lastUbxPositionMs_ <= kPositionMaxAgeMs;
-    if (std::strcmp(kind, "GGA") == 0 && count >= 12) {
+    const bool ubxOwnsTime = haveUbxTime_ && nowMs >= lastUbxTimeMs_ &&
+                             nowMs - lastUbxTimeMs_ <= kPositionMaxAgeMs;
+    const auto rejectFix = [&]() {
+        ++rejectedMessages_; gga_.valid = false;
+        if (!ubxOwnsPosition) position_.valid = false;
+        return false;
+    };
+    if (std::strcmp(kind, "GGA") == 0) {
+        if (count < 12) return rejectFix();
         const int seconds = secondOfDay(fields[1]);
         unsigned quality = 0, satellites = 0;
         double hdop = 0, altitude = 0;
         Position p;
         p.receivedMs = nowMs;
-        if (!integer(fields[6], quality, 9)) {
-            ++rejectedMessages_; if (!ubxOwnsPosition) position_.valid = false;
-            gga_.valid = false; return false;
-        }
+        if (!integer(fields[6], quality, 9)) return rejectFix();
         if (quality == 0) {
-            gga_ = p; if (!ubxOwnsPosition) position_.valid = false;
+            gga_.valid = false; if (!ubxOwnsPosition) position_.valid = false;
             ++validMessages_; return true;
         }
         if (seconds < 0 || (quality != 1 && quality != 2 && quality != 4 && quality != 5 && quality != 6) ||
             !integer(fields[7], satellites, 99) || !number(fields[8], hdop) || hdop <= 0 || hdop > 20 ||
             (quality != 6 && satellites < 3) ||
             !coord(fields[2], fields[3], true, p.latitude) || !coord(fields[4], fields[5], false, p.longitude)) {
-            ++rejectedMessages_; if (!ubxOwnsPosition) position_.valid = false;
-            gga_.valid = false; return false;
+            return rejectFix();
+        }
+        const bool continuous = ggaTime_[0] && nowMs - lastGgaMessageMs_ <= kEpochRestartSilenceMs;
+        lastGgaMessageMs_ = nowMs;
+        if (continuous) {
+            const int delta = (seconds + 86400 - secondOfDay(ggaTime_.data())) % 86400;
+            if (delta > 43200 || (delta == 0 && compareFraction(fields[1], ggaTime_.data()) < 0)) {
+                ++rejectedMessages_; return false;
+            }
         }
         p.source = quality == 6 ? PositionSource::DeadReckoning : PositionSource::Gnss;
         p.accuracyM = static_cast<float>(hdop * 5); // estimate, kept labeled in local evidence
         p.accuracyEstimated = true;
         p.satellites = static_cast<uint8_t>(satellites);
-        p.altitudeValid = number(fields[9], altitude) && std::strcmp(fields[10], "M") == 0;
+        p.altitudeValid = number(fields[9], altitude, true) && altitude >= -10000 && altitude <= 100000 &&
+                          std::strcmp(fields[10], "M") == 0;
         p.altitudeM = p.altitudeValid ? static_cast<float>(altitude) : 0;
         p.valid = true;
+        // An unchanged epoch must age out even if a stalled receiver keeps
+        // retransmitting it. Preserve the original quality observation time.
+        if (continuous && sameTime(fields[1], ggaTime_.data())) p.receivedMs = gga_.receivedMs;
         gga_ = p;
         if (!ubxOwnsPosition) position_ = p;
         std::strcpy(ggaTime_.data(), fields[1]); // bounded by the NMEA buffer
+        ggaTalker_[0] = fields[0][0]; ggaTalker_[1] = fields[0][1];
         ++validMessages_;
         return true;
     }
-    if (std::strcmp(kind, "RMC") == 0 && count >= 10) {
+    if (std::strcmp(kind, "RMC") == 0) {
+        if (count < 10) return rejectFix();
         const int seconds = secondOfDay(fields[1]);
         const char* mode = count > 12 ? fields[12] : "";
+        const char* navStatus = count > 13 ? fields[13] : "";
+        // M8 outputs V here even for a valid fix: it means no navigational
+        // status information, unlike the RMC data-validity status at field 2.
+        const bool safeStatus = !navStatus[0] || (!navStatus[1] && std::strchr("SCV", navStatus[0]));
         const bool supportedMode = !mode[0] || (!mode[1] && std::strchr("ADEFRP", mode[0]));
-        if (std::strcmp(fields[2], "A") != 0 || !supportedMode) {
+        if (std::strcmp(fields[2], "V") == 0 || !supportedMode || !safeStatus) {
             if (!ubxOwnsPosition) position_.valid = false;
             gga_.valid = false; ++validMessages_; return true;
         }
+        if (std::strcmp(fields[2], "A") != 0) return rejectFix();
         double latitude = 0, longitude = 0;
         unsigned date = 0;
         if (seconds < 0 || std::strlen(fields[9]) != 6 || !integer(fields[9], date, 311299) ||
             !coord(fields[3], fields[4], true, latitude) || !coord(fields[5], fields[6], false, longitude)) {
-            ++rejectedMessages_; if (!ubxOwnsPosition) position_.valid = false; return false;
+            return rejectFix();
         }
         const auto value = epoch(2000 + date % 100, (date / 100) % 100, date / 10000,
                                  unsigned(seconds / 3600), unsigned((seconds / 60) % 60), unsigned(seconds % 60));
-        if (value) { utc_ = value; utcReceivedMs_ = nowMs; }
-        if (!ubxOwnsPosition && gga_.usable(nowMs) && sameTime(fields[1], ggaTime_.data())) {
+        if (!value) return rejectFix();
+        if (!ubxOwnsTime) updateUtc(value, fractionMs(fields[1]), nowMs);
+        if (!ubxOwnsPosition && gga_.usable(nowMs) && sameTime(fields[1], ggaTime_.data()) &&
+            fields[0][0] == ggaTalker_[0] && fields[0][1] == ggaTalker_[1] &&
+            std::fabs(latitude - gga_.latitude) < 1e-7 && std::fabs(longitude - gga_.longitude) < 1e-7) {
             position_ = gga_;
-            position_.latitude = latitude; position_.longitude = longitude;
             double knots;
             if (number(fields[7], knots) && knots >= 0 && knots < 2000) position_.speedMps = static_cast<float>(knots * 0.514444);
             if (count > 12 && fields[12][0] == 'E') position_.source = PositionSource::DeadReckoning;
@@ -218,27 +318,54 @@ bool GnssParser::parseUbx(uint64_t nowMs) {
     if (a != ubx_[ubxExpected_ - 2] || b != ubx_[ubxExpected_ - 1]) { ++rejectedMessages_; return false; }
     if (ubx_[2] != 1 || ubx_[3] != 7 || u16(ubx_.data() + 4) != 92) return false;
     const auto* p = ubx_.data() + 6;
+    const uint32_t tow = u32(p);
+    if (tow >= 604800000u) { ++rejectedMessages_; return false; }
+    const bool continuous = haveUbxPosition_ && nowMs - lastUbxMessageMs_ <= kEpochRestartSilenceMs;
+    lastUbxMessageMs_ = nowMs;
+    // GPS week rollover is forward progress. A backwards epoch during a
+    // continuous stream is stale, including when repeatedly retransmitted.
+    const uint32_t delta = (tow + 604800000u - ubxTow_) % 604800000u;
+    if (continuous && haveUbxEpoch_ && delta > 302400000u) { ++rejectedMessages_; return false; }
+    if (!continuous) haveUbxEpoch_ = false;
+    const bool repeatedEpoch = continuous && tow == ubxTow_;
     if ((p[11] & 7u) == 7u) {
-        const auto value = epoch(u16(p + 4), p[6], p[7], p[8], p[9], p[10]);
-        if (value) { utc_ = value; utcReceivedMs_ = nowMs; }
+        auto value = epoch(u16(p + 4), p[6], p[7], p[8], p[9], p[10]);
+        int64_t nano = i32(p + 16);
+        if (value && nano >= -1000000000 && nano <= 1000000000) {
+            // Unsolved startup times cannot establish the epoch-order fence.
+            haveUbxEpoch_ = true;
+            if (nano < 0) { --value; nano += 1000000000; }
+            else if (nano >= 1000000000) { ++value; nano -= 1000000000; }
+            if (repeatedEpoch && haveUbxTime_ && ubxTimeTow_ == tow) {
+                lastUtcMessageMs_ = nowMs;
+            } else if (updateUtc(value, static_cast<uint16_t>(nano / 1000000), nowMs)) {
+                haveUbxTime_ = true; lastUbxTimeMs_ = utcReceivedMs_; ubxTimeTow_ = tow;
+            }
+        }
     }
     Position fix;
-    fix.receivedMs = nowMs;
+    fix.receivedMs = repeatedEpoch ? ubxEpochReceivedMs_ : nowMs;
     fix.latitude = i32(p + 28) * 1e-7;
     fix.longitude = i32(p + 24) * 1e-7;
     fix.altitudeM = i32(p + 36) * 0.001f; // height above mean sea level
     fix.accuracyM = u32(p + 40) * 0.001f;
     fix.speedMps = i32(p + 60) * 0.001f;
+    if (fix.speedMps < 0 || fix.speedMps >= 2000 * 0.514444f) fix.speedMps = 0;
     fix.satellites = p[23];
     const uint8_t type = p[20];
     fix.source = type == 1 ? PositionSource::DeadReckoning : type == 4 ? PositionSource::Fused :
                  (type == 2 || type == 3) ? PositionSource::Gnss : PositionSource::None;
-    fix.altitudeValid = type == 3 || type == 4;
-    fix.valid = (p[21] & 1u) && fix.source != PositionSource::None;
+    fix.altitudeValid = (type == 3 || type == 4) && !(p[78] & 1u) &&
+                        fix.altitudeM >= -10000 && fix.altitudeM <= 100000;
+    if (!fix.altitudeValid) fix.altitudeM = 0;
+    fix.valid = (p[21] & 1u) && !(p[78] & 1u) && fix.source != PositionSource::None;
     fix.valid = fix.usable(nowMs);
-    position_ = fix;
+    // Expired duplicate UBX traffic cannot overwrite fresh NMEA fallback.
+    if (!repeatedEpoch || nowMs - fix.receivedMs <= kPositionMaxAgeMs) position_ = fix;
     haveUbxPosition_ = true;
-    lastUbxPositionMs_ = nowMs;
+    lastUbxPositionMs_ = fix.receivedMs;
+    ubxEpochReceivedMs_ = fix.receivedMs;
+    ubxTow_ = tow;
     ++validMessages_;
     return true;
 }

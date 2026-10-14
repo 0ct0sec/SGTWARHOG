@@ -21,6 +21,7 @@
 #include "esp_log.h"
 #include "esp_vfs_fat.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "sdmmc_cmd.h"
@@ -33,7 +34,7 @@ enum {
     CH32_ADDR = 0x24, TOUCH_ADDR = 0x58,
     CH32_DIRECTION = 0x02, CH32_OUTPUT = 0x03, CH32_PWM = 0x05,
     NATIVE_WIDTH = 240, NATIVE_HEIGHT = 320, STRIP_ROWS = 20,
-    I2C_TIMEOUT_MS = 30
+    I2C_TIMEOUT_MS = 30, GPS_UART_EVENT_COUNT = 64
 };
 
 static const char *TAG = "warhog_board";
@@ -49,6 +50,7 @@ static sdmmc_card_t *sd_card;
 static esp_err_t sd_status = ESP_ERR_INVALID_STATE;
 static esp_err_t init_status = ESP_ERR_INVALID_STATE;
 static bool init_attempted, display_fault, uart_ready;
+static QueueHandle_t gps_uart_events;
 
 static esp_err_t ch32_write(uint8_t reg, uint8_t value)
 {
@@ -294,7 +296,8 @@ esp_err_t warhog_board_gps_uart_init(uint32_t baud)
     ESP_RETURN_ON_ERROR(uart_set_pin(UART_NUM_1, PIN_GPS_TX, PIN_GPS_RX,
                                    UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE), TAG, "GPS pins");
     ESP_RETURN_ON_ERROR(gpio_set_pull_mode(PIN_GPS_RX, GPIO_PULLUP_ONLY), TAG, "GPS RX pullup");
-    ESP_RETURN_ON_ERROR(uart_driver_install(UART_NUM_1, 4096, 0, 0, NULL, 0), TAG, "GPS UART driver");
+    ESP_RETURN_ON_ERROR(uart_driver_install(UART_NUM_1, 4096, 0, GPS_UART_EVENT_COUNT,
+                                           &gps_uart_events, 0), TAG, "GPS UART driver");
     uart_ready = true;
     return ESP_OK;
 }
@@ -303,15 +306,46 @@ esp_err_t warhog_board_gps_uart_set_baud(uint32_t baud)
 {
     if (!uart_ready) return ESP_ERR_INVALID_STATE;
     if (baud < 1200 || baud > 921600) return ESP_ERR_INVALID_ARG;
-    ESP_RETURN_ON_ERROR(uart_flush_input(UART_NUM_1), TAG, "GPS flush");
-    return uart_set_baudrate(UART_NUM_1, baud);
+    ESP_RETURN_ON_ERROR(uart_set_baudrate(UART_NUM_1, baud), TAG, "GPS baud");
+    xQueueReset(gps_uart_events);
+    return uart_flush_input(UART_NUM_1);
+}
+
+static bool gps_uart_stream_lost(void)
+{
+    /* A saturated event queue may have dropped the error notification itself.
+     * Bound this drain even if noisy input keeps generating interrupts. */
+    bool lost = uxQueueMessagesWaiting(gps_uart_events) >= GPS_UART_EVENT_COUNT;
+    uart_event_t event;
+    for (unsigned i = 0; i < GPS_UART_EVENT_COUNT; ++i) {
+        if (xQueueReceive(gps_uart_events, &event, 0) != pdTRUE) break;
+        if (event.type == UART_FIFO_OVF || event.type == UART_BUFFER_FULL ||
+            event.type == UART_FRAME_ERR || event.type == UART_PARITY_ERR ||
+            event.type == UART_BREAK) lost = true;
+    }
+    return lost;
+}
+
+static int gps_uart_discard(void)
+{
+    /* Clear queued events before the flush: an error on new bytes arriving
+     * after it re-enables RX must survive until the next read. The SDK's flush
+     * clears its ring buffer, FIFO and buffer-full latch. */
+    xQueueReset(gps_uart_events);
+    const esp_err_t result = uart_flush_input(UART_NUM_1);
+    return result == ESP_OK ? WARHOG_GPS_STREAM_LOST : WARHOG_GPS_READ_ERROR;
 }
 
 int warhog_board_gps_uart_read(uint8_t *data, size_t capacity, uint32_t timeout_ms)
 {
-    if (!uart_ready || !data || capacity == 0 || capacity > INT_MAX) return -1;
+    if (!uart_ready || !gps_uart_events || !data || capacity == 0 || capacity > INT_MAX)
+        return WARHOG_GPS_READ_ERROR;
     if (timeout_ms > 1000) timeout_ms = 1000;
-    return uart_read_bytes(UART_NUM_1, data, (uint32_t)capacity, pdMS_TO_TICKS(timeout_ms));
+    if (gps_uart_stream_lost()) return gps_uart_discard();
+    const int count = uart_read_bytes(UART_NUM_1, data, (uint32_t)capacity, pdMS_TO_TICKS(timeout_ms));
+    /* Errors can occur during the blocking read. Do not publish that chunk. */
+    if (gps_uart_stream_lost()) return gps_uart_discard();
+    return count;
 }
 
 esp_err_t warhog_board_gps_ddc_init(uint8_t address)
@@ -319,10 +353,9 @@ esp_err_t warhog_board_gps_ddc_init(uint8_t address)
     if (init_status != ESP_OK) return ESP_ERR_INVALID_STATE;
     /* The factory M8U address does not collide with any onboard peripheral. */
     if (address != 0x42) return ESP_ERR_INVALID_ARG;
-    if (gps_ddc_dev) return ESP_OK;
     if (xSemaphoreTake(i2c_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return ESP_ERR_TIMEOUT;
     esp_err_t result = i2c_master_probe(i2c_bus, address, I2C_TIMEOUT_MS);
-    if (result == ESP_OK) {
+    if (result == ESP_OK && !gps_ddc_dev) {
         const i2c_device_config_t config = {
             .dev_addr_length = I2C_ADDR_BIT_LEN_7,
             .device_address = address,
@@ -336,8 +369,9 @@ esp_err_t warhog_board_gps_ddc_init(uint8_t address)
 
 int warhog_board_gps_ddc_read(uint8_t *data, size_t capacity)
 {
-    if (!gps_ddc_dev || !data || capacity == 0) return -1;
-    if (xSemaphoreTake(i2c_mutex, pdMS_TO_TICKS(50)) != pdTRUE) return -1;
+    if (!gps_ddc_dev || !data || capacity == 0) return WARHOG_GPS_READ_ERROR;
+    /* A touch/backlight owner can occupy the bus without losing GPS bytes. */
+    if (xSemaphoreTake(i2c_mutex, pdMS_TO_TICKS(50)) != pdTRUE) return 0;
     const uint8_t available_register = 0xFD, stream_register = 0xFF;
     uint8_t available[2];
     esp_err_t result = i2c_master_transmit_receive(gps_ddc_dev, &available_register, 1,
@@ -345,12 +379,12 @@ int warhog_board_gps_ddc_read(uint8_t *data, size_t capacity)
     size_t count = 0;
     if (result == ESP_OK) {
         count = ((size_t)available[0] << 8) | available[1];
-        if (count == 0xFFFF) count = 0; /* Unavailable receiver; no synthetic data. */
+        if (count == 0xFFFF) { count = 0; result = ESP_FAIL; }
         if (count > capacity) count = capacity;
-        if (count > 128) count = 128; /* Bound shared-bus occupancy for touch. */
+        if (count > WARHOG_GPS_DDC_CHUNK) count = WARHOG_GPS_DDC_CHUNK;
         if (count) result = i2c_master_transmit_receive(gps_ddc_dev, &stream_register, 1,
                                                      data, count, I2C_TIMEOUT_MS);
     }
     xSemaphoreGive(i2c_mutex);
-    return result == ESP_OK ? (int)count : -1;
+    return result == ESP_OK ? (int)count : WARHOG_GPS_READ_ERROR;
 }
