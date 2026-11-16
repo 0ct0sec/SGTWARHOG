@@ -2,7 +2,7 @@
 
 Porkchop, promoted to road duty. A touch companion and automatic dual-band Wi-Fi survey logger for **Waveshare ESP32-C5-Touch-LCD-2.8**.
 
-The [low-profile battery enclosure](docs/ENCLOSURE_COMPACT.md) places the 42 × 27 × 6 mm cell and SparkFun NEO-M8U next to each other beneath the display. It includes the STEP assembly, two printable halves, fit coupons and an Ender-3 V3 KE / Creality Hyper PLA slicing workflow. Earlier designs include the [stacked battery case](docs/ENCLOSURE_BATTERY.md) and [USB-only case](docs/ENCLOSURE.md).
+The 18.56 mm thick [battery enclosure](docs/ENCLOSURE_COMPACT.md) places the 42 × 27 × 6 mm cell and SparkFun NEO-M8U next to each other beneath the display. It includes the STEP assembly, two printable halves, fit coupons and an Ender-3 V3 KE / Creality Hyper PLA slicing workflow. Earlier designs include the [stacked battery case](docs/ENCLOSURE_BATTERY.md) and [USB-only case](docs/ENCLOSURE.md).
 
 The pig comes from the **latest local M5PORKCHOP avatar renderer**. The interface uses M5PORKCHOP's exact **P1NK `0xF92A` on black** palette and classic pixel font. The landscape 320×240 UI uses large page titles, a prominent saved-network total, quiet metric cards, and four touch tabs. The character is ported directly from Porkchop source. Warhog supplies the signals-sergeant commentary. His rank exceeds his antenna. [Voice and UI contract](docs/UI_VOICE.md).
 
