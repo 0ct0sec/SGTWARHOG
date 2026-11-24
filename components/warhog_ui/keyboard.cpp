@@ -1,4 +1,5 @@
 #include "warhog/keyboard.hpp"
+#include "ui_theme.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -11,7 +12,7 @@ constexpr const char* Symbols[] = {"!@#$%^&*()", "-_+={}[]|\\", ":;\"'<>,.?", "/
 constexpr int Pad = 6, Gap = 3, KeyY = 40, RowHeight = 37, KeyWidth = 28;
 constexpr int CommandY = 200, CommandUnits[] = {2, 2, 4, 2, 2};
 constexpr int CommandUnitWidth = 24, RevealX = 266, RevealWidth = 50;
-constexpr uint16_t Soft = 0xC109, Dim = 0x7805, Panel = 0x2001;
+using namespace theme;
 
 bool inside(int px, int py, int x, int y, int w, int h) {
     return px >= x && px < x + w && py >= y && py < y + h;

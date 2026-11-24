@@ -97,6 +97,10 @@ static void assertQr(const SettingsEditor& editor, const WifiProfile& profile) {
     for (int y = 16; y < 224; ++y)
         for (int x = 56; x < 264; ++x)
             assert(actual[1 + y * Width + x] == expected[1 + y * Width + x]);
+    const char* disclosure = profile.password.empty() ? "OPEN NETWORK / TAP TO CLOSE" : "SHARES PASSWORD / TAP TO CLOSE";
+    canvas.text((Width - int(std::strlen(disclosure)) * 6) / 2, 228, disclosure);
+    const int footer = 1 + 224 * Width;
+    assert(std::equal(actual.begin() + footer, actual.end() - 1, expected.begin() + footer));
 }
 
 int main() {
@@ -267,5 +271,8 @@ int main() {
     assert(same(editor.draft(), source));
     wifi(editor); tap(editor, 275, 60);
     assertQr(editor, source.wifiNetworks[0]);
+    tap(editor, 0, 0);
+    tap(editor, 275, 86);
+    assertQr(editor, source.wifiNetworks[1]); // disclosure follows the tapped QR row
     std::cout << "Settings checks passed: transactional field/profile/global edits, profile capacity/selection/removal, durable QR identity, save retry and touch exclusion\n";
 }

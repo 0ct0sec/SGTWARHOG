@@ -1,11 +1,12 @@
 #include "warhog/settings.hpp"
+#include "ui_theme.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
 
 namespace warhog::ui {
 namespace {
-constexpr uint16_t Soft = 0xC109, Dim = 0x7805, Panel = 0x2001;
+using namespace theme;
 constexpr int FooterY = 196, FooterHeight = 40;
 bool hit(int x, int y, int left, int top, int width, int height = 32) {
     return x >= left && x < left + width && y >= top && y < top + height;
@@ -18,22 +19,32 @@ void text(Canvas& c, int x, int y, const std::string& value, size_t limit = 48, 
 }
 void button(Canvas& c, int x, int y, int w, const char* label, bool enabled = true,
             bool primary = false, int h = FooterHeight) {
-    c.fillRect(x, y, w, h, primary && enabled ? Pink : Panel);
-    if (!primary || !enabled) c.drawRect(x, y, w, h, enabled ? Soft : Dim);
-    c.text(x + (w - int(strlen(label)) * 6) / 2, y + (h - 8) / 2, label,
-           !enabled ? Dim : primary ? Black : Pink);
+    theme::drawButton(c, x, y, w, h, label, enabled, primary);
+}
+void chevron(Canvas& c, int x, int y) {
+    c.drawLine(x, y, x + 4, y + 4, Pink);
+    c.drawLine(x + 4, y + 4, x, y + 8, Pink);
+}
+void switchMark(Canvas& c, int x, int y, bool on) {
+    c.drawRect(x, y, 21, 11, on ? Pink : Soft);
+    c.fillRect(x + (on ? 12 : 2), y + 2, 7, 7, on ? Pink : Soft);
+}
+void switchRow(Canvas& c, int x, int w, const char* label, bool on) {
+    c.fillRect(x,128,w,28,Panel);
+    c.text(x+8,138,label);
+    c.text(x+w-54,138,on ? "ON" : "OFF",Soft);
+    switchMark(c,x+w-29,136,on);
 }
 void card(Canvas& c, int x, int y, const char* label, const char* value) {
     c.fillRect(x, y, 148, 48, Panel);
-    c.text(x + 10, y + 8, label, Soft);
-    c.text(x + 10, y + 27, value);
-    c.text(x + 130, y + 27, ">");
+    c.text(x + 10, y + 7, label, Soft);
+    c.text(x + 10, y + 24, value, Pink, 2);
 }
 void field(Canvas& c, int y, const char* label, const std::string& value) {
     c.fillRect(8, y, 304, 32, Panel);
     c.text(16, y + 5, label, Soft);
     text(c, 16, y + 18, value, 46);
-    c.text(298, y + 18, ">");
+    chevron(c, 298, y + 12);
 }
 bool same(const WifiProfile& a, const WifiProfile& b) {
     return a.ssid == b.ssid && a.password == b.password && a.hidden == b.hidden;
@@ -138,7 +149,7 @@ SettingsEditor::Result SettingsEditor::touch(int x, int y) {
                                                [&](const WifiProfile& v) { return same(p,v); });
                 if (!saved) notice_ = "SAVE CHANGES BEFORE SHARING";
                 else if (qr_.encode(p.ssid, p.password, p.password.empty() ? WifiQrSecurity::Open : WifiQrSecurity::Wpa, p.hidden)) {
-                    qrSsid_ = p.ssid; screen_ = Screen::Qr; notice_.clear();
+                    index_ = i; qrSsid_ = p.ssid; screen_ = Screen::Qr; notice_.clear();
                 } else notice_ = qr_.error();
                 break;
             }
@@ -206,7 +217,9 @@ void SettingsEditor::render(Canvas& c) const {
     if (screen_ == Screen::Qr) {
         text(c,8,4,"JOIN: " + qrSsid_,50);
         qr_.draw(c,56,16,208);
-        c.text(38,228,"SHARES PASSWORD / TAP TO CLOSE");
+        const char* caption = draft_.wifiNetworks[index_].password.empty()
+            ? "OPEN NETWORK / TAP TO CLOSE" : "SHARES PASSWORD / TAP TO CLOSE";
+        c.text((Width - int(std::strlen(caption))*6)/2,228,caption);
         return;
     }
     const char* title = "LOCAL SETTINGS";
@@ -215,80 +228,103 @@ void SettingsEditor::render(Canvas& c) const {
     if (screen_ == Screen::Wigle) title = "WIGLE ACCOUNT";
     if (screen_ == Screen::Delete) title = "FORGET NETWORK?";
     if (screen_ == Screen::Discard) title = "DISCARD CHANGES?";
-    c.text(8,6,"SGT.WARHOG / COMMS",Soft);
+    c.fillRect(0,0,Width,17,Panel);
+    c.text(8,5,"SGT.WARHOG / COMMS",Pink);
     const bool changed = dirty() || ((screen_ == Screen::WifiEdit || screen_ == Screen::Delete) && profileChanged());
-    const char* state = saving_ ? "SAVING" : changed ? "UNSAVED" : "CURRENT";
-    c.text(312 - int(strlen(state))*6,6,state,changed || saving_ ? Pink : Soft);
-    c.text(8,24,title,Pink,2);
+    const char* state = changed ? "UNSAVED" : "CURRENT";
+    const int stateWidth = int(std::strlen(state))*6;
+    if (changed) c.fillRect(Width - stateWidth - 16,0,stateWidth + 16,17,Pink);
+    c.text(312 - stateWidth,5,state,changed ? Black : Soft);
+    c.text(8,26,title,Pink,2);
+    c.fillRect(8,46,304,1,Dim);
     switch (screen_) {
     case Screen::Home: {
-        char label[24]; snprintf(label,sizeof(label),"%u PROFILES",unsigned(draft_.wifiNetworks.size()));
-        card(c,8,52,"WIFI",label);
-        card(c,164,52,"WIGLE",draft_.credentials() ? "API READY" : "ADD API LOGIN");
+        char label[24]; snprintf(label,sizeof(label),"%zu / %zu",draft_.wifiNetworks.size(),Config::MaxWifiNetworks);
+        card(c,8,52,"WIFI PROFILES",label);
+        card(c,164,52,"WIGLE ACCOUNT",draft_.credentials() ? "READY" : "SET UP");
         card(c,8,108,"AUTO SYNC",draft_.autoSync ? "ON" : "OFF");
-        card(c,164,108,"MOTION",draft_.reducedMotion ? "REDUCED" : "FULL");
-        c.text(8,166,dirty() ? "CHANGES APPLY AFTER A SUCCESSFUL SAVE." : "CURRENT SETTINGS / SAVE TO WRITE TO SD.",Soft);
-        button(c,8,FooterY,148,dirty() ? "CANCEL" : "CLOSE",!saving_);
-        button(c,164,FooterY,148,saving_ ? "SAVING..." : dirty() ? "SAVE CHANGES" : "SAVE SETTINGS",!saving_,true);
+        card(c,164,108,"REDUCED MOTION",draft_.reducedMotion ? "ON" : "OFF");
+        if (!saving_) {
+            chevron(c,140,78);
+            chevron(c,296,78);
+            switchMark(c,125,134,draft_.autoSync);
+            switchMark(c,281,134,draft_.reducedMotion);
+        }
+        button(c,8,FooterY,148,changed ? "CANCEL" : "CLOSE",!saving_);
+        button(c,164,FooterY,148,changed ? "SAVE CHANGES" : "SAVE TO SD",!saving_,true);
         break;
     }
     case Screen::WifiList:
         if (draft_.wifiNetworks.empty()) {
             c.fillRect(8,52,304,122,Panel);
-            c.text(22,75,"NO NETWORKS YET",Pink,2);
-            c.text(22,106,"ADD WIFI FOR TIME SYNC AND UPLOADS.",Soft);
-            c.text(22,124,"SURVEYING CONTINUES WITHOUT WIFI.",Soft);
+            c.text(20,81,"NO WIFI PROFILES",Pink,2);
+            c.text(20,111,"ADD WIFI TO SYNC TIME AND UPLOAD FILES.",Soft);
         }
         for (size_t i=0;i<draft_.wifiNetworks.size();++i) {
             const int y = 52 + int(i)*26;
             c.fillRect(8,y,236,24,Panel);
-            c.fillRect(8,y,3,24,i == draft_.activeWifi ? Pink : Dim);
-            c.text(17,y+8,i == draft_.activeWifi ? "*" : " ");
-            text(c,30,y+8,draft_.wifiNetworks[i].ssid,34);
+            const auto& profile = draft_.wifiNetworks[i];
+            const bool selected = i == draft_.activeWifi;
+            if (selected) c.fillRect(8,y,3,24,Pink);
+            text(c,17,y+3,profile.ssid,34);
+            const char* access = profile.password.empty() ? "OPEN" : "PASSWORD";
+            char detail[48];
+            std::snprintf(detail,sizeof(detail),"%s%s%s",selected ? "SYNC NETWORK / " : "",
+                          profile.hidden ? "HIDDEN / " : "",access);
+            c.text(17,y+14,detail,Soft);
+            chevron(c,231,y+7);
             const bool saved = std::any_of(original_.wifiNetworks.begin(), original_.wifiNetworks.end(),
-                                          [&](const WifiProfile& p) { return same(p,draft_.wifiNetworks[i]); });
-            button(c,250,y,62,"QR",saved,false,24);
+                                          [&](const WifiProfile& p) { return same(p,profile); });
+            button(c,250,y,62,"SHARE QR",saved,false,24);
         }
-        if (notice_.empty() && !draft_.wifiNetworks.empty()) c.text(8,184,"* UPLOAD NETWORK / QR SHARES SAVED LOGIN",Soft);
         button(c,8,FooterY,148,"BACK");
         button(c,164,FooterY,148,"ADD WIFI",draft_.wifiNetworks.size()<Config::MaxWifiNetworks,true);
         break;
     case Screen::WifiEdit:
         field(c,52,"WIFI NAME / SSID",profile_.ssid.empty() ? "TAP TO ENTER" : profile_.ssid);
-        field(c,90,"PASSWORD",profile_.password.empty() ? "OPEN NETWORK / TAP TO SET" : "******** / TAP TO EDIT");
-        button(c,8,128,148,profile_.hidden ? "HIDDEN: YES" : "HIDDEN: NO",true,false,28);
-        button(c,164,128,148,selectProfile_ ? "SYNC SELECTED" : "USE FOR SYNC",true,selectProfile_,28);
+        field(c,90,"PASSWORD",profile_.password.empty() ? "OPEN NETWORK" : "********");
+        switchRow(c,8,148,"HIDDEN SSID",profile_.hidden);
+        if (draft_.wifiNetworks.empty() || index_ == draft_.activeWifi) {
+            c.fillRect(164,128,148,28,Panel);
+            c.fillRect(164,128,3,28,Pink);
+            c.text(174,138,"SYNC NETWORK");
+        } else switchRow(c,164,148,"USE FOR SYNC",selectProfile_);
         if (index_ < draft_.wifiNetworks.size()) {
             c.text(8,168,"FORGET THIS NETWORK",Soft); c.text(300,168,">");
-        } else c.text(8,168,"KEEP ADDS THIS NETWORK TO YOUR DRAFT.",Soft);
+        } else if (notice_.empty()) c.text(8,168,"KEEP EDITS ADDS THE NETWORK TO YOUR DRAFT.",Soft);
         button(c,8,FooterY,148,"CANCEL EDIT");
         button(c,164,FooterY,148,"KEEP EDITS",true,true);
         break;
     case Screen::Wigle:
         field(c,52,"API NAME",draft_.apiName.empty() ? "TAP TO ENTER" : draft_.apiName);
-        field(c,90,"API TOKEN",draft_.apiToken.empty() ? "TAP TO ENTER" : "******** / TAP TO EDIT");
-        button(c,8,128,304,draft_.donate ? "COMMERCIAL DONATION: ON" : "COMMERCIAL DONATION: OFF",true,false,28);
-        c.text(8,166,"USE API CREDENTIALS, NOT WEBSITE LOGIN.",Soft);
+        field(c,90,"API TOKEN",draft_.apiToken.empty() ? "TAP TO ENTER" : "********");
+        switchRow(c,8,304,"COMMERCIAL DONATION",draft_.donate);
+        c.text(8,166,"ENTER YOUR WIGLE API NAME AND TOKEN.",Soft);
         button(c,8,FooterY,304,"BACK / KEEP EDITS");
         break;
     case Screen::Delete:
         c.fillRect(8,52,304,122,Panel);
-        text(c,20,65,draft_.wifiNetworks[index_].ssid,46);
-        c.text(20,91,"REMOVES THIS WIFI LOGIN FROM THE DRAFT.",Soft);
-        c.text(20,111,"SURVEY RECORDS STAY ON SD.",Soft);
-        c.text(20,143,"SAVE SETTINGS TO APPLY THE REMOVAL.");
-        button(c,8,FooterY,148,"KEEP NETWORK"); button(c,164,FooterY,148,"FORGET",true,true);
+        c.text(20,68,"WIFI PROFILE",Soft);
+        text(c,20,85,draft_.wifiNetworks[index_].ssid,46);
+        c.fillRect(20,106,280,1,Dim);
+        c.text(20,120,"FORGET REMOVES THIS LOGIN FROM YOUR DRAFT.");
+        c.text(20,139,"SAVE CHANGES TO APPLY.",Soft);
+        button(c,8,FooterY,148,"KEEP NETWORK",true,true); button(c,164,FooterY,148,"FORGET");
         break;
     case Screen::Discard:
         c.fillRect(8,52,304,122,Panel);
-        c.text(20,68,"YOU HAVE UNSAVED SETTINGS.");
-        c.text(20,96,"DISCARD KEEPS THE CURRENT CONFIG.",Soft);
-        c.text(20,116,"SURVEY RECORDS ARE NOT AFFECTED.",Soft);
-        c.text(20,145,"KEEP EDITING TO SAVE YOUR CHANGES.");
-        button(c,8,FooterY,148,"KEEP EDITING"); button(c,164,FooterY,148,"DISCARD",true,true);
+        c.text(20,84,"EDITS WILL BE LOST",Pink,2);
+        c.text(20,117,"YOUR LAST SAVED SETTINGS STAY IN USE.",Soft);
+        button(c,8,FooterY,148,"KEEP EDITING",true,true); button(c,164,FooterY,148,"DISCARD");
         break;
     case Screen::Qr: break;
     }
-    if (!notice_.empty()) { c.fillRect(0,181,320,12,Black); text(c,8,184,notice_,50); }
+    if (!notice_.empty()) {
+        const bool home = screen_ == Screen::Home;
+        const int y = home ? 164 : 181, h = home ? 24 : 13;
+        c.fillRect(8,y,304,h,Panel);
+        c.fillRect(8,y,2,h,Pink);
+        text(c,15,y+(h-8)/2,notice_,49);
+    }
 }
 } // namespace warhog::ui
