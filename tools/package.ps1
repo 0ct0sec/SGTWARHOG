@@ -10,8 +10,8 @@ try {
     $short = $revision.Substring(0, 8)
     $buildRoot = Join-Path $projectRoot 'build'
     $receipt = Get-Content -LiteralPath (Join-Path $buildRoot 'build-receipt.json') -Raw | ConvertFrom-Json
-    if (!$receipt.clean_source -or $receipt.revision -ne $revision -or $receipt.idf -ne 'v5.5.4') {
-        throw 'Rebuild this clean revision with ESP-IDF v5.5.4 before packaging.'
+    if (!$receipt.clean_source -or $receipt.revision -ne $revision -or $receipt.idf -ne 'v5.5.5') {
+        throw 'Rebuild this clean revision with ESP-IDF v5.5.5 before packaging.'
     }
     $flash = Get-Content -LiteralPath (Join-Path $buildRoot 'flasher_args.json') -Raw | ConvertFrom-Json
     $destination = Join-Path $projectRoot "output\sgtwarhog-$short"
@@ -62,7 +62,7 @@ The manifest records SHA-256 checksums of all binary artifacts.
     $manifest = [ordered]@{
         project = 'SGT WARHOG'; version = '0.1.0'; revision = $revision
         board = 'Waveshare ESP32-C5-Touch-LCD-2.8'; chip = 'esp32c5'
-        idf = 'v5.5.4'; flash_size = '32MB'; psram = '8MB'; files = $files
+        idf = $receipt.idf; flash_size = '32MB'; psram = '8MB'; files = $files
         hardware_verified = $false; wigle_upload_verified = $false
     }
     $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $destination 'manifest.json') -Encoding utf8

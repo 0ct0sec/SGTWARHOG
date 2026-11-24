@@ -10,10 +10,13 @@
 
 typedef int esp_err_t;
 enum { ESP_OK = 0, ESP_FAIL = -1, ESP_ERR_INVALID_ARG = 2, ESP_ERR_INVALID_STATE = 3,
-       ESP_ERR_NO_MEM = 4, ESP_ERR_TIMEOUT = 5 };
+       ESP_ERR_NO_MEM = 4, ESP_ERR_TIMEOUT = 5, ESP_ERR_NOT_FOUND = 6 };
 #define ESP_RETURN_ON_FALSE(check, err, tag, ...) do { (void)(tag); if (!(check)) return err; } while (0)
 #define ESP_RETURN_ON_ERROR(expr, tag, ...) do { (void)(tag); esp_err_t e = (expr); if (e != ESP_OK) return e; } while (0)
-#define ESP_LOGW(...) ((void)0)
+static inline void fake_log(const char *tag, const char *format, ...) { (void)tag; (void)format; }
+#define ESP_LOGW fake_log
+#define ESP_LOGI fake_log
+#define ESP_LOGE fake_log
 static inline const char *esp_err_to_name(esp_err_t err) { (void)err; return "fake"; }
 
 typedef unsigned TickType_t;
@@ -31,7 +34,8 @@ static inline int xSemaphoreTake(SemaphoreHandle_t m, unsigned ticks) {
 }
 static inline void xSemaphoreGive(SemaphoreHandle_t m) { (void)m; ++fake_unlock_calls; }
 static inline void xSemaphoreGiveFromISR(SemaphoreHandle_t m, BaseType_t *wake) { (void)m; *wake = 0; }
-static inline void vTaskDelay(unsigned ticks) { (void)ticks; }
+static unsigned fake_delayed_ticks;
+static inline void vTaskDelay(unsigned ticks) { fake_delayed_ticks += ticks; }
 
 typedef struct { int type; size_t size; bool timeout_flag; } uart_event_t;
 enum { UART_DATA, UART_BREAK, UART_BUFFER_FULL, UART_FIFO_OVF, UART_FRAME_ERR, UART_PARITY_ERR };
@@ -86,18 +90,27 @@ typedef struct { int i2c_port, sda_io_num, scl_io_num, clk_source, glitch_ignore
                  struct { bool enable_internal_pullup; } flags; } i2c_master_bus_config_t;
 typedef struct { int dev_addr_length, device_address, scl_speed_hz; } i2c_device_config_t;
 static unsigned fake_i2c_probe_count, fake_i2c_add_count, fake_i2c_count_reads, fake_i2c_stream_reads;
+static unsigned fake_i2c_init_count, fake_i2c_reset_count, fake_i2c_probe_failures[128];
+static esp_err_t fake_i2c_reset_result, fake_i2c_initial_probe_error;
 static size_t fake_i2c_stream_size;
 static uint16_t fake_i2c_available;
 static esp_err_t fake_i2c_probe_result, fake_i2c_count_result, fake_i2c_stream_result;
 static inline esp_err_t i2c_new_master_bus(const i2c_master_bus_config_t *c, i2c_master_bus_handle_t *b) {
-    (void)c; *b = (void *)3; return ESP_OK;
+    (void)c; ++fake_i2c_init_count; *b = (void *)3; return ESP_OK;
+}
+static inline esp_err_t i2c_master_bus_reset(i2c_master_bus_handle_t b) {
+    (void)b; ++fake_i2c_reset_count; return fake_i2c_reset_result;
 }
 static inline esp_err_t i2c_master_bus_add_device(i2c_master_bus_handle_t b, const i2c_device_config_t *c,
                                                 i2c_master_dev_handle_t *d) {
     (void)b; (void)c; ++fake_i2c_add_count; *d = (void *)4; return ESP_OK;
 }
 static inline esp_err_t i2c_master_probe(i2c_master_bus_handle_t b, uint8_t a, int timeout) {
-    (void)b; (void)a; (void)timeout; ++fake_i2c_probe_count; return fake_i2c_probe_result;
+    (void)b; (void)timeout; ++fake_i2c_probe_count;
+    if (a < 128 && fake_i2c_probe_failures[a]) {
+        --fake_i2c_probe_failures[a]; return fake_i2c_initial_probe_error;
+    }
+    return fake_i2c_probe_result;
 }
 static inline esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t d, const uint8_t *tx,
                          size_t tx_len, uint8_t *rx, size_t rx_len, int timeout) {

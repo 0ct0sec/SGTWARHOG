@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 if (!$IdfPath) { $IdfPath = Join-Path $projectRoot '.tools\esp-idf' }
 if (!(Test-Path -LiteralPath (Join-Path $IdfPath 'export.ps1'))) {
-    throw 'Install ESP-IDF v5.5.4 for esp32c5; pass -IdfPath to this script.'
+    throw 'Install ESP-IDF v5.5.5 for esp32c5; pass -IdfPath to this script.'
 }
 $systemPython = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312'
 if (Test-Path -LiteralPath (Join-Path $systemPython 'python.exe')) { $env:PATH = "$systemPython;$env:PATH" }

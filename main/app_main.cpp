@@ -210,6 +210,7 @@ void gpsTask(void *) {
                 continue;
             }
             publishGpsTransport(true);
+            ESP_LOGI(Tag, "GPS transport ready after retry");
         }
         int n = hardwareConfig.ddc ? warhog_board_gps_ddc_read(bytes, sizeof(bytes))
                                    : warhog_board_gps_uart_read(bytes, sizeof(bytes), 30);
@@ -748,12 +749,13 @@ extern "C" void app_main() {
     hardwareConfig = {config.ddc, config.gpsBaud, config.brightness};
     publishConfig(config);
     ESP_LOGI(Tag, "GPS configured: %s", config.ddc ? "I2C/DDC at 0x42" : "UART");
-    gpsAvailable = (config.ddc ? warhog_board_gps_ddc_init(0x42)
-                               : warhog_board_gps_uart_init(config.gpsBaud)) == ESP_OK;
+    const esp_err_t gpsInit = config.ddc ? warhog_board_gps_ddc_init(0x42)
+                                         : warhog_board_gps_uart_init(config.gpsBaud);
+    gpsAvailable = gpsInit == ESP_OK;
     if (!gpsAvailable) {
         if (configError.empty())
             copy(model.setupStatus, "GPS TRANSPORT UNAVAILABLE");
-        ESP_LOGW(Tag, "GPS transport unavailable");
+        ESP_LOGW(Tag, "GPS transport unavailable (%s), retrying", esp_err_to_name(gpsInit));
     }
     model.scanning = false;
     copy(model.uploadStatus, !config.wifi()          ? "ADD WIFI IN COMMS"

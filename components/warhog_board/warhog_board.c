@@ -34,7 +34,8 @@ enum {
     CH32_ADDR = 0x24, TOUCH_ADDR = 0x58,
     CH32_DIRECTION = 0x02, CH32_OUTPUT = 0x03, CH32_PWM = 0x05,
     NATIVE_WIDTH = 240, NATIVE_HEIGHT = 320, STRIP_ROWS = 20,
-    I2C_TIMEOUT_MS = 30, GPS_UART_EVENT_COUNT = 64
+    I2C_TIMEOUT_MS = 30, BOOT_PROBE_ATTEMPTS = 16, BOOT_PROBE_DELAY_MS = 100,
+    GPS_UART_EVENT_COUNT = 64
 };
 
 static const char *TAG = "warhog_board";
@@ -56,6 +57,38 @@ static esp_err_t ch32_write(uint8_t reg, uint8_t value)
 {
     const uint8_t command[] = { reg, value };
     return i2c_master_transmit(ch32_dev, command, sizeof(command), I2C_TIMEOUT_MS);
+}
+
+/* Only board_start calls this, before other tasks can use the shared bus. */
+static esp_err_t probe_onboard(const char *name, uint8_t address, bool *reset_used)
+{
+    unsigned attempt = 1;
+    for (;;) {
+        esp_err_t result = i2c_master_probe(i2c_bus, address, I2C_TIMEOUT_MS);
+        if (result == ESP_OK) {
+            if (attempt > 1) ESP_LOGI(TAG, "%s 0x%02x ready on probe %u", name, address, attempt);
+            return ESP_OK;
+        }
+        if ((result != ESP_ERR_NOT_FOUND && result != ESP_ERR_TIMEOUT) || attempt == BOOT_PROBE_ATTEMPTS) {
+            ESP_LOGE(TAG, "%s 0x%02x failed on probe %u: %s", name, address, attempt, esp_err_to_name(result));
+            return result;
+        }
+        if (attempt == 1)
+            ESP_LOGW(TAG, "%s 0x%02x probe: %s; retrying", name, address, esp_err_to_name(result));
+        /* Give a booting peripheral time to acknowledge. A timeout, or five
+         * consecutive NACKs, also warrants one bus clear across both probes. */
+        if (!*reset_used && (result == ESP_ERR_TIMEOUT || attempt == 5)) {
+            *reset_used = true;
+            ESP_LOGW(TAG, "%s 0x%02x probe %u: %s; resetting I2C bus", name, address, attempt, esp_err_to_name(result));
+            result = i2c_master_bus_reset(i2c_bus);
+            if (result != ESP_OK) {
+                ESP_LOGE(TAG, "%s 0x%02x bus reset failed: %s", name, address, esp_err_to_name(result));
+                return result;
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(BOOT_PROBE_DELAY_MS));
+        ++attempt;
+    }
 }
 
 static bool lcd_transfer_done(esp_lcd_panel_io_handle_t io,
@@ -118,7 +151,9 @@ static esp_err_t board_start(void)
     };
     ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(i2c_bus, &device_config, &ch32_dev),
                         TAG, "CH32 device");
-    ESP_RETURN_ON_ERROR(i2c_master_probe(i2c_bus, CH32_ADDR, I2C_TIMEOUT_MS), TAG, "CH32 absent");
+    bool reset_used = false;
+    esp_err_t probe = probe_onboard("CH32", CH32_ADDR, &reset_used);
+    if (probe != ESP_OK) return probe;
     /* CH32 direction bit 1 means output. Only reset and amplifier pins are
      * outputs; RTC_INT and exposed EXIO pins stay inputs. Amplifier stays off. */
     ESP_RETURN_ON_ERROR(ch32_write(CH32_DIRECTION, 0x0B), TAG, "CH32 direction");
@@ -131,7 +166,8 @@ static esp_err_t board_start(void)
     device_config.device_address = TOUCH_ADDR;
     ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(i2c_bus, &device_config, &touch_dev),
                         TAG, "touch device");
-    ESP_RETURN_ON_ERROR(i2c_master_probe(i2c_bus, TOUCH_ADDR, I2C_TIMEOUT_MS), TAG, "touch absent");
+    probe = probe_onboard("CST3530", TOUCH_ADDR, &reset_used);
+    if (probe != ESP_OK) return probe;
     const gpio_config_t touch_gpio = {
         .pin_bit_mask = 1ULL << PIN_TOUCH_INT,
         .mode = GPIO_MODE_INPUT,
