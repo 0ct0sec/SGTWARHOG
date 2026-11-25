@@ -21,12 +21,11 @@ static void ppm(const std::filesystem::path& path, const uint16_t* data, int wid
     }
     if (!out) throw std::runtime_error("preview write failed");
 }
-int main(int argc, char** argv) {
-    if (argc < 2) return 0;
-    std::filesystem::path dir(argv[1]);
+static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     std::filesystem::create_directories(dir);
     std::array<uint16_t, Width * Height> data{};
     Canvas c(data.data());
+    c.setDaylight(daylight);
     Ui ui;
     Model m;
     m.ownerReady = m.radioReady = m.scanning = m.wifiConfigured = m.wigleConfigured = true;
@@ -66,6 +65,7 @@ int main(int argc, char** argv) {
     }
     // Fixture credentials only: previews never read the user's SD configuration.
     warhog::Config config;
+    config.daylight = daylight;
     config.wifiNetworks = {{"COFFEE_AND_POOR_DECISIONS", "test-pass;123", false},
                            {"Guest WiFi", "", false}, {"Hidden Lab", "not-a-real-key", true}};
     SettingsEditor editor;
@@ -74,6 +74,8 @@ int main(int argc, char** argv) {
         editor.render(c); ppm(dir / (std::string(name) + ".ppm"), data.data(), Width, Height);
     };
     editorFrame("config-editor");
+    editor.touch(150,160); editorFrame("display");
+    editor.touch(150,215);
     editor.touch(20,125); editorFrame("config-dirty");
     editor.touch(20,215); editorFrame("config-discard");
     editor.touch(20,215); editor.saving(); editorFrame("config-saving");
@@ -141,6 +143,7 @@ int main(int argc, char** argv) {
     ui.setPage(Page::Survey); m = Model{}; m.scanning = false;
     std::strcpy(m.status, "LOADING SD JOURNAL"); ui.render(c, m, 0);
     ppm(dir / "first-boot.ppm", data.data(), Width, Height);
+    if (daylight) return; // The donor artwork is identical in both schemes.
     // The atlas is drawn by the firmware's real renderer, no approximation.
     std::array<uint16_t, 1008 * 192> atlas{};
     Canvas a(atlas.data(), 1008, 192);
@@ -148,7 +151,7 @@ int main(int argc, char** argv) {
         for (int mood = 0; mood < 7; ++mood) {
             const int x = mood * 144 + 22, y = face * 96 + 8;
             drawPig(a, x, y, 2100, mood, face != 0, false, 0, true);
-            a.text(x + 14, y + 76, face ? "RIGHT" : "LEFT");
+            a.text(x + 14, y + 76, face ? "RIGHT" : "LEFT", Pink);
         }
     ppm(dir / "porkchop-atlas.ppm", atlas.data(), 1008, 192);
     std::array<uint16_t, 1728 * 96> animation{};
@@ -156,5 +159,11 @@ int main(int argc, char** argv) {
     for (int frame = 0; frame < 12; ++frame)
         drawPig(ac, frame * 144 + 22, 14, frame * 80u, 0, true, true);
     ppm(dir / "porkchop-walk.ppm", animation.data(), 1728, 96);
-    std::cout << "Rendered native firmware previews into " << dir << '\n';
+}
+int main(int argc, char** argv) {
+    if (argc < 2) return 0;
+    const std::filesystem::path dir(argv[1]);
+    renderFrames(dir, false);
+    renderFrames(dir / "daylight", true);
+    std::cout << "Rendered Classic and Daylight previews into " << dir << '\n';
 }

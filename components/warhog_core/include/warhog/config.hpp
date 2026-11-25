@@ -19,6 +19,7 @@ struct Config {
     std::string apiName, apiToken, country = "PL";
     uint32_t gpsBaud = 9600;
     uint8_t brightness = 75;
+    bool daylight = false;
     uint16_t screenTimeoutSeconds = 60;
     bool ddc = true, autoSync = false, donate = false, reducedMotion = false;
     const WifiProfile *wifi() const {

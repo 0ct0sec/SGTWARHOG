@@ -4,7 +4,7 @@ Porkchop, promoted to road duty. A touch companion and automatic dual-band Wi-Fi
 
 The 18.40 mm thick [battery enclosure](docs/ENCLOSURE_COMPACT.md) places the 42 × 27 × 6 mm cell and SparkFun NEO-M8U next to each other beneath the display. It includes the STEP assembly, two printable halves, fit coupons and an Ender-3 V3 KE / Creality Hyper PLA slicing workflow. Earlier designs include the [stacked battery case](docs/ENCLOSURE_BATTERY.md) and [USB-only case](docs/ENCLOSURE.md).
 
-The pig comes from the **latest local M5PORKCHOP avatar renderer**. The interface uses M5PORKCHOP's exact **P1NK `0xF92A` on black** palette and classic pixel font. The landscape 320×240 UI uses large page titles, a prominent saved-network total, quiet metric cards, and four touch tabs. The character is ported directly from Porkchop source. Warhog supplies the signals-sergeant commentary. His rank exceeds his antenna. [Voice and UI contract](docs/UI_VOICE.md).
+The M5PORKCHOP avatar uses its original **P1NK `0xF92A` on black** and classic pixel font. The default **Classic** interface pairs a black background with rose accents and pale text. **Daylight** uses navy text and controls on a light blue-gray background. The landscape 320×240 UI uses large page titles, a prominent saved-network total, quiet metric cards, and four touch tabs. The character is ported directly from Porkchop source. Warhog supplies the signals-sergeant commentary. His rank exceeds his antenna. [Voice and UI contract](docs/UI_VOICE.md).
 
 ## Daily use
 
@@ -17,6 +17,8 @@ The pig comes from the **latest local M5PORKCHOP avatar renderer**. The interfac
 The battery icon beside UTC shows the estimated charge in 5% steps. A reading of `--` means the battery voltage is unavailable. USB charging and radio activity can shift the estimate. [Battery sensing](docs/HARDWARE.md#battery-level).
 
 After **60 seconds** without touch, the backlight turns off and the LCD sleeps. Surveying, GPS and SD logging continue. Tap anywhere to wake at the configured brightness. That first tap only wakes the screen, so you can tap over a button or an open keyboard without activating it.
+
+Open **COMMS → Edit Settings → Display** to preview either scheme and adjust brightness in five-percentage-point steps. Choose **Back / Keep Edits → Save Changes** to keep them after reboot. Discarding the draft restores both saved settings.
 
 The pig reacts to discoveries and movement, rests when quiet, and responds to a tap. These animation timers never limit scanning or rewards. There is no offline neglect penalty.
 
@@ -36,7 +38,8 @@ For GPS, operating country and other hardware settings, copy [config/warhog.exam
 | `wigle_api_name`, `wigle_api_token` | WiGLE API credentials from your account, not your website password |
 | `auto_sync` | Opt in to sync when the selected SSID is observed; a selected hidden network gets a bounded connection attempt instead. Retries at most every five minutes; waits while editing |
 | `donate` | WiGLE commercial-use donation flag; defaults false |
-| `brightness` | 5–100 percent |
+| `brightness` | Backlight drive from 5–100 percent, default 75. Adjustable on the Display screen. |
+| `daylight` | Set to `true` for the light display scheme. Defaults to `false` (Classic). |
 | `screen_timeout_seconds` | Seconds of inactivity before the screen turns off. Default 60. Set to 1–3600 seconds, or 0 to keep the screen on. Reboot after editing. |
 | `reduced_motion` | Stops decorative animation |
 

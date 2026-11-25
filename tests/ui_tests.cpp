@@ -1,8 +1,8 @@
 #include "warhog/ui.hpp"
-#include "../components/warhog_ui/ui_theme.hpp"
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstring>
 #include <iostream>
 
@@ -20,7 +20,48 @@ static void expectText(const Frame& actual, int x, int y, int width, const char*
     canvas.text(x,y,text,foreground,scale);
     sameRegion(actual,expected,x,y,width,8*scale);
 }
+// Decode the RGB565 framebuffer exactly as the preview does, then linearize sRGB.
+static double luminance(uint16_t pixel) {
+    const auto linear = [](int code, int maxCode) {
+        const double value = (code * 255 / maxCode) / 255.0;
+        return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * linear(pixel >> 11, 31) + 0.7152 * linear((pixel >> 5) & 63, 63)
+         + 0.0722 * linear(pixel & 31, 31);
+}
+static double contrast(uint16_t a, uint16_t b) {
+    const double x = luminance(a), y = luminance(b);
+    return (std::max(x, y) + 0.05) / (std::min(x, y) + 0.05);
+}
+static void checkPalettes() {
+    Frame frame{};
+    Canvas canvas(frame.data()+1);
+    Ui ui;
+    Model model;
+    for (bool daylight : {false, true}) {
+        canvas.setDaylight(daylight);
+        const auto& p = daylight ? Daylight : Classic;
+        for (auto surface : {p.background, p.panel}) {
+            for (auto ink : {p.text, p.secondary, p.muted, p.accent})
+                assert(contrast(ink, surface) >= 7.0);
+            assert(contrast(p.edge, surface) >= 3.0);
+        }
+        assert(contrast(p.onAccent, p.accent) >= 7.0);
+        for (Page page : {Page::Survey, Page::Avatar, Page::Journal, Page::Settings}) {
+            ui.setPage(page);
+            ui.render(canvas,model,0);
+            assert(canvas.readPixel(0,48) == p.background);
+            expectText(frame,8,5,60,"SGT.WARHOG",p.onAccent,p.accent);
+        }
+        ui.setPage(Page::Survey);
+        ui.render(canvas,model,0);
+        expectText(frame,8,139,180,"NO NETWORK RECEIVED YET",p.text,p.background);
+        assert(canvas.readPixel(168,52) == Black);
+        assert(std::find(frame.begin(),frame.end(),Pink) != frame.end());
+    }
+}
 int main() {
+    checkPalettes();
     Frame target{}; target.front()=target.back()=0xBEEF;
     Canvas c(target.data()+1);
     for (int x : {-80,-4,0,80,248,310,400}) for (int y : {-60,0,100,232,260})
@@ -36,10 +77,10 @@ int main() {
         auto checkBattery = [&](int8_t percent, const char* label, int filled) {
             m.batteryPercent=percent;
             ui.render(c,m,0);
-            expectText(target,152,5,36,label,Black,Pink);
+            expectText(target,152,5,36,label,Classic.onAccent,Classic.accent);
             for (int x=0; x<14; ++x)
-                assert(c.readPixel(130+x,8)==(x<filled ? Black : Pink));
-            expectText(target,234,5,78,"23:59 GPS UTC",Black,Pink);
+                assert(c.readPixel(130+x,8)==(x<filled ? Classic.onAccent : Classic.accent));
+            expectText(target,234,5,78,"23:59 GPS UTC",Classic.onAccent,Classic.accent);
         };
         checkBattery(-1,"--",0);
         checkBattery(0,"~0%",0);
@@ -147,7 +188,7 @@ int main() {
     m.lastSeen=m.lastSaved=true;
     std::strcpy(m.lastSsid,"SHORT"); ui.render(c,m,2100); const auto shortSsid=target;
     std::strcpy(m.lastSsid,"ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"); ui.render(c,m,2100);
-    expectText(target,8,139,192,m.lastSsid,Pink);
+    expectText(target,8,139,192,m.lastSsid,Classic.text);
     sameRegion(target,shortSsid,212,139,108,8);
     sameRegion(target,shortSsid,0,151,320,89);
     m.noticeVisible=true; m.status[0]=0; ui.render(c,m,2100); const auto blank=target;
@@ -164,7 +205,7 @@ int main() {
     auto expectStatus = [&](Activity activity, const char* text) {
         m.activity=activity; m.ledgerFull=false;
         ui.render(c,m,2100);
-        expectText(target,8,151,304,text,theme::Soft);
+        expectText(target,8,151,304,text,Classic.secondary);
     };
     expectStatus(Activity::Retrying,"SCAN FAILED / RETRYING");
     expectStatus(Activity::Exporting,"EXPORTING CSV / SURVEY HELD");
@@ -178,21 +219,21 @@ int main() {
     ui.setPage(Page::Journal); m.receiptCountsValid=false;
     ui.render(c,m,2100); const auto unknown=target;
     for (int x : {14,91,168,245})
-        expectText(target,x,126,61,"--",theme::Soft,theme::Panel,2);
+        expectText(target,x,126,61,"--",Classic.secondary,Classic.panel,2);
     m.receiptCountsValid=true; ui.render(c,m,2100); assert(target!=unknown);
     m.observations=m.geotagged=m.queuedFiles=UINT32_MAX;
     m.processingFiles=4000000001u; m.reviewFiles=4000000002u; m.uploadedFiles=4000000003u;
     ui.render(c,m,2100); assert(target.front()==0xBEEF && target.back()==0xBEEF);
-    expectText(target,14,133,61,"4294967295",Pink,theme::Panel);
-    expectText(target,91,133,61,"4000000001",Pink,theme::Panel);
-    expectText(target,168,133,61,"4000000002",Pink,theme::Panel);
-    expectText(target,245,133,61,"4000000003",Pink,theme::Panel);
+    expectText(target,14,133,61,"4294967295",Classic.accent,Classic.panel);
+    expectText(target,91,133,61,"4000000001",Classic.accent,Classic.panel);
+    expectText(target,168,133,61,"4000000002",Classic.accent,Classic.panel);
+    expectText(target,245,133,61,"4000000003",Classic.accent,Classic.panel);
     ui.setPage(Page::Avatar); ui.render(c,m,1000);
     assert(ui.touch(80,100,m)==Action::None); // visual-only companionship
     ui.render(c,m,1400);
     m.storageReady=false; std::strcpy(m.storageStatus,"JOURNAL WRITE FAILED");
     ui.render(c,m,2100);
-    expectText(target,8,151,304,"JOURNAL WRITE FAILED",theme::Soft);
+    expectText(target,8,151,304,"JOURNAL WRITE FAILED",Classic.secondary);
     assert(ui.touch(-1,240,m)==Action::None);
     std::cout << "UI contracts: operation admission, modal isolation, independent health, bounded rendering, reduced motion\n";
 }

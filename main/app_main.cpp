@@ -27,11 +27,10 @@ QueueHandle_t commands;
 ui::Model model;
 Config config;
 // Boot-only hardware settings remain immutable for GPS/display readers.
-// The survey task alone persists/publishes mutable connection settings.
+// The survey task alone persists and publishes mutable settings.
 struct HardwareConfig {
     bool ddc = true;
     uint32_t gpsBaud = WARHOG_GPS_DEFAULT_BAUD;
-    uint8_t brightness = 100;
     uint16_t screenTimeoutSeconds = 60;
 } hardwareConfig;
 Config savedConfig, pendingConfig;
@@ -269,7 +268,8 @@ void uiTask(void *) {
     ui::Ui view;
     ui::SettingsEditor editor;
     ScreenInput input(nowMs(), hardwareConfig.screenTimeoutSeconds);
-    bool lit = false, blanked = false;
+    uint8_t appliedBrightness = 0;
+    bool blanked = false;
     int8_t batteryPercent = -1;
     uint64_t nextBatteryMs = 0;
     TickType_t wake = xTaskGetTickCount();
@@ -277,10 +277,10 @@ void uiTask(void *) {
         const auto now = nowMs();
         warhog_touch_t touch{};
         const bool valid = warhog_board_touch_read(&touch) == ESP_OK;
-        const bool tapped = input.sample(now, valid, touch.pressed, touch.x, touch.y, lit);
+        const bool tapped = input.sample(now, valid, touch.pressed, touch.x, touch.y, appliedBrightness != 0);
         if (input.idle(now)) {
             if (!blanked) {
-                lit = false;
+                appliedBrightness = 0;
                 blanked = warhog_board_set_brightness(0) == ESP_OK;
             }
             vTaskDelayUntil(&wake, pdMS_TO_TICKS(40));
@@ -324,9 +324,13 @@ void uiTask(void *) {
             }
         }
         snapshot.wifiConnected = networkConnected();
+        bool daylight;
+        uint8_t brightness;
         {
             Lock l(configMutex);
             snapshot.reducedMotion = savedConfig.reducedMotion;
+            daylight = savedConfig.daylight;
+            brightness = savedConfig.brightness;
             if (configComplete) {
                 editor.saveFinished(configSuccess, configMessage.c_str());
                 configComplete = false;
@@ -377,15 +381,18 @@ void uiTask(void *) {
             Lock l(modelMutex);
             snapshot.commandPending = model.commandPending;
         }
-        if (editor.active())
+        if (editor.active()) {
+            brightness = editor.draft().brightness;
             editor.render(canvas);
-        else
+        } else {
+            canvas.setDaylight(daylight);
             view.render(canvas, snapshot, uint32_t(now));
+        }
         if (warhog_board_present(pixels) != ESP_OK) {
             ESP_LOGE(Tag, "Display submit failed");
             vTaskDelay(pdMS_TO_TICKS(1000));
-        } else if (!lit) {
-            lit = warhog_board_set_brightness(hardwareConfig.brightness) == ESP_OK;
+        } else if (brightness != appliedBrightness && warhog_board_set_brightness(brightness) == ESP_OK) {
+            appliedBrightness = brightness;
         }
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(40));
     }
@@ -749,7 +756,7 @@ extern "C" void app_main() {
         ESP_LOGE(Tag, "Invalid configuration; safe defaults in use");
     }
     savedConfig = config;
-    hardwareConfig = {config.ddc, config.gpsBaud, config.brightness, config.screenTimeoutSeconds};
+    hardwareConfig = {config.ddc, config.gpsBaud, config.screenTimeoutSeconds};
     publishConfig(config);
     ESP_LOGI(Tag, "GPS configured: %s", config.ddc ? "I2C/DDC at 0x42" : "UART");
     const esp_err_t gpsInit = config.ddc ? warhog_board_gps_ddc_init(0x42)

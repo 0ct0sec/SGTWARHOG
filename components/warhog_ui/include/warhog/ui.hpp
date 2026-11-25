@@ -1,12 +1,11 @@
 #pragma once
+#include "warhog/palette.hpp"
 #include <cstdint>
 #include <cstddef>
 
 namespace warhog::ui {
 constexpr int Width = 320;
 constexpr int Height = 240;
-constexpr uint16_t Pink = 0xF92A; // Exact M5PORKCHOP P1NK foreground.
-constexpr uint16_t Black = 0x0000;
 
 // A single UI task owns this non-owning RGB565 target. Storage is caller owned.
 class Canvas {
@@ -15,15 +14,20 @@ public:
         : pixels_(pixels), width_(width), height_(height) {}
     int width() const { return width_; }
     int height() const { return height_; }
+    void setDaylight(bool enabled) { palette_ = enabled ? &Daylight : &Classic; }
+    const Palette& palette() const { return *palette_; }
     void* getBuffer() { return pixels_; }
     uint16_t readPixel(int x, int y) const;
     void drawPixel(int x, int y, uint16_t color);
     void fillRect(int x, int y, int w, int h, uint16_t color);
     void drawRect(int x, int y, int w, int h, uint16_t color);
     void drawLine(int x0, int y0, int x1, int y1, uint16_t color);
-    void text(int x, int y, const char* value, uint16_t color = Pink, int scale = 1);
-    void clear(uint16_t color = Black) { fillRect(0, 0, width_, height_, color); }
+    void text(int x, int y, const char* value) { text(x, y, value, palette().text); }
+    void text(int x, int y, const char* value, uint16_t color, int scale = 1);
+    void clear() { clear(palette().background); }
+    void clear(uint16_t color) { fillRect(0, 0, width_, height_, color); }
 private:
+    const Palette* palette_ = &Classic;
     uint16_t* pixels_;
     int width_, height_;
 };

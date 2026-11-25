@@ -53,8 +53,8 @@ void centered(Canvas& c, int x, int y, int w, int h, const char* label, uint16_t
            y + (h - 8 * scale) / 2, label, color, scale);
 }
 void keyFrame(Canvas& c, int x, int y, int w, int h) {
-    c.fillRect(x, y, w, h, Panel);
-    c.drawRect(x, y, w, h, Dim);
+    c.fillRect(x, y, w, h, c.palette().panel);
+    c.drawRect(x, y, w, h, c.palette().edge);
 }
 } // namespace
 
@@ -134,6 +134,7 @@ SoftKeyboard::Result SoftKeyboard::touch(int x, int y) {
     return Result::None;
 }
 void SoftKeyboard::render(Canvas& c) const {
+    const auto& colors = c.palette();
     if (!active_) return;
     c.clear();
     char count[48];
@@ -144,10 +145,10 @@ void SoftKeyboard::render(Canvas& c) const {
     std::string heading = glyphPreview(title_, false);
     if (heading.size() > titleCells) heading.resize(titleCells);
     c.text(Pad, 6, heading.c_str());
-    c.text(countX, 6, count, Soft);
+    c.text(countX, 6, count, colors.secondary);
     if (secret_) {
         keyFrame(c, RevealX, 0, RevealWidth, 20);
-        centered(c, RevealX, 0, RevealWidth, 20, revealed_ ? "HIDE" : "SHOW", Pink, 1);
+        centered(c, RevealX, 0, RevealWidth, 20, revealed_ ? "HIDE" : "SHOW", colors.accent, 1);
     }
     // Keep the insertion tail and a steady caret visible. Non-ASCII imported
     // code points render as one '?' because the native panel font is ASCII.
@@ -158,14 +159,14 @@ void SoftKeyboard::render(Canvas& c) const {
     const int textX = scrolled ? 20 : 8;
     keyFrame(c, 4, 20, Width - 8, 20);
     if (scrolled) {
-        c.drawLine(8, 29, 15, 29, Pink);
-        c.drawLine(8, 29, 11, 26, Pink);
-        c.drawLine(8, 29, 11, 32, Pink);
+        c.drawLine(8, 29, 15, 29, colors.accent);
+        c.drawLine(8, 29, 11, 26, colors.accent);
+        c.drawLine(8, 29, 11, 32, colors.accent);
     }
-    c.text(textX, 22, preview.c_str(), Pink, 2);
+    c.text(textX, 22, preview.c_str(), colors.text, 2);
     const int caretX = textX + static_cast<int>(preview.size()) * 12;
-    c.fillRect(caretX, 35, 8, 2, Pink);
-    if (draft_.size() >= limit_) c.drawLine(caretX, 33, caretX + 7, 33, Pink);
+    c.fillRect(caretX, 35, 8, 2, colors.accent);
+    if (draft_.size() >= limit_) c.drawLine(caretX, 33, caretX + 7, 33, colors.accent);
     for (int row = 0; row < 4; ++row) {
         const char* keys = page_ == 2 ? Symbols[row] : Letters[row];
         const int n = static_cast<int>(std::strlen(keys));
@@ -174,18 +175,18 @@ void SoftKeyboard::render(Canvas& c) const {
             const int x = left + i * (KeyWidth + Gap), y = KeyY + row * (RowHeight + Gap);
             keyFrame(c, x, y, KeyWidth, RowHeight);
             const char label[] = {keyCharacter(keys[i], page_, row), '\0'};
-            centered(c, x, y, KeyWidth, RowHeight, label, Pink, 2);
+            centered(c, x, y, KeyWidth, RowHeight, label, colors.text, 2);
         }
     }
     const char* labels[] = {page_ == 0 ? "ABC" : page_ == 1 ? "!@#" : "abc", "BKSP", "SPACE", "OK", "CANCEL"};
-    c.fillRect(Pad, CommandY - 2, Width - 2 * Pad, 1, Dim);
+    c.fillRect(Pad, CommandY - 2, Width - 2 * Pad, 1, colors.edge);
     int left = Pad;
     for (int i = 0; i < 5; ++i) {
         const int w = CommandUnits[i] * CommandUnitWidth;
         const bool highlight = i == 3 || (i == 0 && page_ != 0);
         keyFrame(c, left, CommandY, w, RowHeight);
-        if (highlight) c.fillRect(left, CommandY, w, RowHeight, Pink);
-        centered(c, left, CommandY, w, RowHeight, labels[i], highlight ? Black : Pink, 1);
+        if (highlight) c.fillRect(left, CommandY, w, RowHeight, colors.accent);
+        centered(c, left, CommandY, w, RowHeight, labels[i], highlight ? colors.onAccent : colors.accent, 1);
         left += w + Gap;
     }
 }

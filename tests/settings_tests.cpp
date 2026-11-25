@@ -29,7 +29,8 @@ static bool isQr(const SettingsEditor& editor) {
 static bool same(const Config& a, const Config& b) {
     if (a.activeWifi != b.activeWifi || a.wifiNetworks.size() != b.wifiNetworks.size() ||
         a.apiName != b.apiName || a.apiToken != b.apiToken || a.country != b.country ||
-        a.gpsBaud != b.gpsBaud || a.brightness != b.brightness || a.ddc != b.ddc ||
+        a.gpsBaud != b.gpsBaud || a.brightness != b.brightness || a.daylight != b.daylight ||
+        a.screenTimeoutSeconds != b.screenTimeoutSeconds || a.ddc != b.ddc ||
         a.autoSync != b.autoSync || a.donate != b.donate || a.reducedMotion != b.reducedMotion) return false;
     for (size_t i = 0; i < a.wifiNetworks.size(); ++i) {
         const auto& x = a.wifiNetworks[i]; const auto& y = b.wifiNetworks[i];
@@ -90,6 +91,8 @@ static void assertQr(const SettingsEditor& editor, const WifiProfile& profile) {
     const auto actual = frame(editor);
     Frame expected{};
     Canvas canvas(expected.data() + 1);
+    canvas.setDaylight(editor.draft().daylight);
+    canvas.clear();
     WifiQr qr;
     assert(qr.encode(profile.ssid, profile.password,
                      profile.password.empty() ? WifiQrSecurity::Open : WifiQrSecurity::Wpa, profile.hidden));
@@ -216,6 +219,38 @@ int main() {
     assert(editor.touch(180, 210) == Result::Save);
     editor.saving(); editor.saveFinished(true, "SAVED");
     assert(!editor.dirty() && !editor.draft().reducedMotion);
+    editor.start(source);
+
+    // Preview either scheme, adjust an arbitrary stored PWM percentage, then discard.
+    tap(editor, 120, 162);
+    const auto classicScreen = frame(editor);
+    tap(editor, 190, 82);
+    assert(editor.draft().daylight && !source.daylight && editor.dirty());
+    assert(frame(editor)[1 + 18 * Width] != classicScreen[1 + 18 * Width]);
+    tap(editor, 40, 82);
+    assert(!editor.dirty() && frame(editor) == classicScreen);
+    tap(editor, 190, 148);
+    assert(editor.draft().brightness == 47 && source.brightness == 42);
+    tap(editor, 40, 148);
+    assert(!editor.dirty());
+    for (int i = 0; i < 20; ++i) tap(editor, 40, 148);
+    assert(editor.draft().brightness == 5);
+    for (int i = 0; i < 25; ++i) tap(editor, 190, 148);
+    assert(editor.draft().brightness == 100);
+    tap(editor, 190, 82);
+    back(editor); back(editor);
+    assert(editor.touch(180, 210) == Result::Close);
+    editor.start(source);
+    assert(!editor.dirty() && !editor.draft().daylight && editor.draft().brightness == 42);
+    tap(editor, 120, 162); tap(editor, 190, 82); tap(editor, 40, 148); back(editor);
+    assert(editor.touch(180, 210) == Result::Save);
+    editor.saving(); editor.saveFinished(false, "SD FULL");
+    assert(editor.dirty() && editor.draft().daylight);
+    assert(editor.touch(180, 210) == Result::Save);
+    editor.saving(); editor.saveFinished(true, "SAVED");
+    assert(!editor.dirty() && editor.draft().daylight && editor.draft().brightness == 37);
+    wifi(editor); tap(editor, 275, 60);
+    assertQr(editor, source.wifiNetworks[0]);
     editor.start(source);
 
     // Empty/short credentials and duplicate names cannot enter the draft list.

@@ -3,6 +3,7 @@
   "gps_baud": 9600,
   "gps_transport": "ddc",
   "brightness": 75,
+  "daylight": false,
   "screen_timeout_seconds": 60,
   "reduced_motion": false,
   "wifi_networks": [],

@@ -205,7 +205,8 @@ bool parseConfig(const std::string &text, Config &config, std::string &error) {
         ok = ok && wigle::unsignedInteger(v, 0, Config::MaxScreenTimeoutSeconds, seconds);
         parsed.screenTimeoutSeconds = uint16_t(seconds);
     }
-    ok = ok && jsonBool(root, "auto_sync", parsed.autoSync) &&
+    ok = ok && jsonBool(root, "daylight", parsed.daylight) &&
+         jsonBool(root, "auto_sync", parsed.autoSync) &&
          jsonBool(root, "donate", parsed.donate) &&
          jsonBool(root, "reduced_motion", parsed.reducedMotion);
     if (!ok)
@@ -263,6 +264,7 @@ std::string serialize(const Config &config) {
            ",\n  \"gps_transport\": " + quoted(config.ddc ? "ddc" : "uart") +
            ",\n  \"gps_baud\": " + std::to_string(config.gpsBaud) +
            ",\n  \"brightness\": " + std::to_string(config.brightness) +
+           ",\n  \"daylight\": " + (config.daylight ? "true" : "false") +
            ",\n  \"screen_timeout_seconds\": " + std::to_string(config.screenTimeoutSeconds) +
            ",\n  \"auto_sync\": " + (config.autoSync ? "true" : "false") +
            ",\n  \"donate\": " + (config.donate ? "true" : "false") +

@@ -19,9 +19,37 @@ def convert(path):
     out.write_bytes(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',width,height,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(raw,9))+chunk(b'IEND',b''))
     return out
 
-dir=Path(sys.argv[1] if len(sys.argv)>1 else 'output/ui')
-files=[convert(path) for path in sorted(dir.glob('*.ppm'))]
-assert files, 'run ui_preview first'
-body=''.join(f'<figure><figcaption>{html.escape(p.stem)}</figcaption><img src="{p.name}"></figure>' for p in files if p.stem!='porkchop-walk')
-(dir/'index.html').write_text('''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>SGT.WARHOG native UI evidence</title><style>body{background:#10070b;color:#ff2552;font:14px monospace;margin:32px}h1{font-size:22px}main{display:flex;gap:24px;flex-wrap:wrap}figure{margin:0}figcaption{padding:8px 0;text-transform:uppercase}img{image-rendering:pixelated;border:1px solid #81203a;max-width:100%;width:640px}#walk{height:192px;width:288px;background-image:url(porkchop-walk.png);background-size:3456px 192px;image-rendering:pixelated;animation:walk 0.96s steps(12) infinite}@keyframes walk{to{background-position:-3456px 0}}@media(prefers-reduced-motion:reduce){#walk{animation:none}}</style><h1>SGT.WARHOG / native 320 x 240</h1><p>Frames rendered by the compiled firmware C++ renderer. Demo telemetry is synthetic. This is host visual evidence, not panel or touch acceptance.</p><div id="walk" role="img" aria-label="Exact M5PORKCHOP walk renderer, twelve frames"></div><main>'''+body+'</main></html>',encoding='utf-8')
-print(dir/'index.html')
+root = Path(sys.argv[1] if len(sys.argv) > 1 else 'output/ui')
+frames = {path.stem: convert(path) for path in sorted(root.glob('*.ppm'))}
+daylight = {path.stem: convert(path) for path in sorted((root/'daylight').glob('*.ppm'))}
+assert frames, 'run ui_preview first'
+
+def figure(path, label):
+    src = html.escape(path.relative_to(root).as_posix(), quote=True)
+    return f'<figure><figcaption>{label}</figcaption><img alt="{label} {html.escape(path.stem)}" src="{src}"></figure>'
+
+sections = []
+first = ['survey', 'avatar', 'journal', 'settings', 'display']
+for name in first + sorted(frames.keys() - set(first)):
+    if name not in frames or name == 'porkchop-walk':
+        continue
+    pair = figure(frames[name], 'Classic' if name in daylight else 'Native renderer')
+    if name in daylight:
+        pair += figure(daylight[name], 'Daylight')
+    sections.append(f'<section><h2>{html.escape(name.replace("-", " "))}</h2><div>{pair}</div></section>')
+
+style = """
+body{background:#f0f3f5;color:#172e40;font:16px system-ui,sans-serif;margin:2rem auto;padding:0 1rem;max-width:1020px}
+h1{font-size:1.6rem}h2{font-size:1.1rem;text-transform:capitalize}section{margin:2rem 0}
+section div{display:flex;gap:1rem;flex-wrap:wrap}figure{margin:0;flex:1 1 300px}
+figcaption{color:#364f61;margin:.4rem 0}img{display:block;width:100%;height:auto;image-rendering:pixelated}
+#walk{height:96px;width:144px;background-image:url(porkchop-walk.png);background-size:1728px 96px;
+image-rendering:pixelated;animation:walk .96s steps(12) infinite}@keyframes walk{to{background-position:-1728px 0}}
+@media(prefers-reduced-motion:reduce){#walk{animation:none}}
+"""
+page = ('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+        f'<title>WARHOG display comparison</title><style>{style}</style><main><h1>WARHOG display comparison</h1>'
+        '<p>Native 320 &times; 240 firmware frames with synthetic telemetry. Screen brightness depends on the device backlight.</p>'
+        + ''.join(sections) + '<div id="walk" role="img" aria-label="Porkchop walking"></div></main></html>')
+(root/'index.html').write_text(page, encoding='utf-8')
+print(root/'index.html')

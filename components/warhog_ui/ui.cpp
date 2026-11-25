@@ -24,11 +24,11 @@ bool working(const Model& m) {
     return m.commandPending || m.uploadBusy || m.activity == Activity::Exporting ||
            m.activity == Activity::Synchronizing || m.activity == Activity::Saving;
 }
-void textRight(Canvas& c, int right, int y, const char* s, uint16_t col = Pink, int scale = 1) {
-    c.text(right - static_cast<int>(std::strlen(s)) * 6 * scale, y, s, col, scale);
+void textRight(Canvas& c, int right, int y, const char* s, uint16_t col) {
+    c.text(right - static_cast<int>(std::strlen(s)) * 6, y, s, col);
 }
 void boundedText(Canvas& c, int x, int y, const char* s, size_t capacity,
-                 int maxChars, uint16_t color = Pink, int scale = 1) {
+                 int maxChars, uint16_t color) {
     char line[64]{};
     const int limit = std::min(maxChars, 63);
     int count = 0;
@@ -40,7 +40,7 @@ void boundedText(Canvas& c, int x, int y, const char* s, size_t capacity,
     if (count == limit && count < static_cast<int>(capacity) && s[count] && count > 2) {
         line[count-1] = '.'; line[count-2] = '.';
     }
-    c.text(x, y, line, color, scale);
+    c.text(x, y, line, color);
 }
 // Double-size glyphs with a one-pixel letter gap fit the wide touch controls.
 int largeAdvance(char ch) { return ch == ' ' ? 5 : 11; }
@@ -82,32 +82,34 @@ const char* activityLabel(const Model& m) {
 }
 void badge(Canvas& c, const char* label) {
     const int w = static_cast<int>(std::strlen(label)) * 6 + 16;
-    c.fillRect(312 - w, 25, w, 18, Panel);
-    c.text(320 - w, 30, label, Soft);
+    c.fillRect(312 - w, 25, w, 18, c.palette().panel);
+    c.text(320 - w, 30, label, c.palette().secondary);
 }
 void number(char* out, size_t size, uint64_t n) {
     std::snprintf(out, size, "%llu", static_cast<unsigned long long>(n));
 }
 void topRail(Canvas& c, const Model& m) {
+    const auto& colors = c.palette();
     c.clear();
-    c.fillRect(0, 0, Width, 17, Pink);
-    c.text(8, 5, "SGT.WARHOG", Black);
-    c.drawRect(128, 4, 18, 9, Black);
-    c.fillRect(146, 6, 2, 5, Black);
+    c.fillRect(0, 0, Width, 17, colors.accent);
+    c.text(8, 5, "SGT.WARHOG", colors.onAccent);
+    c.drawRect(128, 4, 18, 9, colors.onAccent);
+    c.fillRect(146, 6, 2, 5, colors.onAccent);
     char level[8] = "--";
     const int percent = m.batteryPercent;
     if (percent >= 0 && percent <= 100) {
-        c.fillRect(130, 6, (14 * percent + 50) / 100, 5, Black);
+        c.fillRect(130, 6, (14 * percent + 50) / 100, 5, colors.onAccent);
         std::snprintf(level, sizeof(level), "~%d%%", percent);
     }
-    c.text(152, 5, level, Black);
+    c.text(152, 5, level, colors.onAccent);
     char clock[32];
     const char* source = !m.timeValid ? "UTC" : m.timeFromGps ? "GPS UTC" : "NTP UTC";
     std::snprintf(clock, sizeof(clock), "%.5s %s", m.timeValid ? m.time : "--:--", source);
-    textRight(c, 312, 5, clock, Black);
+    textRight(c, 312, 5, clock, colors.onAccent);
 }
 void chrome(Canvas& c, const Model& m, Page page) {
-    c.text(8, 26, Tabs[static_cast<unsigned>(page)], Pink, 2);
+    const auto& colors = c.palette();
+    c.text(8, 26, Tabs[static_cast<unsigned>(page)], colors.accent, 2);
     if (page == Page::Avatar) {
         char tour[20];
         std::snprintf(tour, sizeof(tour), "TOUR %u", unsigned(m.reincarnations) + 1);
@@ -115,50 +117,52 @@ void chrome(Canvas& c, const Model& m, Page page) {
     } else {
         badge(c, activityLabel(m));
     }
-    c.fillRect(8, 46, 304, 1, Dim);
+    c.fillRect(8, 46, 304, 1, colors.edge);
     for (int i=0; i<4; ++i) {
         const int x = i * 80;
         const bool selected = static_cast<int>(page) == i;
-        c.fillRect(x, NavY, 80, Height - NavY, selected ? Pink : Panel);
-        c.fillRect(x, NavY, 80, selected ? 3 : 1, selected ? Soft : Dim);
-        if (i) c.fillRect(x, NavY, 1, Height - NavY, Black);
+        c.fillRect(x, NavY, 80, Height - NavY, selected ? colors.accent : colors.panel);
+        c.fillRect(x, NavY, 80, selected ? 3 : 1, selected ? colors.onAccent : colors.edge);
+        if (i) c.fillRect(x, NavY, 1, Height - NavY, colors.background);
         const char ordinal[] = {'0', static_cast<char>('1' + i), 0};
-        c.text(x + 5, 208, ordinal, selected ? Black : Muted);
-        largeLabel(c, x + 5, 220, Tabs[i], selected ? Black : Soft);
+        c.text(x + 5, 208, ordinal, selected ? colors.onAccent : colors.muted);
+        largeLabel(c, x + 5, 220, Tabs[i], selected ? colors.onAccent : colors.secondary);
     }
 }
-void notice(Canvas& c, const Model& m, const char* fallback, uint16_t color = Soft) {
+void notice(Canvas& c, const Model& m, const char* fallback) {
     const char* value = m.noticeVisible ? m.status : fallback;
     size_t capacity = m.noticeVisible ? sizeof(m.status) : std::strlen(fallback)+1;
     if (m.activity == Activity::Synchronizing || m.uploadBusy) {
         value = m.uploadStatus; capacity = sizeof(m.uploadStatus);
     }
-    boundedText(c, 8, 151, value, capacity, 50, m.noticeVisible ? Pink : color);
+    boundedText(c, 8, 151, value, capacity, 50, m.noticeVisible ? c.palette().accent : c.palette().secondary);
 }
 void survey(Canvas& c, const Model& m, uint32_t now) {
+    const auto& colors = c.palette();
     char line[64];
     const bool countsReady = m.storageReady || m.ownerReady;
-    c.fillRect(8, 52, 156, 69, Panel);
-    c.text(15, 56, "NETWORKS ON FILE", Soft);
+    c.fillRect(8, 52, 156, 69, colors.panel);
+    c.text(15, 56, "NETWORKS ON FILE", colors.secondary);
     number(line, sizeof(line), uint64_t(m.networks24) + m.networks5);
-    c.text(15, 68, countsReady ? line : "--", Pink, std::strlen(line) > 7 ? 2 : 3);
-    c.fillRect(83, 96, 1, 20, Dim);
-    c.text(15, 96, "2.4 GHz", Soft);
-    c.text(92, 96, "5 GHz", Soft);
+    c.text(15, 68, countsReady ? line : "--", colors.accent, std::strlen(line) > 7 ? 2 : 3);
+    c.fillRect(83, 96, 1, 20, colors.edge);
+    c.text(15, 96, "2.4 GHz", colors.secondary);
+    c.text(92, 96, "5 GHz", colors.secondary);
     number(line, sizeof(line), m.networks24);
     c.text(15, 108, countsReady ? line : "--");
     number(line, sizeof(line), m.networks5);
     c.text(92, 108, countsReady ? line : "--");
     const bool discovery = m.lastDiscoveryMs && static_cast<uint32_t>(now-m.lastDiscoveryMs) < 1300;
-    drawPig(c, 188, 65, now, discovery ? 2 : m.scanning ? 3 : 0, true, m.scanning,
+    c.fillRect(168, 51, 144, 86, Black);
+    drawPig(c, 188, 69, now, discovery ? 2 : m.scanning ? 3 : 0, true, m.scanning,
             m.selectedCosmetic, m.reducedMotion);
     if (m.lastSeen) {
-        c.text(8, 127, m.lastSaved ? "LAST RX / SAVED" : m.lastUnchanged ? "LAST RX / UNCHANGED" : "LAST RX / NOT SAVED", Soft);
-        boundedText(c, 8, 139, m.lastSsid, sizeof(m.lastSsid), 32);
+        c.text(8, 127, m.lastSaved ? "LAST RX / SAVED" : m.lastUnchanged ? "LAST RX / UNCHANGED" : "LAST RX / NOT SAVED", colors.secondary);
+        boundedText(c, 8, 139, m.lastSsid, sizeof(m.lastSsid), 32, colors.text);
         std::snprintf(line, sizeof(line), "CH %u  %d dBm", unsigned(m.lastChannel), int(m.lastRssi));
-        textRight(c, 312, 139, line, Soft);
+        textRight(c, 312, 139, line, colors.secondary);
     } else {
-        c.text(8, 127, "LAST RX", Soft);
+        c.text(8, 127, "LAST RX", colors.secondary);
         c.text(8, 139, "NO NETWORK RECEIVED YET");
     }
     const char* state = m.activity == Activity::RadioError ? "RADIO / SURVEY OWNER UNAVAILABLE" :
@@ -171,13 +175,13 @@ void survey(Canvas& c, const Model& m, uint32_t now) {
         m.activity == Activity::Paused ? "SURVEY PAUSED BY YOU" :
         m.ledgerFull ? "CAPTURE CONTINUES / XP LEDGER FULL" : "PASSIVE SURVEY / RECORDING TO SD";
     notice(c, m, state);
-    c.fillRect(8, ActionY, 216, 32, Panel);
-    c.fillRect(133, ActionY+5, 1, 22, Dim);
-    c.text(14, 169, "GPS FIX", Soft);
-    c.text(140, 169, "CHANNEL", Soft);
+    c.fillRect(8, ActionY, 216, 32, colors.panel);
+    c.fillRect(133, ActionY+5, 1, 22, colors.edge);
+    c.text(14, 169, "GPS FIX", colors.secondary);
+    c.text(140, 169, "CHANNEL", colors.secondary);
     if (m.gpsFresh) {
         std::snprintf(line, sizeof(line), "%s %u SAT / %.0fm", fixLabel(m), unsigned(m.satellites), double(m.accuracyM));
-        boundedText(c, 14, 183, line, sizeof(line), 19);
+        boundedText(c, 14, 183, line, sizeof(line), 19, colors.text);
     } else c.text(14, 183, "NO FIX");
     if (m.activity == Activity::Surveying && m.scanning && m.scanChannel && m.channelCount) {
         std::snprintf(line, sizeof(line), "%u  (%u/%u)", unsigned(m.scanChannel), unsigned(m.channelIndex), unsigned(m.channelCount));
@@ -192,24 +196,26 @@ unsigned earnedCount(const Model& m) {
     return earned;
 }
 void avatar(Canvas& c, const Model& m, uint32_t now, bool sleeping, bool reacting, uint32_t age) {
+    const auto& colors = c.palette();
     char line[48];
     const bool discovery = m.lastDiscoveryMs && static_cast<uint32_t>(now-m.lastDiscoveryMs) < 1300;
     const float t = std::min<uint32_t>(age,400u)/400.0f;
     const int hop = !m.reducedMotion && reacting ? int(4.0f*t*(1.0f-t)*8.0f) : 0;
+    c.fillRect(8, 49, 152, 98, Black);
     drawPig(c, 30, 77-hop, now, sleeping ? 4 : reacting || discovery ? 2 : 1,
             true, !sleeping && m.speedKph>2.0f, m.selectedCosmetic, m.reducedMotion);
-    c.fillRect(8, 145, 152, 1, Dim);
-    c.fillRect(168, 52, 144, 92, Panel);
-    boundedText(c, 176, 60, m.title, sizeof(m.title), 21, Soft);
-    c.text(176, 90, "LEVEL", Soft);
+    c.fillRect(8, 147, 152, 1, colors.edge);
+    c.fillRect(168, 52, 144, 92, colors.panel);
+    boundedText(c, 176, 60, m.title, sizeof(m.title), 21, colors.secondary);
+    c.text(176, 90, "LEVEL", colors.secondary);
     std::snprintf(line, sizeof(line), "%u", unsigned(m.level));
-    c.text(212, 77, line, Pink, 3);
+    c.text(212, 77, line, colors.accent, 3);
     const unsigned percent = std::min<unsigned>(m.levelPercent, 100);
-    c.fillRect(176, 110, 128, 4, Dim);
-    c.fillRect(176, 110, 128*percent/100, 4, Pink);
-    c.text(176, 124, m.level >= 100 ? "MAX LEVEL" : "LEVEL PROGRESS", Soft);
+    c.drawRect(175, 109, 130, 6, colors.edge);
+    c.fillRect(176, 110, 128*percent/100, 4, colors.accent);
+    c.text(176, 124, m.level >= 100 ? "MAX LEVEL" : "LEVEL PROGRESS", colors.secondary);
     std::snprintf(line, sizeof(line), "%u%%", percent);
-    textRight(c, 304, 124, line);
+    textRight(c, 304, 124, line, colors.text);
     const char* caption = sleeping ? "RESTING / TAP WARHOG TO WAKE" :
         reacting ? "MORALE UP. SKILLS UNCHANGED." : "TAP WARHOG / MY RANK EXCEEDS MY ANTENNA.";
     notice(c, m, !m.storageReady ? m.storageStatus : working(m) ? "WORK IN PROGRESS / PLEASE WAIT" : caption);
@@ -219,19 +225,20 @@ void avatar(Canvas& c, const Model& m, uint32_t now, bool sleeping, bool reactin
     button(c, Rebirth, m.level<100 ? "LV100 REBIRTH" : !m.storageReady ? "SD REQUIRED" : "REBIRTH", actionAvailable(Action::Reincarnate,m));
 }
 void metric(Canvas& c, Rect tile, const char* title, uint32_t value, int maxScale, bool valid=true) {
-    c.fillRect(tile.x, tile.y, tile.w, tile.h, Panel);
-    c.text(tile.x+6, tile.y+4, title, Soft);
+    const auto& colors = c.palette();
+    c.fillRect(tile.x, tile.y, tile.w, tile.h, colors.panel);
+    c.text(tile.x+6, tile.y+4, title, colors.secondary);
     char digits[16];
     number(digits, sizeof(digits), value);
     const char* label = valid ? digits : "--";
     const int scale = std::min(maxScale, (tile.w-12) / (6*static_cast<int>(std::strlen(label))));
-    c.text(tile.x+6, tile.y+tile.h-4-7*scale, label, valid ? Pink : Soft, scale);
+    c.text(tile.x+6, tile.y+tile.h-4-7*scale, label, valid ? colors.accent : colors.secondary, scale);
 }
 void journal(Canvas& c, const Model& m) {
     metric(c,{8,52,148,41},"OBSERVATIONS",m.observations,3);
     metric(c,{164,52,148,41},"MAPPED NETWORKS",m.geotagged,3);
-    c.text(8,98,"UPLOAD FILES",Soft);
-    c.fillRect(86,101,226,1,Dim);
+    c.text(8,98,"UPLOAD FILES",c.palette().secondary);
+    c.fillRect(86,101,226,1,c.palette().edge);
     metric(c,{8,110,73,34},"READY",m.queuedFiles,2,m.receiptCountsValid);
     metric(c,{85,110,73,34},"PROCESSING",m.processingFiles,2,m.receiptCountsValid);
     metric(c,{162,110,73,34},"REVIEW",m.reviewFiles,2,m.receiptCountsValid);
@@ -251,14 +258,15 @@ constexpr uint16_t PinIcon[] = {
     0x1F8,0x30C,0x606,0x666,0x666,0x606,0x30C,0x198,0x0F0,0x060,0x060,0x000
 };
 void commsRow(Canvas& c, int y, const char* title, const char* value, const uint16_t (&icon)[12]) {
-    c.fillRect(8,y,304,26,Panel);
+    const auto& colors = c.palette();
+    c.fillRect(8,y,304,26,colors.panel);
     for (int row=0; row<12; ++row) {
         for (int col=0; col<12; ++col) {
-            if (icon[row] & (0x800u >> col)) c.drawPixel(16+col,y+7+row,Pink);
+            if (icon[row] & (0x800u >> col)) c.drawPixel(16+col,y+7+row,colors.accent);
         }
     }
-    c.text(38,y+9,title,Soft);
-    textRight(c,304,y+9,value);
+    c.text(38,y+9,title,colors.secondary);
+    textRight(c,304,y+9,value,colors.text);
 }
 void settings(Canvas& c, const Model& m) {
     commsRow(c,54,"WI-FI",m.wifiConnected ? "CONNECTED" : m.wifiConfigured ? "SAVED / OFFLINE" : "ADD A NETWORK",WifiIcon);
@@ -274,41 +282,53 @@ void settings(Canvas& c, const Model& m) {
     button(c,Right,working(m) ? "WORKING..." : "SYNC NOW",actionAvailable(Action::Sync,m));
 }
 void achievements(Canvas& c, const Model& m) {
+    const auto& colors = c.palette();
     static const char* const names[]={"FIRST CONTACT","TEN ON FILE","CENTURION","1K FIELD NOTES","5K PAPER TRAIL","5 GHZ SCOUT","DUAL BAND","MAP DETAIL","FUSED FIX","HIDDEN SSID","WPA3 SPOTTER","LEVEL 100","RE-ENLISTED"};
-    c.text(8,26,"SERVICE RECORD",Pink,2);
+    c.text(8,26,"SERVICE RECORD",colors.accent,2);
     char total[20];
     std::snprintf(total,sizeof(total),"%u/13 EARNED",earnedCount(m));
     badge(c,total);
-    c.fillRect(8,46,304,1,Dim);
+    c.fillRect(8,46,304,1,colors.edge);
     for (unsigned i=0;i<13;++i) {
         const bool earned=m.achievements&(uint64_t{1}<<i);
         const int x=8+(i/7)*156,y=54+(i%7)*21;
         if (earned) {
-            c.fillRect(x,y,148,18,Panel);
-            c.drawLine(x+5,y+9,x+7,y+11,Pink);
-            c.drawLine(x+7,y+11,x+12,y+6,Pink);
-        } else c.drawRect(x+6,y+5,7,7,Dim);
-        c.text(x+20,y+5,names[i],earned ? Pink : Muted);
+            c.fillRect(x,y,148,18,colors.panel);
+            c.drawLine(x+5,y+9,x+7,y+11,colors.accent);
+            c.drawLine(x+7,y+11,x+12,y+6,colors.accent);
+        } else c.drawRect(x+6,y+5,7,7,colors.edge);
+        c.text(x+20,y+5,names[i],earned ? colors.accent : colors.muted);
     }
     button(c,{8,NavY,304,30},"TAP ANYWHERE TO RETURN",true,true);
 }
 void rebirth(Canvas& c, const Model& m) {
-    c.text(8,26,"RE-ENLIST?",Pink,2);
-    c.fillRect(8,46,304,1,Dim);
-    c.fillRect(8,56,304,52,Panel);
-    c.text(16,63,"NEXT TOUR",Soft);
-    c.text(16,81,"RETURN TO LEVEL 1",Pink,2);
-    c.text(8,122,"NETWORKS AND ACHIEVEMENTS STAY.",Soft);
-    c.text(8,138,"UNLOCKED LOOKS STAY AVAILABLE.",Soft);
+    const auto& colors = c.palette();
+    c.text(8,26,"RE-ENLIST?",colors.accent,2);
+    c.fillRect(8,46,304,1,colors.edge);
+    c.fillRect(8,56,304,52,colors.panel);
+    c.text(16,63,"NEXT TOUR",colors.secondary);
+    c.text(16,81,"RETURN TO LEVEL 1",colors.accent,2);
+    c.text(8,122,"NETWORKS AND ACHIEVEMENTS STAY.",colors.secondary);
+    c.text(8,138,"UNLOCKED LOOKS STAY AVAILABLE.",colors.secondary);
     button(c,Left,"CANCEL",true,true);
     button(c,Right,"REINCARNATE",actionAvailable(Action::Reincarnate,m));
 }
 } // namespace
 
 void theme::drawButton(Canvas& c, int x, int y, int w, int h, const char* label, bool enabled, bool primary) {
-    c.fillRect(x, y, w, h, !enabled ? Black : primary ? Pink : Panel);
-    if (!enabled || !primary) c.drawRect(x, y, w, h, enabled ? Soft : Dim);
-    const uint16_t ink = !enabled ? Muted : primary ? Black : Pink;
+    const auto& colors = c.palette();
+    c.fillRect(x, y, w, h, !enabled ? colors.background : primary ? colors.accent : colors.panel);
+    if (!enabled) {
+        // Broken edges remain distinguishable from an enabled button in grayscale.
+        for (int dx = 0; dx < w; dx += 8) {
+            const int dash = std::min(4, w - dx);
+            c.fillRect(x + dx, y, dash, 1, colors.edge);
+            c.fillRect(x + dx, y + h - 1, dash, 1, colors.edge);
+        }
+    } else if (!primary) {
+        c.drawRect(x, y, w, h, colors.edge);
+    }
+    const uint16_t ink = !enabled ? colors.muted : primary ? colors.onAccent : colors.accent;
     if (w >= 148) {
         int width = 0;
         for (const char* ch = label; *ch; ++ch) width += largeAdvance(*ch);

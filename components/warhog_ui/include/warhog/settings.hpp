@@ -17,7 +17,7 @@ public:
     void saving() { saving_ = true; notice_ = "SAVING TO SD..."; }
     void saveFinished(bool success, const char* message);
 private:
-    enum class Screen { Home, WifiList, WifiEdit, Wigle, Delete, Discard, Qr };
+    enum class Screen { Home, Display, WifiList, WifiEdit, Wigle, Delete, Discard, Qr };
     enum class Field { Ssid, Password, ApiName, ApiToken };
     void edit(Field field);
     void close();
