@@ -153,7 +153,6 @@ void survey(Canvas& c, const Model& m, uint32_t now) {
     number(line, sizeof(line), m.networks5);
     c.text(92, 108, countsReady ? line : "--");
     const bool discovery = m.lastDiscoveryMs && static_cast<uint32_t>(now-m.lastDiscoveryMs) < 1300;
-    c.fillRect(168, 51, 144, 86, Black);
     drawPig(c, 188, 69, now, discovery ? 2 : m.scanning ? 3 : 0, true, m.scanning,
             m.selectedCosmetic, m.reducedMotion);
     if (m.lastSeen) {
@@ -201,7 +200,6 @@ void avatar(Canvas& c, const Model& m, uint32_t now, bool sleeping, bool reactin
     const bool discovery = m.lastDiscoveryMs && static_cast<uint32_t>(now-m.lastDiscoveryMs) < 1300;
     const float t = std::min<uint32_t>(age,400u)/400.0f;
     const int hop = !m.reducedMotion && reacting ? int(4.0f*t*(1.0f-t)*8.0f) : 0;
-    c.fillRect(8, 49, 152, 98, Black);
     drawPig(c, 30, 77-hop, now, sleeping ? 4 : reacting || discovery ? 2 : 1,
             true, !sleeping && m.speedKph>2.0f, m.selectedCosmetic, m.reducedMotion);
     c.fillRect(8, 147, 152, 1, colors.edge);

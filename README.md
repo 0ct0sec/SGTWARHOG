@@ -4,7 +4,7 @@ Porkchop, promoted to road duty. A touch companion and automatic dual-band Wi-Fi
 
 The 18.40 mm thick [battery enclosure](docs/ENCLOSURE_COMPACT.md) places the 42 × 27 × 6 mm cell and SparkFun NEO-M8U next to each other beneath the display. It includes the STEP assembly, two printable halves, fit coupons and an Ender-3 V3 KE / Creality Hyper PLA slicing workflow. Earlier designs include the [stacked battery case](docs/ENCLOSURE_BATTERY.md) and [USB-only case](docs/ENCLOSURE.md).
 
-The M5PORKCHOP avatar uses its original **P1NK `0xF92A` on black** and classic pixel font. The default **Classic** interface pairs a black background with rose accents and pale text. **Daylight** uses navy text and controls on a light blue-gray background. The landscape 320×240 UI uses large page titles, a prominent saved-network total, quiet metric cards, and four touch tabs. The character is ported directly from Porkchop source. Warhog supplies the signals-sergeant commentary. His rank exceeds his antenna. [Voice and UI contract](docs/UI_VOICE.md).
+The default **Classic** interface keeps the M5PORKCHOP pig in its original **P1NK `0xF92A` on black**, with rose accents and pale text around it. **Daylight** draws the pig in deep berry on the page’s pale blue-gray background, with navy text and controls. Both schemes use the donor pixel font, expressions and walk cycle. The landscape 320×240 UI uses large page titles, a prominent saved-network total, metric cards, and four touch tabs. Warhog supplies the signals-sergeant commentary. His rank exceeds his antenna. [Voice and UI contract](docs/UI_VOICE.md)
 
 ## Daily use
 
@@ -99,7 +99,7 @@ python3 tools/ui_preview.py output/ui
 python3 tools/verify_porkchop.py /path/to/m5porkchop
 ```
 
-Open `output/ui/index.html` for rendered firmware screens and animation previews. Their telemetry is synthetic. [Renderer provenance](components/warhog_ui/PROVENANCE.md) records donor revisions and exact pixel-parity scope.
+Open `output/ui/index.html` to compare the same firmware screens, walking animation, seven expressions and eight cosmetic looks in Classic and Daylight. The screen previews use synthetic telemetry. [Renderer provenance](components/warhog_ui/PROVENANCE.md)
 
 ## Delivery boundary
 

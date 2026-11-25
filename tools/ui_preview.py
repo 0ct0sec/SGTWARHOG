@@ -26,30 +26,36 @@ assert frames, 'run ui_preview first'
 
 def figure(path, label):
     src = html.escape(path.relative_to(root).as_posix(), quote=True)
-    return f'<figure><figcaption>{label}</figcaption><img alt="{label} {html.escape(path.stem)}" src="{src}"></figure>'
+    if path.stem == 'porkchop-walk':
+        art = (f'<div class="walk" role="img" aria-label="{label} walking animation" '
+               f'style="background-image:url(&quot;{src}&quot;)"></div>')
+    else:
+        art = f'<img alt="{label} {html.escape(path.stem)}" src="{src}">'
+    return f'<figure><figcaption>{label}</figcaption>{art}</figure>'
 
 sections = []
-first = ['survey', 'avatar', 'journal', 'settings', 'display']
-for name in first + sorted(frames.keys() - set(first)):
-    if name not in frames or name == 'porkchop-walk':
-        continue
-    pair = figure(frames[name], 'Classic' if name in daylight else 'Native renderer')
-    if name in daylight:
-        pair += figure(daylight[name], 'Daylight')
-    sections.append(f'<section><h2>{html.escape(name.replace("-", " "))}</h2><div>{pair}</div></section>')
+first = ['survey', 'avatar', 'journal', 'settings', 'display',
+         'porkchop-walk', 'porkchop-cosmetics', 'porkchop-atlas']
+available = frames.keys() | daylight.keys()
+for name in [entry for entry in first if entry in available] + sorted(available - set(first)):
+    pair = ''.join(figure(images[name], label) for label, images in
+                   [('Classic', frames), ('Daylight', daylight)] if name in images)
+    layout = 'sheet' if name in ('porkchop-atlas', 'porkchop-cosmetics') else 'pair'
+    sections.append(f'<section><h2>{html.escape(name.replace("-", " "))}</h2><div class="{layout}">{pair}</div></section>')
 
 style = """
 body{background:#f0f3f5;color:#172e40;font:16px system-ui,sans-serif;margin:2rem auto;padding:0 1rem;max-width:1020px}
 h1{font-size:1.6rem}h2{font-size:1.1rem;text-transform:capitalize}section{margin:2rem 0}
-section div{display:flex;gap:1rem;flex-wrap:wrap}figure{margin:0;flex:1 1 300px}
+.pair,.sheet{display:flex;gap:1rem;flex-wrap:wrap}figure{margin:0;flex:1 1 300px}
+.sheet figure{flex-basis:100%}.sheet img{width:auto;max-width:100%}
 figcaption{color:#364f61;margin:.4rem 0}img{display:block;width:100%;height:auto;image-rendering:pixelated}
-#walk{height:96px;width:144px;background-image:url(porkchop-walk.png);background-size:1728px 96px;
+.walk{height:96px;width:144px;background-size:1728px 96px;
 image-rendering:pixelated;animation:walk .96s steps(12) infinite}@keyframes walk{to{background-position:-1728px 0}}
-@media(prefers-reduced-motion:reduce){#walk{animation:none}}
+@media(prefers-reduced-motion:reduce){.walk{animation:none}}
 """
 page = ('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
         f'<title>WARHOG display comparison</title><style>{style}</style><main><h1>WARHOG display comparison</h1>'
         '<p>Native 320 &times; 240 firmware frames with synthetic telemetry. Screen brightness depends on the device backlight.</p>'
-        + ''.join(sections) + '<div id="walk" role="img" aria-label="Porkchop walking"></div></main></html>')
+        + ''.join(sections) + '</main></html>')
 (root/'index.html').write_text(page, encoding='utf-8')
 print(root/'index.html')

@@ -56,12 +56,74 @@ static void checkPalettes() {
         ui.setPage(Page::Survey);
         ui.render(canvas,model,0);
         expectText(frame,8,139,180,"NO NETWORK RECEIVED YET",p.text,p.background);
-        assert(canvas.readPixel(168,52) == Black);
-        assert(std::find(frame.begin(),frame.end(),Pink) != frame.end());
     }
 }
+
+static void checkPigThemes() {
+    struct PigRegion {
+        Page page;
+        int x, y, w, h;
+        // FNV-1a occupancy masks captured from the original Classic page render.
+        std::array<uint32_t,4> plainCapStarsAscended;
+        uint32_t inhaling;
+    };
+    constexpr PigRegion regions[] = {
+        {Page::Survey, 168,51,144,86, {0xC0575B1A,0x9970E686,0x7685A79D,0xEDD710E3}, 0xD8D7345A},
+        {Page::Avatar,   8,49,152,98, {0x82703F0D,0xCC93E159,0x0707DA22,0xF23B7E54}, 0x0EB36A0D},
+    };
+    // Body, rose, ice, gold, green and violet in the original RGB565 artwork.
+    constexpr uint16_t original[] = {0xF92A,0xFC30,0x6E5F,0xFEA0,0x77EC,0xC39F};
+    const auto& p = Daylight.pig;
+    const uint16_t daylightInks[] = {p.body,p.rose,p.ice,p.gold,p.green,p.violet};
+    constexpr int shapeByLook[] = {0,0,0,0,1,0,2,3};
+    constexpr int inkByLook[] = {0,1,2,3,0,0,0,0};
+    constexpr int hypeCycle[] = {0,1,3,4,2,5};
+    Frame dark{}, light{};
+    Canvas classic(dark.data()+1), daylight(light.data()+1);
+    Ui ui;
+    Model model;
+    for (const auto& region : regions) {
+        ui.setPage(region.page);
+        daylight.setDaylight(true);
+        for (uint8_t look=0; look<8; ++look) {
+            model.selectedCosmetic=look;
+            const bool hype = look==5;
+            for (int phase=0; phase<(hype ? 6 : 1); ++phase) {
+                const uint32_t now = 200 + phase*360;
+                const int ink = hype ? hypeCycle[phase] : inkByLook[look];
+                ui.render(classic,model,now);
+                ui.render(daylight,model,now);
+                const auto lightBg = daylight.readPixel(region.x,region.y);
+                const auto darkBg = classic.readPixel(region.x,region.y);
+                assert(darkBg==Black && lightBg==Daylight.background);
+                assert(daylightInks[ink]!=Black && daylightInks[ink]!=Pink);
+                assert(contrast(original[ink],darkBg)>=4.5 && contrast(daylightInks[ink],lightBg)>=4.5);
+                uint32_t mask = 2166136261u;
+                for (int y=region.y; y<region.y+region.h; ++y) {
+                    for (int x=region.x; x<region.x+region.w; ++x) {
+                        const auto darkPixel = classic.readPixel(x,y);
+                        const bool painted = darkPixel!=darkBg;
+                        if (painted) assert(darkPixel==original[ink]);
+                        assert(daylight.readPixel(x,y)==(painted ? daylightInks[ink] : lightBg));
+                        mask = (mask ^ uint32_t(painted))*16777619u;
+                    }
+                }
+                // The outline, eyes, nostrils and accessory geometry all contribute to this mask.
+                // At 920–2000 ms the idle breath has lifted the HYPE frame by one pixel.
+                const auto expected = phase>=2 ? region.inhaling : region.plainCapStarsAscended[shapeByLook[look]];
+                assert(mask==expected);
+            }
+        }
+        // Switch the same populated framebuffer back to Classic; every sprite pixel must repaint.
+        daylight.setDaylight(false);
+        ui.render(daylight,model,200);
+        sameRegion(light,dark,region.x,region.y,region.w,region.h);
+    }
+}
+
 int main() {
     checkPalettes();
+    checkPigThemes();
     Frame target{}; target.front()=target.back()=0xBEEF;
     Canvas c(target.data()+1);
     for (int x : {-80,-4,0,80,248,310,400}) for (int y : {-60,0,100,232,260})

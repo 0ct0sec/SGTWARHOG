@@ -11,9 +11,9 @@ namespace warhog::ui::porkchop {
 class M5Canvas {
     Canvas& target;
     int dx, dy, size=3;
-    uint16_t color=Pink;
+    uint16_t color;
 public:
-    M5Canvas(Canvas& c,int x,int y):target(c),dx(x),dy(y) {}
+    M5Canvas(Canvas& c,int x,int y):target(c),dx(x),dy(y),color(c.palette().pig.body) {}
     void setTextDatum(int) {}
     void setTextSize(int s) { size=s; }
     void setTextColor(uint16_t c) { color=c; }
@@ -26,8 +26,9 @@ static uint32_t renderNow=0;
 static uint32_t millis() { return renderNow; }
 static uint32_t esp_random() { return renderNow*1664525u+1013904223u; }
 static uint16_t foreground=Pink;
+static uint16_t background=Black;
 static uint16_t getDrawColor() { return foreground; }
-static uint16_t getBGColor() { return Black; }
+static uint16_t getBGColor() { return background; }
 static bool jumpActive=false,attackHopActive=false,attackShakeActive=false,attackShakeStrong=false;
 static bool facingRight=true,grassMoving=false,grassDirection=false,pendingGrassStart=false;
 static bool transitioning=false,spinActive=false,perkUpActive=false,flinchActive=false,pawScratchActive=false;
@@ -78,7 +79,7 @@ static const char** frameFor(uint8_t mood,bool right) {
     const char** l[]={AVATAR_NEUTRAL_L,AVATAR_HAPPY_L,AVATAR_EXCITED_L,AVATAR_HUNTING_L,AVATAR_SLEEPY_L,AVATAR_SAD_L,AVATAR_ANGRY_L};
     const unsigned index=mood<7?static_cast<unsigned>(mood):6u; return right?r[index]:l[index];
 }
-static void prepare(uint32_t now,bool right,bool walking,bool reducedMotion,uint8_t cosmetic) {
+static void prepare(const Palette& palette,uint32_t now,bool right,bool walking,bool reducedMotion,uint8_t cosmetic) {
     renderNow=reducedMotion?0:now;
     facingRight=right;
     grassMoving=walking&&!reducedMotion;
@@ -86,34 +87,41 @@ static void prepare(uint32_t now,bool right,bool walking,bool reducedMotion,uint
     currentX=0;
     earTwitchActive=!reducedMotion&&(now%9700u)>=9620u;
     sniffFrame=static_cast<uint8_t>((renderNow/100u)%3u);
-    foreground=cosmetic==1?0xFC30:cosmetic==2?0x6E5F:cosmetic==3?0xFEA0:Pink;
-    if(cosmetic==5) {
-        static constexpr uint16_t hues[]={0xF92A,0xFC30,0xFEA0,0x77EC,0x6E5F,0xC39F};
-        foreground=hues[(renderNow/360u)%6u];
+    background = palette.background;
+    const auto& pig = palette.pig;
+    switch (cosmetic) {
+        case 1: foreground = pig.rose; break;
+        case 2: foreground = pig.ice; break;
+        case 3: foreground = pig.gold; break;
+        case 5: {
+            const uint16_t hues[] = {pig.body, pig.rose, pig.gold, pig.green, pig.ice, pig.violet};
+            foreground = hues[(renderNow / 360u) % 6u];
+            break;
+        }
+        default: foreground = pig.body; break;
     }
 }
 }
 namespace warhog::ui {
 void drawPig(Canvas& c,int x,int y,uint32_t now,uint8_t mood,bool right,bool walking,uint8_t cosmetic,bool reducedMotion) {
     using namespace porkchop;
-    prepare(now,right,walking,reducedMotion,cosmetic);
+    prepare(c.palette(),now,right,walking,reducedMotion,cosmetic);
     scene=false;
     M5Canvas target(c,x,y-40);
     const bool blink=!reducedMotion&&mood!=4&&(now%5300u)>=5267u;
     const bool sniff=!reducedMotion&&walking&&(now%4000u)<600u;
     Avatar::drawFrame(target,frameFor(mood,right),3,blink,right,sniff);
-    // Optional unlocks frame the same authored character; default CLASSIC is
-    // the exact source pig in P1NK, without a new silhouette or face.
-    if(cosmetic==4) { c.fillRect(x+27,y-3,54,6,Pink); c.fillRect(x+36,y-15,36,12,Pink); }
+    const auto ink = c.palette().pig.body;
+    if(cosmetic==4) { c.fillRect(x+27,y-3,54,6,ink); c.fillRect(x+36,y-15,36,12,ink); }
     if(cosmetic>=6) for(int i=0;i<3;++i) {
         const int sx=x+30+i*24,sy=y-9-(i==1?6:0);
-        c.fillRect(sx,sy-3,3,9,Pink); c.fillRect(sx-3,sy,9,3,Pink);
+        c.fillRect(sx,sy-3,3,9,ink); c.fillRect(sx-3,sy,9,3,ink);
     }
-    if(cosmetic==7) { c.drawLine(x-9,y+30,x-18,y+18,Pink); c.drawLine(x+114,y+30,x+123,y+18,Pink); }
+    if(cosmetic==7) { c.drawLine(x-9,y+30,x-18,y+18,ink); c.drawLine(x+114,y+30,x+123,y+18,ink); }
 }
 void drawPorkchopGrass(Canvas& c,uint32_t now,bool walking,bool reducedMotion) {
     using namespace porkchop;
-    prepare(now,true,walking,reducedMotion,0);
+    prepare(c.palette(),now,true,walking,reducedMotion,0);
     currentX=66;
     for(int i=0;i<GRASS_BLADE_COUNT;++i) grassBlades[i]={static_cast<uint8_t>(6+(i*7)%15),static_cast<int8_t>((i*5)%7-3),2};
     grassOffset=walking&&!reducedMotion?-static_cast<int16_t>((now/50u)%8u):0;

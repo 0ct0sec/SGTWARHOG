@@ -1,5 +1,6 @@
 #include "warhog/ui.hpp"
 #include "warhog/settings.hpp"
+#include "warhog/core.hpp"
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -7,6 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <vector>
 
 using namespace warhog::ui;
 static void ppm(const std::filesystem::path& path, const uint16_t* data, int width, int height) {
@@ -143,22 +145,41 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     ui.setPage(Page::Survey); m = Model{}; m.scanning = false;
     std::strcpy(m.status, "LOADING SD JOURNAL"); ui.render(c, m, 0);
     ppm(dir / "first-boot.ppm", data.data(), Width, Height);
-    if (daylight) return; // The donor artwork is identical in both schemes.
-    // The atlas is drawn by the firmware's real renderer, no approximation.
-    std::array<uint16_t, 1008 * 192> atlas{};
-    Canvas a(atlas.data(), 1008, 192);
-    for (int face = 0; face < 2; ++face)
+    constexpr int cellWidth = 144, cellHeight = 112;
+    constexpr const char* moods[] = {"NEUTRAL", "HAPPY", "EXCITED", "HUNTING", "SLEEPY", "SAD", "ANGRY"};
+    std::vector<uint16_t> atlas(7 * cellWidth * 2 * cellHeight);
+    Canvas poses(atlas.data(), 7 * cellWidth, 2 * cellHeight);
+    poses.setDaylight(daylight);
+    poses.clear();
+    for (int face = 0; face < 2; ++face) {
         for (int mood = 0; mood < 7; ++mood) {
-            const int x = mood * 144 + 22, y = face * 96 + 8;
-            drawPig(a, x, y, 2100, mood, face != 0, false, 0, true);
-            a.text(x + 14, y + 76, face ? "RIGHT" : "LEFT", Pink);
+            const int x = mood * cellWidth, y = face * cellHeight;
+            drawPig(poses, x + 20, y + 20, 2100, mood, face != 0, false, 0, true);
+            char label[24];
+            std::snprintf(label, sizeof(label), "%s / %s", moods[mood], face ? "RIGHT" : "LEFT");
+            poses.text(x + 8, y + 96, label);
         }
-    ppm(dir / "porkchop-atlas.ppm", atlas.data(), 1008, 192);
-    std::array<uint16_t, 1728 * 96> animation{};
-    Canvas ac(animation.data(), 1728, 96);
+    }
+    ppm(dir / "porkchop-atlas.ppm", atlas.data(), poses.width(), poses.height());
+
+    std::vector<uint16_t> looks(4 * cellWidth * 2 * cellHeight);
+    Canvas cosmetics(looks.data(), 4 * cellWidth, 2 * cellHeight);
+    cosmetics.setDaylight(daylight);
+    cosmetics.clear();
+    for (int id = 0; id < 8; ++id) {
+        const int x = (id % 4) * cellWidth, y = (id / 4) * cellHeight;
+        drawPig(cosmetics, x + 20, y + 20, 1080, 0, true, false, id);
+        cosmetics.text(x + 8, y + 96, warhog::cosmeticName(id));
+    }
+    ppm(dir / "porkchop-cosmetics.ppm", looks.data(), cosmetics.width(), cosmetics.height());
+
+    std::vector<uint16_t> animation(12 * cellWidth * 96);
+    Canvas walk(animation.data(), 12 * cellWidth, 96);
+    walk.setDaylight(daylight);
+    walk.clear();
     for (int frame = 0; frame < 12; ++frame)
-        drawPig(ac, frame * 144 + 22, 14, frame * 80u, 0, true, true);
-    ppm(dir / "porkchop-walk.ppm", animation.data(), 1728, 96);
+        drawPig(walk, frame * cellWidth + 20, 14, frame * 80u, 0, true, true);
+    ppm(dir / "porkchop-walk.ppm", animation.data(), walk.width(), walk.height());
 }
 int main(int argc, char** argv) {
     if (argc < 2) return 0;

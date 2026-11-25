@@ -25,9 +25,11 @@ wider screen, with its exact 3px grid, ambient wind and bending beneath the pig.
 trail dust, fruit, tree simulation and combat effects are excluded. Grass seed
 selection, stars, survey-driven moods, bounded tap reaction and accessory
 placement are adapted for this firmware. The UI schedules deterministic idle
-blinks/twitches instead of the donor's random global event scheduler. CLASSIC
-uses the exact Porkchop P1NK foreground `0xF92A` and black `0x0000`; optional
-unlocks add palettes or accessories without replacing the authored pig.
+blinks/twitches instead of the donor's random global event scheduler. In the
+Classic scheme the default pig uses the exact Porkchop P1NK foreground
+`0xF92A` on black `0x0000`. Daylight uses deep berry ink on the page’s pale
+blue-gray background, which also shows through the eyes and snout. Unlocked
+cosmetics keep their shapes and have corresponding inks for each scheme.
 
 The four navigation pages adapt Porkchop's monochrome pixel font, inverse
 progress strip and high-contrast mode chrome for touch. Menus and additional
@@ -35,13 +37,14 @@ C5 display height are new layout, not a claim of pixel-identical whole screens.
 No Pancetta character or room renderer is linked or retained.
 
 Run `python3 tools/verify_porkchop.py /path/to/m5porkchop` to verify all pinned
-source hashes and compare **1,512 poses**, every RGB565 pixel, against freshly
+source hashes and compare **1,512 Classic poses**, every RGB565 pixel, against freshly
 extracted original donor function bodies. The independent reference glyph
 adapter reads the original font and stamps individual pixels; the firmware
 uses its rectangle/font canvas. Cases cover seven moods, both directions,
 walking/idle, reduced motion, blink/sniff/twitch phases and clipping at both
 screen edges. This verifies character output, not physical display or touch.
-`tools/ui_preview.cpp` additionally checks framebuffer guards and action gates.
+The host preview gallery shows the same poses, cosmetics and walking frames
+in both schemes. Its expression atlas covers all seven moods in both directions.
 
 The MIT license from M5PORKCHOP is retained as `donor/LICENSE-M5PORKCHOP`.
 `donor/provenance.json` records source and port SHA-256 receipts. Donor excerpts
