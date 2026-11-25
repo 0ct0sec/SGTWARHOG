@@ -70,13 +70,10 @@ JournalRead readJournal(FILE *source, uint64_t sequence, JournalEvent &event) {
     return JournalRead::Ok;
 }
 enum class JournalProof { Match, Mismatch, ReadFailed, Corrupt };
-JournalProof matchesJournal(const std::string &journal, const Batch &batch) {
+JournalProof matchesJournal(FILE *source, const Batch &batch) {
     if (batch.first == 0 || batch.last < batch.first || batch.last - batch.first >= 256 ||
         batch.first - 1 > uint64_t(LONG_MAX) / kJournalFrameSize)
         return JournalProof::Mismatch;
-    FILE *source = fopen(journal.c_str(), "rb");
-    if (!source)
-        return JournalProof::ReadFailed;
     JournalProof proof = fseek(source, long((batch.first - 1) * kJournalFrameSize), SEEK_SET) == 0
                              ? JournalProof::Match
                              : JournalProof::ReadFailed;
@@ -98,8 +95,6 @@ JournalProof matchesJournal(const std::string &journal, const Batch &batch) {
             }
         }
     }
-    if (fclose(source) != 0 && proof != JournalProof::Corrupt)
-        proof = JournalProof::ReadFailed;
     if (proof == JournalProof::Match &&
         (rows == 0 || expected.size() != batch.bytes ||
          crc32(reinterpret_cast<const uint8_t *>(expected.data()), expected.size()) !=
@@ -224,6 +219,20 @@ bool Store::exportBatches(uint64_t last) {
     if (!ready())
         return false;
     operationError_.clear();
+    struct stat info{};
+    if (stat((root_ + "/journal.bin").c_str(), &info) != 0 || !S_ISREG(info.st_mode))
+        return operationFail("EXPORT READ FAILED");
+    if (fflush(journal_) != 0)
+        return operationFail("EXPORT READ FAILED");
+    // FatFs gives the open writer exclusive access. The survey owner lends
+    // its update stream to export, then restores append position on every exit.
+    const bool exported = exportJournal(last);
+    clearerr(journal_);
+    if (fseek(journal_, 0, SEEK_END) != 0)
+        return fail("JOURNAL SEEK FAILED");
+    return exported;
+}
+bool Store::exportJournal(uint64_t last) {
     std::vector<std::pair<uint64_t, uint64_t>> intervals;
     bool readable = false;
     const auto exported = batches(&readable);
@@ -234,7 +243,7 @@ bool Store::exportBatches(uint64_t last) {
         // submitted CSVs against the authoritative journal before sealing it.
         if (b.last > last)
             return operationFail("CSV JOURNAL MISMATCH");
-        const auto proof = matchesJournal(root_ + "/journal.bin", b);
+        const auto proof = matchesJournal(journal_, b);
         if (proof == JournalProof::Corrupt)
             return fail("JOURNAL CORRUPT - PRESERVED");
         if (proof == JournalProof::ReadFailed)
@@ -272,22 +281,19 @@ bool Store::exportBatches(uint64_t last) {
             closedir(dir);
             return operationFail("EMPTY EXPORT PROOF INVALID");
         }
-        FILE *source = fopen((root_ + "/journal.bin").c_str(), "rb");
         JournalProof proof =
-            source && fseek(source, long((first - 1) * kJournalFrameSize), SEEK_SET) == 0
+            fseek(journal_, long((first - 1) * kJournalFrameSize), SEEK_SET) == 0
                 ? JournalProof::Match
                 : JournalProof::ReadFailed;
         for (uint64_t seq = first; proof == JournalProof::Match && seq <= end; ++seq) {
             JournalEvent ev;
-            const auto read = readJournal(source, seq, ev);
+            const auto read = readJournal(journal_, seq, ev);
             if (read != JournalRead::Ok)
                 proof = read == JournalRead::Corrupt ? JournalProof::Corrupt
                                                      : JournalProof::ReadFailed;
             else if (ev.type == EventType::Observation && ev.record.exportable())
                 proof = JournalProof::Mismatch;
         }
-        if (source && fclose(source) != 0 && proof != JournalProof::Corrupt)
-            proof = JournalProof::ReadFailed;
         if (proof != JournalProof::Match) {
             closedir(dir);
             if (proof == JournalProof::Corrupt)
@@ -313,13 +319,8 @@ bool Store::exportBatches(uint64_t last) {
         return operationFail("EXPORT AHEAD OF JOURNAL");
     if (sealed > uint64_t(LONG_MAX) / kJournalFrameSize)
         return operationFail("EXPORT SEEK FAILED");
-    FILE *src = fopen((root_ + "/journal.bin").c_str(), "rb");
-    if (!src)
-        return operationFail("EXPORT OPEN FAILED");
-    if (fseek(src, long(sealed * kJournalFrameSize), SEEK_SET) != 0) {
-        fclose(src);
+    if (fseek(journal_, long(sealed * kJournalFrameSize), SEEK_SET) != 0)
         return operationFail("EXPORT SEEK FAILED");
-    }
     bool ok = true;
     while (sealed < last && ok) {
         const uint64_t first = sealed + 1, end = std::min(last, sealed + 256);
@@ -327,7 +328,7 @@ bool Store::exportBatches(uint64_t last) {
         size_t rows = 0;
         for (uint64_t seq = first; seq <= end; ++seq) {
             JournalEvent ev;
-            const auto read = readJournal(src, seq, ev);
+            const auto read = readJournal(journal_, seq, ev);
             if (read != JournalRead::Ok) {
                 ok = read == JournalRead::Corrupt ? fail("JOURNAL CORRUPT - PRESERVED")
                                                  : operationFail("EXPORT READ FAILED");
@@ -355,8 +356,6 @@ bool Store::exportBatches(uint64_t last) {
             operationFail("EXPORT WRITE FAILED");
         sealed = end;
     }
-    if (fclose(src) != 0 && ok)
-        return operationFail("EXPORT READ FAILED");
     return ok;
 }
 Receipt Store::receipt(const Batch &b) const {

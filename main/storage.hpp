@@ -41,6 +41,7 @@ class Store {
     }
 
   private:
+    bool exportJournal(uint64_t lastSequence);
     bool fail(const char *message);
     bool operationFail(const char *message);
     // Export/receipt faults must not disable an otherwise durable capture journal.

@@ -1,5 +1,6 @@
 #include "storage.hpp"
 #include <cassert>
+#include <cerrno>
 #include <csignal>
 #include <cstring>
 #include <filesystem>
@@ -10,6 +11,17 @@
 
 using namespace warhog;
 namespace fs = std::filesystem;
+// During the lock regression, emulate FatFs denying a second open of the
+// journal while Store owns its read/write handle.
+static std::string writeLockedJournal;
+extern "C" FILE *__real_fopen(const char *, const char *);
+extern "C" FILE *__wrap_fopen(const char *path, const char *mode) {
+    if (writeLockedJournal == path) {
+        errno = EACCES;
+        return nullptr;
+    }
+    return __real_fopen(path, mode);
+}
 static ScanObservation network(int n) {
     ScanObservation s;
     s.bssid = {2, 0, 0, 0, uint8_t(n >> 8), uint8_t(n)};
@@ -50,6 +62,35 @@ int main() {
     const std::string root = temp;
     TrustedClock clock;
     assert(clock.sync(1791882000, 1000, TimeSource::Gnss));
+    {
+        const auto target = root + "/fat-lock";
+        SurveyEngine engine;
+        Store store(target);
+        assert(store.open(engine));
+        writeLockedJournal = target + "/journal.bin";
+        assert(engine.observe(network(1), {}, clock, 1000, Store::append, &store) ==
+               ObserveResult::Stored);
+        assert(store.exportBatches(1));
+        captureContinues(engine, store, clock);
+        assert(store.exportBatches(2));
+        captureContinues(engine, store, clock);
+        assert(store.exportBatches(3));
+        assert(store.batches().size() == 2);
+
+        // Fail a proof before EOF, then append without overwriting later frames.
+        const auto batch = store.batches().front();
+        const auto csv = contents(store.path(batch));
+        const auto journal = contents(writeLockedJournal);
+        assert(durableFile(store.path(batch), csv + "changed\n"));
+        assert(!store.exportBatches(3) && store.error() == "CSV JOURNAL MISMATCH");
+        captureContinues(engine, store, clock);
+        const auto extended = contents(writeLockedJournal);
+        assert(extended.size() == journal.size() + kJournalFrameSize);
+        assert(extended.compare(0, journal.size(), journal) == 0);
+        assert(durableFile(store.path(batch), csv));
+        assert(store.exportBatches(4));
+        writeLockedJournal.clear();
+    }
     {
         SurveyEngine engine(500);
         Store store(root);
@@ -303,8 +344,8 @@ int main() {
         assert(store.error().empty());
         assert(contents(receiptPath) == original);
     }
-    // A separate export reader may be temporarily unavailable while the capture
-    // handle is still healthy. Cover new output and both existing proof paths.
+    // The SD directory may lose the journal entry while its handle remains
+    // open. A missing or non-file name must prevent export until restored.
     for (const auto exported : {"new", "csv", "empty"}) {
         for (const auto failure : {"missing", "read-error"}) {
             const auto target = root + "/reader-retry-" + exported + "-" + failure;
@@ -321,9 +362,7 @@ int main() {
             if (readError)
                 assert(fs::create_directory(journal)); // fopen succeeds; fread reports EISDIR.
             assert(!store.exportBatches(engine.sequence()));
-            assert(store.error() == (!strcmp(exported, "new") && !readError
-                                         ? "EXPORT OPEN FAILED"
-                                         : "EXPORT READ FAILED"));
+            assert(store.error() == "EXPORT READ FAILED");
             captureContinues(engine, store, clock);
             if (readError)
                 assert(fs::remove(journal));
