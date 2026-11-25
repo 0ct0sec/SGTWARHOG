@@ -11,7 +11,8 @@ namespace warhog::ui {
 namespace {
 #include "donor/glcdfont.h"
 using namespace theme;
-constexpr int NavY = 204, ActionY = 164;
+// A page caption and a message strip share one text row above the actions.
+constexpr int NavY = 204, ActionY = 164, CaptionY = 151, NoticeY = CaptionY - 2;
 const char* const Tabs[] = {"RECON", "WARHOG", "AAR LOG", "COMMS"};
 const char* const Cosmetics[] = {"CLASSIC", "ROSE", "ICE", "GOLD", "FEDORA", "HYPE", "STAR CROWN", "ASCENDED"};
 struct Rect {
@@ -31,37 +32,18 @@ bool working(const Model& m) {
 void textRight(Canvas& c, int right, int y, const char* s, uint16_t col) {
     c.text(right - static_cast<int>(std::strlen(s)) * 6, y, s, col);
 }
+// The owner terminates model text. The capacity bounds a damaged buffer.
+std::string_view bounded(const char* s, size_t capacity) {
+    size_t length = 0;
+    while (length < capacity && s[length]) ++length;
+    return {s, length};
+}
 void boundedText(Canvas& c, int x, int y, const char* s, size_t capacity,
                  int maxChars, uint16_t color) {
-    char line[64]{};
-    const int limit = std::min(maxChars, 63);
-    int count = 0;
-    while (count < limit && count < static_cast<int>(capacity) && s[count]) {
-        const auto ch = static_cast<unsigned char>(s[count]);
-        line[count] = ch >= 32 && ch < 127 ? s[count] : '?';
-        ++count;
-    }
-    if (count == limit && count < static_cast<int>(capacity) && s[count] && count > 2) {
-        line[count-1] = '.'; line[count-2] = '.';
-    }
-    c.text(x, y, line, color);
+    drawText(c, x, y, bounded(s, capacity), maxChars, color);
 }
 // Double-size glyphs with a one-pixel letter gap fit the wide touch controls.
 int largeAdvance(char ch) { return ch == ' ' ? 5 : 11; }
-int largeWidth(const char* label) {
-    int width = 0;
-    for (; *label; ++label) width += largeAdvance(*label);
-    return width;
-}
-void largeLabel(Canvas& c, int x, int y, const char* label, uint16_t color) {
-    for (; *label; ++label) {
-        if (*label != ' ') {
-            const char glyph[] = {*label, 0};
-            c.text(x, y, glyph, color, 2);
-        }
-        x += largeAdvance(*label);
-    }
-}
 void button(Canvas& c, Rect r, const char* label, bool enabled = true, bool primary = false) {
     theme::drawButton(c, r.x, r.y, r.w, r.h, label, enabled, primary);
 }
@@ -80,10 +62,7 @@ void buttonSurface(Canvas& c, Rect r, bool enabled, bool primary) {
     }
 }
 void companionButton(Canvas& c, Rect r, const char* label, const char* detail, bool enabled) {
-    const auto& colors = c.palette();
-    buttonSurface(c, r, enabled, false);
-    largeLabel(c, r.x + (r.w-largeWidth(label))/2, r.y+3, label, enabled ? colors.text : colors.muted);
-    c.text(r.x + (r.w-int(std::strlen(detail))*6)/2, r.y+21, detail, colors.muted);
+    drawStackedButton(c, r.x, r.y, r.w, r.h, label, detail, enabled, false, false);
 }
 const char* fixLabel(const Model& m) {
     if (!m.gpsFresh) return "NO FIX";
@@ -146,16 +125,46 @@ void chrome(Canvas& c, const Model& m, Page page) {
         const int x = i * 80;
         const bool selected = static_cast<int>(page) == i;
         if (selected) c.fillRect(x + 6, NavY, 68, 3, colors.accent);
-        largeLabel(c, x + (80-largeWidth(Tabs[i]))/2, 216, Tabs[i], selected ? colors.accent : colors.muted);
+        drawLabel(c, x + (80-labelWidth(Tabs[i]))/2, 216, Tabs[i], selected ? colors.accent : colors.muted);
     }
 }
-void notice(Canvas& c, const Model& m, const char* fallback) {
-    const char* value = m.noticeVisible ? m.status : fallback;
-    size_t capacity = m.noticeVisible ? sizeof(m.status) : std::strlen(fallback)+1;
+// What a page says about itself when no timed notice is showing.
+struct Caption {
+    const char* text;
+    size_t capacity;
+    bool fault;
+};
+Caption state(const char* literal) { return {literal, std::strlen(literal) + 1, false}; }
+Caption fault(const char* literal) { return {literal, std::strlen(literal) + 1, true}; }
+Caption storageFault(const Model& m) { return {m.storageStatus, sizeof(m.storageStatus), true}; }
+// The survey task has not published SD or journal state yet.
+bool loading(const Model& m) { return !m.ownerReady && m.activity != Activity::RadioError; }
+// Sync progress replaces the caption. Timed notices and faults use the message strip.
+void caption(Canvas& c, const Model& m, Caption fallback) {
     if (m.activity == Activity::Synchronizing || m.uploadBusy) {
-        value = m.uploadStatus; capacity = sizeof(m.uploadStatus);
+        boundedText(c, 8, CaptionY, m.uploadStatus, sizeof(m.uploadStatus), 50, c.palette().secondary);
+    } else if (m.noticeVisible) {
+        drawMessage(c, NoticeY, bounded(m.status, sizeof(m.status)));
+    } else if (fallback.fault) {
+        drawMessage(c, NoticeY, bounded(fallback.text, fallback.capacity));
+    } else {
+        boundedText(c, 8, CaptionY, fallback.text, fallback.capacity, 50, c.palette().secondary);
     }
-    boundedText(c, 8, 151, value, capacity, 50, m.noticeVisible ? c.palette().accent : c.palette().secondary);
+}
+// A held, failing or stopped survey never falls back to a recording claim.
+Caption surveyCaption(const Model& m) {
+    if (m.activity == Activity::RadioError) return fault("RADIO UNAVAILABLE / SURVEY STOPPED");
+    if (m.activity == Activity::Exporting) return state("EXPORTING CSV / SURVEY HELD");
+    if (m.activity == Activity::Saving) return state("SAVING CHANGES / SURVEY HELD");
+    if (m.activity == Activity::Starting && m.journalCountsValid) return state("STARTING RADIO");
+    if (!m.ownerReady || m.activity == Activity::Starting) return state("LOADING JOURNAL / PLEASE WAIT");
+    if (!m.storageReady) return storageFault(m);
+    if (!m.radioReady) return fault("RADIO UNAVAILABLE");
+    if (m.activity == Activity::Retrying) return fault("SCAN FAILED / RETRYING");
+    if (m.commandPending) return state("WORKING / PLEASE WAIT");
+    if (m.activity == Activity::Paused) return state("SURVEY PAUSED BY YOU");
+    if (m.ledgerFull) return state("CAPTURE CONTINUES / XP LEDGER FULL");
+    return state("PASSIVE SURVEY / RECORDING TO SD");
 }
 void survey(Canvas& c, const Model& m, uint32_t now) {
     const auto& colors = c.palette();
@@ -185,24 +194,19 @@ void survey(Canvas& c, const Model& m, uint32_t now) {
         c.text(8, 127, "LAST RX", colors.secondary);
         c.text(8, 139, "NO NETWORK RECEIVED YET");
     }
-    const char* state = m.activity == Activity::RadioError ? "RADIO / SURVEY OWNER UNAVAILABLE" :
-        m.activity == Activity::Exporting ? "EXPORTING CSV / SURVEY HELD" :
-        m.activity == Activity::Saving ? "SAVING CHANGES / SURVEY HELD" :
-        m.activity == Activity::Starting && m.journalCountsValid ? "STARTING RADIO" :
-        !m.ownerReady || m.activity == Activity::Starting ? "LOADING JOURNAL / PLEASE WAIT" :
-        !m.storageReady ? m.storageStatus : !m.radioReady ? "RADIO UNAVAILABLE" :
-        m.activity == Activity::Retrying ? "SCAN FAILED / RETRYING" :
-        m.commandPending ? "COMMAND PENDING" :
-        m.activity == Activity::Paused ? "SURVEY PAUSED BY YOU" :
-        m.ledgerFull ? "CAPTURE CONTINUES / XP LEDGER FULL" : "PASSIVE SURVEY / RECORDING TO SD";
-    notice(c, m, state);
+    caption(c, m, surveyCaption(m));
     c.fillRect(8, ActionY, 216, 32, colors.panel);
-    c.fillRect(133, ActionY+5, 1, 22, colors.edge);
     c.text(14, 169, "GPS FIX", colors.secondary);
     if (m.spectrumInstalled) {
-        buttonSurface(c, Spectrum, actionAvailable(Action::OpenSpectrum,m), false);
-        c.text(140, 169, "SPECTRUM >", actionAvailable(Action::OpenSpectrum,m) ? colors.accent : colors.muted);
-    } else c.text(140, 169, "CHANNEL", colors.secondary);
+        // The channel readout is also the way into the instrument. Its outline divides the panel.
+        const bool open = actionAvailable(Action::OpenSpectrum,m);
+        buttonSurface(c, Spectrum, open, false);
+        c.text(140, 169, "SPECTRUM", open ? colors.accent : colors.muted);
+        if (open) drawChevron(c, 213, 168, colors.accent);
+    } else {
+        c.fillRect(133, ActionY+5, 1, 22, colors.edge);
+        c.text(140, 169, "CHANNEL", colors.secondary);
+    }
     if (m.gpsFresh) {
         char accuracy[12];
         if (m.accuracyM < 1.0f) std::snprintf(accuracy, sizeof(accuracy), "<1m");
@@ -264,14 +268,14 @@ void avatar(Canvas& c, const Model& m, uint32_t now, bool sleeping, bool reactin
     std::snprintf(line, sizeof(line), "%u", unsigned(m.level));
     c.text(212, 77, m.journalCountsValid ? line : "--", m.journalCountsValid ? colors.accent : colors.muted, 3);
     const unsigned percent = std::min<unsigned>(m.levelPercent, 100);
-    c.drawRect(175, 109, 130, 6, colors.edge);
-    if (m.journalCountsValid) c.fillRect(176, 110, 128*percent/100, 4, colors.accent);
+    drawMeter(c, 175, 109, 130, percent, m.journalCountsValid);
     c.text(176, 124, m.journalCountsValid && m.level >= 100 ? "MAX LEVEL" : "LEVEL PROGRESS", colors.secondary);
     std::snprintf(line, sizeof(line), "%u%%", percent);
     textRight(c, 304, 124, m.journalCountsValid ? line : "--", colors.text);
-    const char* caption = sleeping ? "RESTING / TAP WARHOG TO WAKE" :
+    const char* voice = sleeping ? "RESTING / TAP WARHOG TO WAKE" :
         reacting ? "MORALE UP. SKILLS UNCHANGED." : "TAP WARHOG / MY RANK EXCEEDS MY ANTENNA.";
-    notice(c, m, !m.storageReady ? m.storageStatus : working(m) ? "WORK IN PROGRESS / PLEASE WAIT" : caption);
+    caption(c, m, loading(m) ? state("LOADING JOURNAL / PLEASE WAIT") : !m.storageReady ? storageFault(m) :
+                  working(m) ? state("WORKING / PLEASE WAIT") : state(voice));
     std::snprintf(line, sizeof(line), "%u/%u EARNED", earnedCount(m), AwardCount);
     companionButton(c, Record, "RECORD", m.journalCountsValid ? line : "UNAVAILABLE", true);
     companionButton(c, Look, "RESTYLE", m.journalCountsValid ? Cosmetics[std::min<unsigned>(m.selectedCosmetic,7)] : "--",
@@ -306,7 +310,8 @@ void journal(Canvas& c, const Model& m) {
     metric(c,{85,110,77,34},"PROCESSING",m.processingFiles,2,m.receiptCountsValid);
     metric(c,{162,110,77,34},"REVIEW",m.reviewFiles,2,m.receiptCountsValid);
     metric(c,{239,110,73,34},"PROCESSED",m.uploadedFiles,2,m.receiptCountsValid);
-    notice(c,m,!m.storageReady ? m.storageStatus : m.uploadStatus);
+    caption(c,m,loading(m) ? state("LOADING JOURNAL / PLEASE WAIT") : !m.storageReady ? storageFault(m) :
+                Caption{m.uploadStatus,sizeof(m.uploadStatus),false});
     button(c,Left,"EXPORT CSV",actionAvailable(Action::Export,m));
     const auto sync = syncControl(m);
     button(c,Right,sync.label,actionAvailable(sync.action,m),true);
@@ -329,7 +334,7 @@ void commsRow(Canvas& c, int y, const char* title, const char* value, const uint
         }
     }
     c.text(38,y+12,title,colors.secondary);
-    largeLabel(c,122,y+8,value,colors.text);
+    drawLabel(c,122,y+8,value,colors.text);
 }
 void settings(Canvas& c, const Model& m) {
     c.fillRect(8,52,304,92,c.palette().panel);
@@ -350,7 +355,8 @@ void settings(Canvas& c, const Model& m) {
             break;
     }
     commsRow(c,114,"GPS",gps,PinIcon);
-    notice(c,m,m.configError[0] ? m.configError : m.uploadStatus);
+    caption(c,m,m.configError[0] ? Caption{m.configError,sizeof(m.configError),true}
+                                 : Caption{m.uploadStatus,sizeof(m.uploadStatus),false});
     const auto sync = syncControl(m);
     button(c,Left,"EDIT SETTINGS",actionAvailable(Action::Configure,m),m.wifiConfigured);
     button(c,Right,sync.label,actionAvailable(sync.action,m),!m.wifiConfigured);
@@ -358,14 +364,23 @@ void settings(Canvas& c, const Model& m) {
 Rect awardRow(unsigned slot) {
     return {8 + int(slot % 2) * 156, 50 + int(slot / 2) * 36, 148, 33};
 }
+enum class AwardMark : uint8_t { None, Locked, Earned };
 struct AwardStatus {
     const char* label;
     uint16_t ink;
+    AwardMark mark;
 };
 AwardStatus awardStatus(const Model& m, const Award& award, const Palette& colors) {
-    if (!m.journalCountsValid) return {"UNAVAILABLE",colors.secondary};
-    if (m.achievements & award.flag) return {"EARNED",colors.accent};
-    return {"LOCKED",colors.secondary};
+    if (!m.journalCountsValid) return {"UNAVAILABLE",colors.secondary,AwardMark::None};
+    if (m.achievements & award.flag) return {"EARNED",colors.accent,AwardMark::Earned};
+    return {"LOCKED",colors.secondary,AwardMark::Locked};
+}
+constexpr int AwardMarkAdvance = 9;
+// A filled square is earned and a hollow one is locked in either scheme.
+void drawAwardStatus(Canvas& c, int x, int y, const AwardStatus& status) {
+    if (status.mark == AwardMark::Earned) c.fillRect(x,y+1,5,5,status.ink);
+    if (status.mark == AwardMark::Locked) c.drawRect(x,y+1,5,5,status.ink);
+    c.text(status.mark == AwardMark::None ? x : x+AwardMarkAdvance,y,status.label,status.ink);
 }
 void achievements(Canvas& c, const Model& m, unsigned firstAward) {
     const auto& colors = c.palette();
@@ -378,11 +393,9 @@ void achievements(Canvas& c, const Model& m, unsigned firstAward) {
         const auto row = awardRow(slot);
         const int x = row.x, y = row.y;
         c.fillRect(x,y,row.w,row.h,colors.panel);
-        largeLabel(c,x+4,y+3,award.name,colors.text);
-        const auto status = awardStatus(m,award,colors);
-        c.text(x+5,y+22,status.label,status.ink);
-        c.drawLine(x+136,y+21,x+139,y+24,colors.secondary);
-        c.drawLine(x+139,y+24,x+136,y+27,colors.secondary);
+        drawLabel(c,x+4,y+3,award.name,colors.text);
+        drawAwardStatus(c,x+4,y+22,awardStatus(m,award,colors));
+        drawChevron(c,x+136,y+20,colors.accent);
     }
     button(c,FooterLeft,"TO WARHOG");
     c.text(166,212,firstAward ? "2 OF 2" : "1 OF 2",colors.secondary);
@@ -392,7 +405,8 @@ void awardDetail(Canvas& c, const Model& m, const Award& award) {
     const auto& colors = c.palette();
     theme::drawHeading(c,award.name);
     const auto status = awardStatus(m,award,colors);
-    textRight(c,312,30,status.label,status.ink);
+    const int statusWidth = int(std::strlen(status.label))*6 + (status.mark == AwardMark::None ? 0 : AwardMarkAdvance);
+    drawAwardStatus(c,312-statusWidth,30,status);
     c.fillRect(8,54,304,128,colors.panel);
     c.text(18,68,"HOW TO EARN",colors.secondary);
     int y = 95;
@@ -402,7 +416,7 @@ void awardDetail(Canvas& c, const Model& m, const Award& award) {
         y += 24;
     }
     button(c,FooterLeft,"AWARD LIST");
-    button(c,FooterRight,"WARHOG");
+    button(c,FooterRight,"TO WARHOG");
 }
 void rebirth(Canvas& c, const Model& m) {
     const auto& colors = c.palette();
@@ -421,17 +435,77 @@ void theme::drawHeading(Canvas& c, const char* title) {
     c.text(8,26,title,c.palette().text,2);
 }
 
+int theme::labelWidth(const char* label) {
+    int width = 0;
+    for (; *label; ++label) width += largeAdvance(*label);
+    return width;
+}
+void theme::drawLabel(Canvas& c, int x, int y, const char* label, uint16_t ink) {
+    for (; *label; ++label) {
+        if (*label != ' ') {
+            const char glyph[] = {*label, 0};
+            c.text(x, y, glyph, ink, 2);
+        }
+        x += largeAdvance(*label);
+    }
+}
+void theme::drawText(Canvas& c, int x, int y, std::string_view value, int maxChars, uint16_t ink) {
+    char line[Width / 6 + 1]{};
+    const size_t limit = std::min<size_t>(maxChars > 0 ? maxChars : 0, sizeof(line) - 1);
+    const size_t count = std::min(value.size(), limit);
+    for (size_t i = 0; i < count; ++i) {
+        const auto ch = static_cast<unsigned char>(value[i]);
+        line[i] = ch >= 32 && ch < 127 ? static_cast<char>(ch) : '?';
+    }
+    if (value.size() > count && count >= 2) line[count-2] = line[count-1] = '.';
+    c.text(x, y, line, ink);
+}
+
 void theme::drawButton(Canvas& c, int x, int y, int w, int h, const char* label,
                        bool enabled, bool primary, bool compact) {
     const auto& colors = c.palette();
     buttonSurface(c,{x,y,w,h},enabled,primary);
     const uint16_t ink = !enabled ? colors.muted : primary ? colors.onAccent : colors.text;
-    const int width = largeWidth(label);
-    if (!compact && w >= 80 && h >= 24 && width <= w-10) {
-        largeLabel(c, x + (w - width)/2, y + (h - 14)/2, label, ink);
+    const int width = labelWidth(label);
+    // A large label keeps five pixels clear of each side. A wider one uses the small font.
+    if (!compact && h >= 24 && width <= w-10) {
+        drawLabel(c, x + (w - width)/2, y + (h - 14)/2, label, ink);
         return;
     }
     c.text(x + (w - int(std::strlen(label))*6)/2, y + (h - 8)/2, label, ink);
+}
+void theme::drawStackedButton(Canvas& c, int x, int y, int w, int h, const char* large,
+                              const char* small, bool enabled, bool primary, bool captionFirst) {
+    const auto& colors = c.palette();
+    buttonSurface(c,{x,y,w,h},enabled,primary);
+    const uint16_t strong = !enabled ? colors.muted : primary ? colors.onAccent : colors.text;
+    const uint16_t quiet = !enabled ? colors.muted : primary ? colors.onAccent : colors.secondary;
+    // Fourteen rows of large glyphs, a four-row gap and eight rows of small text.
+    const int top = y + (h - 26)/2;
+    drawLabel(c, x + (w - labelWidth(large))/2, captionFirst ? top + 12 : top, large, strong);
+    c.text(x + (w - int(std::strlen(small))*6)/2, captionFirst ? top : top + 18, small, quiet);
+}
+void theme::drawChevron(Canvas& c, int x, int y, uint16_t ink) {
+    c.drawLine(x, y, x + 4, y + 4, ink);
+    c.drawLine(x + 4, y + 4, x, y + 8, ink);
+}
+void theme::drawMessage(Canvas& c, int y, std::string_view message) {
+    const auto& colors = c.palette();
+    c.fillRect(8, y, 304, MessageHeight, colors.panel);
+    c.fillRect(8, y, 2, MessageHeight, colors.accent);
+    drawText(c, 15, y + 2, message, 49, colors.text);
+}
+void theme::drawBadge(Canvas& c, int right, int y, const char* label) {
+    const auto& colors = c.palette();
+    // Three clear columns either side of the glyphs. The last glyph carries its own gap.
+    const int width = int(std::strlen(label))*6 + 5;
+    c.fillRect(right - width, y, width, 11, colors.accent);
+    c.text(right - width + 3, y + 2, label, colors.onAccent);
+}
+void theme::drawMeter(Canvas& c, int x, int y, int w, unsigned percent, bool known) {
+    const auto& colors = c.palette();
+    c.drawRect(x, y, w, 6, colors.edge);
+    if (known) c.fillRect(x + 1, y + 1, (w - 2)*int(std::min(percent, 100u))/100, 4, colors.accent);
 }
 
 bool actionAvailable(Action action, const Model& m) {

@@ -80,14 +80,14 @@ void syncFailures(const std::string &root) {
     for (const char *failure : {"wifi_config", "wifi_connect"}) {
         initialize(config); fake::state.failAt = failure;
         const auto result = synchronize(config, store, clockOwner);
-        assert(result.message == "WIFI CONNECT FAILED");
+        assert(result.message == "WI-FI CONNECT FAILED");
         assert(fake::state.disconnects == 1 && !networkConnected());
         assert(!fake::state.sntpStarts);
         if (std::string(failure) == "wifi_config") assert(!fake::called("wifi_connect"));
     }
     for (const auto bits : {0u, 2u}) {
         initialize(config); fake::state.connectBits = bits;
-        assert(synchronize(config, store, clockOwner).message == "HOME WIFI UNAVAILABLE");
+        assert(synchronize(config, store, clockOwner).message == "SYNC NETWORK UNAVAILABLE");
         assert(fake::state.disconnects == 1 && !networkConnected() && !fake::state.sntpStarts);
     }
 }
@@ -95,12 +95,12 @@ void selectedNetwork(const std::string &root) {
     Config config;
     Store store(root);
     initialize(config);
-    assert(synchronize(config, store, clockOwner).message == "ADD WIFI IN COMMS");
+    assert(synchronize(config, store, clockOwner).message == "ADD WI-FI IN COMMS");
     assert(!fake::called("wifi_config") && !fake::called("wifi_connect"));
     config.wifiNetworks = {{"other", "password", false}, {std::string(32, 'x'), "secret123", true}};
     config.activeWifi = 1;
     initialize(config); gps();
-    assert(synchronize(config, store, clockOwner).message == "TIME READY - SD UNAVAILABLE");
+    assert(synchronize(config, store, clockOwner).message == "TIME READY / SD UNAVAILABLE");
     assert(std::memcmp(fake::state.wifiConfig.sta.ssid, config.wifi()->ssid.data(), 32) == 0);
     assert(std::string(reinterpret_cast<char *>(fake::state.wifiConfig.sta.password)) == "secret123");
     assert(fake::state.disconnects == 1);
@@ -113,26 +113,26 @@ void timeOwnership(const std::string &root) {
     Config config; config.wifiNetworks.push_back({"home", "", false});
     Store store(root);
     initialize(config); gps();
-    assert(synchronize(config, store, clockOwner).message == "TIME READY - SD UNAVAILABLE");
+    assert(synchronize(config, store, clockOwner).message == "TIME READY / SD UNAVAILABLE");
     assert(fake::state.disconnects == 1 && !fake::state.sntpStarts && received == 0);
     // A GNSS fix acquired while connecting is visible before deciding to start SNTP.
     initialize(config); fake::state.onConnect = gps;
-    assert(synchronize(config, store, clockOwner).message == "TIME READY - SD UNAVAILABLE");
+    assert(synchronize(config, store, clockOwner).message == "TIME READY / SD UNAVAILABLE");
     assert(!fake::state.sntpStarts && received == 0 && wallTime == 1791892800);
     // An accepted NTP candidate is applied only after the client has stopped.
     initialize(config); fake::state.onDelay = [] { ntp(1791892800); };
-    assert(synchronize(config, store, clockOwner).message == "TIME READY - SD UNAVAILABLE");
+    assert(synchronize(config, store, clockOwner).message == "TIME READY / SD UNAVAILABLE");
     assert(fake::state.sntpStarts == 1 && fake::state.sntpStops == 1 && fake::state.delays == 1);
     assert(received == 1 && trusted.source(now()) == TimeSource::Ntp && wallTime == 1791892800);
     assert(fake::state.disconnects == 1 && !networkConnected());
     // GNSS arriving during the wait interrupts it. A queued NTP candidate must
     // still pass through TrustedClock and cannot replace that fresh GNSS time.
     initialize(config); fake::state.onDelay = [] { gps(); ntp(1791899999); };
-    assert(synchronize(config, store, clockOwner).message == "TIME READY - SD UNAVAILABLE");
+    assert(synchronize(config, store, clockOwner).message == "TIME READY / SD UNAVAILABLE");
     assert(fake::state.delays == 1 && fake::state.sntpStops == 1 && received == 1);
     assert(trusted.source(now()) == TimeSource::Gnss && wallTime == 1791892800);
     initialize(config); fake::state.onDelay = gps;
-    assert(synchronize(config, store, clockOwner).message == "TIME READY - SD UNAVAILABLE");
+    assert(synchronize(config, store, clockOwner).message == "TIME READY / SD UNAVAILABLE");
     assert(fake::state.delays == 1 && fake::state.sntpStops == 1 && received == 0);
     for (const int64_t invalid : {int64_t(0), int64_t(1704067199), int64_t(4102444800)}) {
         initialize(config); fake::state.onDelay = [invalid] { ntp(invalid); };
@@ -149,7 +149,7 @@ void uploadFailure(const std::string &root) {
     SurveyEngine engine;
     Store store(root + "/capture");
     assert(store.open(engine));
-    assert(synchronize(config, store, clockOwner).message == "TIME READY - ADD WIGLE KEY");
+    assert(synchronize(config, store, clockOwner).message == "TIME READY / ADD WIGLE KEY");
     assert(fake::state.disconnects == 1);
     config.apiName = "name"; config.apiToken = "token";
     ScanObservation scan;
@@ -161,7 +161,7 @@ void uploadFailure(const std::string &root) {
     assert(store.exportBatches(engine.sequence()));
     const auto batches = store.batches();
     assert(batches.size() == 1);
-    assert(synchronize(config, store, clockOwner).message == "UPLOAD UNKNOWN - CHECK ACCOUNT");
+    assert(synchronize(config, store, clockOwner).message == "UPLOAD UNKNOWN / CHECK ACCOUNT");
     assert(fake::state.disconnects == 2 && !networkConnected());
     assert(store.receipt(batches[0]).state == 'U');
     Receipt pending; pending.state = 'P'; pending.transaction = "transaction1";
@@ -199,7 +199,7 @@ void progressLifecycle(const std::string &root) {
     fake::state.onDelay = [] { ntp(1791892800); };
     assert(synchronize(config, store, clockOwner, progress.observer()).message == "NO NEW GEOREFERENCED FILES");
     assert((progress.messages == std::vector<std::string>{
-        "CONNECTING TO SAVED WIFI", "GETTING UTC FOR SECURE SYNC", "READING UPLOAD RECEIPTS"}));
+        "CONNECTING TO SAVED WI-FI", "GETTING UTC FOR SECURE SYNC", "READING UPLOAD RECEIPTS"}));
     assert(!networkConnected() && fake::state.disconnects == 1 && !fake::state.sntpRunning);
     progress.messages.clear();
     initialize(config);
@@ -208,8 +208,8 @@ void progressLifecycle(const std::string &root) {
     progress.messages.clear();
     initialize(config); gps();
     fake::state.failAt = "wifi_config";
-    assert(synchronize(config, store, clockOwner, progress.observer()).message == "WIFI CONNECT FAILED");
-    assert((progress.messages == std::vector<std::string>{"CONNECTING TO SAVED WIFI"}));
+    assert(synchronize(config, store, clockOwner, progress.observer()).message == "WI-FI CONNECT FAILED");
+    assert((progress.messages == std::vector<std::string>{"CONNECTING TO SAVED WI-FI"}));
     assert(fake::state.disconnects == 1 && !networkConnected());
 }
 void mixedReceiptsAndUploadBound(const std::string &root) {
@@ -251,7 +251,7 @@ void mixedReceiptsAndUploadBound(const std::string &root) {
     for (size_t i = 3; i < 7; ++i) assert(store.receipt(batches[i]).state == 'P');
     assert(store.receipt(batches[7]).state == 'N' && store.receipt(batches[8]).state == 'N');
     std::vector<std::string> expected{
-        "CONNECTING TO SAVED WIFI", "READING UPLOAD RECEIPTS", "CHECKING RECEIPTS / PAGE 1"};
+        "CONNECTING TO SAVED WI-FI", "READING UPLOAD RECEIPTS", "CHECKING RECEIPTS / PAGE 1"};
     for (unsigned i = 1; i <= 4; ++i) {
         expected.push_back("UPLOADING CSV / FILE " + std::to_string(i));
         expected.push_back("WAITING FOR UPLOAD RECEIPT");
@@ -270,7 +270,7 @@ void incompleteReceiptIsNeverRetried(const std::string &root) {
     fake::state.httpReplies.push_back({200,
         R"({"success":true,"results":{"transids":[{"transId":"unsafe-partial"}]}})", false});
     ProgressLog progress{config, {}};
-    assert(synchronize(config, store, clockOwner, progress.observer()).message == "UPLOAD UNKNOWN - CHECK ACCOUNT");
+    assert(synchronize(config, store, clockOwner, progress.observer()).message == "UPLOAD UNKNOWN / CHECK ACCOUNT");
     assert(store.receipt(batch).state == 'U' && store.ready());
     assert(fake::state.httpUrls.size() == 1 && fake::state.httpCleanups == 1);
     addBatch(engine, store, 1, PositionSource::Fused);

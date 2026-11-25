@@ -110,7 +110,7 @@ static void restoreSubmittedCsv(const std::string &root, const TrustedClock &clo
         const auto batch = store.batches().front(); // Existing range 1..2.
         assert(durableFile(store.root() + "/survey-1-1.csv.receipt", ""));
         assert(!store.exportBatches(engine.sequence()) && store.ready());
-        assert(store.error() == "EXPORT GAP - KEEP JOURNAL");
+        assert(store.error() == "EXPORT GAP / KEEP JOURNAL");
         assert(store.batches().size() == 1 && store.batches().front().name == batch.name);
     }
     {
@@ -337,7 +337,7 @@ int main() {
         marker << "NO GEOREFERENCED ROWS\n";
         marker.close();
         assert(!store.exportBatches(engine.sequence()));
-        assert(store.error() == "EXPORT GAP - KEEP JOURNAL");
+        assert(store.error() == "EXPORT GAP / KEEP JOURNAL");
         assert(fs::file_size(target + "/journal.bin") == 2 * kJournalFrameSize);
         captureContinues(engine, store, clock);
     }
@@ -493,7 +493,7 @@ int main() {
             }
             const auto damaged = contents(journal);
             assert(!store.exportBatches(engine.sequence()));
-            assert(store.error() == "JOURNAL CORRUPT - PRESERVED" && !store.ready());
+            assert(store.error() == "JOURNAL CORRUPT / PRESERVED" && !store.ready());
             assert(engine.observe(network(2), fix(), clock, 1000, Store::append, &store) ==
                    ObserveResult::StorageError);
             assert(engine.sequence() == 1 && contents(journal) == damaged);
@@ -501,7 +501,7 @@ int main() {
                 const auto batch = store.batches().front();
                 Receipt accepted{'D', "confirmed-transaction", batch.bytes, batch.checksum};
                 assert(store.saveReceipt(batch, accepted));
-                assert(store.error() == "JOURNAL CORRUPT - PRESERVED" && !store.ready());
+                assert(store.error() == "JOURNAL CORRUPT / PRESERVED" && !store.ready());
             }
         }
     }
@@ -524,13 +524,13 @@ int main() {
         assert(setrlimit(RLIMIT_FSIZE, &original) == 0);
         std::signal(SIGXFSZ, previousSignal);
         assert(result == ObserveResult::StorageError);
-        assert(!store.ready() && store.error() == "SD WRITE FAILED - REBOOT");
+        assert(!store.ready() && store.error() == "SD WRITE FAILED / REBOOT");
         assert(store.journalLoaded()); // The failed append did not invalidate known totals.
         assert(engine.sequence() == 1);
         assert(engine.observe(network(3), fix(), clock, 1000, Store::append, &store) ==
                ObserveResult::StorageError);
         assert(!store.exportBatches(engine.sequence()));
-        assert(store.error() == "SD WRITE FAILED - REBOOT");
+        assert(store.error() == "SD WRITE FAILED / REBOOT");
     }
     fs::remove_all(root);
     std::cout << "storage replay, torn-tail recovery, immutable exports, receipt ambiguity and "

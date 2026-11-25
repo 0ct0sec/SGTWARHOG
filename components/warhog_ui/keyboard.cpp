@@ -135,13 +135,16 @@ void SoftKeyboard::render(Canvas& c) const {
     c.clear();
     char count[48];
     std::snprintf(count, sizeof(count), "%zu/%zu B", draft_.size(), limit_);
+    // A full field shows its count as a badge, which is five columns wider than its text.
+    const bool full = draft_.size() >= limit_;
     const int right = secret_ ? RevealX - 6 : Width - Pad;
-    const int countX = right - static_cast<int>(std::strlen(count)) * 6;
+    const int countX = right - static_cast<int>(std::strlen(count)) * 6 - (full ? 5 : 0);
     const size_t titleCells = countX > Pad + 6 ? static_cast<size_t>((countX - Pad - 6) / 6) : 0;
     std::string heading = glyphPreview(title_, false);
     if (heading.size() > titleCells) heading.resize(titleCells);
     c.text(Pad, 6, heading.c_str());
-    c.text(countX, 6, count, draft_.size() >= limit_ ? colors.accent : colors.secondary);
+    if (full) drawBadge(c, right, 4, count);
+    else c.text(countX, 6, count, colors.secondary);
     if (secret_) drawButton(c, RevealX, 0, RevealWidth, 20, revealed_ ? "HIDE" : "SHOW", true, false);
     // Keep the insertion tail and a steady caret visible. Non-ASCII imported
     // code points render as one '?' because the native panel font is ASCII.

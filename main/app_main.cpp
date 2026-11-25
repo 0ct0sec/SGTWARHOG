@@ -24,6 +24,8 @@
 using namespace warhog;
 namespace {
 constexpr const char *Tag = "warhog";
+// The survey task withdraws this notice once a scan succeeds again.
+constexpr const char *ScanRetryNotice = "SCAN FAILED / RETRYING";
 SemaphoreHandle_t modelMutex, gpsMutex, configMutex;
 QueueHandle_t commands;
 ui::Model model;
@@ -389,7 +391,7 @@ void uiTask(void *) {
                         else {
                             configPending = false;
                             pendingConfig = {};
-                            editor.saveFinished(false, "BUSY - TRY SAVE AGAIN");
+                            editor.saveFinished(false, "BUSY / TRY SAVE AGAIN");
                         }
                     }
                 }
@@ -408,7 +410,7 @@ void uiTask(void *) {
                         editorOpen = true;
                     }
                 } else if (action != ui::Action::None && !enqueueCommand(action))
-                    status("BUSY - TRY AGAIN");
+                    status("BUSY / TRY AGAIN");
             }
         }
         // Reflect admission and save completion in the frame submitted now,
@@ -525,8 +527,6 @@ void surveyTask(void *) {
         model.ownerReady = true;
         model.spectrumInstalled = analyser != nullptr;
         model.channelCount = uint8_t(channels.size());
-        if (strcmp(model.status, "LOADING SD JOURNAL") == 0)
-            model.noticeVisible = false;
     }
     surveyOwnerReady.store(true);
     if (!radioReady)
@@ -613,7 +613,7 @@ void surveyTask(void *) {
                 break;
             }
             paused = !paused;
-            status(paused ? "RECON PAUSED" : "PASSIVE RECON");
+            status(paused ? "SURVEY PAUSED" : "SURVEY RESUMED");
             break;
         case ui::Action::Export:
             activity(ui::Activity::Exporting);
@@ -711,7 +711,7 @@ void surveyTask(void *) {
                 scanRetrying = false;
                 surveyActivity(radioReady, paused);
                 Lock l(modelMutex);
-                if (strcmp(model.status, "SCAN ERROR / RETRYING") == 0)
+                if (strcmp(model.status, ScanRetryNotice) == 0)
                     model.noticeVisible = false;
             }
             uint16_t count = 0;
@@ -770,7 +770,7 @@ void surveyTask(void *) {
         } else {
             activity(ui::Activity::Retrying);
             if (!scanRetrying)
-                status("SCAN ERROR / RETRYING");
+                status(ScanRetryNotice);
             scanRetrying = true;
             vTaskDelay(pdMS_TO_TICKS(100));
         }
@@ -824,7 +824,8 @@ extern "C" void app_main() {
     if (gpsInit != ESP_OK)
         ESP_LOGW(Tag, "GPS transport unavailable (%s), retrying", esp_err_to_name(gpsInit));
     model.scanning = false;
-    status("LOADING SD JOURNAL");
+    // No loading notice here: each page captions the journal load, and a
+    // configuration error posted above keeps its notice through boot.
     if (xTaskCreate(uiTask, "ui", 6144, nullptr, 3, nullptr) != pdPASS)
         ESP_LOGE(Tag, "UI task allocation failed");
     if (xTaskCreate(gpsTask, "gps", 6144, nullptr, 5, nullptr) != pdPASS) {

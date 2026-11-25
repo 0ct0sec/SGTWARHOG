@@ -23,7 +23,7 @@ int main() {
     SoftKeyboard keyboard;
     assert(!keyboard.active());
     tap(keyboard, 6, 40);
-    keyboard.start("WIFI SSID", "", 32);
+    keyboard.start("WI-FI SSID", "", 32);
     // Exact edges and the three-pixel donor gaps must agree with drawing.
     for (const auto& p : {std::array<int, 2>{-1, 40}, {320, 40}, {6, -1}, {6, 240},
                           {5, 40}, {34, 40}, {36, 40}, {6, 39}, {6, 77}, {6, 79},
@@ -120,10 +120,14 @@ int main() {
 
     keyboard.start("LONG TOKEN HEADING THAT MUST NOT OVERLAP THE COUNT", std::string(64, 'a'), 64, true);
     const auto full = frame(keyboard);
+    // A full field shows its byte count as an inverse tag left of the reveal button.
+    const int tag = 1 + 5 * warhog::ui::Width + 214;
+    assert(full[tag] == warhog::ui::Classic.accent);
     tap(keyboard, 6, 40);
     assert(frame(keyboard) == full && keyboard.value().size() == 64);
     tap(keyboard, 57, 200);
     assert(frame(keyboard) != full && keyboard.value().size() == 63);
+    assert(frame(keyboard)[tag] == warhog::ui::Black);
     assert(keyboard.touch(254, 236) == Result::Accepted);
     keyboard.start(nullptr, keyboard.value(), 63); // accepted value can be reused
     assert(keyboard.value() == std::string(63, 'a'));

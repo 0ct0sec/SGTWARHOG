@@ -166,7 +166,7 @@ bool upload(const Config &c, Store &store, const Batch &b, std::string &message,
     if (decision.result == wigle::Result::Accepted) {
         receipt.state = 'P';
         receipt.transaction = decision.transaction;
-        message = "ACCEPTED - PROCESSING";
+        message = "ACCEPTED / PROCESSING";
     } else if (decision.result == wigle::Result::Rejected) {
         receipt.state = 'E';
         message = status == 401 || status == 403 ? "WIGLE CREDENTIALS REJECTED"
@@ -174,7 +174,7 @@ bool upload(const Config &c, Store &store, const Batch &b, std::string &message,
                                                  : "WIGLE REJECTED FILE";
     } else {
         receipt.state = 'U';
-        message = "UPLOAD UNKNOWN - CHECK ACCOUNT";
+        message = "UPLOAD UNKNOWN / CHECK ACCOUNT";
     }
     if (!store.saveReceipt(b, receipt)) {
         message = "RECEIPT SAVE FAILED";
@@ -187,7 +187,7 @@ bool reconcile(const Config &c, Store &store, std::vector<UploadBatch> &queue, s
     if (std::none_of(queue.begin(), queue.end(),
                      [](const UploadBatch &item) { return item.receipt.state == 'P'; }))
         return true;
-    message = "ACCEPTED - PROCESSING";
+    message = "ACCEPTED / PROCESSING";
     const auto authorization = auth(c);
     constexpr int pageSize = 10; // Full server rows must fit the 16 KiB body bound.
     for (int start = 0; start < 200; start += pageSize) {
@@ -279,7 +279,7 @@ bool networkConnected() {
 SyncResult synchronize(const Config &c, Store &store, const NetworkClock &clock,
                        const NetworkObserver &observer) {
     SyncResult out;
-    out.message = "ADD WIFI IN COMMS";
+    out.message = "ADD WI-FI IN COMMS";
     const auto *wifi = c.wifi();
     if (!wifi)
         return out;
@@ -301,15 +301,15 @@ SyncResult synchronize(const Config &c, Store &store, const NetworkClock &clock,
             xEventGroupClearBits(events, Connected);
         }
     } disconnect;
-    report(observer, "CONNECTING TO SAVED WIFI");
+    report(observer, "CONNECTING TO SAVED WI-FI");
     if (esp_wifi_set_config(WIFI_IF_STA, &cfg) != ESP_OK || esp_wifi_connect() != ESP_OK) {
-        out.message = "WIFI CONNECT FAILED";
+        out.message = "WI-FI CONNECT FAILED";
         return out;
     }
     auto bits = xEventGroupWaitBits(events, Connected | Disconnected, pdFALSE, pdFALSE,
                                     pdMS_TO_TICKS(20000));
     if (!(bits & Connected)) {
-        out.message = "HOME WIFI UNAVAILABLE";
+        out.message = "SYNC NETWORK UNAVAILABLE";
         return out;
     }
     // Check after connection: GPS may have arrived during the Wi-Fi wait.
@@ -332,9 +332,9 @@ SyncResult synchronize(const Config &c, Store &store, const NetworkClock &clock,
     if (!clock.ready())
         out.message = uploadEnabled ? "UTC NEEDED FOR SECURE UPLOAD" : "NO UTC / TIME SYNC TIMED OUT";
     else if (!store.ready())
-        out.message = "TIME READY - SD UNAVAILABLE";
+        out.message = "TIME READY / SD UNAVAILABLE";
     else if (!c.credentials())
-        out.message = "TIME READY - ADD WIGLE KEY";
+        out.message = "TIME READY / ADD WIGLE KEY";
     else {
         out.message = "NO NEW GEOREFERENCED FILES";
         report(observer, "READING UPLOAD RECEIPTS");

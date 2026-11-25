@@ -38,7 +38,8 @@ static void render(const fs::path& path, bool daylight) {
     spectrum::Frame frame{};
     std::array<uint32_t, 512> iq{};
     constexpr double tau = 6.283185307179586;
-    for (int burst = 0; burst < 40; ++burst) {
+    // `overdrive` scales the hopping tone past full scale to exercise the clip tag.
+    auto ingest = [&](int burst, double overdrive = 1.0) {
         for (unsigned i = 0; i < iq.size(); ++i) {
             double real = noise(generator), imag = noise(generator);
             auto addTone = [&](double bin, double amplitude) {
@@ -47,14 +48,15 @@ static void render(const fs::path& path, bool daylight) {
                 imag += amplitude * std::sin(phase);
             };
             addTone(-105.3, 84);
-            addTone(-45 + burst * 2.75, 118);
+            addTone(-45 + burst * 2.75, 118 * overdrive);
             addTone(87.9, burst % 12 < 6 ? 155 : 12);
             auto code = [](double v) { return uint32_t(std::clamp(int(std::lround(v)), -512, 511)) & 1023; };
             iq[i] = code(real) | (code(imag) << 10) | (18u << 20);
         }
         if (!fft.process(iq.data(), iq.size(), 20000000u, frame)) throw std::runtime_error("Invalid fixture");
         screen.ingest(frame);
-    }
+    };
+    for (int burst = 0; burst < 40; ++burst) ingest(burst);
     auto capture = [&](const char* name) {
         screen.render(canvas);
         save(path / name, canvas);
@@ -64,6 +66,20 @@ static void render(const fs::path& path, bool daylight) {
     capture("spectrum-isometric.ppm");
     screen.touch(32, 220);
     capture("spectrum-controls.ppm");
+    screen.touch(40, 180); // Fixed gain enables its step buttons and restarts the capture.
+    capture("spectrum-controls-fixed.ppm");
+    screen.setStatus("TUNE FAILED / CHANGE SETUP");
+    capture("spectrum-controls-status.ppm");
+    screen.touch(240, 220);
+    screen.touch(100, 220);
+    capture("spectrum-status.ppm");
+    for (int burst = 0; burst < 20; ++burst) ingest(burst);
+    screen.touch(200, 80);  // Manual marker.
+    screen.touch(260, 220); // Max hold.
+    for (int burst = 20; burst < 31; ++burst) ingest(burst);
+    ingest(31, 6.0);
+    screen.touch(180, 220); // Freeze on the clipped burst.
+    capture("spectrum-frozen.ppm");
 }
 int main(int argc, char** argv) {
     if (argc != 2) { std::cerr << "Usage: spectrum_preview OUTPUT_DIR\n"; return 1; }

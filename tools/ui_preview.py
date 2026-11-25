@@ -36,18 +36,24 @@ def figure(path, label):
 available = frames.keys() | daylight.keys()
 groups = {
     'Main screens': ['survey', 'avatar', 'journal', 'settings'],
-    'Survey and journal': ['first-boot', 'paused', 'syncing', 'survey-unchanged', 'survey-ascended',
-                           'survey-sd-error', 'survey-radio-error', 'survey-retrying', 'journal-exporting',
+    'Survey and journal': ['first-boot', 'survey-notice', 'survey-working', 'paused', 'syncing',
+                           'survey-unchanged', 'survey-ascended', 'survey-no-analyser',
+                           'survey-sd-error', 'survey-radio-error', 'survey-retrying',
+                           'journal-notice', 'journal-loading', 'journal-exporting',
                            'journal-max-counters', 'journal-unavailable-counts', 'journal-no-sd'],
     'Companion': ['achievements', 'achievements-page-two', 'award-earned', 'award-locked',
                   'rebirth', 'avatar-resting', 'avatar-sd-unavailable', 'avatar-no-sd',
                   'porkchop-walk', 'porkchop-cosmetics', 'porkchop-atlas'],
-    'Settings': ['comms-add-wifi', 'comms-time-sync', 'config-editor', 'display', 'display-minimum', 'display-maximum', 'wigle-edit',
+    'Settings': ['comms-add-wifi', 'comms-time-sync', 'comms-config-error', 'config-editor', 'display',
+                 'display-minimum', 'display-maximum', 'wigle-edit',
                  'settings-sync-error', 'config-dirty', 'config-discard', 'config-saving', 'config-save-failure'],
-    'Wi-Fi profiles': ['wifi-profiles', 'wifi-empty', 'wifi-full', 'wifi-add', 'wifi-add-invalid',
+    'Wi-Fi profiles': ['wifi-profiles', 'wifi-empty', 'wifi-full', 'wifi-kept', 'wifi-add', 'wifi-add-invalid',
                        'wifi-edit', 'wifi-forget', 'wifi-qr'],
     'Keyboard': ['keyboard-ssid', 'keyboard-upper', 'keyboard-symbols', 'keyboard-password-masked',
-                 'keyboard-password-shown', 'keyboard-api-token'],
+                 'keyboard-password-shown', 'keyboard-api-token', 'keyboard-full'],
+    # Rendered by spectrum_preview into the same directory.
+    'Spectrum': ['spectrum-trace', 'spectrum-isometric', 'spectrum-frozen', 'spectrum-status',
+                 'spectrum-controls', 'spectrum-controls-fixed', 'spectrum-controls-status'],
 }
 groups['Additional frames'] = sorted(available.difference(name for names in groups.values() for name in names))
 page_titles = {'survey': 'Recon', 'avatar': 'Warhog', 'journal': 'AAR log', 'settings': 'Comms'}

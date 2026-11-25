@@ -1,8 +1,31 @@
 #pragma once
 #include "warhog/ui.hpp"
+#include <string_view>
 
+// Shared chrome for the survey pages, settings editor, keyboard and instrument.
+// A state that matters is never carried by accent ink alone: Daylight's accent
+// and text inks are both navy, so each of these marks also has its own shape.
 namespace warhog::ui::theme {
+constexpr int MessageHeight = 12;
+
 void drawHeading(Canvas& c, const char* title);
+// Double-size glyphs with a one-pixel letter gap and narrow spaces.
+int labelWidth(const char* label);
+void drawLabel(Canvas& c, int x, int y, const char* label, uint16_t ink);
+// Printable ASCII only, cut to maxChars with a trailing "..".
+void drawText(Canvas& c, int x, int y, std::string_view text, int maxChars, uint16_t ink);
 void drawButton(Canvas& c, int x, int y, int w, int h, const char* label,
                 bool enabled, bool primary, bool compact = false);
+// A large line and a small line in one control. captionFirst puts the small
+// line on top, as a caption for the value beneath it.
+void drawStackedButton(Canvas& c, int x, int y, int w, int h, const char* large,
+                       const char* small, bool enabled, bool primary, bool captionFirst);
+// Marks a control that opens another screen. Five pixels wide, nine tall.
+void drawChevron(Canvas& c, int x, int y, uint16_t ink);
+// A notice, fault or result that needs attention: a panel strip with an accent bar.
+void drawMessage(Canvas& c, int y, std::string_view text);
+// Inverse tag, eleven pixels tall, ending at `right`. Its text starts two rows below y.
+void drawBadge(Canvas& c, int right, int y, const char* label);
+// Six-pixel progress track. An unknown value leaves the track empty.
+void drawMeter(Canvas& c, int x, int y, int w, unsigned percent, bool known);
 }

@@ -6,7 +6,7 @@ The 18.40 mm thick [battery enclosure](docs/ENCLOSURE_COMPACT.md) places the 42 
 
 The gamepad enclosure adds a rounded control deck for the Adafruit Mini I²C Gamepad. Its removable bezel exposes the cable between the controller and the GPS board. [Gamepad print files and assembly guide](docs/ENCLOSURE_GAMEPAD.md)
 
-The default **Classic** interface keeps the M5PORKCHOP pig in its original **P1NK `0xF92A` on black**, with rose accents and pale text around it. **Daylight** draws the pig in deep berry on the page’s pale blue-gray background, with navy text and controls. Both schemes use the donor pixel font, expressions and walk cycle. The landscape 320×240 UI uses large page titles, a prominent saved-network total, metric cards, and four touch tabs. Warhog supplies the signals-sergeant commentary. His rank exceeds his antenna. [Voice and UI contract](docs/UI_VOICE.md)
+The default **Classic** interface keeps the M5PORKCHOP pig in its original **P1NK `0xF92A` on black**, with rose accents and pale text around it. **Daylight** draws the pig in deep berry on the page’s pale blue-gray background, with navy text and controls. Both schemes use the donor pixel font, expressions and walk cycle. The landscape 320×240 UI uses large page titles, a prominent saved-network total, metric cards, and four touch tabs. Notices and faults appear in a marked strip above the action buttons. Warhog supplies the signals-sergeant commentary. His rank exceeds his antenna. [Voice and UI contract](docs/UI_VOICE.md)
 
 ## Daily use
 
@@ -101,11 +101,12 @@ cmake -S . -B build-host -DWARHOG_HOST=ON -DCMAKE_BUILD_TYPE=Debug
 cmake --build build-host -j4
 ctest --test-dir build-host --output-on-failure
 ./build-host/components/warhog_ui/warhog_ui_preview output/ui
+./build-host/components/warhog_ui/spectrum_preview output/ui
 python3 tools/ui_preview.py output/ui
 python3 tools/verify_porkchop.py /path/to/m5porkchop
 ```
 
-Open `output/ui/index.html` to compare the same firmware screens, walking animation, seven expressions and eight cosmetic looks in Classic and Daylight. The screen previews use synthetic telemetry. [Renderer provenance](components/warhog_ui/PROVENANCE.md)
+Open `output/ui/index.html` to compare the same firmware screens, spectrum instrument, walking animation, seven expressions and eight cosmetic looks in Classic and Daylight. The screen previews use synthetic telemetry. [Renderer provenance](components/warhog_ui/PROVENANCE.md)
 
 ## Delivery boundary
 

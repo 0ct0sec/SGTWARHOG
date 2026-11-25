@@ -12,6 +12,9 @@ constexpr int X = 37, LastX = X + spectrum::Columns - 1;
 constexpr int TraceTop = 51, TraceBottom = 108, WaterY = 114;
 constexpr int IsoX = 35, IsoWidth = 216, IsoY = 144;
 constexpr int ExitX = 247, ExitH = 36, FootY = 200;
+constexpr int StatusY = 185, SetupStatusY = 38;
+// Plot toolbar edges. Each label keeps the same clearance, so the widths follow the words.
+constexpr int Tool[] = {0, 70, 140, 222, Width};
 constexpr uint16_t Heat[] = {
     0x0001, 0x0844, 0x1088, 0x18CD, 0x1950, 0x2213, 0x1AB6, 0x1379,
     0x143B, 0x24FD, 0x563A, 0x8EB4, 0xC70B, 0xF72D, 0xFF52, 0xFFFC,
@@ -23,7 +26,11 @@ int cycle(int current, const int (&choices)[N]) {
 }
 void button(Canvas& c, int x, int y, int w, int h, const char* label,
             bool selected = false, bool enabled = true) {
-    theme::drawButton(c, x + 1, y + 1, w - 2, h - 2, label, enabled, selected, true);
+    theme::drawButton(c, x + 1, y + 1, w - 2, h - 2, label, enabled, selected);
+}
+// A setting that cycles on each tap: its name above the current value.
+void setting(Canvas& c, int x, int y, int w, int h, const char* name, const char* value) {
+    theme::drawStackedButton(c, x + 1, y + 1, w - 2, h - 2, value, name, true, false, true);
 }
 void centered(Canvas& c, int x, int y, const char* label, uint16_t color) {
     c.text(x - int(std::strlen(label)) * 3, y, label, color);
@@ -93,7 +100,7 @@ void SpectrumUi::drawTrace(Canvas& c) const {
         const int y = TraceTop + i * h / 3;
         char tick[16];
         std::snprintf(tick, sizeof(tick), "%d", i * floorDb_ / 3);
-        c.text(3, y - 3, tick, p.secondary);
+        c.text(X - 3 - int(std::strlen(tick)) * 6, y - 3, tick, p.secondary);
         c.drawLine(X, y, LastX, y, p.edge);
     }
     for (int i = 0; i <= 4; ++i) {
@@ -210,7 +217,8 @@ void SpectrumUi::drawReadouts(Canvas& c) const {
             double(settings_.rateMHz) * (midpoint / settings_.fftSize - 0.5);
         std::snprintf(label, sizeof(label), "M ~%.3f MHz   %d dBFS", mhz, int(row(0)[marker_]));
         c.text(6, 162, label, p.text);
-        c.text(263, 162, "AUTO PK", p.accent);
+        // A tap anywhere in the readouts returns to the automatic peak.
+        theme::drawButton(c, 258, 159, 54, 14, "AUTO PK", true, false, true);
     } else if (latest_.hasPeak) {
         std::snprintf(label, sizeof(label), "PK %.3f MHz   %.1f dBFS",
                       settings_.centerMHz + latest_.peakOffsetHz * 1e-6, double(latest_.peakDbfs));
@@ -226,7 +234,7 @@ void SpectrumUi::drawReadouts(Canvas& c) const {
         else std::snprintf(label, sizeof(label), "IF AUTO");
         c.text(232, 175, label, p.secondary);
     }
-    if (error_[0]) c.text(6, 187, error_, p.accent);
+    if (error_[0]) theme::drawMessage(c, StatusY, error_);
     else {
         const char* mode = settings_.autoGain ? "AGC" : "FIX";
         if (rows_) std::snprintf(label, sizeof(label), "%s G%u%s   %d dB/DIV   1 BURST/ROW",
@@ -240,34 +248,34 @@ void SpectrumUi::drawReadouts(Canvas& c) const {
 void SpectrumUi::drawSetup(Canvas& c) const {
     const auto& p = c.palette();
     char label[32];
-    c.text(6, 40, error_[0] ? error_ : "CENTRE FREQUENCY", error_[0] ? p.accent : p.secondary);
-    if (!error_[0]) {
+    if (error_[0]) theme::drawMessage(c, SetupStatusY, error_);
+    else {
+        c.text(6, 40, "CENTRE FREQUENCY", p.secondary);
         std::snprintf(label, sizeof(label), "%.1f us/BURST", double(settings_.fftSize) / settings_.rateMHz);
         c.text(216, 40, label, p.muted);
     }
     button(c, 3, 51, 69, 34, "-");
     std::snprintf(label, sizeof(label), "%d MHz", settings_.centerMHz);
-    const int labelWidth = int(std::strlen(label)) * 12;
-    c.text((Width - labelWidth) / 2, 60, label, p.text, 2);
+    c.text((Width - int(std::strlen(label)) * 12) / 2, 60, label, p.text, 2);
     button(c, 248, 51, 69, 34, "+");
-    std::snprintf(label, sizeof(label), "BAND  %s GHz", settings_.centerMHz < 3000 ? "2.4" : "5");
-    button(c, 3, 88, 155, 35, label);
-    std::snprintf(label, sizeof(label), "STEP  %d MHz", stepMHz_);
-    button(c, 161, 88, 156, 35, label);
-    std::snprintf(label, sizeof(label), "SPAN  %d MHz", settings_.rateMHz);
-    button(c, 3, 125, 102, 35, label);
-    if (settings_.filterMHz) std::snprintf(label, sizeof(label), "IF ~%d MHz", settings_.filterMHz);
-    else std::snprintf(label, sizeof(label), "IF BW AUTO");
-    button(c, 107, 125, 104, 35, label);
-    std::snprintf(label, sizeof(label), "FFT  %d", settings_.fftSize);
-    button(c, 213, 125, 104, 35, label);
-    if (settings_.autoGain) std::snprintf(label, sizeof(label), "GAIN  AUTO");
-    else std::snprintf(label, sizeof(label), "GAIN  FIX %d", settings_.gainIndex);
-    button(c, 3, 162, 155, 35, label, settings_.autoGain);
-    button(c, 161, 162, 77, 35, "GAIN -", false, !settings_.autoGain && settings_.gainIndex > 0);
-    button(c, 240, 162, 77, 35, "GAIN +", false, !settings_.autoGain && settings_.gainIndex < gainMax_);
+    setting(c, 3, 88, 155, 35, "BAND", settings_.centerMHz < 3000 ? "2.4 GHz" : "5 GHz");
+    std::snprintf(label, sizeof(label), "%d MHz", stepMHz_);
+    setting(c, 161, 88, 156, 35, "STEP", label);
+    std::snprintf(label, sizeof(label), "%d MHz", settings_.rateMHz);
+    setting(c, 3, 125, 102, 35, "SPAN", label);
+    if (settings_.filterMHz) std::snprintf(label, sizeof(label), "~%d MHz", settings_.filterMHz);
+    else std::snprintf(label, sizeof(label), "AUTO");
+    setting(c, 107, 125, 104, 35, "IF BW", label);
+    std::snprintf(label, sizeof(label), "%d", settings_.fftSize);
+    setting(c, 213, 125, 104, 35, "FFT", label);
+    if (settings_.autoGain) std::snprintf(label, sizeof(label), "AUTO");
+    else std::snprintf(label, sizeof(label), "FIXED %d", settings_.gainIndex);
+    setting(c, 3, 162, 155, 35, "GAIN", label);
+    // The fixed-gain steps sit beside the mode they adjust.
+    button(c, 161, 162, 77, 35, "-", false, !settings_.autoGain && settings_.gainIndex > 0);
+    button(c, 240, 162, 77, 35, "+", false, !settings_.autoGain && settings_.gainIndex < gainMax_);
     std::snprintf(label, sizeof(label), "%d dB/DIV", -floorDb_ / 3);
-    button(c, 3, FootY, 155, 39, label);
+    setting(c, 3, FootY, 155, 39, "SCALE", label);
     button(c, 161, FootY, 156, 39, "BACK TO PLOT", true);
 }
 
@@ -285,17 +293,19 @@ void SpectrumUi::render(Canvas& c) const {
         return;
     }
     c.text(6, 39, "dBFS", p.secondary);
-    c.text(44, 39, error_[0] ? "RX STATUS" : frozen_ ? "FROZEN" : rows_ ? "LIVE BURSTS" : "ARMING",
-           error_[0] || frozen_ ? p.accent : p.secondary);
-    if (rows_ && latest_.clipped) c.text(133, 39, "CLIP", p.accent);
+    // A stale plot and a clipped burst are tagged in inverse. Both keep their text position.
+    if (frozen_ && !error_[0]) theme::drawBadge(c, 82, 37, "FROZEN");
+    else c.text(44, 39, error_[0] ? "RX STATUS" : rows_ ? "LIVE BURSTS" : "ARMING",
+                error_[0] ? p.accent : p.secondary);
+    if (rows_ && latest_.clipped) theme::drawBadge(c, 159, 37, "CLIP");
     if (hold_) c.text(174, 39, "MAX", p.pig.gold);
     c.text(222, 39, iso_ ? "NEWEST IN FRONT" : "NEWEST AT TOP", p.muted);
     if (iso_) drawHistory(c); else drawTrace(c);
     drawReadouts(c);
-    button(c, 0, FootY, 80, 40, "TUNE");
-    button(c, 80, FootY, 80, 40, iso_ ? "TRACE" : "ISO");
-    button(c, 160, FootY, 80, 40, frozen_ ? "RESUME" : "FREEZE", frozen_);
-    button(c, 240, FootY, 80, 40, "MAX HOLD", hold_);
+    const char* const tools[] = {"TUNE", iso_ ? "TRACE" : "ISO", frozen_ ? "RESUME" : "FREEZE", "MAX HOLD"};
+    const bool active[] = {false, false, frozen_, hold_};
+    for (int i = 0; i < 4; ++i)
+        button(c, Tool[i], FootY, Tool[i + 1] - Tool[i], Height - FootY, tools[i], active[i]);
 }
 
 SpectrumAction SpectrumUi::touch(int x, int y) {
@@ -303,7 +313,7 @@ SpectrumAction SpectrumUi::touch(int x, int y) {
     if (x >= ExitX && y < ExitH) return SpectrumAction::Exit;
     if (!setup_) {
         if (y >= FootY) {
-            switch (x / 80) {
+            switch (int(std::upper_bound(std::begin(Tool), std::end(Tool), x) - std::begin(Tool)) - 1) {
             case 0: setup_ = true; break;
             case 1: iso_ = !iso_; break;
             case 2: frozen_ = !frozen_; if (frozen_) markGap(); break;

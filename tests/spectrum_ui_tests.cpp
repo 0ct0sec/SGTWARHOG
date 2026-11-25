@@ -31,6 +31,20 @@ void expectLabel(const Pixels& pixels, int x, int y, const char* label, uint16_t
         }
     }
 }
+// Receiver status uses the shared message strip: panel, accent bar, then text ink.
+void expectMessage(const Pixels& pixels, int y, const char* text) {
+    const auto& p = ui::Classic;
+    Pixels expected{};
+    ui::Canvas c(expected.data() + 1);
+    c.fillRect(8, y, 304, 12, p.panel);
+    c.fillRect(8, y, 2, 12, p.accent);
+    c.text(15, y + 2, text, p.text);
+    for (int j = y; j < y + 12; ++j) {
+        for (int i = 8; i < 312; ++i) {
+            assert(pixels[1 + i + j * ui::Width] == expected[1 + i + j * ui::Width]);
+        }
+    }
+}
 spectrum::Frame signal(int peak, int gain) {
     spectrum::Frame f{};
     std::fill_n(f.dbfs, spectrum::Columns, -100);
@@ -66,7 +80,7 @@ void historyAndMarkers() {
     screen.ingest(signal(177, 39));
     assert(render(screen) == frozen);
     screen.setStatus("CAPTURE FAILED");
-    expectLabel(render(screen), 6, 187, "CAPTURE FAILED", p.accent);
+    expectMessage(render(screen), 185, "CAPTURE FAILED");
     screen.touch(195, 226);
     screen.ingest(signal(177, 39));
     assert(render(screen)[1 + 31 + 114 * ui::Width] == p.pig.gold);
@@ -122,11 +136,41 @@ void controlsAndErrorRecovery() {
     assert(s.touch(280, 183) == SpectrumAction::None);
     s.setStatus("INIT FAILED");
     s.touch(280, 70);
-    expectLabel(render(s), 6, 40, "INIT FAILED", ui::Classic.accent);
+    expectMessage(render(s), 38, "INIT FAILED");
     s.touch(280, 220);
     const auto changed = render(s);
     expectLabel(changed, 6, 162, "WAITING FOR FIRST I/Q BURST", ui::Classic.secondary);
-    expectLabel(changed, 6, 187, "INIT FAILED", ui::Classic.accent);
+    expectMessage(changed, 185, "INIT FAILED");
+}
+// The plot toolbar sizes each button to its label. Drawing and touch share the edges.
+void toolbarEdges() {
+    SpectrumUi s;
+    const auto plot = render(s);
+    const auto& p = ui::Classic;
+    for (int edge : {70, 140, 222}) {
+        // One clear column either side of each seam, then the two button outlines.
+        assert(plot[1 + edge - 1 + 220 * ui::Width] == p.background);
+        assert(plot[1 + edge + 220 * ui::Width] == p.background);
+        assert(plot[1 + edge - 2 + 220 * ui::Width] == p.edge);
+        assert(plot[1 + edge + 1 + 220 * ui::Width] == p.edge);
+    }
+    s.touch(69, 239); // the last column of TUNE opens the setup page
+    assert(render(s) != plot);
+    s.touch(300, 220);
+    assert(render(s) == plot);
+    s.touch(70, 200); // the first column of the view toggle
+    assert(render(s) != plot);
+    s.touch(139, 239);
+    assert(render(s) == plot);
+    s.touch(140, 200);
+    assert(s.frozen());
+    s.touch(221, 239);
+    assert(!s.frozen() && render(s) == plot);
+    s.touch(222, 200); // max hold fills its button before any burst arrives
+    const auto held = render(s);
+    assert(held != plot && held[1 + 226 + 205 * ui::Width] == p.accent);
+    s.touch(319, 239);
+    assert(render(s) == plot);
 }
 void rankedPeaks() {
     SpectrumUi s;
@@ -148,5 +192,6 @@ int main() {
     historyAndMarkers();
     controlsAndErrorRecovery();
     rankedPeaks();
+    toolbarEdges();
     std::cout << "Spectrum UI controls, markers, capture history, freeze, hold and error recovery passed\n";
 }

@@ -22,6 +22,29 @@ static Frame frame(const SettingsEditor& editor) {
     assert(pixels.front() == 0xBEEF && pixels.back() == 0xBEEF);
     return pixels;
 }
+static uint16_t pixel(const SettingsEditor& editor, int x, int y) {
+    return frame(editor)[1 + y * Width + x];
+}
+static void expectText(const SettingsEditor& editor, int x, int y, const char* text,
+                       uint16_t ink, uint16_t surface) {
+    const auto actual = frame(editor);
+    Frame expected{};
+    Canvas canvas(expected.data() + 1);
+    const int width = int(std::strlen(text)) * 6;
+    canvas.fillRect(x, y, width, 8, surface);
+    canvas.text(x, y, text, ink);
+    for (int py = y; py < y + 8; ++py)
+        for (int px = x; px < x + width; ++px)
+            assert(actual[1 + py * Width + px] == expected[1 + py * Width + px]);
+}
+// The filled footer button is the expected next step: CLOSE until a draft
+// changes, then SAVE CHANGES. An inverse UNSAVED tag marks the changed draft.
+static void assertFooter(const SettingsEditor& editor, bool changed) {
+    const auto& p = editor.draft().daylight ? Daylight : Classic;
+    assert(pixel(editor, 12, 200) == (changed ? p.panel : p.accent));
+    assert(pixel(editor, 168, 200) == (changed ? p.accent : p.panel));
+    assert(pixel(editor, 266, 4) == (changed ? p.accent : p.background));
+}
 static bool isQr(const SettingsEditor& editor) {
     const auto pixels = frame(editor);
     return std::count(pixels.begin(), pixels.end(), uint16_t(0xFFFF)) > 1000;
@@ -115,11 +138,16 @@ int main() {
     const auto addNetwork = frame(editor);
     editor.start(firstBoot, SettingsEditor::Entry::AddWifi);
     assert(frame(editor) == addNetwork && !editor.dirty());
+    // Empty fields describe themselves in muted ink. An entered value uses text ink.
+    expectText(editor, 16, 70, "TAP TO ENTER", Classic.muted, Classic.panel);
+    expectText(editor, 16, 105, "NONE / OPEN NETWORK", Classic.muted, Classic.panel);
     replaceField(editor, 60, 0, "home");
+    expectText(editor, 16, 70, "home", Classic.text, Classic.panel);
     keepProfile(editor);
     assert(editor.dirty() && editor.draft().wifi() && editor.draft().wifi()->ssid == "home");
     assert(firstBoot.wifiNetworks.empty());
     back(editor);
+    assertFooter(editor, true);
     assert(editor.touch(180, 210) == Result::Save);
     editor.saving();
     editor.saveFinished(true, "SETTINGS SAVED");
@@ -130,7 +158,10 @@ int main() {
     assert(!editor.active());
     editor.start(source);
     const auto home = frame(editor);
-    for (const auto& point : {std::array<int, 2>{-1, 40}, {320, 40}, {10, -1}, {10, 240}, {7, 60}, {312, 60}, {10, 102}})
+    assertFooter(editor, false);
+    // Outside the screen, in the side margins and in the gaps between rows.
+    for (const auto& point : {std::array<int, 2>{-1, 40}, {320, 40}, {10, -1}, {10, 240}, {7, 60}, {312, 60},
+                              {10, 95}, {10, 141}, {10, 178}, {160, 120}})
         tap(editor, point[0], point[1]);
     assert(frame(editor) == home && same(editor.draft(), source));
     assert(!editor.dirty());
@@ -231,8 +262,10 @@ int main() {
     // Motion is a persisted preference in the same transaction, not an immediate override.
     tap(editor, 180, 120);
     assert(editor.dirty() && !editor.draft().reducedMotion && source.reducedMotion);
+    assertFooter(editor, true);
     tap(editor, 180, 120);
     assert(!editor.dirty());
+    assertFooter(editor, false);
     tap(editor, 180, 120);
     assert(editor.touch(180, 210) == Result::Save);
     editor.saving(); editor.saveFinished(true, "SAVED");

@@ -160,7 +160,7 @@ bool parseConfig(const std::string &text, Config &config, std::string &error) {
         if (!cJSON_IsArray(networks) ||
             cJSON_GetArraySize(networks) > int(Config::MaxWifiNetworks) || legacySsid ||
             legacyPassword)
-            return fail(error, "WIFI PROFILES INVALID");
+            return fail(error, "WI-FI PROFILES INVALID");
         for (auto *item = networks->child; item; item = item->next) {
             WifiProfile profile;
             ok = ok && cJSON_IsObject(item) && jsonString(item, "ssid", profile.ssid, 32) &&
@@ -289,7 +289,7 @@ bool validateConfig(const Config &config, std::string &error) {
         return fail(error, "MAXIMUM 5 SAVED NETWORKS");
     if ((config.wifiNetworks.empty() && config.activeWifi != 0) ||
         (!config.wifiNetworks.empty() && !config.wifi()))
-        return fail(error, "SELECT A SAVED WIFI");
+        return fail(error, "SELECT A SAVED WI-FI");
     for (size_t i = 0; i < config.wifiNetworks.size(); ++i) {
         const auto &wifi = config.wifiNetworks[i];
         if (wifi.ssid.empty() || !textValid(wifi.ssid, 32))
@@ -298,7 +298,7 @@ bool validateConfig(const Config &config, std::string &error) {
             return fail(error, "PASSWORD: EMPTY OR 8-63 ASCII");
         for (size_t j = 0; j < i; ++j)
             if (wifi.ssid == config.wifiNetworks[j].ssid)
-                return fail(error, "WIFI ALREADY SAVED");
+                return fail(error, "WI-FI ALREADY SAVED");
     }
     if (!textValid(config.apiName, 128) || config.apiName.find(':') != std::string::npos)
         return fail(error, "INVALID WIGLE API NAME");
@@ -382,7 +382,7 @@ bool saveConfig(const Config &config, const char *path, std::string &error) {
         return fail(error, "CONFIG BACKUP CREATE FAILED");
     if (rename(stage.c_str(), primary.c_str()) != 0) {
         if (existed && rename(backup.c_str(), primary.c_str()) != 0)
-            return fail(error, "CONFIG RECOVERY NEEDED - REBOOT");
+            return fail(error, "CONFIG RECOVERY NEEDED / REBOOT");
         return fail(error, "CONFIG COMMIT FAILED");
     }
     // The primary is committed. Failed cleanup leaves a harmless older backup;

@@ -233,7 +233,7 @@ bool Store::open(SurveyEngine &engine) {
         }
         JournalEvent ev;
         if (!decodeEvent(frame.data(), frame.size(), ev) || !engine.replay(ev))
-            return fail("JOURNAL CORRUPT - PRESERVED");
+            return fail("JOURNAL CORRUPT / PRESERVED");
         validBytes += frame.size();
     }
     if (fseek(journal_, 0, SEEK_END) != 0)
@@ -247,7 +247,7 @@ bool Store::append(const JournalEvent &ev, void *ctx) {
         return false;
     const auto frame = encodeEvent(ev);
     if (fwrite(frame.data(), 1, frame.size(), s.journal_) != frame.size() || !flush(s.journal_))
-        return s.fail("SD WRITE FAILED - REBOOT");
+        return s.fail("SD WRITE FAILED / REBOOT");
     return true;
 }
 std::vector<Batch> Store::batches(bool *readable) const {
@@ -309,7 +309,7 @@ bool Store::exportJournal(uint64_t last, ExportReport &report) {
     const auto render = [&](uint64_t first, uint64_t end, std::string &csv) {
         const auto read = renderCsv(journal_, first, end, csv);
         if (read == JournalRead::Corrupt)
-            return fail("JOURNAL CORRUPT - PRESERVED");
+            return fail("JOURNAL CORRUPT / PRESERVED");
         return read == JournalRead::Ok || operationFail("EXPORT READ FAILED");
     };
     std::vector<std::pair<uint64_t, uint64_t>> intervals;
@@ -395,7 +395,7 @@ bool Store::exportJournal(uint64_t last, ExportReport &report) {
         if (proof != JournalProof::Match) {
             closedir(dir);
             if (proof == JournalProof::Corrupt)
-                return fail("JOURNAL CORRUPT - PRESERVED");
+                return fail("JOURNAL CORRUPT / PRESERVED");
             return operationFail(proof == JournalProof::ReadFailed ? "EXPORT READ FAILED"
                                                                  : "EMPTY EXPORT PROOF INVALID");
         }
@@ -412,7 +412,7 @@ bool Store::exportJournal(uint64_t last, ExportReport &report) {
     uint64_t sealed = 0;
     for (const auto &interval : intervals) {
         if (interval.first != sealed + 1 || interval.second < interval.first)
-            return operationFail("EXPORT GAP - KEEP JOURNAL");
+            return operationFail("EXPORT GAP / KEEP JOURNAL");
         sealed = interval.second;
     }
     if (sealed > last)

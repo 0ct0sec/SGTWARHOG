@@ -32,6 +32,7 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     Model m;
     m.ownerReady = m.radioReady = m.scanning = m.wifiConfigured = m.wigleConfigured = true;
     m.journalCountsValid = m.receiptCountsValid = m.lastSeen = m.lastSaved = true;
+    m.spectrumInstalled = true; // The standard build flashes both images.
     m.activity = Activity::Surveying;
     m.scanChannel = m.lastChannel = 44; m.lastRssi = -62;
     m.channelIndex = 15; m.channelCount = 40;
@@ -59,15 +60,31 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     std::strcpy(m.time, "14:32");
     std::strcpy(m.title, "SIGNAL SGT");
     std::strcpy(m.lastSsid, "COFFEE_AND_POOR_DECISIONS");
-    std::strcpy(m.storageStatus, "SD READY / CSV JOURNALED");
-    std::strcpy(m.uploadStatus, "3 FILES WAITING FOR WIFI");
-    std::strcpy(m.status, "PASSIVE RECON");
+    std::strcpy(m.storageStatus, "SD JOURNAL OK");
+    std::strcpy(m.uploadStatus, "WIGLE READY TO SYNC");
+    std::strcpy(m.status, "SURVEY RESUMED");
     const char* names[] = {"survey", "avatar", "journal", "settings"};
     for (unsigned page = 0; page < 4; ++page) {
         ui.setPage(static_cast<Page>(page));
         ui.render(c, m, 2100);
         ppm(dir / (std::string(names[page]) + ".ppm"), data.data(), Width, Height);
     }
+    // A timed notice replaces the page caption for eight seconds on the device.
+    Model notified = m;
+    notified.noticeVisible = true;
+    ui.setPage(Page::Survey); ui.render(c, notified, 2100);
+    ppm(dir / "survey-notice.ppm", data.data(), Width, Height);
+    std::strcpy(notified.status, "2 CSV FILES SAVED");
+    ui.setPage(Page::Journal); ui.render(c, notified, 2100);
+    ppm(dir / "journal-notice.ppm", data.data(), Width, Height);
+    Model reconOnly = m;
+    reconOnly.spectrumInstalled = false;
+    ui.setPage(Page::Survey); ui.render(c, reconOnly, 2100);
+    ppm(dir / "survey-no-analyser.ppm", data.data(), Width, Height);
+    Model busy = m;
+    busy.commandPending = true;
+    ui.render(c, busy, 2100);
+    ppm(dir / "survey-working.ppm", data.data(), Width, Height);
     // Fixture credentials only: previews never read the user's SD configuration.
     warhog::Config config;
     config.daylight = daylight;
@@ -113,6 +130,8 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     full.activeWifi = full.wifiNetworks.size() - 1;
     editor.start(full);
     editor.touch(20,60); editorFrame("wifi-full");
+    editor.touch(20,164); editor.touch(20,60); editorFrame("keyboard-full");
+    editor.touch(220,215); editor.touch(220,215); editorFrame("wifi-kept");
 
     for (uint8_t brightness : {5, 100}) {
         auto atLimit = config;
@@ -132,9 +151,15 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     ppm(dir / "survey-unchanged.ppm", data.data(), Width, Height);
     Model failedSync = m;
     failedSync.wifiConnected = false;
-    std::strcpy(failedSync.uploadStatus, "WIFI CONNECT FAILED");
+    std::strcpy(failedSync.uploadStatus, "WI-FI CONNECT FAILED");
     ui.setPage(Page::Settings); ui.render(c, failedSync, 2100);
     ppm(dir / "settings-sync-error.ppm", data.data(), Width, Height);
+    Model badConfig = m;
+    badConfig.gpsFresh = false;
+    badConfig.gpsLink = GpsLink::TaskFailed;
+    std::strcpy(badConfig.configError, "INVALID WARHOG.JSON");
+    ui.render(c, badConfig, 2100);
+    ppm(dir / "comms-config-error.ppm", data.data(), Width, Height);
     Model setup;
     setup.activity = Activity::Surveying;
     setup.scanning = setup.ownerReady = setup.radioReady = setup.storageReady = true;
@@ -162,7 +187,7 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     std::strcpy(veteran.title, "BRASS LIABILITY");
     ui.setPage(Page::Avatar); ui.touch(270, 177, veteran); ui.render(c, veteran, 2100);
     ppm(dir / "rebirth.ppm", data.data(), Width, Height);
-    ui.setPage(Page::Survey); m.scanning = false; m.activity = Activity::Paused; std::strcpy(m.status, "RECON PAUSED"); ui.render(c, m, 2100);
+    ui.setPage(Page::Survey); m.scanning = false; m.activity = Activity::Paused; std::strcpy(m.status, "SURVEY PAUSED"); ui.render(c, m, 2100);
     ppm(dir / "paused.ppm", data.data(), Width, Height);
     m.uploadBusy = true; m.activity = Activity::Synchronizing; std::strcpy(m.uploadStatus, "CHECKING RECEIPTS / PAGE 2"); ui.render(c, m, 2100);
     ppm(dir / "syncing.ppm", data.data(), Width, Height);
@@ -187,7 +212,7 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     m.activity = Activity::Surveying;
     m.queuedFiles = m.uploadedFiles = m.processingFiles = m.reviewFiles = m.geotagged = m.observations = UINT32_MAX;
     std::strcpy(m.storageStatus, "SD READY / JOURNAL OPEN");
-    std::strcpy(m.uploadStatus, "UPLOAD UNKNOWN - CHECK RECEIPTS");
+    std::strcpy(m.uploadStatus, "UPLOAD UNKNOWN / CHECK ACCOUNT");
     ui.setPage(Page::Journal); ui.render(c, m, 2100);
     ppm(dir / "journal-max-counters.ppm", data.data(), Width, Height);
     m.receiptCountsValid = false; ui.render(c,m,2100);
@@ -198,14 +223,17 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     ui.setPage(Page::Survey); ui.render(c,m,2100);
     ppm(dir / "survey-radio-error.ppm",data.data(),Width,Height);
     m.activity = Activity::Retrying; m.radioReady = true;
-    std::strcpy(m.status,"SCAN ERROR / RETRYING"); m.noticeVisible=true;
+    std::strcpy(m.status,"SCAN FAILED / RETRYING"); m.noticeVisible=true;
     ui.render(c,m,2100); ppm(dir / "survey-retrying.ppm",data.data(),Width,Height);
-    m = Model{}; m.storageReady = m.journalCountsValid = true; m.reducedMotion = true;
+    m = Model{}; m.ownerReady = m.storageReady = m.journalCountsValid = true; m.reducedMotion = true;
     ui.setPage(Page::Avatar); ui.render(c, m, 100000);
     ppm(dir / "avatar-resting.ppm", data.data(), Width, Height);
+    // Before the survey task has read the card, every page reports the load rather than a fault.
     ui.setPage(Page::Survey); m = Model{}; m.scanning = false;
-    std::strcpy(m.status, "LOADING SD JOURNAL"); ui.render(c, m, 0);
+    ui.render(c, m, 0);
     ppm(dir / "first-boot.ppm", data.data(), Width, Height);
+    ui.setPage(Page::Journal); ui.render(c, m, 0);
+    ppm(dir / "journal-loading.ppm", data.data(), Width, Height);
     m.ownerReady = m.radioReady = m.scanning = true;
     m.activity = Activity::Surveying;
     ui.setPage(Page::Journal); ui.render(c, m, 2100);

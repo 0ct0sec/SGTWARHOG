@@ -21,6 +21,23 @@ static void expectText(const Frame& actual, int x, int y, int width, const char*
     canvas.text(x,y,text,foreground,scale);
     sameRegion(actual,expected,x,y,width,8*scale);
 }
+// The caption row and its two rows of clearance above and below, y=149-160.
+static void expectCaption(const Frame& actual, const char* text, const Palette& p) {
+    Frame expected{};
+    Canvas canvas(expected.data()+1);
+    canvas.fillRect(8,149,304,12,p.background);
+    canvas.text(8,151,text,p.secondary);
+    sameRegion(actual,expected,8,149,304,12);
+}
+// A notice or fault fills the same rows with a panel strip, an accent bar and text ink.
+static void expectMessage(const Frame& actual, const char* text, const Palette& p) {
+    Frame expected{};
+    Canvas canvas(expected.data()+1);
+    canvas.fillRect(8,149,304,12,p.panel);
+    canvas.fillRect(8,149,2,12,p.accent);
+    canvas.text(15,151,text,p.text);
+    sameRegion(actual,expected,8,149,304,12);
+}
 // Decode the RGB565 framebuffer exactly as the preview does, then linearize sRGB.
 static double luminance(uint16_t pixel) {
     const auto linear = [](int code, int maxCode) {
@@ -82,7 +99,7 @@ static void checkGpsLinkFeedback() {
             x += *p == ' ' ? 5 : 11;
         }
         sameRegion(frame,expected,122,122,190,16);
-        expectText(frame,8,151,304,"CONFIG FILE INVALID",Classic.secondary);
+        expectMessage(frame,"CONFIG FILE INVALID",Classic);
     };
     expectGps(GpsLink::Starting,"STARTING");
     expectGps(GpsLink::Ready,"WAITING FOR FIX");
@@ -95,7 +112,35 @@ static void checkGpsLinkFeedback() {
     model.configError[0] = '\0';
     std::strcpy(model.uploadStatus,"TIME SYNC AND UPLOAD USE WI-FI");
     ui.render(canvas,model,0);
-    expectText(frame,8,151,304,"TIME SYNC AND UPLOAD USE WI-FI",Classic.secondary);
+    expectCaption(frame,"TIME SYNC AND UPLOAD USE WI-FI",Classic);
+    // Daylight's accent and text inks are both navy. The strip still sets a fault apart.
+    canvas.setDaylight(true);
+    std::strcpy(model.configError,"CONFIG FILE INVALID");
+    ui.render(canvas,model,0);
+    expectMessage(frame,"CONFIG FILE INVALID",Daylight);
+}
+
+static void checkSpectrumCell() {
+    Frame frame{};
+    Canvas canvas(frame.data()+1);
+    Ui ui;
+    Model m;
+    m.ownerReady=m.radioReady=m.storageReady=m.journalCountsValid=true;
+    m.scanning=true; m.activity=Activity::Surveying;
+    ui.render(canvas,m,0);
+    expectText(frame,140,169,84,"CHANNEL",Classic.secondary,Classic.panel);
+    assert(canvas.readPixel(133,180)==Classic.edge); // divider beside a plain readout
+    // With the instrument installed the readout becomes an outlined control with a chevron.
+    m.spectrumInstalled=true;
+    ui.render(canvas,m,0);
+    expectText(frame,140,169,72,"SPECTRUM",Classic.accent,Classic.panel);
+    assert(canvas.readPixel(133,180)==Classic.panel && canvas.readPixel(134,180)==Classic.edge);
+    assert(canvas.readPixel(213,168)==Classic.accent && canvas.readPixel(217,172)==Classic.accent);
+    assert(canvas.readPixel(213,176)==Classic.accent);
+    m.commandPending=true;
+    ui.render(canvas,m,0);
+    expectText(frame,140,169,82,"SPECTRUM",Classic.muted,Classic.background);
+    assert(canvas.readPixel(134,180)==Classic.background);
 }
 
 static void checkSyncControl() {
@@ -232,6 +277,8 @@ static void checkServiceRecord() {
             ui.render(canvas,m,0);
             expectText(frame,8,26,200,names[i],p.text,p.background,2);
             expectText(frame,276,30,36,"LOCKED",p.secondary,p.background);
+            // A hollow square is locked and a filled one earned, whatever ink the scheme gives them.
+            assert(canvas.readPixel(267,31)==p.secondary && canvas.readPixel(269,33)==p.background);
             if (i==8) {
                 expectText(frame,18,95,286,"Log a network with a",p.text,p.panel,2);
                 expectText(frame,18,119,286,"usable fused fix and",p.text,p.panel,2);
@@ -241,9 +288,11 @@ static void checkServiceRecord() {
             assert(ui.touch(160,210,m)==Action::None); // footer gutter keeps this detail open
             ui.render(canvas,m,0);
             expectText(frame,276,30,36,"EARNED",p.accent,p.background);
+            assert(canvas.readPixel(267,31)==p.accent && canvas.readPixel(269,33)==p.accent);
             m.journalCountsValid = false;
             ui.render(canvas,m,0);
             expectText(frame,246,30,66,"UNAVAILABLE",p.secondary,p.background);
+            assert(canvas.readPixel(237,31)==p.background && canvas.readPixel(239,33)==p.background);
             m.journalCountsValid = true;
             assert(ui.touch(80,215,m)==Action::None);
             ui.render(canvas,m,0);
@@ -267,6 +316,7 @@ int main() {
     checkPalettes();
     checkSyncControl();
     checkGpsLinkFeedback();
+    checkSpectrumCell();
     checkPigThemes();
     Frame target{}; target.front()=target.back()=0xBEEF;
     Canvas c(target.data()+1);
@@ -413,25 +463,39 @@ int main() {
     std::memset(m.status,'M',sizeof(m.status)-1); m.status[sizeof(m.status)-1]=0;
     ui.render(c,m,2100); assert(target!=blank);
     sameRegion(target,blank,0,0,320,151); sameRegion(target,blank,0,159,320,81);
+    expectMessage(target,m.status,Classic); // a full-width notice stays inside its strip
     m.activity=Activity::Synchronizing; m.uploadBusy=true;
-    std::strcpy(m.uploadStatus,"CONNECTING SAVED WIFI"); ui.render(c,m,2100); const auto sync=target;
+    std::strcpy(m.uploadStatus,"CONNECTING TO SAVED WI-FI"); ui.render(c,m,2100); const auto sync=target;
+    expectCaption(target,"CONNECTING TO SAVED WI-FI",Classic); // progress is a caption, not a notice
     std::strcpy(m.status,"STALE SCAN ERROR"); ui.render(c,m,2100); assert(target==sync);
     std::strcpy(m.uploadStatus,"CHECKING RECEIPT 2"); ui.render(c,m,2100); assert(target!=sync);
     m.uploadBusy=false; m.activity=Activity::Surveying; m.noticeVisible=false;
 
     // A timed-out notice cannot turn a held or failing survey into 'recording'.
-    auto expectStatus = [&](Activity activity, const char* text) {
+    // Faults keep the message strip after their notice expires. Held work is a plain caption.
+    auto expectStatus = [&](Activity activity, const char* text, bool fault) {
         m.activity=activity; m.ledgerFull=false;
         ui.render(c,m,2100);
-        expectText(target,8,151,304,text,Classic.secondary);
+        if (fault) expectMessage(target,text,Classic);
+        else expectCaption(target,text,Classic);
     };
-    expectStatus(Activity::Retrying,"SCAN FAILED / RETRYING");
-    expectStatus(Activity::Exporting,"EXPORTING CSV / SURVEY HELD");
-    expectStatus(Activity::Saving,"SAVING CHANGES / SURVEY HELD");
-    expectStatus(Activity::Paused,"SURVEY PAUSED BY YOU");
-    m.ownerReady=false;
-    expectStatus(Activity::RadioError,"RADIO / SURVEY OWNER UNAVAILABLE");
-    m.ownerReady=true; m.activity=Activity::Surveying;
+    expectStatus(Activity::Retrying,"SCAN FAILED / RETRYING",true);
+    expectStatus(Activity::Exporting,"EXPORTING CSV / SURVEY HELD",false);
+    expectStatus(Activity::Saving,"SAVING CHANGES / SURVEY HELD",false);
+    expectStatus(Activity::Paused,"SURVEY PAUSED BY YOU",false);
+    expectStatus(Activity::Surveying,"PASSIVE SURVEY / RECORDING TO SD",false);
+    m.commandPending=true;
+    expectStatus(Activity::Surveying,"WORKING / PLEASE WAIT",false);
+    m.commandPending=false; m.ownerReady=false;
+    expectStatus(Activity::RadioError,"RADIO UNAVAILABLE / SURVEY STOPPED",true);
+    // Before the survey task reports, the SD state is unknown rather than failed.
+    m.storageReady=m.journalCountsValid=false;
+    for (Page page : {Page::Survey,Page::Avatar,Page::Journal}) {
+        ui.setPage(page);
+        expectStatus(Activity::Starting,"LOADING JOURNAL / PLEASE WAIT",false);
+    }
+    ui.setPage(Page::Survey);
+    m.ownerReady=m.storageReady=m.journalCountsValid=true; m.activity=Activity::Surveying;
 
     m.gpsFresh=true; m.fixSource=FixSource::Fused; m.satellites=255;
     m.accuracyM=100; m.accuracyEstimated=false;
@@ -475,7 +539,9 @@ int main() {
     ui.render(c,m,1400);
     m.storageReady=false; std::strcpy(m.storageStatus,"JOURNAL WRITE FAILED");
     ui.render(c,m,2100);
-    expectText(target,8,151,304,"JOURNAL WRITE FAILED",Classic.secondary);
+    expectMessage(target,"JOURNAL WRITE FAILED",Classic);
+    ui.setPage(Page::Journal); ui.render(c,m,2100);
+    expectMessage(target,"JOURNAL WRITE FAILED",Classic);
     assert(ui.touch(-1,240,m)==Action::None);
     std::cout << "UI contracts: operation admission, modal isolation, independent health, bounded rendering, reduced motion\n";
 }

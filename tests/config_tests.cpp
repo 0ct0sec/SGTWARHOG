@@ -201,7 +201,7 @@ void failures(const std::string &root) {
     // If both promotion and rollback fail, boot restores the last commit.
     failRenames = {2, 3};
     assert(!saveConfig(replacement, path.c_str(), error));
-    assert(error == "CONFIG RECOVERY NEEDED - REBOOT");
+    assert(error == "CONFIG RECOVERY NEEDED / REBOOT");
     assert(!fs::exists(path) && read(path + ".bak") == original && fs::exists(path + ".tmp"));
     clearFaults();
     loaded = {};
