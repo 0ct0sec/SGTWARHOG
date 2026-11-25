@@ -95,6 +95,14 @@ int main() {
     tap(keyboard, 57, 200);
     assert(keyboard.value() == "A");
 
+    // All 25 glyphs and the caret fit. The scroll arrow first appears on glyph 26.
+    keyboard.start("SSID", std::string(25, 'a'), 32);
+    const auto entireValue = frame(keyboard);
+    const int arrow = 1 + 29 * warhog::ui::Width + 8;
+    assert(entireValue[arrow] != warhog::ui::Classic.accent);
+    tap(keyboard, 6, 40);
+    assert(frame(keyboard)[arrow] == warhog::ui::Classic.accent);
+
     keyboard.start("TOKEN", "secretA", 64, true);
     const auto masked = frame(keyboard);
     tap(keyboard, 266, 0);

@@ -30,25 +30,49 @@ def figure(path, label):
         art = (f'<div class="walk" role="img" aria-label="{label} walking animation" '
                f'style="background-image:url(&quot;{src}&quot;)"></div>')
     else:
-        art = f'<img alt="{label} {html.escape(path.stem)}" src="{src}">'
+        art = f'<img alt="{label} {html.escape(path.stem)}" src="{src}" loading="lazy">'
     return f'<figure><figcaption>{label}</figcaption>{art}</figure>'
 
-sections = []
-first = ['survey', 'avatar', 'journal', 'settings', 'display',
-         'porkchop-walk', 'porkchop-cosmetics', 'porkchop-atlas']
 available = frames.keys() | daylight.keys()
-for name in [entry for entry in first if entry in available] + sorted(available - set(first)):
+groups = {
+    'Main screens': ['survey', 'avatar', 'journal', 'settings'],
+    'Survey and journal': ['first-boot', 'paused', 'syncing', 'survey-unchanged', 'survey-ascended',
+                           'survey-sd-error', 'survey-radio-error', 'survey-retrying', 'journal-exporting',
+                           'journal-max-counters', 'journal-unavailable-counts', 'journal-no-sd'],
+    'Companion': ['achievements', 'rebirth', 'avatar-resting', 'avatar-sd-unavailable', 'avatar-no-sd',
+                  'porkchop-walk', 'porkchop-cosmetics', 'porkchop-atlas'],
+    'Settings': ['config-editor', 'display', 'display-minimum', 'display-maximum', 'wigle-edit',
+                 'settings-sync-error', 'config-dirty', 'config-discard', 'config-saving', 'config-save-failure'],
+    'Wi-Fi profiles': ['wifi-profiles', 'wifi-empty', 'wifi-full', 'wifi-add', 'wifi-add-invalid',
+                       'wifi-edit', 'wifi-forget', 'wifi-qr'],
+    'Keyboard': ['keyboard-ssid', 'keyboard-upper', 'keyboard-symbols', 'keyboard-password-masked',
+                 'keyboard-password-shown', 'keyboard-api-token'],
+}
+groups['Additional frames'] = sorted(available.difference(name for names in groups.values() for name in names))
+page_titles = {'survey': 'Recon', 'avatar': 'Warhog', 'journal': 'AAR log', 'settings': 'Comms'}
+
+def comparison(name):
     pair = ''.join(figure(images[name], label) for label, images in
                    [('Classic', frames), ('Daylight', daylight)] if name in images)
     layout = 'sheet' if name in ('porkchop-atlas', 'porkchop-cosmetics') else 'pair'
-    sections.append(f'<section><h2>{html.escape(name.replace("-", " "))}</h2><div class="{layout}">{pair}</div></section>')
+    title = page_titles.get(name, name.replace('-', ' '))
+    return f'<article><h3>{html.escape(title)}</h3><div class="{layout}">{pair}</div></article>'
+
+sections, links = [], []
+for title, names in groups.items():
+    content = ''.join(comparison(name) for name in names if name in available)
+    if content:
+        anchor = title.lower().replace(' ', '-')
+        sections.append(f'<section id="{anchor}"><h2>{title}</h2>{content}</section>')
+        links.append(f'<a href="#{anchor}">{title}</a>')
 
 style = """
-body{background:#f0f3f5;color:#172e40;font:16px system-ui,sans-serif;margin:2rem auto;padding:0 1rem;max-width:1020px}
-h1{font-size:1.6rem}h2{font-size:1.1rem;text-transform:capitalize}section{margin:2rem 0}
-.pair,.sheet{display:flex;gap:1rem;flex-wrap:wrap}figure{margin:0;flex:1 1 300px}
-.sheet figure{flex-basis:100%}.sheet img{width:auto;max-width:100%}
-figcaption{color:#364f61;margin:.4rem 0}img{display:block;width:100%;height:auto;image-rendering:pixelated}
+body{background:#f0f3f5;color:#172e40;font:16px system-ui,sans-serif;margin:2rem auto;padding:0 1rem;max-width:66rem}
+h1{font-size:1.6rem}h2{font-size:1.4rem}h3{font-size:1rem;text-transform:capitalize;margin-bottom:0}
+nav,.pair,.sheet{display:flex;gap:1rem;flex-wrap:wrap}nav a{color:#164a6d}
+section{border-top:1px solid #b6c3ca;margin:2rem 0}article{margin:1.25rem 0}figure{margin:0;max-width:100%}
+.sheet figure{flex-basis:100%}
+figcaption{color:#364f61;margin:.4rem 0}img{display:block;max-width:100%;height:auto;image-rendering:pixelated}
 .walk{height:96px;width:144px;background-size:1728px 96px;
 image-rendering:pixelated;animation:walk .96s steps(12) infinite}@keyframes walk{to{background-position:-1728px 0}}
 @media(prefers-reduced-motion:reduce){.walk{animation:none}}
@@ -56,6 +80,7 @@ image-rendering:pixelated;animation:walk .96s steps(12) infinite}@keyframes walk
 page = ('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
         f'<title>WARHOG display comparison</title><style>{style}</style><main><h1>WARHOG display comparison</h1>'
         '<p>Native 320 &times; 240 firmware frames with synthetic telemetry. Screen brightness depends on the device backlight.</p>'
+        + '<nav aria-label="Preview sections">' + ''.join(links) + '</nav>'
         + ''.join(sections) + '</main></html>')
 (root/'index.html').write_text(page, encoding='utf-8')
 print(root/'index.html')

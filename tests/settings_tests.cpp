@@ -171,8 +171,9 @@ int main() {
     tap(editor, 10, 140); keepProfile(editor);
     const auto changed = editor.draft().wifiNetworks[0];
     assert(changed.password == "new;pass\\" && changed.hidden);
+    const auto disabledShare = frame(editor);
     tap(editor, 275, 60);
-    assert(!isQr(editor));
+    assert(!isQr(editor) && frame(editor) == disabledShare);
     back(editor);
     assert(editor.touch(165, 200) == Result::Save);
     editor.saving(); editor.saveFinished(false, "SD FULL");

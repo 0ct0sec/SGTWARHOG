@@ -51,7 +51,9 @@ static void checkPalettes() {
             ui.setPage(page);
             ui.render(canvas,model,0);
             assert(canvas.readPixel(0,48) == p.background);
-            expectText(frame,8,5,60,"SGT.WARHOG",p.onAccent,p.accent);
+            expectText(frame,8,5,60,"SGT.WARHOG",p.muted,p.background);
+            for (int tab=0; tab<4; ++tab)
+                assert(canvas.readPixel(tab*80+40,205) == (tab==int(page) ? p.accent : p.panel));
         }
         ui.setPage(Page::Survey);
         ui.render(canvas,model,0);
@@ -82,6 +84,7 @@ static void checkPigThemes() {
     Canvas classic(dark.data()+1), daylight(light.data()+1);
     Ui ui;
     Model model;
+    model.journalCountsValid=true;
     for (const auto& region : regions) {
         ui.setPage(region.page);
         daylight.setDaylight(true);
@@ -139,10 +142,10 @@ int main() {
         auto checkBattery = [&](int8_t percent, const char* label, int filled) {
             m.batteryPercent=percent;
             ui.render(c,m,0);
-            expectText(target,152,5,36,label,Classic.onAccent,Classic.accent);
+            expectText(target,152,5,36,label,Classic.muted,Classic.background);
             for (int x=0; x<14; ++x)
-                assert(c.readPixel(130+x,8)==(x<filled ? Classic.onAccent : Classic.accent));
-            expectText(target,234,5,78,"23:59 GPS UTC",Classic.onAccent,Classic.accent);
+                assert(c.readPixel(130+x,8)==(x<filled ? Classic.muted : Classic.background));
+            expectText(target,234,5,78,"23:59 GPS UTC",Classic.muted,Classic.background);
         };
         checkBattery(-1,"--",0);
         checkBattery(0,"~0%",0);
@@ -156,7 +159,7 @@ int main() {
     assert(!actionAvailable(Action::Sync,m));
     assert(actionAvailable(Action::Configure,m)); // can prepare a draft during boot
     assert(ui.touch(275,180,m)==Action::None);
-    m.ownerReady=m.radioReady=m.storageReady=m.wifiConfigured=true;
+    m.ownerReady=m.radioReady=m.storageReady=m.journalCountsValid=m.wifiConfigured=true;
     m.scanning=true; m.activity=Activity::Surveying;
     assert(ui.touch(275,180,m)==Action::PauseResume);
     assert(ui.touch(231,180,m)==Action::None);
@@ -209,17 +212,18 @@ int main() {
     };
     assert(ui.touch(270,180,m)==Action::None); // arms confirmation only
     checkModalFooter();
-    assert(ui.touch(160,180,m)==Action::None); // gutter
-    ui.touch(20,220,m); assert(ui.page()==Page::Avatar); // modal consumes nav
+    assert(ui.touch(160,215,m)==Action::None); // footer gutter
+    assert(ui.touch(240,180,m)==Action::None); // repeated tap at the initiating button
+    ui.touch(240,239,m); assert(ui.page()==Page::Avatar); // modal consumes nav
     m.commandPending=true;
-    assert(ui.touch(240,180,m)==Action::None); // execution-time state is rechecked
+    assert(ui.touch(240,215,m)==Action::None); // execution-time state is rechecked
     m.commandPending=false; m.storageReady=false;
-    assert(ui.touch(240,180,m)==Action::None);
+    assert(ui.touch(240,215,m)==Action::None);
     m.storageReady=true; m.level=1;
-    assert(ui.touch(240,180,m)==Action::None);
-    ui.touch(40,180,m); // cancel remains enabled
+    assert(ui.touch(240,215,m)==Action::None);
+    ui.touch(40,215,m); // cancel remains enabled
     m.level=100; ui.touch(270,180,m);
-    assert(ui.touch(240,180,m)==Action::Reincarnate);
+    assert(ui.touch(240,215,m)==Action::Reincarnate);
     assert(ui.touch(212,180,m)==Action::None); // avatar action gutter after modal closes
     ui.touch(40,180,m); // record modal
     checkModalFooter();
@@ -277,6 +281,30 @@ int main() {
     expectStatus(Activity::RadioError,"RADIO / SURVEY OWNER UNAVAILABLE");
     m.ownerReady=true; m.activity=Activity::Surveying;
 
+    m.gpsFresh=true; m.fixSource=FixSource::Fused; m.satellites=255;
+    m.accuracyM=100; m.accuracyEstimated=false;
+    ui.render(c,m,2100);
+    expectText(target,14,183,115,"FUSED 255 SAT 100m",Classic.text,Classic.panel);
+    m.accuracyM=0.2f;
+    ui.render(c,m,2100);
+    expectText(target,14,183,115,"FUSED 255 SAT <1m",Classic.text,Classic.panel);
+    m.fixSource=FixSource::Gnss; m.satellites=99; m.accuracyM=100; m.accuracyEstimated=true;
+    ui.render(c,m,2100);
+    expectText(target,14,183,115,"GNSS 99 SAT ~100m",Classic.text,Classic.panel);
+
+    // A running radio and a partial replay do not establish survey or career totals.
+    m.journalCountsValid=false; m.storageReady=false; m.level=42; m.achievements=7;
+    ui.render(c,m,2100);
+    expectText(target,15,68,136,"--",Classic.muted,Classic.panel,3);
+    ui.setPage(Page::Avatar); ui.render(c,m,2100);
+    expectText(target,176,60,126,"RANK UNAVAILABLE",Classic.secondary,Classic.panel);
+    ui.touch(40,180,m); ui.render(c,m,2100);
+    expectText(target,246,30,66,"UNAVAILABLE",Classic.secondary);
+    ui.setPage(Page::Journal); ui.render(c,m,2100);
+    expectText(target,14,68,136,"--",Classic.secondary,Classic.panel,3);
+    m.journalCountsValid=true; m.observations=42; ui.render(c,m,2100);
+    expectText(target,14,68,136,"42",Classic.text,Classic.panel,3);
+
     // Unavailable receipt inventory is distinct from an honest zero.
     ui.setPage(Page::Journal); m.receiptCountsValid=false;
     ui.render(c,m,2100); const auto unknown=target;
@@ -286,10 +314,10 @@ int main() {
     m.observations=m.geotagged=m.queuedFiles=UINT32_MAX;
     m.processingFiles=4000000001u; m.reviewFiles=4000000002u; m.uploadedFiles=4000000003u;
     ui.render(c,m,2100); assert(target.front()==0xBEEF && target.back()==0xBEEF);
-    expectText(target,14,133,61,"4294967295",Classic.accent,Classic.panel);
-    expectText(target,91,133,61,"4000000001",Classic.accent,Classic.panel);
-    expectText(target,168,133,61,"4000000002",Classic.accent,Classic.panel);
-    expectText(target,245,133,61,"4000000003",Classic.accent,Classic.panel);
+    expectText(target,14,133,61,"4294967295",Classic.text,Classic.panel);
+    expectText(target,91,133,61,"4000000001",Classic.text,Classic.panel);
+    expectText(target,168,133,61,"4000000002",Classic.text,Classic.panel);
+    expectText(target,245,133,61,"4000000003",Classic.text,Classic.panel);
     ui.setPage(Page::Avatar); ui.render(c,m,1000);
     assert(ui.touch(80,100,m)==Action::None); // visual-only companionship
     ui.render(c,m,1400);

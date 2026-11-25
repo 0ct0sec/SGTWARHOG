@@ -113,6 +113,7 @@ void updateModel(const SurveyEngine &engine, const Store &store) {
     const auto &p = engine.progress();
     Lock l(modelMutex);
     model.storageReady = store.ready();
+    model.journalCountsValid = store.journalLoaded();
     model.ledgerFull = engine.ledgerFull();
     model.level = p.level();
     model.levelPercent = p.levelPercent();
@@ -312,6 +313,7 @@ void uiTask(void *) {
                 snapshot.gpsFresh ? static_cast<ui::FixSource>(pos.source) : ui::FixSource::None;
             snapshot.speedKph = snapshot.gpsFresh ? pos.speedMps * 3.6f : 0;
             snapshot.accuracyM = snapshot.gpsFresh ? pos.accuracyM : 0;
+            snapshot.accuracyEstimated = snapshot.gpsFresh && pos.accuracyEstimated;
             const int64_t utc = trustedClock.utc(fixNow);
             snapshot.timeValid = utc > 0;
             snapshot.timeFromGps = trustedClock.source(fixNow) == TimeSource::Gnss;

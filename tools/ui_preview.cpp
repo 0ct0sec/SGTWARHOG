@@ -31,7 +31,7 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     Ui ui;
     Model m;
     m.ownerReady = m.radioReady = m.scanning = m.wifiConfigured = m.wigleConfigured = true;
-    m.receiptCountsValid = m.lastSeen = m.lastSaved = true;
+    m.journalCountsValid = m.receiptCountsValid = m.lastSeen = m.lastSaved = true;
     m.activity = Activity::Surveying;
     m.scanChannel = m.lastChannel = 44; m.lastRssi = -62;
     m.channelIndex = 15; m.channelCount = 40;
@@ -68,6 +68,8 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     // Fixture credentials only: previews never read the user's SD configuration.
     warhog::Config config;
     config.daylight = daylight;
+    config.apiName = "preview-account";
+    config.apiToken = "example-token-for-local-ui-preview";
     config.wifiNetworks = {{"COFFEE_AND_POOR_DECISIONS", "test-pass;123", false},
                            {"Guest WiFi", "", false}, {"Hidden Lab", "not-a-real-key", true}};
     SettingsEditor editor;
@@ -94,6 +96,37 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     editor.touch(280,215); editor.touch(20,170); editorFrame("wifi-forget");
     editor.start(config); editor.touch(180,60); editorFrame("wigle-edit");
     editor.touch(20,105); editorFrame("keyboard-api-token");
+
+    warhog::Config empty;
+    empty.daylight = daylight;
+    editor.start(empty);
+    editor.touch(20,60); editorFrame("wifi-empty");
+    editor.touch(220,215); editorFrame("wifi-add");
+    editor.touch(220,215); editorFrame("wifi-add-invalid");
+
+    auto full = config;
+    full.wifiNetworks.push_back({"Guest Annex", "", false});
+    full.wifiNetworks.push_back({"0123456789ABCDEFGHIJKLMNOPQRSTUV", "example-only", true});
+    full.activeWifi = full.wifiNetworks.size() - 1;
+    editor.start(full);
+    editor.touch(20,60); editorFrame("wifi-full");
+
+    for (uint8_t brightness : {5, 100}) {
+        auto atLimit = config;
+        atLimit.brightness = brightness;
+        editor.start(atLimit);
+        editor.touch(150,160);
+        editorFrame(brightness == 5 ? "display-minimum" : "display-maximum");
+    }
+
+    Model repeat = m;
+    repeat.lastSaved = false;
+    repeat.lastUnchanged = true;
+    repeat.lastChannel = 165;
+    repeat.lastRssi = -110;
+    std::strcpy(repeat.lastSsid, "0123456789ABCDEFGHIJKLMNOPQRSTUV");
+    ui.setPage(Page::Survey); ui.render(c, repeat, 2100);
+    ppm(dir / "survey-unchanged.ppm", data.data(), Width, Height);
     Model failedSync = m;
     failedSync.wifiConnected = false;
     std::strcpy(failedSync.uploadStatus, "WIFI CONNECT FAILED");
@@ -101,7 +134,11 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     ppm(dir / "settings-sync-error.ppm", data.data(), Width, Height);
     ui.setPage(Page::Avatar); ui.touch(40, 177, m); ui.render(c, m, 2100);
     ppm(dir / "achievements.ppm", data.data(), Width, Height);
-    ui.setPage(Page::Avatar); m.level = 100; ui.touch(270, 177, m); ui.render(c, m, 2100);
+    Model veteran = m;
+    veteran.level = veteran.levelPercent = 100;
+    veteran.achievements |= warhog::LevelHundred;
+    std::strcpy(veteran.title, "BRASS LIABILITY");
+    ui.setPage(Page::Avatar); ui.touch(270, 177, veteran); ui.render(c, veteran, 2100);
     ppm(dir / "rebirth.ppm", data.data(), Width, Height);
     ui.setPage(Page::Survey); m.scanning = false; m.activity = Activity::Paused; std::strcpy(m.status, "RECON PAUSED"); ui.render(c, m, 2100);
     ppm(dir / "paused.ppm", data.data(), Width, Height);
@@ -111,6 +148,7 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     ui.setPage(Page::Avatar); ui.render(c, m, 2100);
     ppm(dir / "avatar-sd-unavailable.ppm", data.data(), Width, Height);
     m.storageReady = true; m.scanning = true; m.activity = Activity::Surveying; m.selectedCosmetic = 7;
+    m.unlockedCosmetics = 0xFF;
     m.networks5 = 999999; m.networks24 = UINT32_MAX;
     std::strcpy(m.status, "CAPTURE ON / XP LEDGER FULL");
     m.ledgerFull = true;
@@ -123,6 +161,7 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     ui.render(c, m, 2100);
     ppm(dir / "survey-sd-error.ppm", data.data(), Width, Height);
     m = Model{}; m.storageReady = m.ownerReady = m.radioReady = m.scanning = m.wifiConfigured = m.receiptCountsValid = true;
+    m.journalCountsValid = true;
     m.activity = Activity::Surveying;
     m.queuedFiles = m.uploadedFiles = m.processingFiles = m.reviewFiles = m.geotagged = m.observations = UINT32_MAX;
     std::strcpy(m.storageStatus, "SD READY / JOURNAL OPEN");
@@ -139,12 +178,18 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     m.activity = Activity::Retrying; m.radioReady = true;
     std::strcpy(m.status,"SCAN ERROR / RETRYING"); m.noticeVisible=true;
     ui.render(c,m,2100); ppm(dir / "survey-retrying.ppm",data.data(),Width,Height);
-    m = Model{}; m.storageReady = true; m.reducedMotion = true;
+    m = Model{}; m.storageReady = m.journalCountsValid = true; m.reducedMotion = true;
     ui.setPage(Page::Avatar); ui.render(c, m, 100000);
     ppm(dir / "avatar-resting.ppm", data.data(), Width, Height);
     ui.setPage(Page::Survey); m = Model{}; m.scanning = false;
     std::strcpy(m.status, "LOADING SD JOURNAL"); ui.render(c, m, 0);
     ppm(dir / "first-boot.ppm", data.data(), Width, Height);
+    m.ownerReady = m.radioReady = m.scanning = true;
+    m.activity = Activity::Surveying;
+    ui.setPage(Page::Journal); ui.render(c, m, 2100);
+    ppm(dir / "journal-no-sd.ppm", data.data(), Width, Height);
+    ui.setPage(Page::Avatar); ui.render(c, m, 2100);
+    ppm(dir / "avatar-no-sd.ppm", data.data(), Width, Height);
     constexpr int cellWidth = 144, cellHeight = 112;
     constexpr const char* moods[] = {"NEUTRAL", "HAPPY", "EXCITED", "HUNTING", "SLEEPY", "SAD", "ANGRY"};
     std::vector<uint16_t> atlas(7 * cellWidth * 2 * cellHeight);

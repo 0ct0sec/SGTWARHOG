@@ -26,8 +26,11 @@ class Store {
     explicit Store(std::string root) : root_(std::move(root)) {}
     ~Store();
     bool open(SurveyEngine &engine);
+    bool journalLoaded() const {
+        return journalLoaded_;
+    }
     bool ready() const {
-        return journal_ && journalError_.empty();
+        return journalLoaded_ && journalError_.empty();
     }
     const std::string &error() const {
         return journalError_.empty() ? operationError_ : journalError_;
@@ -55,6 +58,7 @@ class Store {
     // Export/receipt faults must not disable an otherwise durable capture journal.
     std::string root_, journalError_, operationError_;
     FILE *journal_ = nullptr;
+    bool journalLoaded_ = false; // Complete replay, including a verified empty journal.
 };
 bool durableFile(const std::string &path, const std::string &data);
 } // namespace warhog

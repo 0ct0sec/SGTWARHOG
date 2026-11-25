@@ -236,7 +236,10 @@ bool Store::open(SurveyEngine &engine) {
             return fail("JOURNAL CORRUPT - PRESERVED");
         validBytes += frame.size();
     }
-    return fseek(journal_, 0, SEEK_END) == 0 || fail("JOURNAL SEEK FAILED");
+    if (fseek(journal_, 0, SEEK_END) != 0)
+        return fail("JOURNAL SEEK FAILED");
+    journalLoaded_ = true;
+    return true;
 }
 bool Store::append(const JournalEvent &ev, void *ctx) {
     auto &s = *static_cast<Store *>(ctx);

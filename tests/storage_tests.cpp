@@ -223,6 +223,7 @@ int main() {
         Store store(root);
         assert(store.open(engine));
         assert(engine.sequence() == 260);
+        assert(store.journalLoaded()); // Full replay, including repair of the torn tail.
         assert(engine.progress().totalNetworks == 260);
         assert(fs::file_size(root + "/journal.bin") == 260 * kJournalFrameSize);
         assert(engine.observe(network(1), fix(), clock, 1000, Store::append, &store) ==
@@ -245,21 +246,27 @@ int main() {
     {
         std::fstream corrupt(root + "/journal.bin",
                              std::ios::in | std::ios::out | std::ios::binary);
-        corrupt.seekp(30);
+        corrupt.seekp(kJournalFrameSize + 30);
         corrupt.put('\xff');
     }
     {
         SurveyEngine engine(500);
         Store store(root);
         assert(!store.open(engine));
-        assert(!store.ready());
+        assert(engine.sequence() == 1); // Only a prefix replayed before the corrupt frame.
+        assert(!store.journalLoaded() && !store.ready());
         assert(fs::file_size(root + "/journal.bin") == 260 * kJournalFrameSize);
     }
     const auto empty = root + "/empty";
     {
         SurveyEngine engine;
         Store store(empty);
+        assert(!store.journalLoaded());
+        writeLockedJournal = empty + "/journal.bin";
+        assert(!store.open(engine) && !store.journalLoaded());
+        writeLockedJournal.clear();
         assert(store.open(engine));
+        assert(store.journalLoaded() && engine.sequence() == 0);
         Position none;
         assert(engine.observe(network(7), none, clock, 1000, Store::append, &store) ==
                ObserveResult::Stored);
@@ -502,6 +509,7 @@ int main() {
         std::signal(SIGXFSZ, previousSignal);
         assert(result == ObserveResult::StorageError);
         assert(!store.ready() && store.error() == "SD WRITE FAILED - REBOOT");
+        assert(store.journalLoaded()); // The failed append did not invalidate known totals.
         assert(engine.sequence() == 1);
         assert(engine.observe(network(3), fix(), clock, 1000, Store::append, &store) ==
                ObserveResult::StorageError);

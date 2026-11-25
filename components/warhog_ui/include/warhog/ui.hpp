@@ -46,6 +46,7 @@ struct Model {
     bool commandPending = false;
     bool wifiConfigured = false;
     bool wigleConfigured = false;
+    bool journalCountsValid = false;
     bool receiptCountsValid = false;
     bool ledgerFull = false;
     bool noticeVisible = false;
@@ -62,6 +63,7 @@ struct Model {
     bool wifiConnected = false;
     bool uploadBusy = false;
     bool gpsFresh = false;
+    bool accuracyEstimated = false;
     bool timeValid = false;
     bool timeFromGps = false;
     bool reducedMotion = false;

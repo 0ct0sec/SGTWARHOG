@@ -22,6 +22,7 @@ private:
     void edit(Field field);
     void close();
     bool profileChanged() const;
+    bool profileSaved(const WifiProfile& profile) const;
     Config original_, draft_;
     WifiProfile profile_;
     SoftKeyboard keyboard_;
