@@ -52,6 +52,8 @@ void parsing(const std::string &root) {
         R"({"unknown":1,"unknown":2})", R"({"wifi_ssid":"a\u0000b"})",
         R"({"wifi_ssid":"a\n"})", R"({"wifi_ssid":"a\u007f"})",
         R"({"brightness":5.5})", R"({"brightness":101})", R"({"brightness":4})",
+        R"({"screen_timeout_seconds":-1})", R"({"screen_timeout_seconds":3601})",
+        R"({"screen_timeout_seconds":0.5})", R"({"screen_timeout_seconds":"60"})",
         R"({"gps_baud":9601})", R"({"gps_baud":9600.5})", R"({"gps_transport":"usb"})",
         R"({"country":"pl"})", R"({"country":"POL"})", R"({"auto_sync":1})",
         R"({"donate":"true"})", R"({"reduced_motion":null})", std::string(8193, ' '),
@@ -97,6 +99,9 @@ void parsing(const std::string &root) {
     assert(loadConfig(config, path.c_str(), error));
     assert(!config.wifi() && !config.credentials() && config.country == "PL");
     assert(config.ddc && config.gpsBaud == 9600 && config.brightness == 75);
+    assert(config.screenTimeoutSeconds == 60);
+    write(path, R"({"screen_timeout_seconds":3600})");
+    assert(loadConfig(config, path.c_str(), error) && config.screenTimeoutSeconds == 3600);
     write(path, R"({"wigle_api_name":"partial"})");
     assert(loadConfig(config, path.c_str(), error) && !config.credentials());
     write(path, "{}");
@@ -130,6 +135,7 @@ void roundTrip(const std::string &root) {
     config.apiName = "api_name";
     config.apiToken = "a:;\\\"&=%?# token";
     config.country = "US"; config.gpsBaud = 57600; config.brightness = 5;
+    config.screenTimeoutSeconds = 0;
     config.ddc = true; config.autoSync = true; config.donate = true; config.reducedMotion = true;
     std::string error;
     assert(saveConfig(config, path.c_str(), error) && error.empty());
@@ -144,9 +150,13 @@ void roundTrip(const std::string &root) {
     }
     assert(restored.apiName == config.apiName && restored.apiToken == config.apiToken);
     assert(restored.country == "US" && restored.gpsBaud == 57600 && restored.brightness == 5);
+    assert(restored.screenTimeoutSeconds == 0);
     assert(restored.ddc && restored.autoSync && restored.donate && restored.reducedMotion);
     const auto original = read(path);
     auto invalid = config;
+    invalid.screenTimeoutSeconds = 3601;
+    assert(!saveConfig(invalid, path.c_str(), error) && read(path) == original);
+    invalid = config;
     invalid.wifiNetworks.push_back({"sixth", "", false});
     assert(!saveConfig(invalid, path.c_str(), error) && read(path) == original);
     invalid = config; invalid.activeWifi = 5;

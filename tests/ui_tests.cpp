@@ -29,6 +29,26 @@ int main() {
     assert(target.front()==0xBEEF && target.back()==0xBEEF);
 
     Ui ui; Model m;
+    m.timeValid=m.timeFromGps=true;
+    std::strcpy(m.time,"23:59");
+    for (Page page : {Page::Survey, Page::Avatar, Page::Journal, Page::Settings}) {
+        ui.setPage(page);
+        auto checkBattery = [&](int8_t percent, const char* label, int filled) {
+            m.batteryPercent=percent;
+            ui.render(c,m,0);
+            expectText(target,152,5,36,label,Black,Pink);
+            for (int x=0; x<14; ++x)
+                assert(c.readPixel(130+x,8)==(x<filled ? Black : Pink));
+            expectText(target,234,5,78,"23:59 GPS UTC",Black,Pink);
+        };
+        checkBattery(-1,"--",0);
+        checkBattery(0,"~0%",0);
+        checkBattery(50,"~50%",7);
+        checkBattery(100,"~100%",14);
+        checkBattery(101,"--",0);
+    }
+    m=Model{};
+    ui.setPage(Page::Survey);
     assert(!actionAvailable(Action::PauseResume,m));
     assert(!actionAvailable(Action::Sync,m));
     assert(actionAvailable(Action::Configure,m)); // can prepare a draft during boot

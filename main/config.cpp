@@ -199,6 +199,12 @@ bool parseConfig(const std::string &text, Config &config, std::string &error) {
         ok = ok && wigle::unsignedInteger(v, 5, 100, brightness);
         parsed.brightness = uint8_t(brightness);
     }
+    v = cJSON_GetObjectItemCaseSensitive(root, "screen_timeout_seconds");
+    if (v) {
+        unsigned seconds = 0;
+        ok = ok && wigle::unsignedInteger(v, 0, Config::MaxScreenTimeoutSeconds, seconds);
+        parsed.screenTimeoutSeconds = uint16_t(seconds);
+    }
     ok = ok && jsonBool(root, "auto_sync", parsed.autoSync) &&
          jsonBool(root, "donate", parsed.donate) &&
          jsonBool(root, "reduced_motion", parsed.reducedMotion);
@@ -257,6 +263,7 @@ std::string serialize(const Config &config) {
            ",\n  \"gps_transport\": " + quoted(config.ddc ? "ddc" : "uart") +
            ",\n  \"gps_baud\": " + std::to_string(config.gpsBaud) +
            ",\n  \"brightness\": " + std::to_string(config.brightness) +
+           ",\n  \"screen_timeout_seconds\": " + std::to_string(config.screenTimeoutSeconds) +
            ",\n  \"auto_sync\": " + (config.autoSync ? "true" : "false") +
            ",\n  \"donate\": " + (config.donate ? "true" : "false") +
            ",\n  \"reduced_motion\": " + (config.reducedMotion ? "true" : "false") + "\n}\n";
@@ -303,6 +310,8 @@ bool validateConfig(const Config &config, std::string &error) {
         return fail(error, "GPS BAUD INVALID");
     if (config.brightness < 5 || config.brightness > 100)
         return fail(error, "BRIGHTNESS NEEDS 5-100");
+    if (config.screenTimeoutSeconds > Config::MaxScreenTimeoutSeconds)
+        return fail(error, "SCREEN TIMEOUT NEEDS 0-3600 SECONDS");
     return true;
 }
 

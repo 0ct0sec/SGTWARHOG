@@ -13,11 +13,13 @@ struct WifiProfile {
 
 struct Config {
     static constexpr size_t MaxWifiNetworks = 5;
+    static constexpr uint16_t MaxScreenTimeoutSeconds = 3600;
     std::vector<WifiProfile> wifiNetworks;
     size_t activeWifi = 0;
     std::string apiName, apiToken, country = "PL";
     uint32_t gpsBaud = 9600;
     uint8_t brightness = 75;
+    uint16_t screenTimeoutSeconds = 60;
     bool ddc = true, autoSync = false, donate = false, reducedMotion = false;
     const WifiProfile *wifi() const {
         return activeWifi < wifiNetworks.size() ? &wifiNetworks[activeWifi] : nullptr;

@@ -39,6 +39,7 @@ int main(int argc, char** argv) {
     m.satellites = 14;
     m.level = 42;
     m.levelPercent = 63;
+    m.batteryPercent = 65;
     m.networks24 = 1284;
     m.networks5 = 637;
     m.geotagged = 1830;

@@ -1,7 +1,6 @@
 #pragma once
 
-/* Bounded SDK stand-in for the production board driver's GPS paths. This does
- * not emulate electrical I2C, UART interrupts, or physical bus arbitration. */
+/* SDK fixtures for board initialization, GPS, display power and battery sensing. */
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -10,7 +9,8 @@
 
 typedef int esp_err_t;
 enum { ESP_OK = 0, ESP_FAIL = -1, ESP_ERR_INVALID_ARG = 2, ESP_ERR_INVALID_STATE = 3,
-       ESP_ERR_NO_MEM = 4, ESP_ERR_TIMEOUT = 5, ESP_ERR_NOT_FOUND = 6 };
+       ESP_ERR_NO_MEM = 4, ESP_ERR_TIMEOUT = 5, ESP_ERR_NOT_FOUND = 6,
+       ESP_ERR_INVALID_RESPONSE = 7 };
 #define ESP_RETURN_ON_FALSE(check, err, tag, ...) do { (void)(tag); if (!(check)) return err; } while (0)
 #define ESP_RETURN_ON_ERROR(expr, tag, ...) do { (void)(tag); esp_err_t e = (expr); if (e != ESP_OK) return e; } while (0)
 static inline void fake_log(const char *tag, const char *format, ...) { (void)tag; (void)format; }
@@ -94,6 +94,10 @@ static unsigned fake_i2c_init_count, fake_i2c_reset_count, fake_i2c_probe_failur
 static esp_err_t fake_i2c_reset_result, fake_i2c_initial_probe_error;
 static size_t fake_i2c_stream_size;
 static uint16_t fake_i2c_available;
+static uint16_t fake_battery_adc[8];
+static unsigned fake_battery_reads;
+static esp_err_t fake_battery_result;
+static i2c_master_dev_handle_t fake_battery_device;
 static esp_err_t fake_i2c_probe_result, fake_i2c_count_result, fake_i2c_stream_result;
 static inline esp_err_t i2c_new_master_bus(const i2c_master_bus_config_t *c, i2c_master_bus_handle_t *b) {
     (void)c; ++fake_i2c_init_count; *b = (void *)3; return ESP_OK;
@@ -115,6 +119,13 @@ static inline esp_err_t i2c_master_probe(i2c_master_bus_handle_t b, uint8_t a, i
 static inline esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t d, const uint8_t *tx,
                          size_t tx_len, uint8_t *rx, size_t rx_len, int timeout) {
     (void)d; (void)tx_len; (void)timeout;
+    if (tx_len == 1 && *tx == 0x06 && rx_len == 2) {
+        uint16_t raw = fake_battery_adc[fake_battery_reads++ % 8];
+        rx[0] = (uint8_t)raw;
+        rx[1] = (uint8_t)(raw >> 8);
+        fake_battery_device = d;
+        return fake_battery_result;
+    }
     if (*tx == 0xFD) {
         ++fake_i2c_count_reads;
         rx[0] = fake_i2c_available >> 8; rx[1] = fake_i2c_available & 255;
@@ -123,15 +134,21 @@ static inline esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t d, c
     ++fake_i2c_stream_reads; fake_i2c_stream_size = rx_len; memset(rx, '$', rx_len);
     return fake_i2c_stream_result;
 }
+static uint8_t fake_backlight;
+static esp_err_t fake_backlight_result;
 static inline esp_err_t i2c_master_transmit(i2c_master_dev_handle_t d, const uint8_t *tx, size_t n, int t) {
-    (void)d; (void)tx; (void)n; (void)t; return ESP_OK;
+    (void)d; (void)t;
+    if (n == 2 && tx[0] == 0x05) {
+        if (fake_backlight_result == ESP_OK) fake_backlight = tx[1];
+        return fake_backlight_result;
+    }
+    return ESP_OK;
 }
 static inline esp_err_t i2c_master_receive(i2c_master_dev_handle_t d, uint8_t *rx, size_t n, int t) {
     (void)d; (void)t; memset(rx, 0, n); return ESP_OK;
 }
 
-/* Unused display/storage SDK entry points keep the complete board translation
- * unit compilable; the tests below exercise only its real GPS transport code. */
+/* Minimal SPI, GPIO and panel surfaces used by the board driver. */
 enum { GPIO_PULLUP_ONLY, GPIO_MODE_INPUT, GPIO_PULLUP_ENABLE, GPIO_MODE_OUTPUT,
        MALLOC_CAP_DMA = 1, MALLOC_CAP_INTERNAL = 2, MALLOC_CAP_SPIRAM = 4, MALLOC_CAP_8BIT = 8,
        SPI2_HOST = 2, SPI_DMA_CH_AUTO = 0, LCD_RGB_ELEMENT_ORDER_RGB = 0, LCD_RGB_DATA_ENDIAN_BIG = 0 };
@@ -171,6 +188,18 @@ static inline esp_err_t esp_lcd_new_panel_st7789(esp_lcd_panel_io_handle_t io,
 static inline esp_err_t esp_lcd_panel_init(esp_lcd_panel_handle_t p) { (void)p; return ESP_OK; }
 static inline esp_err_t esp_lcd_panel_invert_color(esp_lcd_panel_handle_t p, bool b) { (void)p; (void)b; return ESP_OK; }
 static inline esp_err_t esp_lcd_panel_disp_on_off(esp_lcd_panel_handle_t p, bool b) { (void)p; (void)b; return ESP_OK; }
+enum { LCD_CMD_SLPIN = 0x10, LCD_CMD_SLPOUT = 0x11 };
+static esp_err_t fake_panel_command_result;
+static int fake_panel_command;
+static uint8_t fake_backlight_at_command;
+static unsigned fake_panel_command_count, fake_bitmap_count;
+static inline esp_err_t esp_lcd_panel_io_tx_param(esp_lcd_panel_io_handle_t io, int cmd, const void *data, size_t n) {
+    (void)io; (void)data; (void)n;
+    fake_panel_command = cmd;
+    fake_backlight_at_command = fake_backlight;
+    ++fake_panel_command_count;
+    return fake_panel_command_result;
+}
 static inline esp_err_t esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t p, int a, int b, int c, int d, const void *pixels) {
-    (void)p; (void)a; (void)b; (void)c; (void)d; (void)pixels; return ESP_OK;
+    (void)p; (void)a; (void)b; (void)c; (void)d; (void)pixels; ++fake_bitmap_count; return ESP_OK;
 }

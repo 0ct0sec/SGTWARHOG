@@ -52,6 +52,7 @@ bool same(const WifiProfile& a, const WifiProfile& b) {
 bool same(const Config& a, const Config& b) {
     return a.activeWifi == b.activeWifi && a.apiName == b.apiName && a.apiToken == b.apiToken &&
            a.country == b.country && a.gpsBaud == b.gpsBaud && a.brightness == b.brightness &&
+           a.screenTimeoutSeconds == b.screenTimeoutSeconds &&
            a.ddc == b.ddc && a.autoSync == b.autoSync && a.donate == b.donate &&
            a.reducedMotion == b.reducedMotion && a.wifiNetworks.size() == b.wifiNetworks.size() &&
            std::equal(a.wifiNetworks.begin(), a.wifiNetworks.end(), b.wifiNetworks.begin(),

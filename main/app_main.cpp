@@ -1,4 +1,5 @@
 #include "network.hpp"
+#include "screen_input.hpp"
 #include "storage.hpp"
 #include "warhog/ui.hpp"
 #include "warhog/settings.hpp"
@@ -31,6 +32,7 @@ struct HardwareConfig {
     bool ddc = true;
     uint32_t gpsBaud = WARHOG_GPS_DEFAULT_BAUD;
     uint8_t brightness = 100;
+    uint16_t screenTimeoutSeconds = 60;
 } hardwareConfig;
 Config savedConfig, pendingConfig;
 bool configPending = false, configComplete = false, configSuccess = false, editorOpen = false;
@@ -266,12 +268,31 @@ void uiTask(void *) {
     ui::Canvas canvas(pixels);
     ui::Ui view;
     ui::SettingsEditor editor;
-    bool down = false, drag = false, lit = false;
-    int startX = 0, startY = 0;
-    uint64_t pressedMs = 0;
+    ScreenInput input(nowMs(), hardwareConfig.screenTimeoutSeconds);
+    bool lit = false, blanked = false;
+    int8_t batteryPercent = -1;
+    uint64_t nextBatteryMs = 0;
     TickType_t wake = xTaskGetTickCount();
     while (true) {
         const auto now = nowMs();
+        warhog_touch_t touch{};
+        const bool valid = warhog_board_touch_read(&touch) == ESP_OK;
+        const bool tapped = input.sample(now, valid, touch.pressed, touch.x, touch.y, lit);
+        if (input.idle(now)) {
+            if (!blanked) {
+                lit = false;
+                blanked = warhog_board_set_brightness(0) == ESP_OK;
+            }
+            vTaskDelayUntil(&wake, pdMS_TO_TICKS(40));
+            continue;
+        }
+        blanked = false;
+        if (now >= nextBatteryMs) {
+            uint16_t millivolts;
+            uint8_t percent;
+            batteryPercent = warhog_board_read_battery(&millivolts, &percent) == ESP_OK ? percent : -1;
+            nextBatteryMs = now + 10000;
+        }
         ui::Model snapshot;
         {
             Lock l(modelMutex);
@@ -279,6 +300,7 @@ void uiTask(void *) {
                 model.noticeVisible = false;
             snapshot = model;
         }
+        snapshot.batteryPercent = batteryPercent;
         {
             Lock l(gpsMutex);
             const auto fixNow = nowMs();
@@ -311,62 +333,43 @@ void uiTask(void *) {
                 pendingConfig = {};
             }
         }
-        warhog_touch_t touch{};
-        if (warhog_board_touch_read(&touch) == ESP_OK) {
-            if (touch.pressed) {
-                if (!down) {
-                    down = true;
-                    drag = false;
-                    startX = touch.x;
-                    startY = touch.y;
-                    pressedMs = now;
-                } else if (abs(int(touch.x) - startX) > 16 || abs(int(touch.y) - startY) > 16)
-                    drag = true;
-            } else if (down) {
-                down = false;
-                if (!drag && now - pressedMs < 1500) {
-                    if (editor.active()) {
-                        const auto result = editor.touch(startX, startY);
-                        Lock l(configMutex);
-                        editorOpen = editor.active();
-                        if (result == ui::SettingsEditor::Result::Save && !configPending) {
-                            if (!surveyOwnerReady.load()) {
-                                editor.saveFinished(false, "STORAGE UNAVAILABLE / RETRY");
-                            } else {
-                                pendingConfig = editor.draft();
-                                configPending = true;
-                                const auto action = ui::Action::SaveConfig;
-                                if (enqueueCommand(action))
-                                    editor.saving();
-                                else {
-                                    configPending = false;
-                                    pendingConfig = {};
-                                    editor.saveFinished(false, "BUSY - TRY SAVE AGAIN");
-                                }
-                            }
-                        }
+        if (tapped) {
+            if (editor.active()) {
+                const auto result = editor.touch(input.x(), input.y());
+                Lock l(configMutex);
+                editorOpen = editor.active();
+                if (result == ui::SettingsEditor::Result::Save && !configPending) {
+                    if (!surveyOwnerReady.load()) {
+                        editor.saveFinished(false, "STORAGE UNAVAILABLE / RETRY");
                     } else {
-                        auto action = view.touch(startX, startY, snapshot);
-                        if (action == ui::Action::Configure) {
-                            Lock l(configMutex);
-                            bool available;
-                            {
-                                Lock modelLock(modelMutex);
-                                available = ui::actionAvailable(action, model);
-                            }
-                            if (available) {
-                                editor.start(savedConfig);
-                                editorOpen = true;
-                            }
-                        } else if (action != ui::Action::None &&
-                                   !enqueueCommand(action))
-                            status("BUSY - TRY AGAIN");
+                        pendingConfig = editor.draft();
+                        configPending = true;
+                        const auto action = ui::Action::SaveConfig;
+                        if (enqueueCommand(action))
+                            editor.saving();
+                        else {
+                            configPending = false;
+                            pendingConfig = {};
+                            editor.saveFinished(false, "BUSY - TRY SAVE AGAIN");
+                        }
                     }
                 }
+            } else {
+                auto action = view.touch(input.x(), input.y(), snapshot);
+                if (action == ui::Action::Configure) {
+                    Lock l(configMutex);
+                    bool available;
+                    {
+                        Lock modelLock(modelMutex);
+                        available = ui::actionAvailable(action, model);
+                    }
+                    if (available) {
+                        editor.start(savedConfig);
+                        editorOpen = true;
+                    }
+                } else if (action != ui::Action::None && !enqueueCommand(action))
+                    status("BUSY - TRY AGAIN");
             }
-        } else {
-            down = false;
-            drag = false;
         }
         // Reflect admission and save completion in the frame submitted now,
         // rather than leaving an actionable-looking button for one extra frame.
@@ -746,7 +749,7 @@ extern "C" void app_main() {
         ESP_LOGE(Tag, "Invalid configuration; safe defaults in use");
     }
     savedConfig = config;
-    hardwareConfig = {config.ddc, config.gpsBaud, config.brightness};
+    hardwareConfig = {config.ddc, config.gpsBaud, config.brightness, config.screenTimeoutSeconds};
     publishConfig(config);
     ESP_LOGI(Tag, "GPS configured: %s", config.ddc ? "I2C/DDC at 0x42" : "UART");
     const esp_err_t gpsInit = config.ddc ? warhog_board_gps_ddc_init(0x42)

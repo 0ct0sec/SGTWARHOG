@@ -32,10 +32,18 @@ typedef struct {
  * The boot-time SD probe precedes LCD traffic on the shared SPI bus. */
 esp_err_t warhog_board_init(void);
 
+/* Sample the battery connector through the CH32 ADC. Outputs are updated only
+ * on success. Percent is a voltage-based estimate for a 4.2 V LiPo, in 5%
+ * steps. The ADC provides neither presence nor charger status. */
+esp_err_t warhog_board_read_battery(uint16_t *millivolts, uint8_t *percent);
+
 /* Present a complete landscape, native-endian RGB565 frame. Synchronous: the
  * source pixels may be reused on return. This function serializes callers. */
 esp_err_t warhog_board_present(const uint16_t *rgb565);
 esp_err_t warhog_board_touch_read(warhog_touch_t *sample);
+/* Zero turns off the backlight and puts the ST7789 in sleep mode. Touch and
+ * display RAM remain accessible. Present the wake frame before restoring a
+ * nonzero brightness. Retry or reverse a failed change with this same API. */
 esp_err_t warhog_board_set_brightness(uint8_t percent);
 
 /* Returns the boot-time mount result; never formats the card. Insert FAT32

@@ -7,6 +7,10 @@
 static void reset_fake(void) {
     free(dma_strip); dma_strip = NULL;
     free(last_presented); last_presented = NULL;
+    valid_strip_mask = 0;
+    panel_may_be_asleep = false;
+    fake_panel_command_count = fake_bitmap_count = 0;
+    fake_panel_command_result = fake_backlight_result = ESP_OK;
     init_attempted = false;
     fake_delayed_ticks = fake_i2c_init_count = fake_i2c_reset_count = 0;
     memset(fake_i2c_probe_failures, 0, sizeof(fake_i2c_probe_failures));
@@ -68,6 +72,52 @@ static void onboard_probe_contracts(void) {
     fake_i2c_probe_result = ESP_ERR_INVALID_STATE;
     assert(warhog_board_init() == ESP_ERR_INVALID_STATE);
     assert(fake_i2c_probe_count == 1 && fake_i2c_reset_count == 0 && fake_delayed_ticks == 0);
+}
+
+static void display_power_contracts(void) {
+    static uint16_t frame[WARHOG_SCREEN_WIDTH * WARHOG_SCREEN_HEIGHT];
+    reset_fake();
+    assert(warhog_board_init() == ESP_OK && fake_backlight == 0);
+    assert(warhog_board_present(frame) == ESP_OK);
+    assert(fake_bitmap_count == NATIVE_HEIGHT / STRIP_ROWS);
+    assert(warhog_board_set_brightness(75) == ESP_OK);
+    assert(fake_panel_command_count == 0 && fake_backlight == 191);
+
+    const unsigned initial_ticks = fake_delayed_ticks;
+    assert(warhog_board_set_brightness(0) == ESP_OK);
+    assert(fake_panel_command == LCD_CMD_SLPIN && fake_backlight_at_command == 0);
+    assert(fake_delayed_ticks >= initial_ticks + 5);
+    warhog_touch_t touch;
+    assert(warhog_board_touch_read(&touch) == ESP_OK);
+    frame[0] = 1;
+    assert(warhog_board_present(frame) == ESP_OK);
+    assert(fake_bitmap_count == NATIVE_HEIGHT / STRIP_ROWS + 1);
+    assert(fake_panel_command_count == 1 && fake_backlight == 0);
+    const unsigned sleep_ticks = fake_delayed_ticks;
+    assert(warhog_board_set_brightness(75) == ESP_OK);
+    assert(fake_panel_command == LCD_CMD_SLPOUT && fake_backlight_at_command == 0);
+    assert(fake_backlight == 191 && fake_delayed_ticks >= sleep_ticks + 120);
+
+    /* The panel may have accepted SLPIN even when the host reported failure.
+     * Reversing that request must wake it; a failed wake must keep it dark. */
+    fake_panel_command_result = ESP_FAIL;
+    assert(warhog_board_set_brightness(0) == ESP_FAIL && fake_backlight == 0);
+    assert(warhog_board_set_brightness(75) == ESP_FAIL);
+    assert(fake_panel_command == LCD_CMD_SLPOUT && fake_backlight == 0);
+    fake_panel_command_result = ESP_OK;
+    assert(warhog_board_set_brightness(75) == ESP_OK && fake_backlight == 191);
+
+    fake_backlight_result = ESP_FAIL;
+    const unsigned previous_commands = fake_panel_command_count;
+    assert(warhog_board_set_brightness(0) == ESP_FAIL);
+    assert(fake_panel_command_count == previous_commands);
+    fake_backlight_result = ESP_OK;
+    assert(warhog_board_set_brightness(0) == ESP_OK);
+    fake_backlight_result = ESP_FAIL;
+    assert(warhog_board_set_brightness(75) == ESP_FAIL && fake_backlight == 0);
+    fake_backlight_result = ESP_OK;
+    assert(warhog_board_set_brightness(75) == ESP_OK && fake_backlight == 191);
+    assert(fake_lock_calls == fake_unlock_calls + fake_bitmap_count); /* DMA done takes */
 }
 
 static void uart_contracts(void) {
@@ -153,10 +203,51 @@ static void ddc_contracts(void) {
     assert(fake_lock_calls == fake_unlock_calls + 1); /* one busy attempt */
 }
 
+static void battery_contracts(void) {
+    reset_fake();
+    ch32_dev = (void *)8;
+    uint16_t mv = 123;
+    uint8_t percent = 12;
+    assert(warhog_board_read_battery(NULL, &percent) == ESP_ERR_INVALID_ARG);
+    assert(warhog_board_read_battery(&mv, NULL) == ESP_ERR_INVALID_ARG);
+    init_status = ESP_FAIL;
+    assert(warhog_board_read_battery(&mv, &percent) == ESP_ERR_INVALID_STATE);
+    init_status = ESP_OK;
+    fake_mutex_busy = true;
+    assert(warhog_board_read_battery(&mv, &percent) == ESP_ERR_TIMEOUT);
+    assert(fake_battery_reads == 0 && mv == 123 && percent == 12);
+
+    fake_mutex_busy = false;
+    for (unsigned i = 0; i < 8; ++i) fake_battery_adc[i] = (i % 2) ? 398 : 392;
+    assert(warhog_board_read_battery(&mv, &percent) == ESP_OK);
+    assert(fake_battery_device == ch32_dev && fake_battery_reads == 8);
+    assert(mv == 3823 && percent == 50); /* mean raw 395, validated little-endian */
+
+    for (unsigned i = 0; i < 8; ++i) fake_battery_adc[i] = 328;
+    assert(warhog_board_read_battery(&mv, &percent) == ESP_OK && percent == 0);
+    for (unsigned i = 0; i < 8; ++i) fake_battery_adc[i] = 438;
+    assert(warhog_board_read_battery(&mv, &percent) == ESP_OK && percent == 100);
+
+    /* A single bad sample must not average into a believable percentage. */
+    const uint16_t invalid[] = {0, 200, 460, UINT16_MAX};
+    for (unsigned i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        fake_battery_reads = 0;
+        fake_battery_adc[4] = invalid[i];
+        mv = 123; percent = 12;
+        assert(warhog_board_read_battery(&mv, &percent) == ESP_ERR_INVALID_RESPONSE);
+        assert(fake_battery_reads == 5 && mv == 123 && percent == 12);
+    }
+    fake_battery_result = ESP_FAIL;
+    assert(warhog_board_read_battery(&mv, &percent) == ESP_FAIL);
+    assert(mv == 123 && percent == 12 && fake_lock_calls == fake_unlock_calls + 1);
+}
+
 int main(void) {
     onboard_probe_contracts();
+    display_power_contracts();
     uart_contracts();
     ddc_contracts();
-    puts("GPS board transport contracts passed");
+    battery_contracts();
+    puts("Board transport, display power and battery contracts passed");
     return 0;
 }

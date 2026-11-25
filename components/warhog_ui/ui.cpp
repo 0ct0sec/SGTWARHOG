@@ -92,11 +92,18 @@ void topRail(Canvas& c, const Model& m) {
     c.clear();
     c.fillRect(0, 0, Width, 17, Pink);
     c.text(8, 5, "SGT.WARHOG", Black);
+    c.drawRect(128, 4, 18, 9, Black);
+    c.fillRect(146, 6, 2, 5, Black);
+    char level[8] = "--";
+    const int percent = m.batteryPercent;
+    if (percent >= 0 && percent <= 100) {
+        c.fillRect(130, 6, (14 * percent + 50) / 100, 5, Black);
+        std::snprintf(level, sizeof(level), "~%d%%", percent);
+    }
+    c.text(152, 5, level, Black);
     char clock[32];
     const char* source = !m.timeValid ? "UTC" : m.timeFromGps ? "GPS UTC" : "NTP UTC";
-    if (m.batteryPercent >= 0)
-        std::snprintf(clock, sizeof(clock), "%d%%  %.5s %s", m.batteryPercent, m.timeValid ? m.time : "--:--", source);
-    else std::snprintf(clock, sizeof(clock), "%.5s %s", m.timeValid ? m.time : "--:--", source);
+    std::snprintf(clock, sizeof(clock), "%.5s %s", m.timeValid ? m.time : "--:--", source);
     textRight(c, 312, 5, clock, Black);
 }
 void chrome(Canvas& c, const Model& m, Page page) {

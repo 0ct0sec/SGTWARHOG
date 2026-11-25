@@ -15,6 +15,7 @@
 #include "driver/uart.h"
 #include "esp_check.h"
 #include "esp_heap_caps.h"
+#include "esp_lcd_panel_commands.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_vendor.h"
@@ -32,7 +33,7 @@ enum {
     PIN_LCD_DC = 9, PIN_LCD_CS = 10, PIN_GPS_TX = 11, PIN_GPS_RX = 12,
     PIN_SD_CS = 23,
     CH32_ADDR = 0x24, TOUCH_ADDR = 0x58,
-    CH32_DIRECTION = 0x02, CH32_OUTPUT = 0x03, CH32_PWM = 0x05,
+    CH32_DIRECTION = 0x02, CH32_OUTPUT = 0x03, CH32_PWM = 0x05, CH32_BATTERY_ADC = 0x06,
     NATIVE_WIDTH = 240, NATIVE_HEIGHT = 320, STRIP_ROWS = 20,
     I2C_TIMEOUT_MS = 30, BOOT_PROBE_ATTEMPTS = 16, BOOT_PROBE_DELAY_MS = 100,
     GPS_UART_EVENT_COUNT = 64
@@ -47,6 +48,7 @@ static SemaphoreHandle_t present_mutex, transfer_done, i2c_mutex;
 static uint16_t *dma_strip;
 static uint16_t *last_presented;
 static uint16_t valid_strip_mask;
+static bool panel_may_be_asleep;
 static sdmmc_card_t *sd_card;
 static esp_err_t sd_status = ESP_ERR_INVALID_STATE;
 static esp_err_t init_status = ESP_ERR_INVALID_STATE;
@@ -57,6 +59,56 @@ static esp_err_t ch32_write(uint8_t reg, uint8_t value)
 {
     const uint8_t command[] = { reg, value };
     return i2c_master_transmit(ch32_dev, command, sizeof(command), I2C_TIMEOUT_MS);
+}
+
+static uint8_t battery_percent(uint16_t millivolts)
+{
+    /* Resting LiPo example from Analog Devices AN4189, table 1, at 10% intervals.
+     * The loaded terminal voltage can differ. Report only the nearest 5%. */
+    static const uint16_t curve[] = {3306, 3687, 3741, 3775, 3793, 3821,
+                                    3884, 3945, 4008, 4086, 4177};
+    if (millivolts <= curve[0]) return 0;
+    for (unsigned i = 1; i < sizeof(curve) / sizeof(curve[0]); ++i) {
+        if (millivolts <= curve[i]) {
+            unsigned span = curve[i] - curve[i - 1];
+            unsigned offset = millivolts - curve[i - 1];
+            unsigned five_percent_steps = (2 * offset + span / 2) / span;
+            return (uint8_t)((i - 1) * 10 + five_percent_steps * 5);
+        }
+    }
+    return 100;
+}
+
+esp_err_t warhog_board_read_battery(uint16_t *millivolts, uint8_t *percent)
+{
+    if (!millivolts || !percent) return ESP_ERR_INVALID_ARG;
+    if (init_status != ESP_OK) return ESP_ERR_INVALID_STATE;
+    if (xSemaphoreTake(i2c_mutex, pdMS_TO_TICKS(I2C_TIMEOUT_MS)) != pdTRUE) return ESP_ERR_TIMEOUT;
+
+    /* R7 (200k) and R10 (100k) divide VBAT by three. The CH32 ADC is
+     * 10-bit, little-endian, with a nominal 3.3 V supply reference. */
+    enum { samples = 8, full_scale = 1023, full_scale_mv = 9900 };
+    const uint8_t reg = CH32_BATTERY_ADC;
+    unsigned sum = 0;
+    esp_err_t result = ESP_OK;
+    for (unsigned i = 0; i < samples; ++i) {
+        uint8_t data[2];
+        result = i2c_master_transmit_receive(ch32_dev, &reg, 1, data, sizeof(data), I2C_TIMEOUT_MS);
+        if (result != ESP_OK) break;
+        unsigned raw = ((unsigned)data[1] << 8) | data[0];
+        /* Reject an open or implausible terminal reading before averaging. */
+        if (raw * full_scale_mv < 2500U * full_scale || raw * full_scale_mv > 4350U * full_scale) {
+            result = ESP_ERR_INVALID_RESPONSE;
+            break;
+        }
+        sum += raw;
+    }
+    xSemaphoreGive(i2c_mutex);
+    if (result == ESP_OK) {
+        *millivolts = (uint16_t)((sum * full_scale_mv + samples * full_scale / 2) / (samples * full_scale));
+        *percent = battery_percent(*millivolts);
+    }
+    return result;
 }
 
 /* Only board_start calls this, before other tasks can use the shared bus. */
@@ -236,13 +288,39 @@ esp_err_t warhog_board_init(void)
     return init_status;
 }
 
-esp_err_t warhog_board_set_brightness(uint8_t percent)
+static esp_err_t set_backlight(uint8_t percent)
 {
-    if (init_status != ESP_OK) return ESP_ERR_INVALID_STATE;
-    if (percent > 100) percent = 100;
     if (xSemaphoreTake(i2c_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return ESP_ERR_TIMEOUT;
     esp_err_t result = ch32_write(CH32_PWM, (uint8_t)((percent * 255U) / 100U));
     xSemaphoreGive(i2c_mutex);
+    return result;
+}
+
+esp_err_t warhog_board_set_brightness(uint8_t percent)
+{
+    if (init_status != ESP_OK) return ESP_ERR_INVALID_STATE;
+    if (xSemaphoreTake(present_mutex, pdMS_TO_TICKS(250)) != pdTRUE) return ESP_ERR_TIMEOUT;
+    esp_err_t result = ESP_OK;
+    if (percent == 0) {
+        result = set_backlight(0);
+        if (result == ESP_OK) {
+            /* A failed transfer may still have reached the panel. A subsequent
+             * wake must send SLPOUT in either case. SLPIN preserves frame RAM. */
+            panel_may_be_asleep = true;
+            result = esp_lcd_panel_io_tx_param(panel_io, LCD_CMD_SLPIN, NULL, 0);
+            vTaskDelay(pdMS_TO_TICKS(5) + 1);
+        }
+    } else {
+        if (panel_may_be_asleep) {
+            result = esp_lcd_panel_io_tx_param(panel_io, LCD_CMD_SLPOUT, NULL, 0);
+            /* Allow the panel to stabilize before lighting it or attempting
+             * another sleep. No shared I2C lock is held during this delay. */
+            vTaskDelay(pdMS_TO_TICKS(120) + 1);
+            if (result == ESP_OK) panel_may_be_asleep = false;
+        }
+        if (result == ESP_OK) result = set_backlight(percent > 100 ? 100 : percent);
+    }
+    xSemaphoreGive(present_mutex);
     return result;
 }
 

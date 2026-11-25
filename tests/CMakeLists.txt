@@ -14,7 +14,7 @@ enable_language(C)
 set(board_fake_dir "${CMAKE_CURRENT_BINARY_DIR}/board_fake")
 foreach(header IN ITEMS esp_err.h driver/gpio.h driver/i2c_master.h driver/spi_master.h
         driver/sdspi_host.h driver/uart.h esp_check.h esp_heap_caps.h esp_lcd_panel_io.h
-        esp_lcd_panel_ops.h esp_lcd_panel_vendor.h esp_log.h esp_vfs_fat.h
+        esp_lcd_panel_commands.h esp_lcd_panel_ops.h esp_lcd_panel_vendor.h esp_log.h esp_vfs_fat.h
         freertos/FreeRTOS.h freertos/queue.h freertos/semphr.h freertos/task.h sdmmc_cmd.h)
     get_filename_component(header_dir "${board_fake_dir}/${header}" DIRECTORY)
     file(MAKE_DIRECTORY "${header_dir}")
@@ -66,3 +66,7 @@ target_link_libraries(config_tests PRIVATE warhog_core warhog_test_json)
 target_compile_options(config_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
 target_link_options(config_tests PRIVATE -Wl,--wrap=rename -Wl,--wrap=fsync)
 add_test(NAME config_persistence COMMAND config_tests)
+add_executable(screen_input_tests screen_input_tests.cpp)
+target_include_directories(screen_input_tests PRIVATE ../main)
+target_compile_options(screen_input_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+add_test(NAME screen_idle_wake COMMAND screen_input_tests)

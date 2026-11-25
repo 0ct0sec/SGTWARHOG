@@ -14,6 +14,10 @@ The pig comes from the **latest local M5PORKCHOP avatar renderer**. The interfac
 4. New networks feed progression. A location fix is optional for discovery; WiGLE CSV requires fresh usable coordinates and valid UTC. GPS and NTP provide UTC time.
 5. Open **AAR LOG → Export CSV** for immutable files in `/warhog`; tap **Sync WiGLE** to use configured home Wi-Fi. Survey resumes after synchronization.
 
+The battery icon beside UTC shows the estimated charge in 5% steps. A reading of `--` means the battery voltage is unavailable. USB charging and radio activity can shift the estimate. [Battery sensing](docs/HARDWARE.md#battery-level).
+
+After **60 seconds** without touch, the backlight turns off and the LCD sleeps. Surveying, GPS and SD logging continue. Tap anywhere to wake at the configured brightness. That first tap only wakes the screen, so you can tap over a button or an open keyboard without activating it.
+
 The pig reacts to discoveries and movement, rests when quiet, and responds to a tap. These animation timers never limit scanning or rewards. There is no offline neglect penalty.
 
 ## One-time configuration
@@ -33,6 +37,7 @@ For GPS, operating country and other hardware settings, copy [config/warhog.exam
 | `auto_sync` | Opt in to sync when the selected SSID is observed; a selected hidden network gets a bounded connection attempt instead. Retries at most every five minutes; waits while editing |
 | `donate` | WiGLE commercial-use donation flag; defaults false |
 | `brightness` | 5–100 percent |
+| `screen_timeout_seconds` | Seconds of inactivity before the screen turns off. Default 60. Set to 1–3600 seconds, or 0 to keep the screen on. Reboot after editing. |
 | `reduced_motion` | Stops decorative animation |
 
 Credentials are plaintext on your removable SD card, including configuration recovery files. They are not printed to logs. The example has no credentials and the local config path is ignored by Git. HTTPS uses the ESP-IDF CA bundle with clock validation. Failed saves retain the editor draft and leave the active settings unchanged. Non-ASCII imported SSIDs retain their UTF-8 bytes for connection and sharing; the small panel font displays unsupported characters as `?`, and the keyboard enters printable ASCII.
