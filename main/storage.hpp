@@ -21,6 +21,11 @@ struct UploadBatch {
     Batch batch;
     Receipt receipt;
 };
+enum class ExportOutcome { EmptyJournal, NoEligibleRows, UpToDate, Written };
+struct ExportReport {
+    ExportOutcome outcome = ExportOutcome::EmptyJournal;
+    size_t filesWritten = 0; // Includes restored CSVs. Empty-range markers are excluded.
+};
 class Store {
   public:
     explicit Store(std::string root) : root_(std::move(root)) {}
@@ -39,7 +44,8 @@ class Store {
         return root_;
     }
     static bool append(const JournalEvent &, void *);
-    bool exportBatches(uint64_t lastSequence);
+    // A successful export fills the optional report after restoring the journal's append position.
+    bool exportBatches(uint64_t lastSequence, ExportReport *report = nullptr);
     std::vector<Batch> batches(bool *readable = nullptr) const;
     bool uploadQueue(std::vector<UploadBatch> &queue) const;
     Receipt receipt(const Batch &, bool *readable = nullptr) const;
@@ -52,7 +58,7 @@ class Store {
 
   private:
     std::vector<Batch> listBatches(bool &readable, bool withFingerprints) const;
-    bool exportJournal(uint64_t lastSequence);
+    bool exportJournal(uint64_t lastSequence, ExportReport &report);
     bool fail(const char *message);
     bool operationFail(const char *message);
     // Export/receipt faults must not disable an otherwise durable capture journal.

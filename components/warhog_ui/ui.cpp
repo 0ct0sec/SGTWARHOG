@@ -1,4 +1,5 @@
 #include "warhog/ui.hpp"
+#include "warhog/core.hpp"
 #include "ui_theme.hpp"
 #include <algorithm>
 #include <cmath>
@@ -20,7 +21,8 @@ struct Rect {
 constexpr Rect Pause{232, ActionY, 80, 32};
 constexpr Rect Left{8, ActionY, 148, 32}, Right{164, ActionY, 148, 32};
 constexpr Rect Record{8, ActionY, 96, 32}, Look{112, ActionY, 96, 32}, Rebirth{216, ActionY, 96, 32};
-constexpr Rect CancelTour{8, 196, 148, 40}, ConfirmTour{164, 196, 148, 40};
+constexpr Rect FooterLeft{8, 196, 148, 40}, FooterRight{164, 196, 148, 40};
+constexpr Rect RecordPager{212, 196, 100, 40};
 bool working(const Model& m) {
     return m.commandPending || m.uploadBusy || m.activity == Activity::Exporting ||
            m.activity == Activity::Synchronizing || m.activity == Activity::Saving;
@@ -212,9 +214,35 @@ void survey(Canvas& c, const Model& m, uint32_t now) {
     button(c, Pause, m.activity == Activity::Paused ? "RESUME" : "PAUSE",
            actionAvailable(Action::PauseResume,m), m.activity == Activity::Paused);
 }
+struct Award {
+    Achievement flag;
+    const char* name;
+    const char* requirement[3];
+};
+constexpr Award Awards[] = {
+    {FirstSniff, "FIRST CONTACT", {"Log your first network."}},
+    {TenNetworks, "TEN ON FILE", {"Log 10 different", "networks."}},
+    {Centurion, "CENTURION", {"Log 100 different", "networks."}},
+    {ThousandSnouts, "1K FIELD NOTES", {"Log 1,000 different", "networks."}},
+    {FiveThousand, "5K PAPER TRAIL", {"Log 5,000 different", "networks."}},
+    {HighFive, "5 GHZ SCOUT", {"Log a new network", "on 5 GHz."}},
+    {BothBands, "DUAL BAND", {"Log one new network on", "2.4 GHz and another", "on 5 GHz."}},
+    {Cartographer, "MAP DETAIL", {"Map 100 different", "networks with a usable", "fix and valid UTC."}},
+    {FusedTrail, "FUSED FIX", {"Log a network with a", "usable fused fix and", "valid UTC."}},
+    {HiddenSnout, "HIDDEN SSID", {"Log a new network", "with a hidden SSID."}},
+    {Wpa3Spotter, "WPA3 SPOTTER", {"Log a new WPA3 or", "WPA2/WPA3 network."}},
+    {LevelHundred, "LEVEL 100", {"Reach level 100", "in one tour."}},
+    {BornAgain, "RE-ENLISTED", {"Reach level 100, then", "confirm Reincarnate."}},
+};
+constexpr unsigned AwardCount = sizeof(Awards) / sizeof(Awards[0]);
+constexpr unsigned AwardsPerPage = 8;
+static_assert(AwardCount > AwardsPerPage && AwardCount <= 2 * AwardsPerPage);
+unsigned firstAwardOnPage(unsigned selected) {
+    return selected < AwardsPerPage ? 0 : AwardsPerPage;
+}
 unsigned earnedCount(const Model& m) {
     unsigned earned = 0;
-    for (uint64_t bits = m.achievements & 0x1FFFu; bits; bits >>= 1u) earned += unsigned(bits & 1u);
+    for (const auto& award : Awards) if (m.achievements & award.flag) ++earned;
     return earned;
 }
 void avatar(Canvas& c, const Model& m, uint32_t now, bool sleeping, bool reacting, uint32_t age) {
@@ -240,7 +268,7 @@ void avatar(Canvas& c, const Model& m, uint32_t now, bool sleeping, bool reactin
     const char* caption = sleeping ? "RESTING / TAP WARHOG TO WAKE" :
         reacting ? "MORALE UP. SKILLS UNCHANGED." : "TAP WARHOG / MY RANK EXCEEDS MY ANTENNA.";
     notice(c, m, !m.storageReady ? m.storageStatus : working(m) ? "WORK IN PROGRESS / PLEASE WAIT" : caption);
-    std::snprintf(line, sizeof(line), "%u/13 EARNED", earnedCount(m));
+    std::snprintf(line, sizeof(line), "%u/%u EARNED", earnedCount(m), AwardCount);
     companionButton(c, Record, "RECORD", m.journalCountsValid ? line : "UNAVAILABLE", true);
     companionButton(c, Look, "RESTYLE", m.journalCountsValid ? Cosmetics[std::min<unsigned>(m.selectedCosmetic,7)] : "--",
                     actionAvailable(Action::NextCosmetic,m));
@@ -257,6 +285,14 @@ void metric(Canvas& c, Rect tile, const char* title, uint32_t value, int maxScal
     const int scale = std::min(maxScale, (tile.w-12) / (6*static_cast<int>(std::strlen(label))));
     c.text(tile.x+6, tile.y+tile.h-4-7*scale, label, valid ? colors.text : colors.secondary, scale);
 }
+struct SyncControl {
+    Action action;
+    const char* label;
+};
+SyncControl syncControl(const Model& m) {
+    if (!m.wifiConfigured) return {Action::AddWifi, "ADD WI-FI"};
+    return {Action::Sync, m.wigleConfigured && m.storageReady ? "SYNC WIGLE" : "SYNC TIME"};
+}
 void journal(Canvas& c, const Model& m) {
     const auto& colors = c.palette();
     metric(c,{8,52,148,41},"OBSERVATIONS",m.observations,3,m.journalCountsValid);
@@ -268,7 +304,8 @@ void journal(Canvas& c, const Model& m) {
     metric(c,{239,110,73,34},"PROCESSED",m.uploadedFiles,2,m.receiptCountsValid);
     notice(c,m,!m.storageReady ? m.storageStatus : m.uploadStatus);
     button(c,Left,"EXPORT CSV",actionAvailable(Action::Export,m));
-    button(c,Right,m.wigleConfigured ? "SYNC WIGLE" : "SYNC NOW",actionAvailable(Action::Sync,m),true);
+    const auto sync = syncControl(m);
+    button(c,Right,sync.label,actionAvailable(sync.action,m),true);
 }
 // Pixel masks for the three services, drawn at native size.
 constexpr uint16_t WifiIcon[] = {
@@ -294,33 +331,74 @@ void settings(Canvas& c, const Model& m) {
     c.fillRect(8,52,304,92,c.palette().panel);
     commsRow(c,52,"WI-FI",m.wifiConnected ? "CONNECTED" : m.wifiConfigured ? "SAVED / OFFLINE" : "NO PROFILE",WifiIcon);
     commsRow(c,83,"WIGLE",m.wigleConfigured ? "KEY SAVED" : "NO API KEY",KeyIcon);
-    char gps[40];
-    if (m.gpsFresh) std::snprintf(gps,sizeof(gps),"%s / %u SAT",fixLabel(m),unsigned(m.satellites));
-    else std::snprintf(gps,sizeof(gps),"WAITING FOR FIX");
+    char fix[24];
+    const char* gps = "STARTING";
+    switch (m.gpsLink) {
+        case GpsLink::Starting: break;
+        case GpsLink::Retrying: gps = "RETRYING LINK"; break;
+        case GpsLink::TaskFailed: gps = "REBOOT FOR GPS"; break;
+        case GpsLink::Ready:
+            gps = "WAITING FOR FIX";
+            if (m.gpsFresh) {
+                std::snprintf(fix,sizeof(fix),"%s / %u SAT",fixLabel(m),unsigned(m.satellites));
+                gps = fix;
+            }
+            break;
+    }
     commsRow(c,114,"GPS",gps,PinIcon);
-    const bool setupFault = std::strcmp(m.setupStatus,"GPS / NTP AUTO TIME SYNC") != 0 &&
-                            std::strcmp(m.setupStatus,"GPS TRANSPORT READY") != 0;
-    notice(c,m,setupFault ? m.setupStatus : m.uploadStatus);
-    button(c,Left,"EDIT SETTINGS",actionAvailable(Action::Configure,m),true);
-    button(c,Right,"SYNC NOW",actionAvailable(Action::Sync,m));
+    notice(c,m,m.configError[0] ? m.configError : m.uploadStatus);
+    const auto sync = syncControl(m);
+    button(c,Left,"EDIT SETTINGS",actionAvailable(Action::Configure,m),m.wifiConfigured);
+    button(c,Right,sync.label,actionAvailable(sync.action,m),!m.wifiConfigured);
 }
-void achievements(Canvas& c, const Model& m) {
+Rect awardRow(unsigned slot) {
+    return {8 + int(slot % 2) * 156, 50 + int(slot / 2) * 36, 148, 33};
+}
+struct AwardStatus {
+    const char* label;
+    uint16_t ink;
+};
+AwardStatus awardStatus(const Model& m, const Award& award, const Palette& colors) {
+    if (!m.journalCountsValid) return {"UNAVAILABLE",colors.secondary};
+    if (m.achievements & award.flag) return {"EARNED",colors.accent};
+    return {"LOCKED",colors.secondary};
+}
+void achievements(Canvas& c, const Model& m, unsigned firstAward) {
     const auto& colors = c.palette();
-    static const char* const names[]={"FIRST CONTACT","TEN ON FILE","CENTURION","1K FIELD NOTES","5K PAPER TRAIL","5 GHZ SCOUT","DUAL BAND","MAP DETAIL","FUSED FIX","HIDDEN SSID","WPA3 SPOTTER","LEVEL 100","RE-ENLISTED"};
     theme::drawHeading(c,"SERVICE RECORD");
     char total[20] = "UNAVAILABLE";
-    if (m.journalCountsValid) std::snprintf(total,sizeof(total),"%u/13 EARNED",earnedCount(m));
+    if (m.journalCountsValid) std::snprintf(total,sizeof(total),"%u/%u EARNED",earnedCount(m),AwardCount);
     textRight(c,312,30,total,colors.secondary);
-    for (unsigned i=0;i<13;++i) {
-        const bool earned=m.journalCountsValid && (m.achievements&(uint64_t{1}<<i));
-        const int x=8+(i/7)*156,y=54+(i%7)*21;
-        if (earned) {
-            c.drawLine(x+5,y+9,x+7,y+11,colors.accent);
-            c.drawLine(x+7,y+11,x+12,y+6,colors.accent);
-        } else if (m.journalCountsValid) c.fillRect(x+6,y+8,7,1,colors.edge);
-        c.text(x+20,y+5,names[i],earned ? colors.text : colors.muted);
+    for (unsigned slot=0; slot<std::min(AwardsPerPage,AwardCount-firstAward); ++slot) {
+        const auto& award = Awards[firstAward+slot];
+        const auto row = awardRow(slot);
+        const int x = row.x, y = row.y;
+        c.fillRect(x,y,row.w,row.h,colors.panel);
+        largeLabel(c,x+4,y+3,award.name,colors.text);
+        const auto status = awardStatus(m,award,colors);
+        c.text(x+5,y+22,status.label,status.ink);
+        c.drawLine(x+136,y+21,x+139,y+24,colors.secondary);
+        c.drawLine(x+139,y+24,x+136,y+27,colors.secondary);
     }
-    button(c,{8,196,304,40},"BACK TO WARHOG");
+    button(c,FooterLeft,"TO WARHOG");
+    c.text(166,212,firstAward ? "2 OF 2" : "1 OF 2",colors.secondary);
+    button(c,RecordPager,firstAward ? "PREVIOUS" : "NEXT");
+}
+void awardDetail(Canvas& c, const Model& m, const Award& award) {
+    const auto& colors = c.palette();
+    theme::drawHeading(c,award.name);
+    const auto status = awardStatus(m,award,colors);
+    textRight(c,312,30,status.label,status.ink);
+    c.fillRect(8,54,304,128,colors.panel);
+    c.text(18,68,"HOW TO EARN",colors.secondary);
+    int y = 95;
+    for (const char* line : award.requirement) {
+        if (!line) break;
+        c.text(18,y,line,colors.text,2);
+        y += 24;
+    }
+    button(c,FooterLeft,"AWARD LIST");
+    button(c,FooterRight,"WARHOG");
 }
 void rebirth(Canvas& c, const Model& m) {
     const auto& colors = c.palette();
@@ -330,8 +408,8 @@ void rebirth(Canvas& c, const Model& m) {
     c.text(20,84,"RETURN TO LEVEL 1",colors.text,2);
     c.text(20,117,"NETWORKS AND ACHIEVEMENTS STAY.",colors.secondary);
     c.text(20,133,"UNLOCKED LOOKS STAY AVAILABLE.",colors.secondary);
-    button(c,CancelTour,"CANCEL",true,true);
-    button(c,ConfirmTour,"REINCARNATE",actionAvailable(Action::Reincarnate,m));
+    button(c,FooterLeft,"CANCEL",true,true);
+    button(c,FooterRight,"REINCARNATE",actionAvailable(Action::Reincarnate,m));
 }
 } // namespace
 
@@ -355,6 +433,7 @@ void theme::drawButton(Canvas& c, int x, int y, int w, int h, const char* label,
 bool actionAvailable(Action action, const Model& m) {
     if (working(m)) return false;
     if (action==Action::Configure) return true;
+    if (action==Action::AddWifi) return !m.wifiConfigured;
     if (!m.ownerReady) return false;
     switch (action) {
         case Action::PauseResume: return m.radioReady;
@@ -422,7 +501,8 @@ void Ui::render(Canvas& c, const Model& m, uint32_t now) {
     const bool sleeping=static_cast<uint32_t>(now-companionActivityMs_)>=90000u;
     topRail(c,m);
     if (rebirthConfirmation_) { rebirth(c,m); return; }
-    if (achievementsVisible_) { achievements(c,m); return; }
+    if (recordView_ == RecordView::List) { achievements(c,m,firstAwardOnPage(selectedAward_)); return; }
+    if (recordView_ == RecordView::Award) { awardDetail(c,m,Awards[selectedAward_]); return; }
     chrome(c,m,page_);
     switch (page_) {
         case Page::Survey: survey(c,m,now); break;
@@ -433,10 +513,29 @@ void Ui::render(Canvas& c, const Model& m, uint32_t now) {
 }
 Action Ui::touch(int x, int y, const Model& m) {
     if (x<0 || y<0 || x>=Width || y>=Height) return Action::None;
-    if (achievementsVisible_) { achievementsVisible_=false; return Action::None; }
+    if (recordView_ == RecordView::List) {
+        const unsigned first = firstAwardOnPage(selectedAward_);
+        if (FooterLeft.contains(x,y)) recordView_ = RecordView::Closed;
+        else if (RecordPager.contains(x,y)) selectedAward_ = first ? 0 : AwardsPerPage;
+        else {
+            for (unsigned slot=0; slot<std::min(AwardsPerPage,AwardCount-first); ++slot) {
+                if (awardRow(slot).contains(x,y)) {
+                    selectedAward_ = static_cast<uint8_t>(first+slot);
+                    recordView_ = RecordView::Award;
+                    break;
+                }
+            }
+        }
+        return Action::None;
+    }
+    if (recordView_ == RecordView::Award) {
+        if (FooterLeft.contains(x,y)) recordView_ = RecordView::List;
+        else if (FooterRight.contains(x,y)) recordView_ = RecordView::Closed;
+        return Action::None;
+    }
     if (rebirthConfirmation_) {
-        if (CancelTour.contains(x,y)) rebirthConfirmation_=false;
-        else if (ConfirmTour.contains(x,y) && actionAvailable(Action::Reincarnate,m)) {
+        if (FooterLeft.contains(x,y)) rebirthConfirmation_=false;
+        else if (FooterRight.contains(x,y) && actionAvailable(Action::Reincarnate,m)) {
             rebirthConfirmation_=false; return Action::Reincarnate;
         }
         return Action::None;
@@ -449,18 +548,23 @@ Action Ui::touch(int x, int y, const Model& m) {
         case Page::Avatar:
             if (Rect{8,50,152,96}.contains(x,y)) {
                 petActive_=true; petStartedMs_=lastRenderMs_; companionActivityMs_=lastRenderMs_;
-            } else if (Record.contains(x,y)) achievementsVisible_=true;
+            } else if (Record.contains(x,y)) {
+                selectedAward_ = 0;
+                recordView_ = RecordView::List;
+            }
             else if (Look.contains(x,y) && actionAvailable(Action::NextCosmetic,m)) return Action::NextCosmetic;
             else if (Rebirth.contains(x,y) && actionAvailable(Action::Reincarnate,m)) rebirthConfirmation_=true;
             break;
         case Page::Journal:
-            if (Left.contains(x,y) && actionAvailable(Action::Export,m)) return Action::Export;
-            if (Right.contains(x,y) && actionAvailable(Action::Sync,m)) return Action::Sync;
+        case Page::Settings: {
+            const auto left = page_ == Page::Journal ? Action::Export : Action::Configure;
+            if (Left.contains(x,y) && actionAvailable(left,m)) return left;
+            if (Right.contains(x,y)) {
+                const auto sync = syncControl(m);
+                if (actionAvailable(sync.action,m)) return sync.action;
+            }
             break;
-        case Page::Settings:
-            if (Left.contains(x,y) && actionAvailable(Action::Configure,m)) return Action::Configure;
-            if (Right.contains(x,y) && actionAvailable(Action::Sync,m)) return Action::Sync;
-            break;
+        }
     }
     return Action::None;
 }

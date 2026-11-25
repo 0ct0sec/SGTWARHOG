@@ -1,4 +1,5 @@
 #include "warhog/ui.hpp"
+#include "../components/warhog_ui/ui_theme.hpp"
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -59,6 +60,67 @@ static void checkPalettes() {
         ui.render(canvas,model,0);
         expectText(frame,8,139,180,"NO NETWORK RECEIVED YET",p.text,p.background);
     }
+}
+
+static void checkGpsLinkFeedback() {
+    Ui ui;
+    ui.setPage(Page::Settings);
+    Model model;
+    Frame frame{};
+    Canvas canvas(frame.data()+1);
+    std::strcpy(model.configError,"CONFIG FILE INVALID");
+    const auto expectGps = [&](GpsLink state, const char* label) {
+        model.gpsLink = state;
+        ui.render(canvas,model,0);
+        Frame expected{};
+        Canvas row(expected.data()+1);
+        row.fillRect(122,122,190,16,Classic.panel);
+        int x = 122;
+        for (const char* p = label; *p; ++p) {
+            const char glyph[] = {*p,0};
+            row.text(x,122,glyph,Classic.text,2);
+            x += *p == ' ' ? 5 : 11;
+        }
+        sameRegion(frame,expected,122,122,190,16);
+        expectText(frame,8,151,304,"CONFIG FILE INVALID",Classic.secondary);
+    };
+    expectGps(GpsLink::Starting,"STARTING");
+    expectGps(GpsLink::Ready,"WAITING FOR FIX");
+    model.gpsFresh = true;
+    model.fixSource = FixSource::Gnss;
+    model.satellites = 12;
+    expectGps(GpsLink::Ready,"GNSS / 12 SAT");
+    expectGps(GpsLink::Retrying,"RETRYING LINK");
+    expectGps(GpsLink::TaskFailed,"REBOOT FOR GPS");
+    model.configError[0] = '\0';
+    std::strcpy(model.uploadStatus,"TIME SYNC AND UPLOAD USE WI-FI");
+    ui.render(canvas,model,0);
+    expectText(frame,8,151,304,"TIME SYNC AND UPLOAD USE WI-FI",Classic.secondary);
+}
+
+static void checkSyncControl() {
+    Frame actual{}, expected{};
+    Canvas canvas(actual.data()+1), reference(expected.data()+1);
+    Model m;
+    Ui ui;
+    m.ownerReady = m.radioReady = true;
+    const auto check = [&](const char* label, Action action) {
+        for (Page page : {Page::Journal, Page::Settings}) {
+            ui.setPage(page);
+            ui.render(canvas, m, 0);
+            theme::drawButton(reference,164,164,148,32,label,true,page==Page::Journal || !m.wifiConfigured);
+            sameRegion(actual,expected,164,164,148,32);
+            assert(ui.touch(240,180,m)==action);
+        }
+    };
+    check("ADD WI-FI", Action::AddWifi);
+    m.wifiConfigured = true;
+    m.storageReady = true;
+    check("SYNC TIME", Action::Sync);
+    m.wigleConfigured = true;
+    check("SYNC WIGLE", Action::Sync);
+    m.storageReady = false;
+    check("SYNC TIME", Action::Sync);
 }
 
 static void checkPigThemes() {
@@ -124,8 +186,87 @@ static void checkPigThemes() {
     }
 }
 
+static void checkServiceRecord() {
+    constexpr const char* names[] = {
+        "FIRST CONTACT", "TEN ON FILE", "CENTURION", "1K FIELD NOTES", "5K PAPER TRAIL",
+        "5 GHZ SCOUT", "DUAL BAND", "MAP DETAIL", "FUSED FIX", "HIDDEN SSID",
+        "WPA3 SPOTTER", "LEVEL 100", "RE-ENLISTED"
+    };
+    Frame frame{};
+    Canvas canvas(frame.data()+1);
+    Ui ui;
+    Model m;
+    for (bool daylight : {false,true}) {
+        canvas.setDaylight(daylight);
+        const auto& p = canvas.palette();
+        ui.setPage(Page::Avatar);
+        m.journalCountsValid = true;
+        m.achievements = 0;
+        assert(ui.touch(40,177,m)==Action::None);
+        ui.render(canvas,m,0);
+        const auto list = frame;
+        for (auto point : {std::array<int,2>{160,80}, {200,84}, {160,43}, {0,220}, {190,216}}) {
+            assert(ui.touch(point[0],point[1],m)==Action::None);
+            ui.render(canvas,m,0);
+            assert(frame==list);
+        }
+        for (unsigned i=0; i<13; ++i) {
+            m.achievements = 0;
+            if (i==8) {
+                assert(ui.touch(260,216,m)==Action::None); // next
+                ui.render(canvas,m,0);
+                expectText(frame,166,212,36,"2 OF 2",p.secondary,p.background);
+                const auto secondPage = frame;
+                assert(ui.touch(200,140,m)==Action::None); // empty slot
+                ui.render(canvas,m,0);
+                assert(frame==secondPage);
+                assert(ui.touch(260,216,m)==Action::None); // previous
+                ui.render(canvas,m,0);
+                assert(frame==list);
+                assert(ui.touch(260,216,m)==Action::None);
+            }
+            const unsigned slot = i % 8;
+            const int x = slot%2 ? 311 : 8;
+            const int y = 50 + int(slot/2)*36 + (slot%2 ? 32 : 0);
+            assert(ui.touch(x,y,m)==Action::None);
+            ui.render(canvas,m,0);
+            expectText(frame,8,26,200,names[i],p.text,p.background,2);
+            expectText(frame,276,30,36,"LOCKED",p.secondary,p.background);
+            if (i==8) {
+                expectText(frame,18,95,286,"Log a network with a",p.text,p.panel,2);
+                expectText(frame,18,119,286,"usable fused fix and",p.text,p.panel,2);
+                expectText(frame,18,143,286,"valid UTC.",p.text,p.panel,2);
+            }
+            m.achievements = uint64_t{1} << i;
+            assert(ui.touch(160,210,m)==Action::None); // footer gutter keeps this detail open
+            ui.render(canvas,m,0);
+            expectText(frame,276,30,36,"EARNED",p.accent,p.background);
+            m.journalCountsValid = false;
+            ui.render(canvas,m,0);
+            expectText(frame,246,30,66,"UNAVAILABLE",p.secondary,p.background);
+            m.journalCountsValid = true;
+            assert(ui.touch(80,215,m)==Action::None);
+            ui.render(canvas,m,0);
+            expectText(frame,8,26,180,"SERVICE RECORD",p.text,p.background,2);
+            expectText(frame,166,212,36,i<8 ? "1 OF 2" : "2 OF 2",p.secondary,p.background);
+        }
+        assert(ui.touch(40,59,m)==Action::None);
+        assert(ui.touch(235,215,m)==Action::None);
+        assert(ui.page()==Page::Avatar);
+        ui.render(canvas,m,0);
+        expectText(frame,8,26,150,"WARHOG",p.text,p.background,2);
+        m.achievements = 0;
+        assert(ui.touch(40,177,m)==Action::None);
+        ui.render(canvas,m,0);
+        assert(frame==list); // entering a fresh record starts at the first page
+    }
+}
+
 int main() {
+    checkServiceRecord();
     checkPalettes();
+    checkSyncControl();
+    checkGpsLinkFeedback();
     checkPigThemes();
     Frame target{}; target.front()=target.back()=0xBEEF;
     Canvas c(target.data()+1);
@@ -175,7 +316,12 @@ int main() {
     assert(ui.touch(40,180,m)==Action::None);
     assert(ui.touch(240,180,m)==Action::Sync); // WiFi/NTP remains useful without SD
     m.wifiConfigured=false;
+    assert(ui.touch(240,180,m)==Action::AddWifi);
+    ui.setPage(Page::Settings);
+    assert(ui.touch(240,180,m)==Action::AddWifi);
+    m.commandPending=true;
     assert(ui.touch(240,180,m)==Action::None);
+    m.commandPending=false;
     m.wifiConfigured=m.storageReady=true;
 
     // Reservation closes the interval before the owner starts blocking work.

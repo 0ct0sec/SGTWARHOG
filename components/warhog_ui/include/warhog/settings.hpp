@@ -8,7 +8,8 @@ namespace warhog::ui {
 class SettingsEditor {
 public:
     enum class Result { None, Close, Save };
-    void start(const Config& config);
+    enum class Entry { Home, AddWifi };
+    void start(const Config& config, Entry entry = Entry::Home);
     bool active() const { return active_; }
     bool dirty() const;
     const Config& draft() const { return draft_; }
@@ -20,6 +21,7 @@ private:
     enum class Screen { Home, Display, WifiList, WifiEdit, Wigle, Delete, Discard, Qr };
     enum class Field { Ssid, Password, ApiName, ApiToken };
     void edit(Field field);
+    void addWifi();
     void close();
     bool profileChanged() const;
     bool profileSaved(const WifiProfile& profile) const;

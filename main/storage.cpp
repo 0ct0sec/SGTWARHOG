@@ -285,7 +285,7 @@ std::vector<Batch> Store::listBatches(bool &readable, bool withFingerprints) con
               [](const Batch &a, const Batch &b) { return a.first < b.first; });
     return out;
 }
-bool Store::exportBatches(uint64_t last) {
+bool Store::exportBatches(uint64_t last, ExportReport *report) {
     if (!ready())
         return false;
     operationError_.clear();
@@ -296,13 +296,16 @@ bool Store::exportBatches(uint64_t last) {
         return operationFail("EXPORT READ FAILED");
     // FatFs gives the open writer exclusive access. The survey owner lends
     // its update stream to export, then restores append position on every exit.
-    const bool exported = exportJournal(last);
+    ExportReport result;
+    const bool exported = exportJournal(last, result);
     clearerr(journal_);
     if (fseek(journal_, 0, SEEK_END) != 0)
         return fail("JOURNAL SEEK FAILED");
+    if (exported && report)
+        *report = result;
     return exported;
 }
-bool Store::exportJournal(uint64_t last) {
+bool Store::exportJournal(uint64_t last, ExportReport &report) {
     const auto render = [&](uint64_t first, uint64_t end, std::string &csv) {
         const auto read = renderCsv(journal_, first, end, csv);
         if (read == JournalRead::Corrupt)
@@ -416,6 +419,7 @@ bool Store::exportJournal(uint64_t last) {
         return operationFail("EXPORT AHEAD OF JOURNAL");
     if (sealed > uint64_t(LONG_MAX) / kJournalFrameSize)
         return operationFail("EXPORT SEEK FAILED");
+    const bool newEvents = sealed < last;
     for (const auto &orphan : missing) {
         std::string csv;
         if (!render(orphan.second.first, orphan.second.second, csv))
@@ -424,6 +428,7 @@ bool Store::exportJournal(uint64_t last) {
             return operationFail("CSV JOURNAL MISMATCH");
         if (!durableFile(root_ + "/" + orphan.first, csv))
             return operationFail("EXPORT WRITE FAILED");
+        ++report.filesWritten;
     }
     while (sealed < last) {
         const uint64_t first = sealed + 1, end = std::min(last, sealed + 256);
@@ -439,8 +444,18 @@ bool Store::exportJournal(uint64_t last) {
                      (unsigned long long)end);
         if (!durableFile(root_ + name, csv.empty() ? "NO GEOREFERENCED ROWS\n" : csv))
             return operationFail("EXPORT WRITE FAILED");
+        if (!csv.empty())
+            ++report.filesWritten;
         sealed = end;
     }
+    if (report.filesWritten)
+        report.outcome = ExportOutcome::Written;
+    else if (last == 0)
+        report.outcome = ExportOutcome::EmptyJournal;
+    else if (newEvents || exported.empty())
+        report.outcome = ExportOutcome::NoEligibleRows;
+    else
+        report.outcome = ExportOutcome::UpToDate;
     return true;
 }
 bool Store::uploadQueue(std::vector<UploadBatch> &queue) const {

@@ -26,22 +26,19 @@ SemaphoreHandle_t modelMutex, gpsMutex, configMutex;
 QueueHandle_t commands;
 ui::Model model;
 Config config;
-// Boot-only hardware settings remain immutable for GPS/display readers.
+// Boot-only hardware settings remain immutable for the GPS reader.
 // The survey task alone persists and publishes mutable settings.
 struct HardwareConfig {
     bool ddc = true;
     uint32_t gpsBaud = WARHOG_GPS_DEFAULT_BAUD;
-    uint16_t screenTimeoutSeconds = 60;
 } hardwareConfig;
 Config savedConfig, pendingConfig;
 bool configPending = false, configComplete = false, configSuccess = false, editorOpen = false;
 std::string configMessage;
-std::string bootConfigError;
 uint64_t noticeUntilMs = 0; // Protected by modelMutex, like model.status.
 std::atomic<bool> surveyOwnerReady{false};
 GnssParser gps;
 TrustedClock trustedClock;
-std::atomic<bool> gpsAvailable{false};
 uint64_t nowMs() {
     return uint64_t(esp_timer_get_time() / 1000);
 }
@@ -82,6 +79,9 @@ void publishConfig(const Config &value) {
     Lock l(modelMutex);
     model.wifiConfigured = value.wifi() != nullptr;
     model.wigleConfigured = value.credentials();
+    copy(model.uploadStatus, !model.wifiConfigured    ? "TIME SYNC AND UPLOAD USE WI-FI"
+                             : !model.wigleConfigured ? "ADD A WIGLE KEY FOR UPLOADS"
+                                                      : "WIGLE READY TO SYNC");
 }
 bool reserveCommand(ui::Action action) {
     Lock l(modelMutex);
@@ -108,6 +108,34 @@ bool enqueueCommand(ui::Action action) {
 void networkProgress(const char *message, void *) {
     Lock l(modelMutex);
     copy(model.uploadStatus, message);
+}
+void exportCsv(Store &store, uint64_t lastSequence, bool manual) {
+    ExportReport report;
+    if (!store.exportBatches(lastSequence, &report)) {
+        status(store.error().c_str());
+        networkProgress(store.error().c_str(), nullptr);
+        return;
+    }
+    char written[32];
+    const char *message = "JOURNAL EMPTY / NO CSV";
+    switch (report.outcome) {
+    case ExportOutcome::Written:
+        snprintf(written, sizeof(written), "%zu CSV FILE%s SAVED", report.filesWritten,
+                 report.filesWritten == 1 ? "" : "S");
+        message = written;
+        break;
+    case ExportOutcome::UpToDate:
+        message = "CSV FILES UP TO DATE";
+        break;
+    case ExportOutcome::NoEligibleRows:
+        message = "NO NEW ROWS WITH GPS AND UTC";
+        break;
+    case ExportOutcome::EmptyJournal:
+        break;
+    }
+    if (manual)
+        status(message);
+    networkProgress(message, nullptr);
 }
 void updateModel(const SurveyEngine &engine, const Store &store) {
     const auto &p = engine.progress();
@@ -166,13 +194,9 @@ void receiveNetworkTime(int64_t utc, uint64_t receivedMs) {
         settimeofday(&tv, nullptr);
     }
 }
-void publishGpsTransport(bool ready) {
-    gpsAvailable.store(ready);
+void publishGpsLink(ui::GpsLink state) {
     Lock l(modelMutex);
-    if (strcmp(model.setupStatus, "GPS / NTP AUTO TIME SYNC") == 0 ||
-        strcmp(model.setupStatus, "GPS TRANSPORT READY") == 0 ||
-        strcmp(model.setupStatus, "GPS TRANSPORT UNAVAILABLE") == 0)
-        copy(model.setupStatus, ready ? "GPS TRANSPORT READY" : "GPS TRANSPORT UNAVAILABLE");
+    model.gpsLink = state;
 }
 void gpsTask(void *) {
     uint8_t bytes[256];
@@ -181,7 +205,11 @@ void gpsTask(void *) {
     uint16_t lastUtcFraction = 0;
     uint64_t receivedBytes = 0, lastReport = nowMs();
     uint32_t readErrors = 0, initErrors = 0;
-    bool transportReady = gpsAvailable.load();
+    bool transportReady;
+    {
+        Lock l(modelMutex);
+        transportReady = model.gpsLink == ui::GpsLink::Ready;
+    }
     while (true) {
         const auto now = nowMs();
         if (now - lastReport >= 30000) {
@@ -211,7 +239,7 @@ void gpsTask(void *) {
                 vTaskDelay(pdMS_TO_TICKS(2000));
                 continue;
             }
-            publishGpsTransport(true);
+            publishGpsLink(ui::GpsLink::Ready);
             ESP_LOGI(Tag, "GPS transport ready after retry");
         }
         int n = hardwareConfig.ddc ? warhog_board_gps_ddc_read(bytes, sizeof(bytes))
@@ -225,7 +253,7 @@ void gpsTask(void *) {
             }
             if (n == WARHOG_GPS_READ_ERROR) {
                 transportReady = false;
-                publishGpsTransport(false);
+                publishGpsLink(ui::GpsLink::Retrying);
                 vTaskDelay(pdMS_TO_TICKS(2000));
                 continue;
             }
@@ -268,7 +296,7 @@ void uiTask(void *) {
     ui::Canvas canvas(pixels);
     ui::Ui view;
     ui::SettingsEditor editor;
-    ScreenInput input(nowMs(), hardwareConfig.screenTimeoutSeconds);
+    ScreenInput input(nowMs());
     uint8_t appliedBrightness = 0;
     bool blanked = false;
     int8_t batteryPercent = -1;
@@ -279,7 +307,22 @@ void uiTask(void *) {
         warhog_touch_t touch{};
         const bool valid = warhog_board_touch_read(&touch) == ESP_OK;
         const bool tapped = input.sample(now, valid, touch.pressed, touch.x, touch.y, appliedBrightness != 0);
-        if (input.idle(now)) {
+        uint16_t timeoutSeconds;
+        bool daylight, reducedMotion;
+        uint8_t brightness;
+        {
+            Lock l(configMutex);
+            timeoutSeconds = savedConfig.screenTimeoutSeconds;
+            reducedMotion = savedConfig.reducedMotion;
+            daylight = savedConfig.daylight;
+            brightness = savedConfig.brightness;
+            if (configComplete) {
+                editor.saveFinished(configSuccess, configMessage.c_str());
+                configComplete = false;
+                pendingConfig = {};
+            }
+        }
+        if (input.idle(now, timeoutSeconds)) {
             if (!blanked) {
                 appliedBrightness = 0;
                 blanked = warhog_board_set_brightness(0) == ESP_OK;
@@ -302,6 +345,7 @@ void uiTask(void *) {
             snapshot = model;
         }
         snapshot.batteryPercent = batteryPercent;
+        snapshot.reducedMotion = reducedMotion;
         {
             Lock l(gpsMutex);
             const auto fixNow = nowMs();
@@ -326,19 +370,6 @@ void uiTask(void *) {
             }
         }
         snapshot.wifiConnected = networkConnected();
-        bool daylight;
-        uint8_t brightness;
-        {
-            Lock l(configMutex);
-            snapshot.reducedMotion = savedConfig.reducedMotion;
-            daylight = savedConfig.daylight;
-            brightness = savedConfig.brightness;
-            if (configComplete) {
-                editor.saveFinished(configSuccess, configMessage.c_str());
-                configComplete = false;
-                pendingConfig = {};
-            }
-        }
         if (tapped) {
             if (editor.active()) {
                 const auto result = editor.touch(input.x(), input.y());
@@ -362,7 +393,7 @@ void uiTask(void *) {
                 }
             } else {
                 auto action = view.touch(input.x(), input.y(), snapshot);
-                if (action == ui::Action::Configure) {
+                if (action == ui::Action::Configure || action == ui::Action::AddWifi) {
                     Lock l(configMutex);
                     bool available;
                     {
@@ -370,7 +401,8 @@ void uiTask(void *) {
                         available = ui::actionAvailable(action, model);
                     }
                     if (available) {
-                        editor.start(savedConfig);
+                        editor.start(savedConfig, action == ui::Action::AddWifi
+                            ? ui::SettingsEditor::Entry::AddWifi : ui::SettingsEditor::Entry::Home);
                         editorOpen = true;
                     }
                 } else if (action != ui::Action::None && !enqueueCommand(action))
@@ -523,12 +555,7 @@ void surveyTask(void *) {
                 homeSeen = false;
                 publishConfig(config);
                 Lock l(modelMutex);
-                copy(model.uploadStatus, !config.wifi()          ? "ADD WIFI IN COMMS"
-                                         : !config.credentials() ? "WIFI READY / ADD WIGLE KEY"
-                                                                 : "WIGLE READY TO SYNC");
-                if (!bootConfigError.empty() && bootConfigError == model.setupStatus)
-                    copy(model.setupStatus, gpsAvailable.load() ? "GPS / NTP AUTO TIME SYNC"
-                                                         : "GPS TRANSPORT UNAVAILABLE");
+                model.configError[0] = '\0';
             }
             {
                 Lock l(configMutex);
@@ -554,13 +581,7 @@ void surveyTask(void *) {
         case ui::Action::Export:
             activity(ui::Activity::Exporting);
             lastExportAttempt = engine.sequence();
-            if (store.exportBatches(engine.sequence())) {
-                status("CSV SAVED TO SD /WARHOG");
-                networkProgress("CSV EXPORT READY", nullptr);
-            } else {
-                status(store.error().c_str());
-                networkProgress(store.error().c_str(), nullptr);
-            }
+            exportCsv(store, lastExportAttempt, true);
             receiptCounts(store);
             break;
         case ui::Action::Sync: {
@@ -569,22 +590,26 @@ void surveyTask(void *) {
                 status("RADIO UNAVAILABLE");
                 break;
             }
-            activity(ui::Activity::Exporting);
-            networkProgress("PREPARING CSV EXPORTS", nullptr);
-            lastExportAttempt = engine.sequence();
-            if (store.ready() && !store.exportBatches(engine.sequence())) {
-                status(store.error().c_str());
-                networkProgress(store.error().c_str(), nullptr);
-                receiptCounts(store);
-                lastSync = nowMs();
-                break;
+            const bool uploadEnabled = config.credentials() && store.ready();
+            if (uploadEnabled) {
+                activity(ui::Activity::Exporting);
+                networkProgress("PREPARING CSV EXPORTS", nullptr);
+                lastExportAttempt = engine.sequence();
+                if (!store.exportBatches(engine.sequence())) {
+                    status(store.error().c_str());
+                    networkProgress(store.error().c_str(), nullptr);
+                    receiptCounts(store);
+                    lastSync = nowMs();
+                    break;
+                }
             }
             activity(ui::Activity::Synchronizing);
             auto result = synchronize(config, store, {clockReady, receiveNetworkTime},
                                       {networkProgress, nullptr});
             networkProgress(result.message.c_str(), nullptr);
             status(result.message.c_str());
-            receiptCounts(store);
+            if (uploadEnabled)
+                receiptCounts(store);
             // Long network operations must not consume their own cooldown.
             lastSync = nowMs();
             break;
@@ -720,11 +745,7 @@ void surveyTask(void *) {
             if (reserveCommand(ui::Action::Export)) {
                 activity(ui::Activity::Exporting);
                 lastExportAttempt = engine.sequence();
-                if (!store.exportBatches(engine.sequence())) {
-                    status(store.error().c_str());
-                    networkProgress(store.error().c_str(), nullptr);
-                } else
-                    networkProgress("CSV EXPORT READY", nullptr);
+                exportCsv(store, lastExportAttempt, false);
                 receiptCounts(store);
                 updateModel(engine, store);
                 surveyActivity(radioReady, paused);
@@ -752,34 +773,25 @@ extern "C" void app_main() {
     }
     std::string configError;
     if (!loadConfig(config, "/sdcard/warhog.json", configError)) {
-        bootConfigError = configError;
         status(configError.c_str());
-        copy(model.setupStatus, configError.c_str());
+        copy(model.configError, configError.c_str());
         ESP_LOGE(Tag, "Invalid configuration; safe defaults in use");
     }
     savedConfig = config;
-    hardwareConfig = {config.ddc, config.gpsBaud, config.screenTimeoutSeconds};
+    hardwareConfig = {config.ddc, config.gpsBaud};
     publishConfig(config);
     ESP_LOGI(Tag, "GPS configured: %s", config.ddc ? "I2C/DDC at 0x42" : "UART");
     const esp_err_t gpsInit = config.ddc ? warhog_board_gps_ddc_init(0x42)
                                          : warhog_board_gps_uart_init(config.gpsBaud);
-    gpsAvailable = gpsInit == ESP_OK;
-    if (!gpsAvailable) {
-        if (configError.empty())
-            copy(model.setupStatus, "GPS TRANSPORT UNAVAILABLE");
+    publishGpsLink(gpsInit == ESP_OK ? ui::GpsLink::Ready : ui::GpsLink::Retrying);
+    if (gpsInit != ESP_OK)
         ESP_LOGW(Tag, "GPS transport unavailable (%s), retrying", esp_err_to_name(gpsInit));
-    }
     model.scanning = false;
-    copy(model.uploadStatus, !config.wifi()          ? "ADD WIFI IN COMMS"
-                             : !config.credentials() ? "WIFI READY / ADD WIGLE KEY"
-                                                     : "WIGLE READY TO SYNC");
     status("LOADING SD JOURNAL");
     if (xTaskCreate(uiTask, "ui", 6144, nullptr, 3, nullptr) != pdPASS)
         ESP_LOGE(Tag, "UI task allocation failed");
     if (xTaskCreate(gpsTask, "gps", 6144, nullptr, 5, nullptr) != pdPASS) {
-        gpsAvailable.store(false);
-        Lock lock(modelMutex);
-        copy(model.setupStatus, "GPS TASK ALLOCATION FAILED");
+        publishGpsLink(ui::GpsLink::TaskFailed);
         ESP_LOGE(Tag, "GPS task allocation failed");
     }
     if (xTaskCreate(surveyTask, "survey", 12288, nullptr, 4, nullptr) != pdPASS) {

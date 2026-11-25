@@ -83,7 +83,9 @@ static void restoreSubmittedCsv(const std::string &root, const TrustedClock &clo
         SurveyEngine recovered;
         Store store(target);
         assert(store.open(recovered));
-        assert(store.exportBatches(recovered.sequence()));
+        ExportReport report;
+        assert(store.exportBatches(recovered.sequence(), &report));
+        assert(report.outcome == ExportOutcome::Written && report.filesWritten == 2);
         const auto batches = store.batches();
         assert(batches.size() == 2 && batches[0].name == originalName);
         assert(contents(store.path(batches[0])) == originalCsv);
@@ -94,7 +96,8 @@ static void restoreSubmittedCsv(const std::string &root, const TrustedClock &clo
         assert(fs::exists(store.path(batches[0]) + evidence));
         assert(batches[1].first == 2 && batches[1].last == 2);
         assert(store.receipt(batches[1]).state == 'N');
-        assert(store.exportBatches(recovered.sequence()));
+        assert(store.exportBatches(recovered.sequence(), &report));
+        assert(report.outcome == ExportOutcome::UpToDate && report.filesWritten == 0);
         assert(store.batches().size() == 2);
     }
     {
@@ -267,16 +270,29 @@ int main() {
         writeLockedJournal.clear();
         assert(store.open(engine));
         assert(store.journalLoaded() && engine.sequence() == 0);
+        ExportReport report;
+        assert(store.exportBatches(engine.sequence(), &report));
+        assert(report.outcome == ExportOutcome::EmptyJournal && report.filesWritten == 0);
         Position none;
         assert(engine.observe(network(7), none, clock, 1000, Store::append, &store) ==
                ObserveResult::Stored);
-        assert(store.exportBatches(engine.sequence()));
+        assert(store.exportBatches(engine.sequence(), &report));
+        assert(report.outcome == ExportOutcome::NoEligibleRows && report.filesWritten == 0);
         assert(store.batches().empty());
         assert(fs::exists(empty + "/empty-0000000000000001-0000000000000001.end"));
+        assert(store.exportBatches(engine.sequence(), &report));
+        assert(report.outcome == ExportOutcome::NoEligibleRows && report.filesWritten == 0);
         assert(engine.observe(network(7), fix(), clock, 1000, Store::append, &store) ==
                ObserveResult::Stored);
-        assert(store.exportBatches(engine.sequence()));
+        assert(store.exportBatches(engine.sequence(), &report));
+        assert(report.outcome == ExportOutcome::Written && report.filesWritten == 1);
         assert(store.batches().size() == 1 && store.batches()[0].first == 2);
+        assert(engine.observe(network(8), fix(), TrustedClock{}, 1000, Store::append, &store) ==
+               ObserveResult::Stored);
+        assert(store.exportBatches(engine.sequence(), &report));
+        assert(report.outcome == ExportOutcome::NoEligibleRows && report.filesWritten == 0);
+        assert(store.exportBatches(engine.sequence(), &report));
+        assert(report.outcome == ExportOutcome::UpToDate && report.filesWritten == 0);
     }
     {
         const auto target = root + "/bad-marker";

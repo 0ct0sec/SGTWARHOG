@@ -36,6 +36,7 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     m.scanChannel = m.lastChannel = 44; m.lastRssi = -62;
     m.channelIndex = 15; m.channelCount = 40;
     m.storageReady = m.gpsFresh = m.timeValid = m.timeFromGps = true;
+    m.gpsLink = GpsLink::Ready;
     m.fixSource = FixSource::Fused;
     m.satellites = 14;
     m.level = 42;
@@ -51,7 +52,9 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     m.uploadedFiles = 27;
     m.accuracyM = 2.1f;
     m.speedKph = 27.0f;
-    m.achievements = 63;
+    m.achievements = warhog::FirstSniff | warhog::TenNetworks | warhog::Centurion |
+                     warhog::ThousandSnouts | warhog::HighFive | warhog::BothBands |
+                     warhog::Cartographer | warhog::FusedTrail;
     m.unlockedCosmetics = 7;
     std::strcpy(m.time, "14:32");
     std::strcpy(m.title, "SIGNAL SGT");
@@ -132,8 +135,27 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     std::strcpy(failedSync.uploadStatus, "WIFI CONNECT FAILED");
     ui.setPage(Page::Settings); ui.render(c, failedSync, 2100);
     ppm(dir / "settings-sync-error.ppm", data.data(), Width, Height);
+    Model setup;
+    setup.activity = Activity::Surveying;
+    setup.scanning = setup.ownerReady = setup.radioReady = setup.storageReady = true;
+    setup.journalCountsValid = setup.receiptCountsValid = true;
+    setup.gpsLink = GpsLink::Ready;
+    std::strcpy(setup.uploadStatus, "TIME SYNC AND UPLOAD USE WI-FI");
+    ui.render(c, setup, 2100);
+    ppm(dir / "comms-add-wifi.ppm", data.data(), Width, Height);
+    setup.wifiConfigured = true;
+    setup.gpsLink = GpsLink::Retrying;
+    std::strcpy(setup.uploadStatus, "ADD A WIGLE KEY FOR UPLOADS");
+    ui.render(c, setup, 2100);
+    ppm(dir / "comms-time-sync.ppm", data.data(), Width, Height);
     ui.setPage(Page::Avatar); ui.touch(40, 177, m); ui.render(c, m, 2100);
     ppm(dir / "achievements.ppm", data.data(), Width, Height);
+    ui.touch(60, 66, m); ui.render(c, m, 2100);
+    ppm(dir / "award-earned.ppm", data.data(), Width, Height);
+    ui.touch(80, 216, m); ui.touch(260, 216, m); ui.render(c, m, 2100);
+    ppm(dir / "achievements-page-two.ppm", data.data(), Width, Height);
+    ui.touch(220, 66, m); ui.render(c, m, 2100);
+    ppm(dir / "award-locked.ppm", data.data(), Width, Height);
     Model veteran = m;
     veteran.level = veteran.levelPercent = 100;
     veteran.achievements |= warhog::LevelHundred;

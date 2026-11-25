@@ -35,9 +35,10 @@ private:
 enum class Page : uint8_t { Survey, Avatar, Journal, Settings };
 enum class Action : uint8_t {
     None, PauseResume, Sync, Export, Reincarnate, NextCosmetic, DismissNotice,
-    Configure, SaveConfig
+    Configure, SaveConfig, AddWifi
 };
 enum class FixSource : uint8_t { None, Gnss, Fused, DeadReckoning };
+enum class GpsLink : uint8_t { Starting, Ready, Retrying, TaskFailed };
 enum class Activity : uint8_t { Starting, Surveying, Paused, Exporting, Synchronizing, Saving, RadioError, Retrying };
 struct Model {
     Activity activity = Activity::Starting;
@@ -67,6 +68,7 @@ struct Model {
     bool timeValid = false;
     bool timeFromGps = false;
     bool reducedMotion = false;
+    GpsLink gpsLink = GpsLink::Starting;
     FixSource fixSource = FixSource::None;
     uint8_t satellites = 0;
     uint8_t level = 1;
@@ -93,7 +95,7 @@ struct Model {
     char status[48] = "PASSIVE RECON";
     char storageStatus[32] = "NO SD CARD";
     char uploadStatus[32] = "WIGLE NOT CONFIGURED";
-    char setupStatus[48] = "GPS / NTP AUTO TIME SYNC";
+    char configError[48] = "";
 };
 
 // The renderer and input dispatcher share the same availability decisions.
@@ -102,14 +104,16 @@ bool actionAvailable(Action action, const Model& model);
 class Ui {
 public:
     Page page() const { return page_; }
-    void setPage(Page page) { page_ = page; rebirthConfirmation_ = false; achievementsVisible_ = false; }
+    void setPage(Page page) { page_ = page; rebirthConfirmation_ = false; recordView_ = RecordView::Closed; }
     void render(Canvas& canvas, const Model& model, uint32_t nowMs);
     // Call once on touch release; touch controller handles contact/drag rejection.
     Action touch(int x, int y, const Model& model);
 private:
     Page page_ = Page::Survey;
     bool rebirthConfirmation_ = false;
-    bool achievementsVisible_ = false;
+    enum class RecordView : uint8_t { Closed, List, Award };
+    RecordView recordView_ = RecordView::Closed;
+    uint8_t selectedAward_ = 0;
     bool companionInitialized_ = false, petActive_ = false;
     uint32_t lastRenderMs_ = 0, companionActivityMs_ = 0, lastDiscoverySeen_ = 0, petStartedMs_ = 0;
 };

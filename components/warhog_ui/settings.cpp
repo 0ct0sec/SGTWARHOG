@@ -10,7 +10,15 @@ namespace {
 using namespace theme;
 constexpr int FooterY = 196, FooterHeight = 40;
 constexpr int HomeCardHeight = 40, HomeSwitchY = 104, DisplayRowY = 146, DisplayRowHeight = 33;
-constexpr int PaletteY = 66, BrightnessY = 131, DisplayControlHeight = 40;
+constexpr int PaletteY = 60, BrightnessY = 109, SleepY = 158, DisplayControlHeight = 33;
+struct SleepOption {
+    int x, width;
+    uint16_t seconds;
+    const char* label;
+};
+constexpr SleepOption SleepOptions[] = {
+    {8,72,30,"30 SEC"}, {84,72,60,"1 MIN"}, {164,60,300,"5 MIN"}, {228,84,0,"ALWAYS ON"}
+};
 bool hit(int x, int y, int left, int top, int width, int height = 32) {
     return x >= left && x < left + width && y >= top && y < top + height;
 }
@@ -49,14 +57,14 @@ void card(Canvas& c, int x, int y, const char* label, const char* value, bool en
     c.text(x + 8, y + 20, value, enabled ? colors.text : colors.muted, 2);
     if (enabled) chevron(c, x + 135, y + 16);
 }
-void schemeOption(Canvas& c, int x, const char* label, bool selected) {
+void displayOption(Canvas& c, int x, int y, int w, const char* label, bool selected, int scale) {
     const auto& colors = c.palette();
-    c.fillRect(x, PaletteY, 148, DisplayControlHeight, colors.panel);
-    c.drawRect(x, PaletteY, 148, DisplayControlHeight, selected ? colors.accent : colors.edge);
-    const int markY = PaletteY + (DisplayControlHeight - 11) / 2;
-    c.drawRect(x + 10, markY, 11, 11, selected ? colors.accent : colors.edge);
-    if (selected) c.fillRect(x + 13, markY + 3, 5, 5, colors.accent);
-    c.text(x + 30, PaletteY + (DisplayControlHeight - 16) / 2, label, colors.text, 2);
+    const int markX = x + (scale == 2 ? 10 : 4), markY = y + (DisplayControlHeight - 11) / 2;
+    c.fillRect(x, y, w, DisplayControlHeight, colors.panel);
+    c.drawRect(x, y, w, DisplayControlHeight, selected ? colors.accent : colors.edge);
+    c.drawRect(markX, markY, 11, 11, selected ? colors.accent : colors.edge);
+    if (selected) c.fillRect(markX + 3, markY + 3, 5, 5, colors.accent);
+    c.text(markX + (scale == 2 ? 20 : 14), y + (DisplayControlHeight - 8 * scale) / 2, label, colors.text, scale);
 }
 void field(Canvas& c, int y, const char* label, const std::string& value) {
     c.fillRect(8, y, 304, 32, c.palette().panel);
@@ -103,7 +111,7 @@ bool SettingsEditor::profileSaved(const WifiProfile& profile) const {
     return std::any_of(original_.wifiNetworks.begin(), original_.wifiNetworks.end(),
                        [&](const WifiProfile& saved) { return same(saved, profile); });
 }
-void SettingsEditor::start(const Config& config) {
+void SettingsEditor::start(const Config& config, Entry entry) {
     original_ = draft_ = config;
     profile_ = {};
     screen_ = Screen::Home;
@@ -111,6 +119,15 @@ void SettingsEditor::start(const Config& config) {
     saving_ = selectProfile_ = false;
     notice_.clear(); qrSsid_.clear();
     keyboard_.stop(); qr_.clear();
+    if (entry == Entry::AddWifi && draft_.wifiNetworks.size() < Config::MaxWifiNetworks)
+        addWifi();
+}
+void SettingsEditor::addWifi() {
+    index_ = draft_.wifiNetworks.size();
+    profile_ = {};
+    selectProfile_ = draft_.wifiNetworks.empty();
+    screen_ = Screen::WifiEdit;
+    notice_.clear();
 }
 void SettingsEditor::close() {
     keyboard_.stop(); qr_.clear();
@@ -169,6 +186,14 @@ SettingsEditor::Result SettingsEditor::touch(int x, int y) {
         else if (hit(x,y,164,BrightnessY,148,DisplayControlHeight))
             draft_.brightness = std::min(100, int(draft_.brightness) + 5);
         else if (hit(x,y,8,FooterY,304,FooterHeight)) screen_ = Screen::Home;
+        else {
+            for (const auto& option : SleepOptions) {
+                if (hit(x,y,option.x,SleepY,option.width,DisplayControlHeight)) {
+                    draft_.screenTimeoutSeconds = option.seconds;
+                    break;
+                }
+            }
+        }
         break;
     case Screen::WifiList:
         for (size_t i = 0; i < draft_.wifiNetworks.size(); ++i) {
@@ -187,8 +212,7 @@ SettingsEditor::Result SettingsEditor::touch(int x, int y) {
         }
         if (hit(x,y,8,FooterY,148,FooterHeight)) { screen_ = Screen::Home; notice_.clear(); }
         else if (hit(x,y,164,FooterY,148,FooterHeight) && draft_.wifiNetworks.size() < Config::MaxWifiNetworks) {
-            index_ = draft_.wifiNetworks.size(); profile_ = {}; selectProfile_ = draft_.wifiNetworks.empty();
-            screen_ = Screen::WifiEdit; notice_.clear();
+            addWifi();
         }
         break;
     case Screen::WifiEdit:
@@ -286,15 +310,26 @@ void SettingsEditor::render(Canvas& c) const {
         break;
     }
     case Screen::Display: {
-        c.text(8,53,"COLOR SCHEME",colors.secondary);
-        schemeOption(c,8,"CLASSIC",!draft_.daylight);
-        schemeOption(c,164,"DAYLIGHT",draft_.daylight);
+        c.text(8,PaletteY-11,"COLOR SCHEME",colors.secondary);
+        displayOption(c,8,PaletteY,148,"CLASSIC",!draft_.daylight,2);
+        displayOption(c,164,PaletteY,148,"DAYLIGHT",draft_.daylight,2);
         char label[24];
         std::snprintf(label,sizeof(label),"%u%%",unsigned(draft_.brightness));
-        c.text(8,116,"BRIGHTNESS",colors.secondary);
-        c.text(312 - int(std::strlen(label))*6,116,label);
+        c.text(8,BrightnessY-11,"BRIGHTNESS",colors.secondary);
+        c.text(312 - int(std::strlen(label))*6,BrightnessY-11,label);
         button(c,8,BrightnessY,148,"DIMMER",draft_.brightness>5,false,DisplayControlHeight);
         button(c,164,BrightnessY,148,"BRIGHTER",draft_.brightness<100,false,DisplayControlHeight);
+        c.text(8,SleepY-11,"SLEEP AFTER INACTIVITY",colors.secondary);
+        bool presetSelected = false;
+        for (const auto& option : SleepOptions) {
+            const bool selected = draft_.screenTimeoutSeconds == option.seconds;
+            displayOption(c,option.x,SleepY,option.width,option.label,selected,1);
+            presetSelected = presetSelected || selected;
+        }
+        if (!presetSelected) {
+            std::snprintf(label,sizeof(label),"CUSTOM / %u SEC",unsigned(draft_.screenTimeoutSeconds));
+            c.text(312 - int(std::strlen(label))*6,SleepY-11,label);
+        }
         button(c,8,FooterY,304,"BACK / KEEP EDITS");
         break;
     }

@@ -108,6 +108,23 @@ static void assertQr(const SettingsEditor& editor, const WifiProfile& profile) {
 
 int main() {
     SettingsEditor editor;
+    const Config firstBoot;
+    editor.start(firstBoot);
+    wifi(editor);
+    tap(editor, 180, 210);
+    const auto addNetwork = frame(editor);
+    editor.start(firstBoot, SettingsEditor::Entry::AddWifi);
+    assert(frame(editor) == addNetwork && !editor.dirty());
+    replaceField(editor, 60, 0, "home");
+    keepProfile(editor);
+    assert(editor.dirty() && editor.draft().wifi() && editor.draft().wifi()->ssid == "home");
+    assert(firstBoot.wifiNetworks.empty());
+    back(editor);
+    assert(editor.touch(180, 210) == Result::Save);
+    editor.saving();
+    editor.saveFinished(true, "SETTINGS SAVED");
+    assert(!editor.dirty() && editor.touch(10, 205) == Result::Close);
+
     const Config source = initial();
     tap(editor, 10, 40);
     assert(!editor.active());
@@ -230,20 +247,20 @@ int main() {
     assert(frame(editor)[1 + 18 * Width] != classicScreen[1 + 18 * Width]);
     tap(editor, 40, 82);
     assert(!editor.dirty() && frame(editor) == classicScreen);
-    tap(editor, 190, 148);
+    tap(editor, 190, 125);
     assert(editor.draft().brightness == 47 && source.brightness == 42);
-    tap(editor, 40, 148);
+    tap(editor, 40, 125);
     assert(!editor.dirty());
-    for (int i = 0; i < 20; ++i) tap(editor, 40, 148);
+    for (int i = 0; i < 20; ++i) tap(editor, 40, 125);
     assert(editor.draft().brightness == 5);
-    for (int i = 0; i < 25; ++i) tap(editor, 190, 148);
+    for (int i = 0; i < 25; ++i) tap(editor, 190, 125);
     assert(editor.draft().brightness == 100);
     tap(editor, 190, 82);
     back(editor); back(editor);
     assert(editor.touch(180, 210) == Result::Close);
     editor.start(source);
     assert(!editor.dirty() && !editor.draft().daylight && editor.draft().brightness == 42);
-    tap(editor, 120, 162); tap(editor, 190, 82); tap(editor, 40, 148); back(editor);
+    tap(editor, 120, 162); tap(editor, 190, 82); tap(editor, 40, 125); back(editor);
     assert(editor.touch(180, 210) == Result::Save);
     editor.saving(); editor.saveFinished(false, "SD FULL");
     assert(editor.dirty() && editor.draft().daylight);
@@ -252,6 +269,37 @@ int main() {
     assert(!editor.dirty() && editor.draft().daylight && editor.draft().brightness == 37);
     wifi(editor); tap(editor, 275, 60);
     assertQr(editor, source.wifiNetworks[0]);
+
+    // Imported seconds stay exact until a preset is explicitly selected.
+    Config customSleep = source;
+    customSleep.screenTimeoutSeconds = 73;
+    editor.start(customSleep);
+    tap(editor, 120, 162);
+    const auto customFrame = frame(editor);
+    tap(editor, 83, 170); // between 30 SEC and 1 MIN
+    assert(!editor.dirty() && frame(editor) == customFrame);
+    back(editor);
+    assert(editor.draft().screenTimeoutSeconds == 73);
+    tap(editor, 120, 162);
+    tap(editor, 30, 170);
+    assert(editor.draft().screenTimeoutSeconds == 30 && editor.dirty());
+    tap(editor, 100, 170);
+    assert(editor.draft().screenTimeoutSeconds == 60);
+    tap(editor, 190, 170);
+    assert(editor.draft().screenTimeoutSeconds == 300);
+    tap(editor, 270, 170);
+    assert(editor.draft().screenTimeoutSeconds == 0);
+    back(editor); back(editor);
+    assert(editor.touch(180, 210) == Result::Close);
+    editor.start(customSleep);
+    assert(editor.draft().screenTimeoutSeconds == 73);
+    tap(editor, 120, 162); tap(editor, 270, 170); back(editor);
+    assert(editor.touch(180, 210) == Result::Save);
+    editor.saving(); editor.saveFinished(false, "SD FULL");
+    assert(editor.dirty() && editor.draft().screenTimeoutSeconds == 0);
+    assert(editor.touch(180, 210) == Result::Save);
+    editor.saving(); editor.saveFinished(true, "SAVED");
+    assert(!editor.dirty() && editor.draft().screenTimeoutSeconds == 0);
     editor.start(source);
 
     // Empty/short credentials and duplicate names cannot enter the draft list.

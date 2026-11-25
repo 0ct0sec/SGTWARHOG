@@ -12,17 +12,19 @@ The default **Classic** interface keeps the M5PORKCHOP pig in its original **P1N
 2. Connect the NEO-M8U by DDC/I²C, or select UART in the configuration for UART wiring. [Exact wiring and connector details](docs/HARDWARE.md#gps-wiring).
 3. Power on. Passive 2.4/5 GHz surveys start automatically and keep running. The four tabs are **RECON, WARHOG, AAR LOG, COMMS**: survey, companion, after-action report log and connection settings. No start ceremony, daily limit, session countdown or level gate.
 4. New networks feed progression. A location fix is optional for discovery; WiGLE CSV requires fresh usable coordinates and valid UTC. GPS and NTP provide UTC time.
-5. Open **AAR LOG → Export CSV** for immutable files in `/warhog`; tap **Sync WiGLE** to use configured home Wi-Fi. Survey resumes after synchronization.
+5. Tap **AAR LOG → Export CSV** to write eligible observations to `/warhog`. The result shows how many CSVs were saved, when existing files are current, or when the journal has no eligible rows. **Sync WiGLE** sends ready files over saved Wi-Fi. Survey resumes after synchronization.
 
 The battery icon beside UTC shows the estimated charge in 5% steps. A reading of `--` means the battery voltage is unavailable. USB charging and radio activity can shift the estimate. [Battery sensing](docs/HARDWARE.md#battery-level).
 
-After **60 seconds** without touch, the backlight turns off and the LCD sleeps. Surveying, GPS and SD logging continue. Tap anywhere to wake at the configured brightness. That first tap only wakes the screen, so you can tap over a button or an open keyboard without activating it.
+By default the screen sleeps after **60 seconds** without touch. Surveying, GPS and SD logging continue. Tap anywhere to wake at the configured brightness. That first tap only wakes the screen, so you can tap over a button or an open keyboard without activating it.
 
-Open **COMMS → Edit Settings → Display** to preview either scheme and adjust brightness in five-percentage-point steps. Choose **Back / Keep Edits → Save Changes** to keep them after reboot. Discarding the draft restores both saved settings.
+Open **COMMS → Edit Settings → Display** to preview either scheme, adjust brightness in five-percentage-point steps, or choose when the screen sleeps. The choices are **30 sec**, **1 min**, **5 min**, and **Always on**. Choose **Back / Keep Edits → Save Changes** to apply the timeout immediately and keep the settings after reboot. Discarding the draft restores the saved display settings.
 
 The pig reacts to discoveries and movement, rests when quiet, and responds to a tap. These animation timers never limit scanning or rewards. There is no offline neglect penalty.
 
 ## One-time configuration
+
+On a new device, **Add Wi-Fi** in **AAR LOG** or **COMMS** opens the first network form. Enter a name and password, then tap **Keep Edits → Back → Save Changes**. With a saved network, **Sync Time** can obtain UTC over Wi-Fi. The button changes to **Sync WiGLE** when the device also has a saved API key and a writable journal.
 
 Open **COMMS → Edit Settings** to enter Wi-Fi and WiGLE credentials with Pancetta's touchscreen keyboard. It has lowercase, uppercase and symbol pages; passwords and API tokens are masked until **Show** is tapped. **OK** keeps a field edit, **Cancel** discards it. Add up to five Wi-Fi profiles. **Keep edits** updates the draft; choose **Use for sync** explicitly to change the upload network. Then **Back → Save changes** persists the configuration on SD. An **UNSAVED** indicator marks changed drafts; closing one requires **Discard** or **Keep editing**. The Motion card takes effect after a successful save. Surveying continues while editing; automatic sync waits until the editor closes.
 
@@ -40,7 +42,7 @@ For GPS, operating country and other hardware settings, copy [config/warhog.exam
 | `donate` | WiGLE commercial-use donation flag; defaults false |
 | `brightness` | Backlight drive from 5–100 percent, default 75. Adjustable on the Display screen. |
 | `daylight` | Set to `true` for the light display scheme. Defaults to `false` (Classic). |
-| `screen_timeout_seconds` | Seconds of inactivity before the screen turns off. Default 60. Set to 1–3600 seconds, or 0 to keep the screen on. Reboot after editing. |
+| `screen_timeout_seconds` | Seconds of inactivity before sleep. Set to 1–3600, or 0 for always on. Default 60. The Display screen shows a custom SD value until you select a preset. |
 | `reduced_motion` | Stops decorative animation |
 
 Credentials are plaintext on your removable SD card, including configuration recovery files. They are not printed to logs. The example has no credentials and the local config path is ignored by Git. HTTPS uses the ESP-IDF CA bundle with clock validation. Failed saves retain the editor draft and leave the active settings unchanged. Non-ASCII imported SSIDs retain their UTF-8 bytes for connection and sharing; the small panel font displays unsupported characters as `?`, and the keyboard enters printable ASCII.
@@ -51,7 +53,7 @@ Credentials are plaintext on your removable SD card, including configuration rec
 
 - Levels **1–100**: cumulative XP threshold `25 × (level−1) × level`.
 - First-seen BSSIDs earn XP. Repeated scans, rebooting, changing screens and tapping the pig do not farm it. Mapping and discovery milestones unlock persistent achievements.
-- Thirteen persistent achievements cover discovery, both bands, mapping, fused fixes, security types, reaching 100 and rebirth.
+- Open **WARHOG → Record** and tap an award to see its unlock condition and whether you have earned it. The 13 persistent achievements cover discovery, both bands, mapping, fused fixes, security types, reaching 100 and rebirth.
 - Rose, Ice and Gold unlock at levels 10, 25 and 50. At level 100, confirmed reincarnation returns the current level to 1 while retaining the network ledger, achievements and cosmetics. Successive lives unlock Fedora, Hype, Star Crown and Ascended.
 - Exact lifetime identity memory holds 131,072 BSSIDs. After it fills, capture/export continues and new identities earn no further XP; the screen makes this visible. Existing identities still update. There is no timed eligibility restriction.
 

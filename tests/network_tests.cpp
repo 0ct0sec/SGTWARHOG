@@ -136,7 +136,9 @@ void timeOwnership(const std::string &root) {
     assert(fake::state.delays == 1 && fake::state.sntpStops == 1 && received == 0);
     for (const int64_t invalid : {int64_t(0), int64_t(1704067199), int64_t(4102444800)}) {
         initialize(config); fake::state.onDelay = [invalid] { ntp(invalid); };
-        assert(synchronize(config, store, clockOwner).message == "UTC NEEDED FOR SECURE UPLOAD");
+        ProgressLog progress{config, {}};
+        assert(synchronize(config, store, clockOwner, progress.observer()).message == "NO UTC / TIME SYNC TIMED OUT");
+        assert(progress.messages.back() == "GETTING UTC FROM NTP");
         assert(fake::state.delays == 100 && fake::state.sntpStops == 1 && received == 0);
         assert(!clockReady() && wallTime == 0 && fake::state.disconnects == 1);
     }
@@ -199,6 +201,10 @@ void progressLifecycle(const std::string &root) {
     assert((progress.messages == std::vector<std::string>{
         "CONNECTING TO SAVED WIFI", "GETTING UTC FOR SECURE SYNC", "READING UPLOAD RECEIPTS"}));
     assert(!networkConnected() && fake::state.disconnects == 1 && !fake::state.sntpRunning);
+    progress.messages.clear();
+    initialize(config);
+    assert(synchronize(config, store, clockOwner, progress.observer()).message == "UTC NEEDED FOR SECURE UPLOAD");
+    assert(progress.messages.back() == "GETTING UTC FOR SECURE SYNC" && fake::state.httpUrls.empty());
     progress.messages.clear();
     initialize(config); gps();
     fake::state.failAt = "wifi_config";

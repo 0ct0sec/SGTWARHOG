@@ -5,32 +5,34 @@ using warhog::ScreenInput;
 
 int main() {
     constexpr uint64_t boot = 9000000000ull;
-    ScreenInput input(boot, 60);
+    ScreenInput input(boot);
     auto touch = [&](uint64_t elapsed, bool valid, bool down, bool lit, int x = 10, int y = 20) {
         return input.sample(boot + elapsed, valid, down, x, y, lit);
     };
-    assert(!input.idle(boot + 59999));
+    assert(!input.idle(boot + 59999, 60));
     assert(!touch(60000, false, false, true));
-    assert(input.idle(boot + 60000));
+    assert(input.idle(boot + 60000, 60));
     assert(!touch(60020, true, false, false));
-    assert(input.idle(boot + 60020));
+    assert(input.idle(boot + 60020, 60));
 
     // Wake from a button, hold through a read error and release on that button.
     assert(!touch(61000, true, true, false));
-    assert(!input.idle(boot + 61000));
+    assert(!input.idle(boot + 61000, 60));
     assert(!touch(61040, false, false, true));
     assert(!touch(61080, true, true, true));
     assert(!touch(61120, true, false, true));
     assert(!touch(61200, true, true, true));
     assert(touch(61280, true, false, true));
     assert(input.x() == 10 && input.y() == 20);
-    assert(!input.idle(boot + 121279));
-    assert(input.idle(boot + 121280));
+    assert(!input.idle(boot + 121279, 60));
+    assert(input.idle(boot + 121280, 60));
+    assert(!input.idle(boot + 121280, 300));
+    assert(input.idle(boot + 121280, 30));
 
     // Holding or dragging keeps the screen on. Neither creates a tap.
     assert(!touch(122000, true, true, false));
     assert(!touch(182000, true, true, true));
-    assert(!input.idle(boot + 182000));
+    assert(!input.idle(boot + 182000, 60));
     assert(!touch(182040, true, false, true));
     assert(!touch(183000, true, true, true));
     assert(!touch(183040, true, true, true, 10, 45));
@@ -41,6 +43,5 @@ int main() {
     assert(!touch(186040, false, false, true));
     assert(!touch(186080, true, false, true));
 
-    ScreenInput alwaysOn(0, 0);
-    assert(!alwaysOn.idle(7ull * 24 * 3600 * 1000));
+    assert(!input.idle(boot + 7ull * 24 * 3600 * 1000, 0));
 }

@@ -8,11 +8,10 @@ namespace warhog {
 // began in the dark stays consumed until a successful release sample.
 class ScreenInput {
 public:
-    ScreenInput(uint64_t nowMs, uint16_t timeoutSeconds)
-        : lastActivityMs_(nowMs), timeoutMs_(uint32_t(timeoutSeconds) * 1000) {}
+    explicit ScreenInput(uint64_t nowMs) : lastActivityMs_(nowMs) {}
 
-    bool idle(uint64_t nowMs) const {
-        return timeoutMs_ && nowMs - lastActivityMs_ >= timeoutMs_;
+    bool idle(uint64_t nowMs, uint16_t timeoutSeconds) const {
+        return timeoutSeconds && nowMs - lastActivityMs_ >= uint32_t(timeoutSeconds) * 1000;
     }
 
     // Returns a tap once, on release, at the original press coordinates.
@@ -47,7 +46,6 @@ public:
 
 private:
     uint64_t lastActivityMs_, pressedMs_ = 0;
-    uint32_t timeoutMs_;
     int startX_ = 0, startY_ = 0;
     bool down_ = false, cancelled_ = false;
 };

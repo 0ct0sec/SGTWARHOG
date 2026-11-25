@@ -315,8 +315,9 @@ SyncResult synchronize(const Config &c, Store &store, const NetworkClock &clock,
     // Check after connection: GPS may have arrived during the Wi-Fi wait.
     // The SNTP hook below captures candidates without stepping system time.
     // Only the shared clock owner can admit one, retaining concurrent GPS.
+    const bool uploadEnabled = store.ready() && c.credentials();
     if (!clock.ready()) {
-        report(observer, "GETTING UTC FOR SECURE SYNC");
+        report(observer, uploadEnabled ? "GETTING UTC FOR SECURE SYNC" : "GETTING UTC FROM NTP");
         ntpEpoch.store(0);
         ntpReceived.store(0);
         esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
@@ -329,7 +330,7 @@ SyncResult synchronize(const Config &c, Store &store, const NetworkClock &clock,
             clock.receive(ntpEpoch.load(), ntpReceived.load());
     }
     if (!clock.ready())
-        out.message = "UTC NEEDED FOR SECURE UPLOAD";
+        out.message = uploadEnabled ? "UTC NEEDED FOR SECURE UPLOAD" : "NO UTC / TIME SYNC TIMED OUT";
     else if (!store.ready())
         out.message = "TIME READY - SD UNAVAILABLE";
     else if (!c.credentials())
