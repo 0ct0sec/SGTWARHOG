@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <string>
@@ -13,6 +14,7 @@
 
 using esp_err_t = int;
 constexpr esp_err_t ESP_OK = 0, ESP_FAIL = -1;
+constexpr esp_err_t ESP_ERR_NVS_NO_FREE_PAGES = 0x110d, ESP_ERR_NVS_NEW_VERSION_FOUND = 0x1110;
 using EventBits_t = uint32_t;
 using EventGroupHandle_t = EventBits_t *;
 using esp_event_base_t = const char *;
@@ -54,6 +56,9 @@ struct HttpSession {
 struct State {
     std::vector<std::string> calls;
     std::string failAt;
+    esp_err_t nvsResult = ESP_OK;
+    int wifiStorage = -1;
+    std::vector<std::string> warnings;
     EventBits_t bits = 0, connectBits = 1;
     esp_event_handler_t handler = nullptr;
     bool initialized = false, started = false, sntpRunning = false;
@@ -79,6 +84,22 @@ inline bool called(const char *name) {
 }
 } // namespace network_fake
 
+inline esp_err_t nvs_flash_init() {
+    network_fake::call("nvs_init");
+    return network_fake::state.nvsResult;
+}
+inline esp_err_t nvs_flash_erase() { return network_fake::call("nvs_erase"); }
+inline const char *esp_err_to_name(esp_err_t err) {
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES) return "ESP_ERR_NVS_NO_FREE_PAGES";
+    if (err == ESP_ERR_NVS_NEW_VERSION_FOUND) return "ESP_ERR_NVS_NEW_VERSION_FOUND";
+    return err == ESP_OK ? "ESP_OK" : "ESP_FAIL";
+}
+template<typename... Args>
+inline void ESP_LOGW(const char *, const char *format, Args... args) {
+    char buffer[192];
+    std::snprintf(buffer, sizeof(buffer), format, args...);
+    network_fake::state.warnings.emplace_back(buffer);
+}
 inline esp_err_t esp_netif_init() { return network_fake::call("netif_init"); }
 inline esp_err_t esp_event_loop_create_default() { return network_fake::call("event_loop"); }
 inline void *esp_netif_create_default_wifi_sta() {
@@ -96,7 +117,10 @@ inline esp_err_t esp_wifi_init(const wifi_init_config_t *) {
     network_fake::state.initialized = result == ESP_OK;
     return result;
 }
-inline esp_err_t esp_wifi_set_storage(int) { return network_fake::call("wifi_storage"); }
+inline esp_err_t esp_wifi_set_storage(int mode) {
+    network_fake::state.wifiStorage = mode;
+    return network_fake::call("wifi_storage");
+}
 inline esp_err_t esp_wifi_set_mode(int) { return network_fake::call("wifi_mode"); }
 inline esp_err_t esp_wifi_set_country_code(const char *, bool) { return network_fake::call("wifi_country"); }
 inline esp_err_t esp_wifi_start() {

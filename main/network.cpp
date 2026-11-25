@@ -4,6 +4,7 @@
 #include "esp_crt_bundle.h"
 #include "esp_event.h"
 #include "esp_http_client.h"
+#include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_sntp.h"
 #include "esp_timer.h"
@@ -11,6 +12,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "mbedtls/base64.h"
+#include "nvs_flash.h"
 #include <atomic>
 #include <algorithm>
 #include <climits>
@@ -244,8 +246,10 @@ bool reconcile(const Config &c, Store &store, std::vector<UploadBatch> &queue, s
 } // namespace
 
 bool radioInit(const Config &c) {
-    // Wi-Fi NVS is disabled in sdkconfig; all credentials live in RAM after
-    // reading the SD config. Unrelated factory NVS cannot block surveying.
+    // The PHY uses default NVS for calibration even with Wi-Fi settings in RAM.
+    const esp_err_t nvsResult = nvs_flash_init();
+    if (nvsResult != ESP_OK)
+        ESP_LOGW("warhog", "RF calibration cache unavailable: %s", esp_err_to_name(nvsResult));
     if (esp_netif_init() != ESP_OK || esp_event_loop_create_default() != ESP_OK)
         return false;
     if (!esp_netif_create_default_wifi_sta())

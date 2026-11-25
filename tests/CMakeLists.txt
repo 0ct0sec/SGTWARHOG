@@ -42,7 +42,7 @@ add_test(NAME wigle_receipts COMMAND wigle_tests)
 
 # Compile the production network owner against a bounded host SDK surface.
 set(network_fake_dir "${CMAKE_CURRENT_BINARY_DIR}/network_fake")
-foreach(header IN ITEMS esp_crt_bundle.h esp_event.h esp_http_client.h esp_netif.h
+foreach(header IN ITEMS esp_crt_bundle.h esp_event.h esp_http_client.h esp_log.h esp_netif.h nvs_flash.h
         esp_sntp.h esp_timer.h esp_wifi.h freertos/FreeRTOS.h freertos/event_groups.h
         mbedtls/base64.h)
     get_filename_component(header_dir "${network_fake_dir}/${header}" DIRECTORY)

@@ -53,11 +53,21 @@ void initialize(const Config &config) {
 void startup() {
     Config config;
     const std::vector<std::string> order{
-        "netif_init", "event_loop", "netif_sta", "event_group", "wifi_handler", "ip_handler",
+        "nvs_init", "netif_init", "event_loop", "netif_sta", "event_group", "wifi_handler", "ip_handler",
         "wifi_init", "wifi_storage", "wifi_mode", "wifi_country", "wifi_start", "wifi_band", "wifi_power_save"};
     initialize(config);
     assert(fake::state.calls == order);
-    for (size_t i = 0; i < order.size(); ++i) {
+    assert(fake::state.wifiStorage == WIFI_STORAGE_RAM && fake::state.warnings.empty());
+    for (const esp_err_t error : {ESP_ERR_NVS_NO_FREE_PAGES, ESP_ERR_NVS_NEW_VERSION_FOUND, ESP_FAIL}) {
+        fake::reset();
+        fake::state.nvsResult = error;
+        assert(radioInit(config));
+        assert(fake::state.calls == order); // No erase or reinitialization of factory NVS.
+        assert(fake::state.started && fake::state.wifiStorage == WIFI_STORAGE_RAM);
+        assert(fake::state.warnings.size() == 1);
+        assert(fake::state.warnings.front().find(esp_err_to_name(error)) != std::string::npos);
+    }
+    for (size_t i = 1; i < order.size(); ++i) {
         fake::reset();
         fake::state.failAt = order[i];
         assert(!radioInit(config));
