@@ -165,13 +165,14 @@ Config privateConfig() {
     config.apiToken = "private-api-token";
     return config;
 }
-void addBatch(SurveyEngine &engine, Store &store, unsigned identity) {
+void addBatch(SurveyEngine &engine, Store &store, unsigned identity,
+              PositionSource source = PositionSource::Gnss, const char *ssid = "surveyed-network") {
     ScanObservation scan;
     scan.bssid = {2, 1, 2, 3, uint8_t(identity >> 8), uint8_t(identity)};
-    std::strcpy(scan.ssid.data(), "surveyed-network");
+    snprintf(scan.ssid.data(), scan.ssid.size(), "%s", ssid);
     scan.channel = 6; scan.rssi = -40;
     Position position;
-    position.valid = true; position.source = PositionSource::Gnss; position.accuracyM = 5;
+    position.valid = true; position.source = source; position.accuracyM = 5;
     position.receivedMs = now(); position.latitude = 52; position.longitude = 21;
     assert(engine.observe(scan, position, trusted, now(), Store::append, &store) == ObserveResult::Stored);
     assert(store.exportBatches(engine.sequence()));
@@ -219,7 +220,9 @@ void mixedReceiptsAndUploadBound(const std::string &root) {
         assert(networkConnected());
         if (url.find("/upload") != std::string::npos) {
             // The durable unknown/in-flight receipt precedes all request bytes.
-            assert(store.receipt(batches[3 + uploadsStarted]).state == 'S');
+            const auto &batch = batches[3 + uploadsStarted];
+            assert(store.receipt(batch).state == 'S');
+            assert(fs::is_regular_file(store.path(batch) + ".sent"));
             ++uploadsStarted;
         }
     };
@@ -254,9 +257,103 @@ void incompleteReceiptIsNeverRetried(const std::string &root) {
     assert(synchronize(config, store, clockOwner, progress.observer()).message == "UPLOAD UNKNOWN - CHECK ACCOUNT");
     assert(store.receipt(batch).state == 'U' && store.ready());
     assert(fake::state.httpUrls.size() == 1 && fake::state.httpCleanups == 1);
+    addBatch(engine, store, 1, PositionSource::Fused);
     assert(synchronize(config, store, clockOwner, progress.observer()).message == "RECEIPTS NEED ACCOUNT REVIEW");
     assert(fake::state.httpUrls.size() == 1 && store.receipt(batch).state == 'U');
     assert(!networkConnected() && fake::state.disconnects == 2);
+}
+fake::HttpReply accepted(const char *transaction) {
+    return {200, std::string(R"({"success":true,"results":{"transids":[{"transId":")") +
+                     transaction + R"("}]}})", true};
+}
+std::string csvContents(const Store &store, const Batch &batch) {
+    std::ifstream file(store.path(batch), std::ios::binary);
+    assert(file);
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+void identicalExportsAcrossRestarts(const std::string &root) {
+    const auto config = privateConfig();
+    const auto target = root + "/identical-exports";
+    initialize(config); gps();
+    {
+        Store store(target);
+        SurveyEngine engine;
+        assert(store.open(engine));
+        // First fusion is a distinct journal event, but WiGLE omits the fix source.
+        addBatch(engine, store, 1, PositionSource::Gnss, "13jhwu5");
+        addBatch(engine, store, 1, PositionSource::Fused, "13jhwu5");
+        // This different BSSID and SSID deliberately produce the same CSV length and CRC32.
+        addBatch(engine, store, 2, PositionSource::Gnss, "0pj7swi");
+        const auto batches = store.batches();
+        assert(batches.size() == 3 && batches[0].name != batches[1].name);
+        const auto original = csvContents(store, batches[0]);
+        assert(original == csvContents(store, batches[1]));
+        assert(batches[0].bytes == batches[2].bytes && batches[0].checksum == batches[2].checksum);
+        const auto second = csvContents(store, batches[2]);
+        assert(original != second);
+        // A size/CRC collision must not let the wrong CSV seal a journal range.
+        assert(durableFile(store.path(batches[2]), original));
+        assert(!store.exportBatches(engine.sequence()) && store.ready());
+        assert(store.error() == "CSV JOURNAL MISMATCH");
+        assert(durableFile(store.path(batches[2]), second));
+        assert(store.exportBatches(engine.sequence()));
+        fake::state.httpReplies = {accepted("first"), accepted("second"), accepted("unexpected")};
+        synchronize(config, store, clockOwner);
+        const auto &posts = fake::state.postBodies;
+        assert(posts.size() == 2);
+        assert(posts[0].find(original) != std::string::npos);
+        assert(posts[1].find(csvContents(store, batches[2])) != std::string::npos);
+
+        fake::state.httpReplies.resize(fake::state.httpNext);
+        fake::state.httpReplies.push_back({200, R"({"success":true,"results":[{"transid":"first","status":"D"},{"transid":"second","status":"D"}]})", true});
+        synchronize(config, store, clockOwner);
+        assert(posts.size() == 2 && store.receipt(batches[2]).state == 'D');
+        assert(fs::remove(store.path(batches[2]) + ".receipt"));
+    }
+    initialize(config); gps();
+    Store reopened(target);
+    SurveyEngine recovered;
+    assert(reopened.open(recovered));
+    addBatch(recovered, reopened, 3);
+    fake::state.httpReplies = {accepted("third"), accepted("unexpected")};
+    synchronize(config, reopened, clockOwner);
+    const auto &posts = fake::state.postBodies;
+    assert(posts.size() == 1);
+    assert(posts.front().find(csvContents(reopened, reopened.batches().back())) != std::string::npos);
+}
+void earlierDuplicateOfLegacyUpload(const std::string &root) {
+    const auto config = privateConfig();
+    initialize(config); gps();
+    Store store(root + "/legacy-duplicate");
+    SurveyEngine engine;
+    assert(store.open(engine));
+    addBatch(engine, store, 1);
+    addBatch(engine, store, 1, PositionSource::Fused);
+    addBatch(engine, store, 2);
+    const auto batches = store.batches();
+    assert(batches.size() == 3);
+    // Build a card from the original R1 format, with only the later alias acknowledged.
+    const auto &legacy = batches[1];
+    char line[128];
+    const int n = snprintf(line, sizeof(line), "R1 D %llu %08x legacy-transaction",
+                           (unsigned long long)legacy.bytes, unsigned(legacy.checksum));
+    snprintf(line + n, sizeof(line) - n, " %08x\n",
+             unsigned(crc32(reinterpret_cast<const uint8_t *>(line), size_t(n))));
+    assert(durableFile(store.path(legacy) + ".receipt", line));
+    assert(store.receipt(legacy).state == 'D');
+    fake::state.httpReplies = {accepted("unique"), accepted("unexpected")};
+    synchronize(config, store, clockOwner);
+    const auto &posts = fake::state.postBodies;
+    assert(posts.size() == 1);
+    assert(posts.front().find(csvContents(store, batches[2])) != std::string::npos);
+    assert(store.receipt(legacy).transaction == "legacy-transaction");
+    assert(fs::remove(store.path(legacy) + ".receipt"));
+    fake::state.httpReplies.resize(fake::state.httpNext);
+    fake::state.httpReplies.push_back({200,
+        R"({"success":true,"results":[{"transid":"unique","status":"D"}]})", true});
+    fake::state.httpReplies.push_back(accepted("unexpected"));
+    synchronize(config, store, clockOwner);
+    assert(posts.size() == 1 && store.receipt(batches[2]).state == 'D');
 }
 } // namespace
 int main() {
@@ -264,6 +361,7 @@ int main() {
     assert(mkdtemp(temp));
     startup(); syncFailures(temp); selectedNetwork(temp); timeOwnership(temp); uploadFailure(temp);
     progressLifecycle(temp); mixedReceiptsAndUploadBound(temp); incompleteReceiptIsNeverRetried(temp);
+    identicalExportsAcrossRestarts(temp); earlierDuplicateOfLegacyUpload(temp);
     fs::remove_all(temp);
     std::cout << "network lifecycle/configuration contracts passed\n";
 }

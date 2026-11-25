@@ -49,6 +49,7 @@ struct HttpReply {
 struct HttpSession {
     HttpReply reply;
     size_t offset = 0;
+    bool post = false;
 };
 struct State {
     std::vector<std::string> calls;
@@ -63,6 +64,7 @@ struct State {
     std::function<void(const std::string &)> onHttpInit;
     std::vector<HttpReply> httpReplies;
     std::vector<std::string> httpUrls;
+    std::vector<std::string> postBodies;
     size_t httpNext = 0;
     unsigned httpCleanups = 0;
 };
@@ -163,9 +165,22 @@ inline esp_err_t esp_http_client_cleanup(esp_http_client_handle_t client) {
     return ESP_OK;
 }
 inline esp_err_t esp_http_client_set_header(esp_http_client_handle_t, const char *, const char *) { return ESP_OK; }
-inline esp_err_t esp_http_client_set_method(esp_http_client_handle_t, int) { return ESP_OK; }
-inline esp_err_t esp_http_client_open(esp_http_client_handle_t client, int) { return client ? ESP_OK : ESP_FAIL; }
-inline int esp_http_client_write(esp_http_client_handle_t client, const char *, int count) { return client ? count : -1; }
+inline esp_err_t esp_http_client_set_method(esp_http_client_handle_t client, int method) {
+    static_cast<network_fake::HttpSession *>(client)->post = method == HTTP_METHOD_POST;
+    return ESP_OK;
+}
+inline esp_err_t esp_http_client_open(esp_http_client_handle_t client, int) {
+    if (!client) return ESP_FAIL;
+    if (static_cast<network_fake::HttpSession *>(client)->post)
+        network_fake::state.postBodies.emplace_back();
+    return ESP_OK;
+}
+inline int esp_http_client_write(esp_http_client_handle_t client, const char *data, int count) {
+    if (!client) return -1;
+    if (static_cast<network_fake::HttpSession *>(client)->post)
+        network_fake::state.postBodies.back().append(data, size_t(count));
+    return count;
+}
 inline int esp_http_client_read(esp_http_client_handle_t client, char *out, int capacity) {
     if (!client) return -1;
     auto &session = *static_cast<network_fake::HttpSession *>(client);

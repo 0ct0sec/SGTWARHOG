@@ -131,11 +131,11 @@ void updateModel(const SurveyEngine &engine, const Store &store) {
                                                       : store.error().c_str());
 }
 void receiptCounts(const Store &store) {
-    bool readable = false;
-    const auto batches = store.batches(&readable);
+    std::vector<UploadBatch> queue;
+    const bool readable = store.uploadQueue(queue);
     uint32_t pending = 0, processing = 0, review = 0, done = 0;
-    for (const auto &b : batches) {
-        auto r = store.receipt(b);
+    for (const auto &item : queue) {
+        const auto &r = item.receipt;
         if (r.state == 'D')
             ++done;
         else if (r.state == 'N')

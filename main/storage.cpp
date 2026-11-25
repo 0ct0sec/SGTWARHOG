@@ -4,6 +4,8 @@
 #include <climits>
 #include <cstring>
 #include <dirent.h>
+#include <fcntl.h>
+#include <map>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -11,6 +13,16 @@ namespace warhog {
 namespace {
 bool flush(FILE *f) {
     return fflush(f) == 0 && fsync(fileno(f)) == 0;
+}
+enum class MarkerResult { Created, Exists, Failed };
+MarkerResult createSentMarker(const std::string &csv) {
+    // The marker is an empty file. Updating the receipt never replaces it.
+    const int fd = ::open((csv + ".sent").c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0)
+        return errno == EEXIST ? MarkerResult::Exists : MarkerResult::Failed;
+    const bool synced = fsync(fd) == 0;
+    const bool closed = close(fd) == 0;
+    return synced && closed ? MarkerResult::Created : MarkerResult::Failed;
 }
 bool receiptState(char state) {
     return state != '\0' && strchr("USPDE", state);
@@ -56,6 +68,56 @@ bool fingerprint(const std::string &path, size_t &length, uint32_t &checksum) {
     checksum = ~crc;
     return ok;
 }
+enum class CsvComparison { Equal, Different, ReadFailed };
+CsvComparison compareExport(const std::string &path, const std::string &expected) {
+    FILE *file = fopen(path.c_str(), "rb");
+    if (!file)
+        return CsvComparison::ReadFailed;
+    size_t offset = 0, count;
+    uint8_t chunk[512];
+    bool equal = true;
+    while ((count = fread(chunk, 1, sizeof(chunk), file)) != 0) {
+        if (count > expected.size() - offset || memcmp(chunk, expected.data() + offset, count)) {
+            equal = false;
+            break;
+        }
+        offset += count;
+    }
+    const bool readOk = !ferror(file);
+    if (fclose(file) != 0 || !readOk)
+        return CsvComparison::ReadFailed;
+    return equal && offset == expected.size() ? CsvComparison::Equal : CsvComparison::Different;
+}
+CsvComparison compareCsv(const std::string &leftPath, const std::string &rightPath, size_t bytes) {
+    FILE *left = fopen(leftPath.c_str(), "rb");
+    if (!left)
+        return CsvComparison::ReadFailed;
+    FILE *right = fopen(rightPath.c_str(), "rb");
+    if (!right) {
+        fclose(left);
+        return CsvComparison::ReadFailed;
+    }
+    CsvComparison result = CsvComparison::Equal;
+    uint8_t leftChunk[512], rightChunk[512];
+    while (bytes) {
+        const size_t count = std::min(bytes, sizeof(leftChunk));
+        if (fread(leftChunk, 1, count, left) != count ||
+            fread(rightChunk, 1, count, right) != count) {
+            result = CsvComparison::ReadFailed;
+            break;
+        }
+        if (memcmp(leftChunk, rightChunk, count) != 0)
+            result = CsvComparison::Different;
+        bytes -= count;
+    }
+    if (fgetc(left) != EOF || fgetc(right) != EOF || ferror(left) || ferror(right))
+        result = CsvComparison::ReadFailed;
+    if (fclose(left) != 0)
+        result = CsvComparison::ReadFailed;
+    if (fclose(right) != 0)
+        result = CsvComparison::ReadFailed;
+    return result;
+}
 enum class JournalRead { Ok, Failed, Corrupt };
 JournalRead readJournal(FILE *source, uint64_t sequence, JournalEvent &event) {
     std::array<uint8_t, kJournalFrameSize> frame{};
@@ -69,38 +131,38 @@ JournalRead readJournal(FILE *source, uint64_t sequence, JournalEvent &event) {
         return JournalRead::Corrupt;
     return JournalRead::Ok;
 }
-enum class JournalProof { Match, Mismatch, ReadFailed, Corrupt };
-JournalProof matchesJournal(FILE *source, const Batch &batch) {
-    if (batch.first == 0 || batch.last < batch.first || batch.last - batch.first >= 256 ||
-        batch.first - 1 > uint64_t(LONG_MAX) / kJournalFrameSize)
-        return JournalProof::Mismatch;
-    JournalProof proof = fseek(source, long((batch.first - 1) * kJournalFrameSize), SEEK_SET) == 0
-                             ? JournalProof::Match
-                             : JournalProof::ReadFailed;
-    std::string expected = wigleHeader();
-    size_t rows = 0;
-    for (uint64_t seq = batch.first; proof == JournalProof::Match && seq <= batch.last; ++seq) {
+JournalRead renderCsv(FILE *source, uint64_t first, uint64_t last, std::string &csv) {
+    if (first - 1 > uint64_t(LONG_MAX) / kJournalFrameSize ||
+        fseek(source, long((first - 1) * kJournalFrameSize), SEEK_SET) != 0)
+        return JournalRead::Failed;
+    csv.clear();
+    for (uint64_t seq = first; seq <= last; ++seq) {
         JournalEvent event;
-        const auto read = readJournal(source, seq, event);
-        if (read != JournalRead::Ok) {
-            proof = read == JournalRead::Corrupt ? JournalProof::Corrupt
-                                                 : JournalProof::ReadFailed;
-            break;
-        }
+        const auto result = readJournal(source, seq, event);
+        if (result != JournalRead::Ok)
+            return result;
         if (event.type == EventType::Observation) {
-            auto row = wigleRow(event.record);
+            const auto row = wigleRow(event.record);
             if (!row.empty()) {
-                expected += row;
-                ++rows;
+                if (csv.empty())
+                    csv = wigleHeader();
+                csv += row;
             }
         }
     }
-    if (proof == JournalProof::Match &&
-        (rows == 0 || expected.size() != batch.bytes ||
-         crc32(reinterpret_cast<const uint8_t *>(expected.data()), expected.size()) !=
-             batch.checksum))
-        proof = JournalProof::Mismatch;
-    return proof;
+    return JournalRead::Ok;
+}
+enum class JournalProof { Match, Mismatch, ReadFailed, Corrupt };
+std::string submissionCsvName(const char *filename) {
+    const char *ext = strstr(filename, ".csv.");
+    if (!ext || strncmp(filename, "survey-", 7) != 0)
+        return {};
+    const char *suffix = ext + 5;
+    for (const char *known : {"receipt", "receipt.tmp", "receipt.bak", "sent"}) {
+        if (strcmp(suffix, known) == 0)
+            return std::string(filename, size_t(ext + 4 - filename));
+    }
+    return {};
 }
 } // namespace
 bool durableFile(const std::string &path, const std::string &data) {
@@ -186,8 +248,14 @@ bool Store::append(const JournalEvent &ev, void *ctx) {
     return true;
 }
 std::vector<Batch> Store::batches(bool *readable) const {
+    bool ok = false;
+    auto files = listBatches(ok, true);
     if (readable)
-        *readable = false;
+        *readable = ok;
+    return files;
+}
+std::vector<Batch> Store::listBatches(bool &readable, bool withFingerprints) const {
+    readable = false;
     std::vector<Batch> out;
     DIR *dir = opendir(root_.c_str());
     if (!dir)
@@ -199,7 +267,7 @@ std::vector<Batch> Store::batches(bool *readable) const {
         if (!batchName(ent->d_name, b.first, b.last))
             continue;
         b.name = ent->d_name;
-        if (fingerprint(path(b), b.bytes, b.checksum))
+        if (!withFingerprints || fingerprint(path(b), b.bytes, b.checksum))
             out.push_back(b);
         else
             ok = false;
@@ -209,8 +277,7 @@ std::vector<Batch> Store::batches(bool *readable) const {
         ok = false;
     if (closedir(dir) != 0)
         ok = false;
-    if (readable)
-        *readable = ok;
+    readable = ok;
     std::sort(out.begin(), out.end(),
               [](const Batch &a, const Batch &b) { return a.first < b.first; });
     return out;
@@ -233,25 +300,36 @@ bool Store::exportBatches(uint64_t last) {
     return exported;
 }
 bool Store::exportJournal(uint64_t last) {
+    const auto render = [&](uint64_t first, uint64_t end, std::string &csv) {
+        const auto read = renderCsv(journal_, first, end, csv);
+        if (read == JournalRead::Corrupt)
+            return fail("JOURNAL CORRUPT - PRESERVED");
+        return read == JournalRead::Ok || operationFail("EXPORT READ FAILED");
+    };
     std::vector<std::pair<uint64_t, uint64_t>> intervals;
     bool readable = false;
-    const auto exported = batches(&readable);
+    const auto exported = listBatches(readable, false);
     if (!readable)
         return operationFail("EXPORT FILE UNREADABLE");
     for (const auto &b : exported) {
         // A filename proves a range, not its contents. Validate even never-
         // submitted CSVs against the authoritative journal before sealing it.
-        if (b.last > last)
+        if (b.last > last || b.last - b.first >= 256 ||
+            b.first - 1 > uint64_t(LONG_MAX) / kJournalFrameSize)
             return operationFail("CSV JOURNAL MISMATCH");
-        const auto proof = matchesJournal(journal_, b);
-        if (proof == JournalProof::Corrupt)
-            return fail("JOURNAL CORRUPT - PRESERVED");
-        if (proof == JournalProof::ReadFailed)
-            return operationFail("EXPORT READ FAILED");
-        if (proof != JournalProof::Match)
+        std::string expected;
+        if (!render(b.first, b.last, expected))
+            return false;
+        const auto proof = compareExport(path(b), expected);
+        if (proof == CsvComparison::ReadFailed)
+            return operationFail("EXPORT FILE UNREADABLE");
+        if (expected.empty() || proof != CsvComparison::Equal)
             return operationFail("CSV JOURNAL MISMATCH");
         intervals.emplace_back(b.first, b.last);
     }
+    // A missing CSV can still have proof of a submission. Restore its exact
+    // name and bounds before exporting new observations under a new name.
+    std::map<std::string, std::pair<uint64_t, uint64_t>> missing;
     // Empty ranges have durable markers so unlocated observations do not get
     // repeatedly rescanned, and never appear as uploadable CSVs.
     DIR *dir = opendir(root_.c_str());
@@ -259,6 +337,20 @@ bool Store::exportJournal(uint64_t last) {
         return operationFail("EXPORT DIRECTORY UNREADABLE");
     errno = 0;
     while (auto *e = readdir(dir)) {
+        const auto csvName = submissionCsvName(e->d_name);
+        if (!csvName.empty()) {
+            uint64_t first = 0, end = 0;
+            if (!batchName(csvName.c_str(), first, end) || end - first >= 256 || end > last) {
+                closedir(dir);
+                return operationFail("INVALID SUBMISSION RANGE");
+            }
+            const auto batch = std::lower_bound(exported.begin(), exported.end(), first,
+                [](const Batch &b, uint64_t seq) { return b.first < seq; });
+            if (batch == exported.end() || batch->name != csvName)
+                missing.emplace(csvName, std::make_pair(first, end));
+            errno = 0;
+            continue;
+        }
         unsigned long long first, end;
         int used = 0;
         if (sscanf(e->d_name, "empty-%16llx-%16llx.end%n", &first, &end, &used) != 2 || !used ||
@@ -308,6 +400,8 @@ bool Store::exportJournal(uint64_t last) {
     const bool directoryCloseOk = closedir(dir) == 0;
     if (!directoryReadOk || !directoryCloseOk)
         return operationFail("EXPORT DIRECTORY READ FAILED");
+    for (const auto &orphan : missing)
+        intervals.push_back(orphan.second);
     std::sort(intervals.begin(), intervals.end());
     uint64_t sealed = 0;
     for (const auto &interval : intervals) {
@@ -319,69 +413,119 @@ bool Store::exportJournal(uint64_t last) {
         return operationFail("EXPORT AHEAD OF JOURNAL");
     if (sealed > uint64_t(LONG_MAX) / kJournalFrameSize)
         return operationFail("EXPORT SEEK FAILED");
-    if (fseek(journal_, long(sealed * kJournalFrameSize), SEEK_SET) != 0)
-        return operationFail("EXPORT SEEK FAILED");
-    bool ok = true;
-    while (sealed < last && ok) {
+    for (const auto &orphan : missing) {
+        std::string csv;
+        if (!render(orphan.second.first, orphan.second.second, csv))
+            return false;
+        if (csv.empty())
+            return operationFail("CSV JOURNAL MISMATCH");
+        if (!durableFile(root_ + "/" + orphan.first, csv))
+            return operationFail("EXPORT WRITE FAILED");
+    }
+    while (sealed < last) {
         const uint64_t first = sealed + 1, end = std::min(last, sealed + 256);
-        std::string csv = wigleHeader();
-        size_t rows = 0;
-        for (uint64_t seq = first; seq <= end; ++seq) {
-            JournalEvent ev;
-            const auto read = readJournal(journal_, seq, ev);
-            if (read != JournalRead::Ok) {
-                ok = read == JournalRead::Corrupt ? fail("JOURNAL CORRUPT - PRESERVED")
-                                                 : operationFail("EXPORT READ FAILED");
-                break;
-            }
-            if (ev.type == EventType::Observation) {
-                auto row = wigleRow(ev.record);
-                if (!row.empty()) {
-                    csv += row;
-                    ++rows;
-                }
-            }
-        }
-        if (!ok)
-            break;
+        std::string csv;
+        if (!render(first, end, csv))
+            return false;
         char name[80];
-        if (rows)
+        if (!csv.empty())
             snprintf(name, sizeof(name), "/survey-%016llx-%016llx.csv", (unsigned long long)first,
                      (unsigned long long)end);
         else
             snprintf(name, sizeof(name), "/empty-%016llx-%016llx.end", (unsigned long long)first,
                      (unsigned long long)end);
-        ok = durableFile(root_ + name, rows ? csv : "NO GEOREFERENCED ROWS\n");
-        if (!ok)
-            operationFail("EXPORT WRITE FAILED");
+        if (!durableFile(root_ + name, csv.empty() ? "NO GEOREFERENCED ROWS\n" : csv))
+            return operationFail("EXPORT WRITE FAILED");
         sealed = end;
     }
-    return ok;
+    return true;
 }
-Receipt Store::receipt(const Batch &b) const {
+bool Store::uploadQueue(std::vector<UploadBatch> &queue) const {
+    queue.clear();
+    bool readable = false;
+    auto files = batches(&readable);
+    if (!readable)
+        return false;
+    std::vector<Receipt> receipts;
+    receipts.reserve(files.size());
+    using Fingerprint = std::pair<size_t, uint32_t>;
+    std::multimap<Fingerprint, size_t> owners;
+    for (size_t i = 0; i < files.size(); ++i) {
+        receipts.push_back(receipt(files[i], &readable));
+        if (!readable)
+            return false;
+        if (receipts.back().state != 'N')
+            owners.emplace(Fingerprint{files[i].bytes, files[i].checksum}, i);
+    }
+    // Existing submission evidence takes precedence even when its journal
+    // range comes later. Two independent receipts must both stay visible.
+    std::vector<bool> duplicate(files.size(), false);
+    for (size_t i = 0; i < files.size(); ++i) {
+        if (receipts[i].state != 'N')
+            continue;
+        const auto &file = files[i];
+        const Fingerprint key{file.bytes, file.checksum};
+        const auto candidates = owners.equal_range(key);
+        for (auto it = candidates.first; it != candidates.second; ++it) {
+            const auto comparison = compareCsv(path(file), path(files[it->second]), file.bytes);
+            if (comparison == CsvComparison::ReadFailed)
+                return false;
+            if (comparison == CsvComparison::Equal) {
+                duplicate[i] = true;
+                break;
+            }
+        }
+        if (!duplicate[i])
+            owners.emplace(key, i);
+    }
+    owners.clear();
+    queue.reserve(std::count(duplicate.begin(), duplicate.end(), false));
+    for (size_t i = 0; i < files.size(); ++i) {
+        if (!duplicate[i])
+            queue.push_back({std::move(files[i]), std::move(receipts[i])});
+    }
+    return true;
+}
+Receipt Store::receipt(const Batch &b, bool *readable) const {
+    if (readable)
+        *readable = true;
     Receipt r;
     auto p = path(b) + ".receipt";
     FILE *f = fopen(p.c_str(), "rb");
     if (!f) {
-        const bool missing = errno == ENOENT;
-        const auto provenAbsent = [](const std::string &file) {
-            return access(file.c_str(), F_OK) != 0 && errno == ENOENT;
-        };
-        if (!missing || !provenAbsent(p + ".bak") || !provenAbsent(p + ".tmp"))
+        bool ok = errno == ENOENT;
+        if (ok) {
+            for (const auto &artifact : {path(b) + ".sent", p + ".bak", p + ".tmp"}) {
+                if (access(artifact.c_str(), F_OK) == 0) {
+                    r.state = 'U';
+                    break;
+                }
+                if (errno != ENOENT) {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if (!ok) {
             r.state = 'U';
+            if (readable)
+                *readable = false;
+        }
         return r;
     }
     char text[200] = {}, state = 0, transaction[96] = {};
     const size_t length = fread(text, 1, sizeof(text) - 1, f);
-    bool ioOk = !ferror(f) && length < sizeof(text) - 1;
+    bool ioOk = !ferror(f);
     if (fclose(f) != 0)
         ioOk = false;
+    if (readable)
+        *readable = ioOk;
     unsigned long long bytes = 0;
     unsigned crc = 0, receiptCrc = 0;
     int payloadLength = 0, consumed = 0;
     int fields = sscanf(text, "R1 %c %llu %x %95s%n %x%n", &state, &bytes, &crc, transaction,
                         &payloadLength, &receiptCrc, &consumed);
-    if (!ioOk || fields != 5 || payloadLength <= 0 || consumed < 0 ||
+    if (!ioOk || length == sizeof(text) - 1 || fields != 5 || payloadLength <= 0 || consumed < 0 ||
         size_t(consumed + 1) != length || text[consumed] != '\n' ||
         crc32(reinterpret_cast<const uint8_t *>(text), payloadLength) != receiptCrc ||
         !receiptState(state) || bytes != b.bytes || crc != b.checksum ||
@@ -395,6 +539,30 @@ Receipt Store::receipt(const Batch &b) const {
     r.checksum = crc;
     r.transaction = strcmp(transaction, "-") ? transaction : "";
     return r;
+}
+bool Store::preserveUploadHistory(const std::vector<UploadBatch> &queue) {
+    // Cards from older firmware may have only the receipt or its recovery files.
+    for (const auto &item : queue) {
+        if (item.receipt.state != 'N' && createSentMarker(path(item.batch)) == MarkerResult::Failed)
+            return operationFail("SENT MARKER WRITE FAILED");
+    }
+    return true;
+}
+bool Store::beginUpload(const Batch &b) {
+    bool readable;
+    const auto previous = receipt(b, &readable);
+    if (!readable)
+        return operationFail("RECEIPT READ FAILED");
+    if (previous.state != 'N')
+        return operationFail("FILE ALREADY HELD");
+    const auto marker = createSentMarker(path(b));
+    if (marker == MarkerResult::Exists)
+        return operationFail("FILE ALREADY HELD");
+    if (marker == MarkerResult::Failed)
+        return operationFail("SENT MARKER WRITE FAILED");
+    Receipt intent;
+    intent.state = 'S';
+    return saveReceipt(b, intent);
 }
 bool Store::saveReceipt(const Batch &b, const Receipt &r) {
     operationError_.clear();

@@ -111,13 +111,10 @@ bool upload(const Config &c, Store &store, const Batch &b, std::string &message,
         message = "CSV READ FAILED";
         return false;
     }
-    // Persist unknown before first possible request byte. A reset at any point
-    // after this line is never permission to automatically submit again.
-    Receipt receipt;
-    receipt.state = 'S';
-    if (!store.saveReceipt(b, receipt)) {
+    // Reserve this file on SD before the first possible request byte.
+    if (!store.beginUpload(b)) {
         fclose(f);
-        message = "RECEIPT WRITE FAILED";
+        message = store.error();
         return false;
     }
     Http http("https://api.wigle.net/api/v2/file/upload", authorization);
@@ -163,6 +160,7 @@ bool upload(const Config &c, Store &store, const Batch &b, std::string &message,
         }
     }
     const auto decision = wigle::uploadReceipt(status, ok && !body.empty(), body);
+    Receipt receipt;
     if (decision.result == wigle::Result::Accepted) {
         receipt.state = 'P';
         receipt.transaction = decision.transaction;
@@ -182,25 +180,10 @@ bool upload(const Config &c, Store &store, const Batch &b, std::string &message,
     }
     return receipt.state == 'P';
 }
-bool reconcile(const Config &c, Store &store, std::string &message,
+bool reconcile(const Config &c, Store &store, std::vector<UploadBatch> &queue, std::string &message,
                const NetworkObserver &observer) {
-    bool readable = false;
-    auto batches = store.batches(&readable);
-    if (!readable) {
-        message = "SD BATCH READ FAILED";
-        return false;
-    }
-    struct Pending {
-        Batch batch;
-        Receipt receipt;
-    };
-    std::vector<Pending> pending;
-    for (const auto &b : batches) {
-        auto receipt = store.receipt(b);
-        if (receipt.state == 'P')
-            pending.push_back({b, std::move(receipt)});
-    }
-    if (pending.empty())
+    if (std::none_of(queue.begin(), queue.end(),
+                     [](const UploadBatch &item) { return item.receipt.state == 'P'; }))
         return true;
     message = "ACCEPTED - PROCESSING";
     const auto authorization = auth(c);
@@ -234,7 +217,7 @@ bool reconcile(const Config &c, Store &store, std::string &message,
         }
         int count = cJSON_GetArraySize(rows);
         bool unresolved = false;
-        for (auto &item : pending) {
+        for (auto &item : queue) {
             auto &r = item.receipt;
             if (r.state != 'P')
                 continue;
@@ -350,28 +333,31 @@ SyncResult synchronize(const Config &c, Store &store, const NetworkClock &clock,
     else {
         out.message = "NO NEW GEOREFERENCED FILES";
         report(observer, "READING UPLOAD RECEIPTS");
-        if (!reconcile(c, store, out.message, observer))
-            return out;
-        bool readable = false;
-        const auto batches = store.batches(&readable);
-        if (!readable) {
+        std::vector<UploadBatch> queue;
+        if (!store.uploadQueue(queue)) {
             out.message = "SD BATCH READ FAILED";
             return out;
         }
+        if (!store.preserveUploadHistory(queue)) {
+            out.message = store.error();
+            return out;
+        }
+        if (!reconcile(c, store, queue, out.message, observer))
+            return out;
         unsigned accepted = 0;
         bool needsReview = false;
-        for (const auto &b : batches) {
-            auto r = store.receipt(b);
-            if (r.state == 'N') {
+        for (const auto &item : queue) {
+            if (item.receipt.state == 'N') {
                 if (accepted >= 4)
                     continue;
                 char progress[40];
                 snprintf(progress, sizeof(progress), "UPLOADING CSV / FILE %u", accepted + 1);
                 report(observer, progress);
-                if (!upload(c, store, b, out.message, observer))
+                if (!upload(c, store, item.batch, out.message, observer))
                     return out;
                 ++accepted;
-            } else if (r.state == 'S' || r.state == 'U' || r.state == 'E')
+            } else if (item.receipt.state == 'S' || item.receipt.state == 'U' ||
+                       item.receipt.state == 'E')
                 needsReview = true;
         }
         if (needsReview)

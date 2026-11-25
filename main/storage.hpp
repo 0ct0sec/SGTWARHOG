@@ -17,6 +17,10 @@ struct Receipt {
     size_t bytes = 0;
     uint32_t checksum = 0;
 };
+struct UploadBatch {
+    Batch batch;
+    Receipt receipt;
+};
 class Store {
   public:
     explicit Store(std::string root) : root_(std::move(root)) {}
@@ -34,13 +38,17 @@ class Store {
     static bool append(const JournalEvent &, void *);
     bool exportBatches(uint64_t lastSequence);
     std::vector<Batch> batches(bool *readable = nullptr) const;
-    Receipt receipt(const Batch &) const;
+    bool uploadQueue(std::vector<UploadBatch> &queue) const;
+    Receipt receipt(const Batch &, bool *readable = nullptr) const;
+    bool preserveUploadHistory(const std::vector<UploadBatch> &queue);
+    bool beginUpload(const Batch &);
     bool saveReceipt(const Batch &, const Receipt &);
     std::string path(const Batch &b) const {
         return root_ + "/" + b.name;
     }
 
   private:
+    std::vector<Batch> listBatches(bool &readable, bool withFingerprints) const;
     bool exportJournal(uint64_t lastSequence);
     bool fail(const char *message);
     bool operationFail(const char *message);

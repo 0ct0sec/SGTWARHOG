@@ -56,12 +56,77 @@ static void captureContinues(SurveyEngine &engine, Store &store, const TrustedCl
                           &store) == ObserveResult::Stored);
     assert(engine.sequence() == before + 1);
 }
+static void restoreSubmittedCsv(const std::string &root, const TrustedClock &clock) {
+    for (const std::string evidence : {".receipt", ".receipt.tmp", ".receipt.bak", ".sent"}) {
+        const auto target = root + "/missing-csv" + evidence;
+        std::string originalName, originalCsv;
+        {
+            SurveyEngine engine;
+            Store store(target);
+            assert(store.open(engine));
+            captureContinues(engine, store, clock);
+            assert(store.exportBatches(engine.sequence()));
+            const auto batch = store.batches().front();
+            originalName = batch.name;
+            const auto file = store.path(batch);
+            originalCsv = contents(file);
+            if (evidence == ".receipt") {
+                assert(store.saveReceipt(batch, Receipt{'D', "prior-upload"}));
+                assert(!fs::exists(file + ".sent")); // Existing cards have only the R1 receipt.
+            } else {
+                // Even interrupted evidence reserves the original range.
+                assert(durableFile(file + evidence, ""));
+            }
+            assert(fs::remove(file));
+            captureContinues(engine, store, clock);
+        }
+        SurveyEngine recovered;
+        Store store(target);
+        assert(store.open(recovered));
+        assert(store.exportBatches(recovered.sequence()));
+        const auto batches = store.batches();
+        assert(batches.size() == 2 && batches[0].name == originalName);
+        assert(contents(store.path(batches[0])) == originalCsv);
+        if (evidence == ".receipt")
+            assert(store.receipt(batches[0]).state == 'D');
+        else
+            assert(store.receipt(batches[0]).state == 'U');
+        assert(fs::exists(store.path(batches[0]) + evidence));
+        assert(batches[1].first == 2 && batches[1].last == 2);
+        assert(store.receipt(batches[1]).state == 'N');
+        assert(store.exportBatches(recovered.sequence()));
+        assert(store.batches().size() == 2);
+    }
+    {
+        SurveyEngine engine;
+        Store store(root + "/conflicting-submissions");
+        assert(store.open(engine));
+        captureContinues(engine, store, clock);
+        captureContinues(engine, store, clock);
+        assert(store.exportBatches(engine.sequence()));
+        const auto batch = store.batches().front(); // Existing range 1..2.
+        assert(durableFile(store.root() + "/survey-1-1.csv.receipt", ""));
+        assert(!store.exportBatches(engine.sequence()) && store.ready());
+        assert(store.error() == "EXPORT GAP - KEEP JOURNAL");
+        assert(store.batches().size() == 1 && store.batches().front().name == batch.name);
+    }
+    {
+        SurveyEngine engine;
+        Store store(root + "/out-of-range-submission");
+        assert(store.open(engine));
+        captureContinues(engine, store, clock);
+        assert(durableFile(store.root() + "/survey-1-2.csv.sent", ""));
+        assert(!store.exportBatches(engine.sequence()) && store.ready());
+        assert(store.error() == "INVALID SUBMISSION RANGE" && store.batches().empty());
+    }
+}
 int main() {
     char temp[] = "/tmp/sgtwarhog-storage-XXXXXX";
     assert(mkdtemp(temp));
     const std::string root = temp;
     TrustedClock clock;
     assert(clock.sync(1791882000, 1000, TimeSource::Gnss));
+    restoreSubmittedCsv(root, clock);
     {
         const auto target = root + "/fat-lock";
         SurveyEngine engine;
