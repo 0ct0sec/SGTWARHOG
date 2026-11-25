@@ -1,0 +1,228 @@
+#include "c5_receiver.h"
+
+#include "esp_event.h"
+#include "esp_idf_version.h"
+#include "esp_log.h"
+#include "esp_private/esp_modem_clock.h"
+#include "esp_rom_sys.h"
+#include "esp_wifi.h"
+#include "heap_memory_layout.h"
+#include "nvs_flash.h"
+#include "soc/soc.h"
+
+#if !CONFIG_IDF_TARGET_ESP32C5 || !CONFIG_ESP_PHY_ENABLE_CERT_TEST
+#error "C5 analyser requires the ESP32-C5 RF certification library"
+#endif
+#if ESP_IDF_VERSION != ESP_IDF_VERSION_VAL(5, 5, 5)
+#error "Requalify the C5 analyser for this ESP-IDF version"
+#endif
+
+// Private interfaces in the C5 archives pinned by c5_receiver.cmake.
+extern void adctrig(unsigned last_word, unsigned source, unsigned trigger, unsigned clock,
+                    unsigned option4, unsigned option5, unsigned option6, unsigned option7,
+                    unsigned option8);
+extern void phy_set_chanfreq(unsigned mhz, unsigned mode);
+extern void phy_stop_tx_tone(unsigned stop);
+extern void phy_pbus_workmode(void);
+extern void phy_pbus_xpd_tx_off(void);
+extern void phy_pbus_xpd_rx_on(unsigned enable);
+extern void phy_set_rxclk_en(unsigned enable);
+extern void force_rx_gain(unsigned enable, unsigned index, unsigned table);
+extern unsigned phy_chip_i2c_readReg(unsigned block, unsigned host, unsigned reg);
+extern void phy_i2c_writeReg(unsigned block, unsigned host, unsigned reg, unsigned value);
+
+// librftest also links a factory command parser. This image has no RF command interpreter.
+int cmd_parse(char *cmd, char *name, int *argc, char **argv) {
+    (void)cmd;
+    (void)name;
+    (void)argc;
+    (void)argv;
+    return -1;
+}
+
+enum {
+    capture_bank_start = 0x40820000,
+    capture_bank_end = 0x40840000,
+    capture_buffer = 0x40830000,
+    sram_owner = 0x60095004,
+    gain_control = 0x600a702c,
+    buffer_words = (capture_bank_end - capture_buffer) / sizeof(uint32_t),
+    guard_words = 4,
+};
+
+SOC_RESERVE_MEMORY_REGION(capture_bank_start, capture_bank_end, warhog_analyser_dump);
+// Absolute symbol supplied by c5_receiver.ld. The modem chooses this address.
+extern volatile uint32_t warhog_c5_iq_buffer[buffer_words];
+
+typedef struct {
+    unsigned rate_mhz;
+    unsigned clock;
+    unsigned automatic_filter_mhz;
+} sample_rate_t;
+
+static const sample_rate_t rates[] = {
+    {4, 10, 11}, {8, 8, 11}, {10, 6, 11}, {20, 4, 20}, {40, 2, 40}, {80, 0, 48},
+};
+
+typedef struct {
+    unsigned width_mhz;
+    unsigned wide;
+    unsigned filter_code;
+} analog_filter_t;
+
+// Two-sided analogue filter targets from the C5 noise-bandwidth measurements
+// in ESPARGOS/esp-sdr docs/rx-controls.md. Selecting bandwidth independently
+// of sample rate permits aliasing whenever the signal exceeds ±Fs/2.
+static const analog_filter_t filters[] = {
+    {11, 0, 60},
+    {20, 0, 12},
+    {40, 1, 12},
+    {48, 1, 0},
+};
+
+static const char *const tag = "c5_receiver";
+static const sample_rate_t *active_rate;
+static const analog_filter_t *active_filter;
+static bool radio_ready;
+static unsigned tuned_mhz;
+
+static bool succeeded(esp_err_t err, const char *operation) {
+    if (err == ESP_OK)
+        return true;
+    ESP_LOGE(tag, "%s: %s", operation, esp_err_to_name(err));
+    return false;
+}
+
+bool c5_receiver_init(void) {
+    if (radio_ready)
+        return true;
+    if (!succeeded(nvs_flash_init(), "NVS"))
+        return false;
+    esp_err_t err = esp_event_loop_create_default();
+    if (err != ESP_ERR_INVALID_STATE && !succeeded(err, "event loop"))
+        return false;
+
+    wifi_init_config_t config = WIFI_INIT_CONFIG_DEFAULT();
+    if (!succeeded(esp_wifi_init(&config), "Wi-Fi initialization"))
+        return false;
+    if (!succeeded(esp_wifi_set_storage(WIFI_STORAGE_RAM), "RAM storage") ||
+        !succeeded(esp_wifi_set_mode(WIFI_MODE_NULL), "null radio mode") ||
+        !succeeded(esp_wifi_start(), "radio startup") ||
+        !succeeded(esp_wifi_set_ps(WIFI_PS_NONE), "receive clock") ||
+        !succeeded(esp_wifi_set_promiscuous(true), "receive enable") ||
+        !succeeded(esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE), "initial channel")) {
+        esp_wifi_stop();
+        esp_wifi_deinit();
+        return false;
+    }
+    // The vendor snapshot routine reads the Bluetooth modem register block
+    // even for Wi-Fi raw samples. Leave its bus clock enabled for this session.
+    modem_clock_module_enable(PERIPH_BT_MODULE);
+    esp_log_level_set("phy", ESP_LOG_WARN);
+    radio_ready = true;
+    return true;
+}
+
+bool c5_receiver_frequency_valid(unsigned mhz) {
+    return (mhz >= 2400 && mhz <= 2483) || (mhz >= 5150 && mhz <= 5895);
+}
+
+unsigned c5_receiver_gain_max(void) {
+    if (!radio_ready)
+        return 0;
+    unsigned index = (REG_READ(gain_control) >> 8) & 127u;
+    return index < 90u ? index : 0;
+}
+
+bool c5_receiver_tune(unsigned mhz, unsigned rate_mhz, int gain, unsigned filter_mhz) {
+    if (!radio_ready || !c5_receiver_frequency_valid(mhz) || gain < -1 || gain >= 90) {
+        return false;
+    }
+    const sample_rate_t *rate = NULL;
+    for (unsigned i = 0; i < sizeof(rates) / sizeof(rates[0]); ++i) {
+        if (rates[i].rate_mhz == rate_mhz)
+            rate = &rates[i];
+    }
+    if (!rate)
+        return false;
+
+    if (filter_mhz == 0)
+        filter_mhz = rate->automatic_filter_mhz;
+    const analog_filter_t *filter = NULL;
+    for (unsigned i = 0; i < sizeof(filters) / sizeof(filters[0]); ++i) {
+        if (filters[i].width_mhz == filter_mhz)
+            filter = &filters[i];
+    }
+    if (!filter)
+        return false;
+
+    if (!active_filter || active_filter->wide != filter->wide || tuned_mhz != mhz) {
+        // Release any manual gain before the PHY installs this frequency's table.
+        force_rx_gain(0, 0, 0);
+        phy_set_chanfreq(mhz, filter->wide);
+        phy_stop_tx_tone(1);
+        phy_pbus_workmode();
+        phy_pbus_xpd_tx_off();
+        phy_pbus_xpd_rx_on(1);
+        phy_set_rxclk_en(1);
+    }
+    force_rx_gain(0, 0, 0);
+    if (gain >= 0) {
+        unsigned maximum = c5_receiver_gain_max();
+        if ((unsigned)gain > maximum)
+            gain = (int)maximum;
+        esp_rom_delay_us(2);
+        force_rx_gain(1, (unsigned)gain, 0);
+    }
+    esp_rom_delay_us(2);
+    tuned_mhz = mhz;
+    active_filter = filter;
+    active_rate = rate;
+    return true;
+}
+
+bool c5_receiver_capture(uint32_t *out, unsigned count) {
+    if (!active_rate || out == NULL || !count || count > buffer_words - guard_words)
+        return false;
+    volatile uint32_t *const buffer = warhog_c5_iq_buffer;
+    // Bits 28..31 of the hardware words are unused, so the sentinel cannot
+    // coincide with a valid sample. Guard words sit beyond the requested burst.
+    const uint32_t unwritten = 0xf8e91c37u;
+    const uint32_t guard = 0xbe4571a0u;
+    for (unsigned i = 0; i < count; ++i)
+        buffer[i] = unwritten;
+    for (unsigned i = 0; i < guard_words; ++i)
+        buffer[count + i] = guard + i;
+
+    unsigned saved_filter[2];
+    for (unsigned i = 0; i < 2; ++i) {
+        saved_filter[i] = phy_chip_i2c_readReg(0x67, 1, 6 + i);
+        unsigned value = (saved_filter[i] & ~63u) | active_filter->filter_code;
+        phy_i2c_writeReg(0x67, 1, 6 + i, value);
+    }
+    uint32_t owner = REG_READ(sram_owner);
+    // The stock routine bounds its completion poll and returns no status.
+    // Software-triggered raw RX, with every factory RF stimulus option zero.
+    adctrig(count - 1, 0, 0, active_rate->clock, 0, 0, 0, 0, 0);
+    REG_WRITE(sram_owner, owner);
+    for (unsigned i = 0; i < 2; ++i)
+        phy_i2c_writeReg(0x67, 1, 6 + i, saved_filter[i]);
+    for (unsigned i = 0; i < guard_words; ++i) {
+        if (buffer[count + i] != guard + i) {
+            active_filter = NULL;
+            active_rate = NULL;
+            ESP_LOGE(tag, "RF capture exceeded requested buffer");
+            return false;
+        }
+    }
+    for (unsigned i = 0; i < count; ++i) {
+        if (buffer[i] == unwritten)
+            return false;
+    }
+    for (unsigned i = 0; i < count; ++i) {
+        uint32_t raw = buffer[i];
+        // Q+jI = j*conj(I+jQ): undo the RF inversion without losing either rail.
+        out[i] = (raw & 0x0ff00000u) | ((raw & 1023u) << 10) | ((raw >> 10) & 1023u);
+    }
+    return true;
+}

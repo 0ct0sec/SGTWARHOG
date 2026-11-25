@@ -35,7 +35,7 @@ private:
 enum class Page : uint8_t { Survey, Avatar, Journal, Settings };
 enum class Action : uint8_t {
     None, PauseResume, Sync, Export, Reincarnate, NextCosmetic, DismissNotice,
-    Configure, SaveConfig, AddWifi
+    Configure, SaveConfig, AddWifi, OpenSpectrum
 };
 enum class FixSource : uint8_t { None, Gnss, Fused, DeadReckoning };
 enum class GpsLink : uint8_t { Starting, Ready, Retrying, TaskFailed };
@@ -43,6 +43,7 @@ enum class Activity : uint8_t { Starting, Surveying, Paused, Exporting, Synchron
 struct Model {
     Activity activity = Activity::Starting;
     bool ownerReady = false;
+    bool spectrumInstalled = false;
     bool radioReady = false;
     bool commandPending = false;
     bool wifiConfigured = false;

@@ -19,6 +19,7 @@ struct Rect {
     bool contains(int px, int py) const { return px >= x && px < x+w && py >= y && py < y+h; }
 };
 constexpr Rect Pause{232, ActionY, 80, 32};
+constexpr Rect Spectrum{134, ActionY, 90, 32};
 constexpr Rect Left{8, ActionY, 148, 32}, Right{164, ActionY, 148, 32};
 constexpr Rect Record{8, ActionY, 96, 32}, Look{112, ActionY, 96, 32}, Rebirth{216, ActionY, 96, 32};
 constexpr Rect FooterLeft{8, 196, 148, 40}, FooterRight{164, 196, 148, 40};
@@ -198,7 +199,10 @@ void survey(Canvas& c, const Model& m, uint32_t now) {
     c.fillRect(8, ActionY, 216, 32, colors.panel);
     c.fillRect(133, ActionY+5, 1, 22, colors.edge);
     c.text(14, 169, "GPS FIX", colors.secondary);
-    c.text(140, 169, "CHANNEL", colors.secondary);
+    if (m.spectrumInstalled) {
+        buttonSurface(c, Spectrum, actionAvailable(Action::OpenSpectrum,m), false);
+        c.text(140, 169, "SPECTRUM >", actionAvailable(Action::OpenSpectrum,m) ? colors.accent : colors.muted);
+    } else c.text(140, 169, "CHANNEL", colors.secondary);
     if (m.gpsFresh) {
         char accuracy[12];
         if (m.accuracyM < 1.0f) std::snprintf(accuracy, sizeof(accuracy), "<1m");
@@ -208,7 +212,7 @@ void survey(Canvas& c, const Model& m, uint32_t now) {
         boundedText(c, 14, 183, line, sizeof(line), 19, colors.text);
     } else c.text(14, 183, "NO FIX");
     if (m.activity == Activity::Surveying && m.scanning && m.scanChannel && m.channelCount) {
-        std::snprintf(line, sizeof(line), "%u  (%u/%u)", unsigned(m.scanChannel), unsigned(m.channelIndex), unsigned(m.channelCount));
+        std::snprintf(line, sizeof(line), "CH%u (%u/%u)", unsigned(m.scanChannel), unsigned(m.channelIndex), unsigned(m.channelCount));
         c.text(140, 183, line);
     } else c.text(140, 183, "--");
     button(c, Pause, m.activity == Activity::Paused ? "RESUME" : "PAUSE",
@@ -437,6 +441,7 @@ bool actionAvailable(Action action, const Model& m) {
     if (!m.ownerReady) return false;
     switch (action) {
         case Action::PauseResume: return m.radioReady;
+        case Action::OpenSpectrum: return m.spectrumInstalled;
         case Action::Sync: return m.radioReady && m.wifiConfigured;
         case Action::Export: return m.storageReady;
         case Action::Reincarnate: return m.storageReady && m.level>=100;
@@ -543,6 +548,7 @@ Action Ui::touch(int x, int y, const Model& m) {
     if (y>=NavY) { setPage(static_cast<Page>(x/80)); return Action::None; }
     switch (page_) {
         case Page::Survey:
+            if (Spectrum.contains(x,y) && actionAvailable(Action::OpenSpectrum,m)) return Action::OpenSpectrum;
             if (Pause.contains(x,y) && actionAvailable(Action::PauseResume,m)) return Action::PauseResume;
             break;
         case Page::Avatar:

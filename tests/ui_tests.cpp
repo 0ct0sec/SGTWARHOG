@@ -303,6 +303,12 @@ int main() {
     m.ownerReady=m.radioReady=m.storageReady=m.journalCountsValid=m.wifiConfigured=true;
     m.scanning=true; m.activity=Activity::Surveying;
     assert(ui.touch(275,180,m)==Action::PauseResume);
+    assert(ui.touch(154,180,m)==Action::None);
+    m.spectrumInstalled=true;
+    assert(ui.touch(154,180,m)==Action::OpenSpectrum);
+    m.commandPending=true;
+    assert(ui.touch(154,180,m)==Action::None);
+    m.commandPending=false;
     assert(ui.touch(231,180,m)==Action::None);
     assert(ui.touch(312,180,m)==Action::None);
     assert(ui.touch(275,163,m)==Action::None);
@@ -326,7 +332,7 @@ int main() {
 
     // Reservation closes the interval before the owner starts blocking work.
     m.commandPending=true;
-    for (Action a : {Action::PauseResume,Action::Export,Action::Sync,Action::Configure,
+    for (Action a : {Action::PauseResume,Action::OpenSpectrum,Action::Export,Action::Sync,Action::Configure,
                      Action::NextCosmetic,Action::Reincarnate}) assert(!actionAvailable(a,m));
     ui.touch(100,220,m); assert(ui.page()==Page::Avatar); // navigation still works
     m.commandPending=false;

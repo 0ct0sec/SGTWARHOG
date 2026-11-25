@@ -71,3 +71,26 @@ add_executable(screen_input_tests screen_input_tests.cpp)
 target_include_directories(screen_input_tests PRIVATE ../main)
 target_compile_options(screen_input_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
 add_test(NAME screen_idle_wake COMMAND screen_input_tests)
+
+add_executable(spectrum_tests spectrum_tests.cpp)
+target_link_libraries(spectrum_tests PRIVATE warhog_core)
+target_compile_options(spectrum_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+add_test(NAME spectrum_contracts COMMAND spectrum_tests)
+
+add_executable(spectrum_ui_tests spectrum_ui_tests.cpp)
+target_link_libraries(spectrum_ui_tests PRIVATE warhog_ui)
+target_compile_options(spectrum_ui_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+add_test(NAME spectrum_ui_contracts COMMAND spectrum_ui_tests)
+
+add_executable(c5_receiver_tests c5_receiver_tests.c ../analyser/main/c5_receiver.c)
+set(receiver_fake_dir "${CMAKE_CURRENT_BINARY_DIR}/receiver_fake")
+foreach(header IN ITEMS esp_event.h esp_idf_version.h esp_log.h esp_rom_sys.h esp_wifi.h
+        heap_memory_layout.h nvs_flash.h esp_private/esp_modem_clock.h soc/soc.h)
+    get_filename_component(header_dir "${receiver_fake_dir}/${header}" DIRECTORY)
+    file(MAKE_DIRECTORY "${header_dir}")
+    file(WRITE "${receiver_fake_dir}/${header}" "#include \"c5_receiver_fake.h\"\n")
+endforeach()
+target_include_directories(c5_receiver_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${receiver_fake_dir}" ../analyser/main)
+target_compile_options(c5_receiver_tests PRIVATE -Wall -Wextra -UNDEBUG)
+add_test(NAME c5_receiver COMMAND c5_receiver_tests)

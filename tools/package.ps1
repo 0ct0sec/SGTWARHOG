@@ -33,7 +33,7 @@ try {
     New-Item -ItemType Directory -Path (Join-Path $destination 'docs'), (Join-Path $destination 'config'), (Join-Path $destination 'licenses') | Out-Null
     Copy-Item -LiteralPath 'README.md', 'THIRD_PARTY.md' -Destination $destination
     Copy-Item -LiteralPath 'config\warhog.example.json' -Destination (Join-Path $destination 'config')
-    Copy-Item -LiteralPath 'docs\HARDWARE.md', 'docs\VALIDATION.md', 'docs\ARCHITECTURE.md', 'docs\WIGLE.md', 'docs\UI_VOICE.md' -Destination (Join-Path $destination 'docs')
+    Copy-Item -LiteralPath 'docs\HARDWARE.md', 'docs\VALIDATION.md', 'docs\ARCHITECTURE.md', 'docs\WIGLE.md', 'docs\UI_VOICE.md', 'docs\SPECTRUM_ANALYSER.md' -Destination (Join-Path $destination 'docs')
     Copy-Item -LiteralPath 'components\warhog_board\LICENSE' -Destination (Join-Path $destination 'licenses\Apache-2.0.txt')
     Copy-Item -LiteralPath 'components\warhog_ui\donor\LICENSE-M5PORKCHOP' -Destination (Join-Path $destination 'licenses\M5PORKCHOP-MIT.txt')
     Copy-Item -LiteralPath 'components\warhog_ui\donor\glcdfont.h' -Destination (Join-Path $destination 'licenses\Adafruit-font.h')
@@ -45,20 +45,21 @@ try {
     Copy-Item -LiteralPath 'components\warhog_ui\donor\provenance.json' -Destination (Join-Path $provenanceRoot 'donor')
     & git -c core.autocrlf=false -c core.eol=lf archive --format=zip "--output=$(Join-Path $destination 'source.zip')" HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
-    @'
+    $flashImages = ($files | Where-Object { $_.offset } | ForEach-Object { "$($_.offset) $($_.file)" }) -join ' '
+    @"
 SGT WARHOG / Waveshare ESP32-C5-Touch-LCD-2.8 ONLY
 
 Install esptool with ESP32-C5 support (the build used esptool 4.12.0).
 Replace PORT with the confirmed device port; close serial monitors first.
 Run from this extracted directory:
 
-python -m esptool --chip esp32c5 --port PORT --no-stub write_flash --flash_mode dio --flash_freq 80m --flash_size 32MB 0x2000 bootloader.bin 0x8000 partition-table.bin 0x10000 sgtwarhog.bin
+python -m esptool --chip esp32c5 --port PORT --no-stub write_flash --flash_mode dio --flash_freq 80m --flash_size 32MB $flashImages
 
-This writes bootloader, partition table and application. No flash was performed
-during delivery. Copy config/warhog.example.json to SD:/warhog.json and configure
+This installs Recon and the spectrum analyser and selects Recon for the next
+boot. Copy config/warhog.example.json to SD:/warhog.json and configure
 your GPS transport and optional WiGLE credentials. Insert FAT32 SD before boot.
 The manifest records SHA-256 checksums of all binary artifacts.
-'@ | Set-Content -LiteralPath (Join-Path $destination 'FLASH.txt') -Encoding utf8
+"@ | Set-Content -LiteralPath (Join-Path $destination 'FLASH.txt') -Encoding utf8
     $manifest = [ordered]@{
         project = 'SGT WARHOG'; version = '0.1.0'; revision = $revision
         board = 'Waveshare ESP32-C5-Touch-LCD-2.8'; chip = 'esp32c5'

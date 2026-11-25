@@ -1,4 +1,5 @@
 #include "network.hpp"
+#include "analyser_boot.hpp"
 #include "screen_input.hpp"
 #include "storage.hpp"
 #include "warhog/ui.hpp"
@@ -9,6 +10,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
@@ -453,6 +455,27 @@ Auth convertAuth(wifi_auth_mode_t mode) {
         return Auth::Unknown;
     }
 }
+// A reboot between the two images would otherwise release a user-requested
+// pause. Only a paused handoff writes a marker. Recon consumes it on return.
+bool consumeSpectrumPause() {
+    nvs_handle_t store;
+    if (nvs_open("warhog_mode", NVS_READWRITE, &store) != ESP_OK)
+        return false;
+    uint8_t paused = 0;
+    if (nvs_get_u8(store, "return_paused", &paused) == ESP_OK &&
+        nvs_erase_key(store, "return_paused") == ESP_OK)
+        nvs_commit(store);
+    nvs_close(store);
+    return paused == 1;
+}
+bool rememberSpectrumPause() {
+    nvs_handle_t store;
+    if (nvs_open("warhog_mode", NVS_READWRITE, &store) != ESP_OK)
+        return false;
+    const bool ok = nvs_set_u8(store, "return_paused", 1) == ESP_OK && nvs_commit(store) == ESP_OK;
+    nvs_close(store);
+    return ok;
+}
 void surveyTask(void *) {
     Config config;
     {
@@ -476,7 +499,9 @@ void surveyTask(void *) {
         }
     }
     activity(ui::Activity::Starting);
-    bool radioReady = radioInit(config), paused = false;
+    bool radioReady = radioInit(config);
+    bool paused = consumeSpectrumPause();
+    const auto* analyser = installedImage(BootApp::Analyser);
     std::vector<uint8_t> channels;
     wifi_country_t country{};
     if (radioReady && esp_wifi_get_country(&country) == ESP_OK) {
@@ -494,10 +519,11 @@ void surveyTask(void *) {
         radioReady = false;
     updateModel(engine, store);
     receiptCounts(store);
-    surveyActivity(radioReady, false);
+    surveyActivity(radioReady, paused);
     {
         Lock l(modelMutex);
         model.ownerReady = true;
+        model.spectrumInstalled = analyser != nullptr;
         model.channelCount = uint8_t(channels.size());
         if (strcmp(model.status, "LOADING SD JOURNAL") == 0)
             model.noticeVisible = false;
@@ -538,6 +564,17 @@ void surveyTask(void *) {
             }
         }
         switch (action) {
+        case ui::Action::OpenSpectrum:
+            if (paused && !rememberSpectrumPause()) {
+                status("CANNOT SAVE SURVEY PAUSE");
+                break;
+            }
+            if (analyser && esp_ota_set_boot_partition(analyser) == ESP_OK)
+                esp_restart();
+            if (paused)
+                consumeSpectrumPause();
+            status("ANALYSER IMAGE UNAVAILABLE");
+            break;
         case ui::Action::SaveConfig: {
             activity(ui::Activity::Saving);
             Config candidate;
