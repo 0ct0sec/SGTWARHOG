@@ -498,6 +498,24 @@ void checkReactions() {
         rig.model.activity = Activity::Surveying;
         rig.model.uploadBusy = false;
         assert(rig.hears(Topic::SyncDone, 600));
+        rig.silence();
+        rig.model.activity = Activity::Synchronizing;
+        assert(rig.hears(Topic::Sync, 600));
+        rig.model.activity = Activity::RadioError;
+        rig.model.radioReady = false;
+        assert(rig.hears(Topic::RadioFault, 600));
+    }
+    {
+        // A pause line waiting behind a promotion is stale when the screen wakes to an active survey.
+        Rig rig;
+        rig.quietMoment();
+        ++rig.model.level;
+        assert(rig.hears(Topic::LevelUp, 600));
+        rig.model.activity = Activity::Paused;
+        rig.frame();
+        rig.now += 60000;
+        rig.model.activity = Activity::Surveying;
+        assert(!rig.hears(Topic::Paused, 600));
     }
 }
 
@@ -530,6 +548,7 @@ void checkSleepAndTravel() {
     rig.discover();
     rig.frame();
     assert(!rig.sarge.asleep() && rig.sarge.gag() == Gag::WakeStartled);
+    assert(!rig.sarge.speaking() || rig.sarge.voice() != Voice::Think);
     // Asleep again, a tap wakes him too.
     rig.sarge.perform(Gag::Doze);
     assert(rig.until(20000, [&] { return rig.sarge.asleep(); }));
@@ -541,6 +560,16 @@ void checkSleepAndTravel() {
     rig.sarge.perform(Gag::Doze);
     assert(rig.until(20000, [&] { return rig.sarge.asleep(); }));
     assert(rig.until(4 * 60000, [&] { return !rig.sarge.asleep(); }));
+
+    // Starting to travel wakes him even when a dream is still being told.
+    rig.sarge.perform(Gag::Doze);
+    assert(rig.until(20000, [&] { return rig.sarge.asleep(); }));
+    assert(rig.hears(Topic::Dream, 80000));
+    rig.model.gpsFresh = true;
+    rig.model.speedKph = 15;
+    rig.frame();
+    assert(rig.sarge.traveling() && !rig.sarge.asleep());
+    assert(!rig.sarge.speaking() || rig.sarge.voice() != Voice::Think);
 
     // The receiver's speed sets him travelling, and the ground rolls under him.
     Rig road;

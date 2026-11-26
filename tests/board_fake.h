@@ -2,6 +2,7 @@
 
 /* SDK fixtures for board initialization, GPS, display power and battery sensing. */
 #include <stdbool.h>
+#include <assert.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -193,6 +194,9 @@ static esp_err_t fake_panel_command_result;
 static int fake_panel_command;
 static uint8_t fake_backlight_at_command;
 static unsigned fake_panel_command_count, fake_bitmap_count;
+static uint16_t fake_panel_ram[320][240];
+static size_t fake_bitmap_pixels;
+static esp_err_t fake_bitmap_result;
 static inline esp_err_t esp_lcd_panel_io_tx_param(esp_lcd_panel_io_handle_t io, int cmd, const void *data, size_t n) {
     (void)io; (void)data; (void)n;
     fake_panel_command = cmd;
@@ -200,6 +204,15 @@ static inline esp_err_t esp_lcd_panel_io_tx_param(esp_lcd_panel_io_handle_t io, 
     ++fake_panel_command_count;
     return fake_panel_command_result;
 }
-static inline esp_err_t esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t p, int a, int b, int c, int d, const void *pixels) {
-    (void)p; (void)a; (void)b; (void)c; (void)d; (void)pixels; ++fake_bitmap_count; return ESP_OK;
+static inline esp_err_t esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t p, int left, int top,
+                                                  int right, int bottom, const void *pixels) {
+    (void)p;
+    assert(0 <= left && left < right && right <= 240 && 0 <= top && top < bottom && bottom <= 320);
+    if (fake_bitmap_result != ESP_OK) return fake_bitmap_result;
+    const size_t width = (size_t)(right - left);
+    for (int y = top; y < bottom; ++y)
+        memcpy(&fake_panel_ram[y][left], (const uint16_t *)pixels + (y - top) * width, width * sizeof(uint16_t));
+    ++fake_bitmap_count;
+    fake_bitmap_pixels += width * (bottom - top);
+    return ESP_OK;
 }

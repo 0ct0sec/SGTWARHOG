@@ -324,6 +324,13 @@ esp_err_t warhog_board_set_brightness(uint8_t percent)
     return result;
 }
 
+/* A portrait strip covers STRIP_ROWS consecutive pixels in each landscape row. */
+static bool strip_row_matches(const uint16_t *frame, unsigned strip_y, unsigned logical_y)
+{
+    const size_t offset = logical_y * WARHOG_SCREEN_WIDTH + strip_y;
+    return memcmp(frame + offset, last_presented + offset, STRIP_ROWS * sizeof(uint16_t)) == 0;
+}
+
 esp_err_t warhog_board_present(const uint16_t *rgb565)
 {
     if (!rgb565) return ESP_ERR_INVALID_ARG;
@@ -331,32 +338,47 @@ esp_err_t warhog_board_present(const uint16_t *rgb565)
     if (xSemaphoreTake(present_mutex, pdMS_TO_TICKS(250)) != pdTRUE) return ESP_ERR_TIMEOUT;
     esp_err_t result = display_fault ? ESP_ERR_INVALID_STATE : ESP_OK;
     for (unsigned y = 0; result == ESP_OK && y < NATIVE_HEIGHT; y += STRIP_ROWS) {
-        /* Keep vendor portrait address mode and rotate in a DMA staging strip.
-         * Physical (px,py) -> logical (py,239-px), shared with touch below.
-         * This turns the original landscape orientation upside down. */
-        for (unsigned row = 0; row < STRIP_ROWS; ++row) {
-            for (unsigned x = 0; x < NATIVE_WIDTH; ++x) {
-                uint16_t pixel = rgb565[(WARHOG_SCREEN_HEIGHT - 1U - x) * WARHOG_SCREEN_WIDTH + y + row];
-                dma_strip[row * NATIVE_WIDTH + x] = (uint16_t)((pixel << 8) | (pixel >> 8));
+        const uint16_t strip_bit = (uint16_t)(1U << (y / STRIP_ROWS));
+        unsigned top = 0, bottom = WARHOG_SCREEN_HEIGHT;
+        if (last_presented && (valid_strip_mask & strip_bit)) {
+            while (top < bottom && strip_row_matches(rgb565, y, top))
+                ++top;
+            if (top == bottom)
+                continue;
+            while (bottom > top + 1 && strip_row_matches(rgb565, y, bottom - 1))
+                --bottom;
+        }
+        /* Rotate only the changed span. Physical (px,py) maps to logical
+         * (py,239-px), so the bottom logical row is first in the DMA window. */
+        const unsigned span = bottom - top;
+        for (unsigned logical_y = top; logical_y < bottom; ++logical_y) {
+            const uint16_t *src = rgb565 + logical_y * WARHOG_SCREEN_WIDTH + y;
+            for (unsigned row = 0; row < STRIP_ROWS; ++row) {
+                const uint16_t pixel = src[row];
+                dma_strip[row * span + (bottom - 1 - logical_y)] = (uint16_t)((pixel << 8) | (pixel >> 8));
             }
         }
-        const size_t strip_size = NATIVE_WIDTH * STRIP_ROWS * sizeof(uint16_t);
-        const uint16_t strip_bit = (uint16_t)(1U << (y / STRIP_ROWS));
-        if (last_presented && (valid_strip_mask & strip_bit) &&
-            memcmp(dma_strip, last_presented + y * NATIVE_WIDTH, strip_size) == 0) {
-            continue;
+        result = esp_lcd_panel_draw_bitmap(panel, NATIVE_WIDTH - bottom, y,
+                                           NATIVE_WIDTH - top, y + STRIP_ROWS, dma_strip);
+        if (result != ESP_OK) {
+            /* The panel contents are uncertain after a failed submission.
+             * Redraw this whole strip even if the caller changes the frame again. */
+            valid_strip_mask &= (uint16_t)~strip_bit;
+            break;
         }
-        result = esp_lcd_panel_draw_bitmap(panel, 0, (int)y, NATIVE_WIDTH, (int)y + STRIP_ROWS, dma_strip);
-        if (result == ESP_OK && xSemaphoreTake(transfer_done, pdMS_TO_TICKS(250)) != pdTRUE) {
+        if (xSemaphoreTake(transfer_done, pdMS_TO_TICKS(250)) != pdTRUE) {
             /* DMA may still own the staging buffer. Keep it allocated and
              * prohibit subsequent overwrites until reboot. */
             display_fault = true;
             result = ESP_ERR_TIMEOUT;
+            break;
         }
-        if (result == ESP_OK && last_presented) {
-            /* Commit only the successfully completed physical strip. An error
-             * must not turn an unpresented candidate into a clean snapshot. */
-            memcpy(last_presented + y * NATIVE_WIDTH, dma_strip, strip_size);
+        if (last_presented) {
+            /* Keep history in the source layout so a clean row needs no rotation. */
+            for (unsigned row = top; row < bottom; ++row) {
+                const size_t offset = row * WARHOG_SCREEN_WIDTH + y;
+                memcpy(last_presented + offset, rgb565 + offset, STRIP_ROWS * sizeof(uint16_t));
+            }
             valid_strip_mask |= strip_bit;
         }
     }

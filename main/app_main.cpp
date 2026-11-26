@@ -119,12 +119,12 @@ void journalProgress(unsigned percent, void *) {
     Lock l(modelMutex);
     snprintf(model.loadStatus, sizeof(model.loadStatus), "LOADING JOURNAL / %u%%", percent);
 }
-void exportCsv(Store &store, uint64_t lastSequence, bool manual) {
+bool exportCsv(Store &store, uint64_t lastSequence, bool manual) {
     ExportReport report;
     if (!store.exportBatches(lastSequence, &report)) {
         status(store.error().c_str());
         networkProgress(store.error().c_str(), nullptr);
-        return;
+        return false;
     }
     char written[32];
     const char *message = "JOURNAL EMPTY / NO CSV";
@@ -146,6 +146,7 @@ void exportCsv(Store &store, uint64_t lastSequence, bool manual) {
     if (manual)
         status(message);
     networkProgress(message, nullptr);
+    return true;
 }
 void updateModel(const SurveyEngine &engine, const Store &store) {
     const auto &p = engine.progress();
@@ -700,24 +701,29 @@ void surveyTask(void *) {
         if (action != ui::Action::None)
             releaseCommand();
         if (sealingRecovered && !store.proveNextExport(engine.sequence())) {
-            // Every saved export is proven, or the pass stopped at a fault
-            // that the export below finds again and reports.
             if (!store.ready()) {
                 sealingRecovered = false;
                 receiptCounts(store);
+                updateModel(engine, store);
+                status(store.error().c_str());
+                networkProgress(store.error().c_str(), nullptr);
+                ESP_LOGE(Tag, "Saved export check stopped: %s", store.error().c_str());
             } else if (reserveCommand(ui::Action::Export)) {
                 sealingRecovered = false;
                 activity(ui::Activity::Exporting);
                 lastExportAttempt = engine.sequence();
-                exportCsv(store, lastExportAttempt, false);
+                const bool sealed = exportCsv(store, lastExportAttempt, false);
                 receiptCounts(store);
                 updateModel(engine, store);
                 surveyActivity(radioReady, paused);
                 if (scanRetrying && radioReady && !paused)
                     activity(ui::Activity::Retrying);
                 releaseCommand();
-                ESP_LOGI(Tag, "Saved exports proven and recovered work sealed: ms=%" PRIu64,
-                         nowMs());
+                if (sealed)
+                    ESP_LOGI(Tag, "Saved exports proven and recovered work sealed: ms=%" PRIu64,
+                             nowMs());
+                else
+                    ESP_LOGW(Tag, "Recovered export failed: %s", store.error().c_str());
             }
         }
         if (!radioReady || paused) {

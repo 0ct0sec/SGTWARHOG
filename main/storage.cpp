@@ -401,6 +401,10 @@ bool Store::proveNextExport(uint64_t last) {
         const auto result =
             range.marker ? proveMarker(range.first, range.last, markerName(range.first, range.last))
                          : proveCsv(batch);
+        if (result == Proof::Corrupt) {
+            fail("JOURNAL CORRUPT / PRESERVED");
+            return finish();
+        }
         clearerr(journal_);
         if (fseek(journal_, 0, SEEK_END) != 0) {
             fail("JOURNAL SEEK FAILED");

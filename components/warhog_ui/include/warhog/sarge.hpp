@@ -175,6 +175,7 @@ private:
     void physics(float dt);
     void land(float impact);
     void footfall();
+    void wake();
     void stir();
     void feel(Mood mood, uint32_t forMs);
     Mood mood() const;

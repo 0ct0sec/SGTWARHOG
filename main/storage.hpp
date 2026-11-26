@@ -50,7 +50,8 @@ class Store {
     bool exportBatches(uint64_t lastSequence, ExportReport *report = nullptr);
     // Proves one saved export against the journal per call, so a restarted survey is not
     // held while the whole card is read. Returns true while unproven exports remain.
-    // exportBatches() proves whatever is left and reports any fault this pass stopped at.
+    // Confirmed journal damage stops appends immediately. exportBatches() proves
+    // whatever is left and reports faults in the export files.
     bool proveNextExport(uint64_t lastSequence);
     std::vector<Batch> batches(bool *readable = nullptr) const;
     bool uploadQueue(std::vector<UploadBatch> &queue) const;

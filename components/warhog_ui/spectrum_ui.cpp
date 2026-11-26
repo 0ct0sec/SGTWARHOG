@@ -13,6 +13,13 @@ constexpr int TraceTop = 51, TraceBottom = 108, WaterY = 114;
 constexpr int IsoX = 35, IsoWidth = 216, IsoY = 144;
 constexpr int ExitX = 247, ExitH = 36, FootY = 200;
 constexpr int StatusY = 185, SetupStatusY = 38;
+struct BandLimits { int minMHz, maxMHz; };
+constexpr BandLimits bandLimits(int centerMHz) {
+    return centerMHz < 3000 ? BandLimits{2400, 2483} : BandLimits{5150, 5895};
+}
+// Each pixel on the front ridge represents a half-open group of spectrum columns.
+constexpr int isoColumnStart(int dx) { return dx * spectrum::Columns / (IsoWidth + 1); }
+static_assert(IsoWidth + 1 <= spectrum::Columns);
 // Plot toolbar edges. Each label keeps the same clearance, so the widths follow the words.
 constexpr int Tool[] = {0, 70, 140, 222, Width};
 constexpr uint16_t Heat[] = {
@@ -169,8 +176,8 @@ void SpectrumUi::drawHistory(Canvas& c) const {
         int previous = base - level(values[0], h);
         for (int dx = 0; dx <= IsoWidth; ++dx) {
             // Preserve a one-column spike when compressing onto the front edge.
-            const int first = dx * spectrum::Columns / (IsoWidth + 1);
-            const int past = (dx + 1) * spectrum::Columns / (IsoWidth + 1);
+            const int first = isoColumnStart(dx);
+            const int past = isoColumnStart(dx + 1);
             const int db = *std::max_element(values.begin() + first, values.begin() + past);
             const int y = base - level(db, h);
             const int x = IsoX + dx + age * 2;
@@ -254,10 +261,11 @@ void SpectrumUi::drawSetup(Canvas& c) const {
         std::snprintf(label, sizeof(label), "%.1f us/BURST", double(settings_.fftSize) / settings_.rateMHz);
         c.text(216, 40, label, p.muted);
     }
-    button(c, 3, 51, 69, 34, "-");
+    const auto band = bandLimits(settings_.centerMHz);
+    button(c, 3, 51, 69, 34, "-", false, settings_.centerMHz > band.minMHz);
     std::snprintf(label, sizeof(label), "%d MHz", settings_.centerMHz);
     c.text((Width - int(std::strlen(label)) * 12) / 2, 60, label, p.text, 2);
-    button(c, 248, 51, 69, 34, "+");
+    button(c, 248, 51, 69, 34, "+", false, settings_.centerMHz < band.maxMHz);
     setting(c, 3, 88, 155, 35, "BAND", settings_.centerMHz < 3000 ? "2.4 GHz" : "5 GHz");
     std::snprintf(label, sizeof(label), "%d MHz", stepMHz_);
     setting(c, 161, 88, 156, 35, "STEP", label);
@@ -294,7 +302,7 @@ void SpectrumUi::render(Canvas& c) const {
     }
     c.text(6, 39, "dBFS", p.secondary);
     // A stale plot and a clipped burst are tagged in inverse. Both keep their text position.
-    if (frozen_ && !error_[0]) theme::drawBadge(c, 82, 37, "FROZEN");
+    if (frozen_) theme::drawBadge(c, 82, 37, "FROZEN");
     else c.text(44, 39, error_[0] ? "RX STATUS" : rows_ ? "LIVE BURSTS" : "ARMING",
                 error_[0] ? p.accent : p.secondary);
     if (rows_ && latest_.clipped) theme::drawBadge(c, 159, 37, "CLIP");
@@ -323,8 +331,13 @@ SpectrumAction SpectrumUi::touch(int x, int y) {
                 break;
             }
         } else if (rows_ && y >= TraceTop && y < 147) {
-            if (iso_ && x >= IsoX && x <= IsoX + IsoWidth)
-                marker_ = (x - IsoX) * spectrum::Columns / (IsoWidth + 1);
+            if (iso_ && x >= IsoX && x <= IsoX + IsoWidth) {
+                const auto& values = row(0);
+                const int dx = x - IsoX;
+                const auto peak = std::max_element(values.begin() + isoColumnStart(dx),
+                                                   values.begin() + isoColumnStart(dx + 1));
+                marker_ = int(peak - values.begin());
+            }
             if (!iso_ && x >= X && x <= LastX) marker_ = x - X;
         } else if (y >= 159 && y < FootY) marker_ = -1;
         return SpectrumAction::None;
@@ -338,8 +351,9 @@ SpectrumAction SpectrumUi::touch(int x, int y) {
     }
     const bool low = settings_.centerMHz < 3000;
     if (y >= 51 && y < 85 && (x < 72 || x >= 248)) {
+        const auto band = bandLimits(settings_.centerMHz);
         const int mhz = std::clamp(settings_.centerMHz + (x < 72 ? -stepMHz_ : stepMHz_),
-                                   low ? 2400 : 5150, low ? 2483 : 5895);
+                                   band.minMHz, band.maxMHz);
         if (mhz == settings_.centerMHz) return SpectrumAction::None;
         settings_.centerMHz = mhz;
     } else if (y >= 88 && y < 123) {

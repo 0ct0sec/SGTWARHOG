@@ -527,6 +527,29 @@ int main() {
                ObserveResult::StorageError);
         assert(engine.sequence() == 1 && contents(journal) == damaged);
     }
+    // If a committed frame disappears after replay, even the incremental
+    // check must stop appends before the survey starts its next dwell.
+    for (bool csv : {true, false}) {
+        const auto target = root + (csv ? "/proof-csv-lost-frame" : "/proof-marker-lost-frame");
+        const auto journal = target + "/journal.bin";
+        {
+            SurveyEngine engine(10);
+            Store store(target);
+            assert(store.open(engine));
+            assert(engine.observe(network(1), csv ? fix() : Position{}, clock, 1000,
+                                  Store::append, &store) == ObserveResult::Stored);
+            assert(store.exportBatches(engine.sequence()));
+        }
+        SurveyEngine engine(10);
+        Store store(target);
+        assert(store.open(engine) && engine.sequence() == 1);
+        fs::resize_file(journal, 0);
+        assert(!store.proveNextExport(engine.sequence()));
+        assert(!store.ready() && store.error() == "JOURNAL CORRUPT / PRESERVED");
+        assert(engine.observe(network(2), fix(), clock, 1000, Store::append, &store) ==
+               ObserveResult::StorageError);
+        assert(engine.sequence() == 1 && fs::file_size(journal) == 0);
+    }
     // Sealed frames are proven once per power-up, so damage to them is found
     // when the next power-up replays the journal and proves its exports.
     for (const auto exported : {"csv", "empty"}) {

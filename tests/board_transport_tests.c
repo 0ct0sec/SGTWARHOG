@@ -10,6 +10,8 @@ static void reset_fake(void) {
     valid_strip_mask = 0;
     panel_may_be_asleep = false;
     fake_panel_command_count = fake_bitmap_count = 0;
+    fake_bitmap_pixels = 0;
+    fake_bitmap_result = ESP_OK;
     fake_panel_command_result = fake_backlight_result = ESP_OK;
     init_attempted = false;
     fake_delayed_ticks = fake_i2c_init_count = fake_i2c_reset_count = 0;
@@ -118,6 +120,53 @@ static void display_power_contracts(void) {
     fake_backlight_result = ESP_OK;
     assert(warhog_board_set_brightness(75) == ESP_OK && fake_backlight == 191);
     assert(fake_lock_calls == fake_unlock_calls + fake_bitmap_count); /* DMA done takes */
+}
+
+static void check_panel_pixels(const uint16_t *frame) {
+    for (unsigned y = 0; y < WARHOG_SCREEN_HEIGHT; ++y) {
+        for (unsigned x = 0; x < WARHOG_SCREEN_WIDTH; ++x) {
+            const uint16_t rgb = frame[y * WARHOG_SCREEN_WIDTH + x];
+            assert(fake_panel_ram[x][WARHOG_SCREEN_HEIGHT - 1 - y] == (uint16_t)((rgb << 8) | (rgb >> 8)));
+        }
+    }
+}
+
+static void display_update_contracts(void) {
+    static uint16_t frame[WARHOG_SCREEN_HEIGHT * WARHOG_SCREEN_WIDTH];
+    const size_t full_frame = WARHOG_SCREEN_WIDTH * WARHOG_SCREEN_HEIGHT;
+    reset_fake();
+    assert(warhog_board_init() == ESP_OK);
+    for (unsigned y = 0; y < WARHOG_SCREEN_HEIGHT; ++y)
+        for (unsigned x = 0; x < WARHOG_SCREEN_WIDTH; ++x)
+            frame[y * WARHOG_SCREEN_WIDTH + x] = (uint16_t)(319 * y + 17 * x);
+    assert(warhog_board_present(frame) == ESP_OK && fake_bitmap_pixels == full_frame);
+    check_panel_pixels(frame);
+    assert(warhog_board_present(frame) == ESP_OK && fake_bitmap_pixels == full_frame);
+
+    frame[0] ^= 1;
+    frame[100 * WARHOG_SCREEN_WIDTH + STRIP_ROWS - 1] ^= 2;
+    frame[77 * WARHOG_SCREEN_WIDTH + STRIP_ROWS] ^= 4;
+    frame[full_frame - 1] ^= 8;
+    assert(warhog_board_present(frame) == ESP_OK);
+    assert(fake_bitmap_pixels == full_frame + (101 + 1 + 1) * STRIP_ROWS);
+    check_panel_pixels(frame);
+
+    fake_bitmap_pixels = 0;
+    frame[0] ^= 1;
+    fake_bitmap_result = ESP_FAIL;
+    assert(warhog_board_present(frame) == ESP_FAIL);
+    /* An uncertain write must be refreshed even if the next frame reverts it. */
+    fake_panel_ram[0][NATIVE_WIDTH - 1] ^= 0xff;
+    frame[0] ^= 1;
+    fake_bitmap_result = ESP_OK;
+    assert(warhog_board_present(frame) == ESP_OK && fake_bitmap_pixels == NATIVE_WIDTH * STRIP_ROWS);
+    check_panel_pixels(frame);
+
+    free(last_presented);
+    last_presented = NULL;
+    fake_bitmap_pixels = 0;
+    assert(warhog_board_present(frame) == ESP_OK && fake_bitmap_pixels == full_frame);
+    check_panel_pixels(frame);
 }
 
 static void uart_contracts(void) {
@@ -245,6 +294,7 @@ static void battery_contracts(void) {
 int main(void) {
     onboard_probe_contracts();
     display_power_contracts();
+    display_update_contracts();
     uart_contracts();
     ddc_contracts();
     battery_contracts();

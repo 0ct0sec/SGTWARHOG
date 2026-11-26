@@ -21,8 +21,10 @@ Pixels render(const SpectrumUi& screen, bool daylight = false) {
     assert(pixels.front() == 0x1234 && pixels.back() == 0x1234);
     return pixels;
 }
-void expectLabel(const Pixels& pixels, int x, int y, const char* label, uint16_t ink) {
+void expectLabel(const Pixels& pixels, int x, int y, const char* label, uint16_t ink,
+                 uint16_t background = ui::Classic.background) {
     std::array<uint16_t, ui::Width * 8> region{};
+    region.fill(background);
     ui::Canvas c(region.data(), ui::Width, 8);
     c.text(0, 0, label, ink);
     for (int j = 0; j < 8; ++j) {
@@ -32,8 +34,7 @@ void expectLabel(const Pixels& pixels, int x, int y, const char* label, uint16_t
     }
 }
 // Receiver status uses the shared message strip: panel, accent bar, then text ink.
-void expectMessage(const Pixels& pixels, int y, const char* text) {
-    const auto& p = ui::Classic;
+void expectMessage(const Pixels& pixels, int y, const char* text, const ui::Palette& p = ui::Classic) {
     Pixels expected{};
     ui::Canvas c(expected.data() + 1);
     c.fillRect(8, y, 304, 12, p.panel);
@@ -113,6 +114,12 @@ void controlsAndErrorRecovery() {
     assert(s.settings().centerMHz == 2483);
     s.touch(30, 104);
     assert(s.settings().centerMHz == 5150);
+    for (bool daylight : {false, true}) {
+        const auto& p = daylight ? ui::Daylight : ui::Classic;
+        const auto tuned = render(s, daylight);
+        assert(tuned[1 + 9 + 60 * ui::Width] == p.background);
+        assert(tuned[1 + 254 + 60 * ui::Width] == p.panel);
+    }
     std::set<int> rates, fftSizes, filters;
     for (int i = 0; i < 6; ++i) {
         assert(s.touch(20, 143) == SpectrumAction::Reconfigure);
@@ -187,11 +194,30 @@ void rankedPeaks() {
     s.ingest(f);
     assert(render(s)[1 + 37 + 60 + y * ui::Width] != ui::Classic.pig.ice);
 }
+void isoMarkerAndFrozenFault() {
+    SpectrumUi s;
+    auto burst = signal(6, 12);
+    burst.clipped = true;
+    s.ingest(burst);
+    s.touch(105, 226); // ISO
+    s.touch(40, 100);  // Pixel 5 combines columns 5 and 6. Only 6 contains the peak.
+    s.touch(195, 226);
+    s.setStatus("CAPTURE FAILED");
+    for (bool daylight : {false, true}) {
+        const auto& p = daylight ? ui::Daylight : ui::Classic;
+        const auto frame = render(s, daylight);
+        expectLabel(frame, 6, 162, "M ~2402.488 MHz   -9 dBFS", p.text, p.background);
+        expectLabel(frame, 44, 39, "FROZEN", p.onAccent, p.accent);
+        expectLabel(frame, 133, 39, "CLIP", p.onAccent, p.accent);
+        expectMessage(frame, 185, "CAPTURE FAILED", p);
+    }
+}
 } // namespace
 int main() {
     historyAndMarkers();
     controlsAndErrorRecovery();
     rankedPeaks();
+    isoMarkerAndFrozenFault();
     toolbarEdges();
     std::cout << "Spectrum UI controls, markers, capture history, freeze, hold and error recovery passed\n";
 }

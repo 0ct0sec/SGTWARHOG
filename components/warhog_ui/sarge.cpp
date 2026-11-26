@@ -271,6 +271,8 @@ void Sarge::update(const Model& model, uint32_t nowMs, int sceneWidth, int scene
         settle();
         script_ = nullptr; gag_ = Gag::None;
         hush();
+        // These reactions belonged to the last visible state of the survey.
+        wishCount_ = 0;
         mouthRestMs_ = 0;
         for (auto& mote : motes_) mote.lifeMs = 0;
         vx_ = vy_ = y_ = squash_ = squashV_ = ear_ = earV_ = pose_ = 0;
@@ -410,8 +412,8 @@ void Sarge::observe(const Model& model, bool quietly) {
         if (activity == Activity::Paused) request(Topic::Paused, 2);
         else if (was == Activity::Paused && activity == Activity::Surveying) request(Topic::Resumed, 2);
         else if (activity == Activity::Synchronizing) request(Topic::Sync, 2);
-        else if (was == Activity::Synchronizing) request(Topic::SyncDone, 2, 6000);
         else if (activity == Activity::RadioError) request(Topic::RadioFault, 3);
+        else if (was == Activity::Synchronizing) request(Topic::SyncDone, 2, 6000);
         else if (activity == Activity::Retrying && chance(50)) request(Topic::Retry, 1, 4000);
         else if (activity == Activity::Exporting && chance(35)) request(Topic::Export, 1, 3000);
         else if (activity == Activity::Saving && chance(40)) request(Topic::Saving, 1, 3000);
@@ -573,7 +575,7 @@ void Sarge::start(Gag gag) {
     const Step* script = scriptFor(gag);
     if (!script) return;
     if (script_) settle();
-    if (asleep_ && gag != Gag::Wake && gag != Gag::WakeStartled) { asleep_ = false; standing_ = true; }
+    if (asleep_ && gag != Gag::Wake && gag != Gag::WakeStartled) { wake(); standing_ = true; }
     script_ = script;
     gag_ = gag;
     pc_ = 0;
@@ -584,6 +586,11 @@ void Sarge::finish() {
     script_ = nullptr;
     gag_ = Gag::None;
     idleMs_ = static_cast<uint32_t>(random(1200, 4200));
+}
+void Sarge::wake() {
+    asleep_ = false;
+    drowsyMs_ = 0;
+    if (speaking_ && voice_ == Voice::Think) hush();
 }
 // A position on the way to the window edge. Past 100 it counts in widths of the pig beyond it.
 float Sarge::edge(int percent) const {
@@ -693,15 +700,13 @@ void Sarge::runScript(uint32_t stepMs) {
             case Op::Spin: spins_ = static_cast<uint8_t>(step.a); spinMs_ = 0; break;
             case Op::Kick: vx_ += facing * float(step.a); break;
             case Op::Asleep:
-                asleep_ = step.a != 0;
-                drowsyMs_ = 0;
-                // A dream ends with the sleep.
-                if (!asleep_ && speaking_ && voice_ == Voice::Think) hush();
-                if (asleep_) {
+                if (step.a) {
+                    asleep_ = true;
+                    drowsyMs_ = 0;
                     napMs_ = static_cast<uint32_t>(random(90000, 180000));
                     dreamMs_ = static_cast<uint32_t>(random(12000, 30000));
                     zMs_ = 600;
-                }
+                } else wake();
                 break;
             case Op::Chance: if (!chance(step.a)) pc_ = static_cast<uint8_t>(pc_ + step.b); break;
             case Op::NoBlink: noBlink_ = step.a != 0; break;
@@ -800,7 +805,7 @@ void Sarge::tick(uint32_t stepMs) {
         traveling_ = moving;
         if (moving) {
             if (script_) { settle(); script_ = nullptr; gag_ = Gag::None; }
-            asleep_ = false;
+            wake();
             standing_ = faceRight_ = follow_ = true;
             depthGoal_ = 2;
             movedMs_ = 0;
