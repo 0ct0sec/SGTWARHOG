@@ -8,6 +8,26 @@
 // and his balloon. Layers scroll at different rates, so walking reads as going somewhere.
 namespace warhog::ui {
 namespace sarge {
+void SceneGrid::drawRect(int x, int y, int w, int h, uint16_t ink) const {
+    fillRect(x, y, w, 1, ink);
+    fillRect(x, y + h - 1, w, 1, ink);
+    fillRect(x, y + 1, 1, h - 2, ink);
+    fillRect(x + w - 1, y + 1, 1, h - 2, ink);
+}
+
+void SceneGrid::drawLine(int x0, int y0, int x1, int y1, uint16_t ink) const {
+    const int dx = std::abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+    const int dy = -std::abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+    int error = dx + dy;
+    for (;;) {
+        fillRect(x0, y0, 1, 1, ink);
+        if (x0 == x1 && y0 == y1) break;
+        const int twice = 2 * error;
+        if (twice >= dy) { error += dy; x0 += sx; }
+        if (twice <= dx) { error += dx; y0 += sy; }
+    }
+}
+
 namespace {
 // '#', '+' and '*' take the three inks a stamp is given. A dot cuts out the layer behind the
 // stamp in the window background. Spaces let the layer show through.
@@ -22,7 +42,7 @@ constexpr Art art(const char (&cells)[Size], bool blink = false) {
     return {static_cast<uint8_t>(Width), static_cast<uint8_t>((Size - 1) / Width), cells, blink};
 }
 // Draws with the left edge and the bottom row given. Runs of one ink become one rectangle.
-void stamp(Canvas& canvas, const Art& art, int left, int bottom, int cell, const uint16_t inks[3], bool lit = true) {
+void stamp(const SceneGrid& grid, const Art& art, int left, int bottom, int cell, const uint16_t inks[3], bool lit = true) {
     const int top = bottom - art.height * cell;
     for (int row = 0; row < art.height; ++row) {
         const char* line = art.cells + row * art.width;
@@ -31,9 +51,9 @@ void stamp(Canvas& canvas, const Art& art, int left, int bottom, int cell, const
             int run = 1;
             while (column + run < art.width && line[column + run] == kind) ++run;
             const int ink = kind == '#' ? 0 : kind == '+' ? 1 : kind == '*' && lit ? 2 : -1;
-            if (ink >= 0) canvas.fillRect(left + column * cell, top + row * cell, run * cell, cell, inks[ink]);
-            else if (kind == '.') canvas.fillRect(left + column * cell, top + row * cell, run * cell, cell,
-                                                  canvas.palette().background);
+            if (ink >= 0) grid.fillRect(left + column * cell, top + row * cell, run * cell, cell, inks[ink]);
+            else if (kind == '.') grid.fillRect(left + column * cell, top + row * cell, run * cell, cell,
+                                                grid.target.palette().background);
             column += run;
         }
     }
@@ -396,125 +416,104 @@ int farHeight(uint8_t biome, int x) {
     }
 }
 
-// These pieces sit halfway in depth between the skyline and the two-pixel props. Each one
-// has a fixed foundation in the world and a moving part with its own silhouette.
+// Each landmark is drawn in the same cells as the pig. Its silhouette and moving
+// parts keep their distance from foreground props through tone and parallax.
 struct Offset { int8_t x, y; };
 constexpr Offset QuarterTurn[] = {
-    {0, -14}, {3, -14}, {5, -13}, {8, -12}, {10, -10}, {12, -8}, {13, -5}, {14, -3},
+    {0, -8}, {2, -8}, {3, -7}, {4, -7}, {6, -6}, {7, -4}, {7, -3}, {8, -2},
 };
-constexpr Art MillTower = art<15>(
-    "      ###      "
-    "     #...#     "
-    "    #.....#    "
-    "   #########   "
-    "    #.....#    "
-    "    #..*..#    "
-    "    #.....#    "
-    "   #......+#   "
-    "   #......+#   "
-    "   #......+#   "
-    "  #........+#  "
-    "  #..###...+#  "
-    "  #..#..#..+#  "
-    " #...#..#...+# "
-    "###############");
-void windmill(Canvas& canvas, int x, int base, uint32_t beat, const uint16_t inks[3]) {
-    stamp(canvas, MillTower, x - 7, base, 1, inks);
-    const int hub = base - 13;
+constexpr Art MillTower = art<9>(
+    "   ###   "
+    "  #...#  "
+    "  #####  "
+    "  #.*.#  "
+    "  #...#  "
+    " #....+# "
+    " #.##.+# "
+    " #.##.+# "
+    "#########");
+void windmill(const SceneGrid& grid, int x, int base, uint32_t beat, const uint16_t inks[3]) {
+    stamp(grid, MillTower, x - 4, base, 1, inks);
+    const int hub = base - 8;
     auto [dx, dy] = QuarterTurn[beat % 8];
     for (int blade = 0; blade < 4; ++blade) {
         const int tipX = x + dx, tipY = hub + dy;
-        const int hemX = -dy / 4, hemY = dx / 4;
-        canvas.drawLine(x, hub, tipX, tipY, inks[0]);
-        // Three battens and the hem of a cloth sail. The gap at the hub stays open.
-        for (int rib = 2; rib <= 4; ++rib) {
-            const int bx = x + dx * rib / 4, by = hub + dy * rib / 4;
-            canvas.drawLine(bx, by, bx + hemX, by + hemY, inks[2]);
-        }
-        canvas.drawLine(tipX + hemX, tipY + hemY, x + dx / 2 + hemX, hub + dy / 2 + hemY, inks[0]);
+        const int hemX = -dy / 3, hemY = dx / 3;
+        grid.drawLine(x, hub, tipX, tipY, inks[0]);
+        grid.drawLine(tipX, tipY, tipX + hemX, tipY + hemY, inks[2]);
+        grid.drawLine(tipX + hemX, tipY + hemY, x + dx / 2 + hemX, hub + dy / 2 + hemY, inks[2]);
         const int8_t nextX = -dy;
         dy = dx;
         dx = nextX;
     }
-    canvas.fillRect(x - 1, hub - 1, 3, 3, inks[0]);
+    grid.fillRect(x, hub, 1, 1, inks[0]);
 }
 
-void coolingFan(Canvas& canvas, int x, int base, uint32_t beat, const uint16_t inks[3]) {
-    const int hub = base - 14;
-    canvas.fillRect(x - 10, hub - 10, 21, 21, canvas.palette().background);
-    canvas.drawRect(x - 11, hub - 11, 23, 23, inks[2]);
-    canvas.drawRect(x - 10, hub - 10, 21, 21, inks[1]);
+void coolingFan(const SceneGrid& grid, int x, int base, uint32_t beat, const uint16_t inks[3]) {
+    const int hub = base - 8;
+    grid.fillRect(x - 6, hub - 6, 13, 13, grid.target.palette().background);
+    grid.drawRect(x - 6, hub - 6, 13, 13, inks[2]);
     for (int side : {-1, 1}) {
-        canvas.drawPixel(x + 9 * side, hub - 9, inks[0]);
-        canvas.drawPixel(x + 9 * side, hub + 9, inks[0]);
-        canvas.fillRect(x + 8 * side - 1, base - 2, 3, 2, inks[2]);
+        grid.fillRect(x + 5 * side, hub - 5, 1, 1, inks[1]);
+        grid.fillRect(x + 4 * side - 1, base - 1, 2, 1, inks[2]);
     }
     auto [dx, dy] = QuarterTurn[beat % 8];
     for (int blade = 0; blade < 4; ++blade) {
-        // Each broad paddle sweeps back from its spoke as it approaches the casing.
-        canvas.drawLine(x, hub, x + dx / 3, hub + dy / 3, inks[2]);
-        canvas.fillRect(x + dx / 3 - 1, hub + dy / 3 - 1, 3, 3, inks[0]);
-        canvas.fillRect(x + dx / 2 + dy / 8 - 1, hub + dy / 2 - dx / 8 - 1, 3, 3, inks[0]);
-        canvas.fillRect(x + dx / 2 + dy / 4 - 1, hub + dy / 2 - dx / 4 - 1, 3, 3, inks[2]);
+        grid.drawLine(x, hub, x + dx / 2, hub + dy / 2, inks[2]);
+        grid.fillRect(x + dx / 2 + dy / 6 - 1, hub + dy / 2 - dx / 6 - 1, 2, 2, inks[0]);
         const int8_t nextX = -dy;
         dy = dx;
         dx = nextX;
     }
-    canvas.fillRect(x - 1, hub - 1, 3, 3, inks[0]);
+    grid.fillRect(x, hub, 1, 1, inks[0]);
 }
 
-constexpr Art Gondola = art<13>(
-    "  #########  "
-    " #.........# "
-    "#.***.***...#"
-    "#.***.***...#"
-    "#.......++..#"
-    " ########### ");
-void cableCar(Canvas& canvas, int x, int base, uint32_t beat, const uint16_t inks[3]) {
-    constexpr int Span = 56;
-    const int left = x - Span / 2, top = base - 25;
+constexpr Art Gondola = art<9>(
+    "  #####  "
+    " #.....# "
+    "#.**.**.#"
+    "#......+#"
+    " ####### ");
+void cableCar(const SceneGrid& grid, int x, int base, uint32_t beat, const uint16_t inks[3]) {
+    constexpr int Span = 28;
+    const int left = x - Span / 2, top = base - 14;
     for (int post : {left, left + Span}) {
-        canvas.fillRect(post - 1, top, 2, 25, inks[2]);
-        canvas.fillRect(post - 3, top, 6, 2, inks[0]);
-        canvas.fillRect(post - 3, base - 2, 6, 2, inks[1]);
+        grid.fillRect(post, top, 1, 14, inks[2]);
+        grid.fillRect(post - 1, top, 3, 1, inks[0]);
+        grid.fillRect(post - 1, base - 1, 3, 1, inks[1]);
     }
-    // Three shallow steps put the cable under tension. The hanger rides the same pixels.
-    constexpr int Sag[] = {0, 1, 2, 3, 2, 1, 0};
+    constexpr int Sag[] = {0, 1, 1, 2, 1, 1, 0};
     for (int span = 0; span < 7; ++span)
-        canvas.fillRect(left + span * 8, top + Sag[span], 8, 1, inks[2]);
+        grid.fillRect(left + span * 4, top + Sag[span], 4, 1, inks[2]);
     const int phase = static_cast<int>(beat % 112u);
-    const int along = std::clamp(std::min(phase, 112 - phase) - 4, 0, 48) + 4;
-    const int carX = left + along, hanger = top + Sag[along / 8];
-    canvas.drawLine(carX - 2, hanger, carX, hanger + 4, inks[0]);
-    stamp(canvas, Gondola, carX - Gondola.width / 2, hanger + 4 + Gondola.height, 1, inks);
+    const int along = std::clamp(std::min(phase, 112 - phase) / 2, 2, 26);
+    const int carX = left + along, hanger = top + Sag[along / 4];
+    grid.drawLine(carX - 1, hanger, carX, hanger + 2, inks[0]);
+    stamp(grid, Gondola, carX - Gondola.width / 2, hanger + 2 + Gondola.height, 1, inks);
 }
 
-void pumpjack(Canvas& canvas, int x, int base, uint32_t beat, const uint16_t inks[3]) {
+void pumpjack(const SceneGrid& grid, int x, int base, uint32_t beat, const uint16_t inks[3]) {
     constexpr Offset Crank[] = {
-        {4, 0}, {4, 2}, {3, 3}, {2, 4}, {0, 4}, {-2, 4}, {-3, 3}, {-4, 2},
-        {-4, 0}, {-4, -2}, {-3, -3}, {-2, -4}, {0, -4}, {2, -4}, {3, -3}, {4, -2},
+        {3, 0}, {3, 1}, {2, 2}, {1, 3}, {0, 3}, {-1, 3}, {-2, 2}, {-3, 1},
+        {-3, 0}, {-3, -1}, {-2, -2}, {-1, -3}, {0, -3}, {1, -3}, {2, -2}, {3, -1},
     };
     const auto [dx, dy] = Crank[beat % 16];
-    const int pivot = base - 18, wheelX = x - 12, wheelY = base - 6;
-    canvas.drawLine(x - 7, base - 1, x, pivot, inks[2]);
-    canvas.drawLine(x + 6, base - 1, x, pivot, inks[0]);
-    canvas.fillRect(x - 4, base - 7, 8, 1, inks[2]);
-    canvas.drawRect(wheelX - 4, wheelY - 3, 9, 7, inks[1]);
-    canvas.drawLine(wheelX, wheelY, wheelX + dx, wheelY + dy, inks[0]);
-    canvas.drawLine(wheelX + dx, wheelY + dy, x - 11, pivot + dy, inks[2]);
-    // Walking beam, horsehead and the vertical polished rod going into the well.
-    canvas.drawLine(x - 12, pivot + dy, x + 14, pivot - dy, inks[0]);
-    canvas.drawLine(x - 12, pivot + dy - 1, x + 14, pivot - dy - 1, inks[2]);
-    canvas.fillRect(x + 13, pivot - dy - 2, 3, 5, inks[0]);
-    canvas.fillRect(x + 15, pivot - dy + 1, 2, 4, inks[0]);
-    canvas.fillRect(x + 16, pivot - dy + 5, 1, base - (pivot - dy + 5), inks[2]);
-    canvas.fillRect(x + 14, base - 3, 5, 3, inks[1]);
-    canvas.fillRect(x - 17, base - 1, 25, 1, inks[2]);
+    const int pivot = base - 10, wheelX = x - 7, wheelY = base - 4;
+    grid.drawLine(x - 3, base - 1, x, pivot, inks[2]);
+    grid.drawLine(x + 3, base - 1, x, pivot, inks[0]);
+    grid.drawRect(wheelX - 3, wheelY - 2, 6, 5, inks[1]);
+    grid.drawLine(wheelX, wheelY, wheelX + dx, wheelY + dy, inks[0]);
+    grid.drawLine(wheelX + dx, wheelY + dy, x - 6, pivot + dy, inks[2]);
+    grid.drawLine(x - 6, pivot + dy, x + 7, pivot - dy, inks[0]);
+    grid.fillRect(x + 7, pivot - dy - 1, 2, 3, inks[0]);
+    grid.fillRect(x + 9, pivot - dy + 1, 1, base - (pivot - dy + 1), inks[2]);
+    grid.fillRect(x + 8, base - 2, 3, 2, inks[1]);
+    grid.fillRect(x - 10, base - 1, 14, 1, inks[2]);
 }
 } // namespace
 
 void drawSky(const SceneView& scene) {
-    auto& canvas = scene.canvas;
+    const auto grid = scene.grid();
     const int sky = scene.horizon - scene.y;
     // Specks: stars on the dark scheme, dust on the light one.
     const int count = scene.width / 14;
@@ -526,12 +525,12 @@ void drawSky(const SceneView& scene) {
         if (sx < 0) sx += span;
         const int sy = static_cast<int>((r >> 10) % static_cast<uint32_t>(std::max(8, sky - 24)));
         if (!scene.still && hash(i, scene.nowMs / 1100u) % 7u == 0) continue; // Twinkle.
-        canvas.fillRect(scene.x + sx - 8, scene.y + 2 + sy, 1, 1,
-                        (r >> 20) % 3u ? shade(scene, WindowForm) : shade(scene, WindowSpark));
+        grid.fillRect(grid.column(scene.x + sx - 8), grid.row(scene.y + 2 + sy), 1, 1,
+                      (r >> 20) % 3u ? shade(scene, WindowForm) : shade(scene, WindowSpark));
     }
     const uint16_t moon = shade(scene, WindowSpark);
     const uint16_t moonInks[3] = {moon, moon, moon};
-    stamp(canvas, Moon, scene.x + scene.width - 20, scene.y + 16, 2, moonInks);
+    stamp(grid, Moon, grid.column(scene.x + scene.width - 20), grid.row(scene.y + 16), 1, moonInks);
     const uint16_t cloud = shade(scene, WindowCloud);
     const uint16_t cloudInks[3] = {cloud, cloud, cloud};
     const Art* clouds[2] = {&CloudA, &CloudB};
@@ -541,32 +540,32 @@ void drawSky(const SceneView& scene) {
         int cx = i * (span / 2) + 17 + static_cast<int>(scene.nowMs / (i ? 260u : 420u)) - floorDiv(scene.camera, 16);
         cx = cx % span;
         if (cx < 0) cx += span;
-        stamp(canvas, *clouds[i], scene.x + cx - 30, scene.y + 12 + i * 13, 2, cloudInks);
+        stamp(grid, *clouds[i], grid.column(scene.x + cx - 30), grid.row(scene.y + 12 + i * 13), 1, cloudInks);
     }
 }
 
 void drawFar(const SceneView& scene) {
-    auto& canvas = scene.canvas;
+    const auto grid = scene.grid();
     const uint16_t ridge = shade(scene, WindowFar), light = shade(scene, WindowSpark);
     // The far layer moves 4 pixels for every 25 of his.
     const int scroll = floorDiv(scene.camera * 4, 25);
-    int previous = -1;
-    for (int column = 0; column < scene.width; ++column) {
-        const int layerX = scroll + column - scene.width / 2;
+    const int left = floorDiv(scroll - scene.width / 2, SceneCell) * SceneCell;
+    int previous = 0;
+    for (int column = 0; column * SceneCell < scene.width; ++column) {
+        const int layerX = left + column * SceneCell;
         const uint8_t biome = biomeAt(scene, layerX * 25 / 4);
-        const int height = farHeight(biome, layerX);
-        if (previous < 0) previous = height;
+        const int height = (farHeight(biome, layerX) + SceneCell - 1) / SceneCell;
+        if (column == 0) previous = height;
         const int top = std::max(height, previous);
-        canvas.fillRect(scene.x + column, scene.horizon - top, 1, std::abs(height - previous) + 1,
-                        ridge);
+        grid.fillRect(column, -top, 1, std::abs(height - previous) + 1, ridge);
         previous = height;
-        if (static_cast<Biome>(biome) == Biome::Road && height > 9) {
+        if (static_cast<Biome>(biome) == Biome::Road && height > 4) {
             // Lit windows.
             const int block = floorDiv(layerX, 13), local = layerX - block * 13;
-            if (local == 3 || local == 8) {
-                for (int row = 3; row < height - 2; row += 4)
+            if (local == 3 || local == 4 || local == 8 || local == 9) {
+                for (int row = 2; row < height - 1; row += 3)
                     if (hash(block * 31 + row, 5) % 3u)
-                        canvas.fillRect(scene.x + column, scene.horizon - height + row, 2, 2, light);
+                        grid.fillRect(column, -height + row, 1, 1, light);
             }
         }
     }
@@ -576,17 +575,18 @@ void drawFar(const SceneView& scene) {
         const uint32_t r = hash(k, 0x3A57);
         const int layerX = k * Slot + static_cast<int>(r % 90u);
         if (static_cast<Biome>(biomeAt(scene, layerX * 25 / 4)) != Biome::Meadow || (r >> 8) % 2u) continue;
-        const int sx = scene.x + scene.width / 2 + layerX - scroll;
-        const int base = scene.horizon - farHeight(static_cast<uint8_t>(Biome::Meadow), layerX);
-        canvas.fillRect(sx, base - 17, 1, 17, ridge);
-        canvas.fillRect(sx - 2, base - 11, 5, 1, ridge);
+        const int sx = floorDiv(layerX - left, SceneCell);
+        const int base = grid.row(scene.horizon - farHeight(static_cast<uint8_t>(Biome::Meadow), layerX));
+        grid.fillRect(sx, base - 8, 1, 8, ridge);
+        grid.fillRect(sx - 1, base - 5, 3, 1, ridge);
         if (scene.still || ((scene.nowMs / 700u + static_cast<uint32_t>(k)) & 1u))
-            canvas.fillRect(sx - 1, base - 19, 3, 2, light);
+            grid.fillRect(sx, base - 9, 1, 1, light);
     }
 }
 
 void drawLandmarks(const SceneView& scene) {
-    constexpr int Pitch = 199, HalfFootprint = 32;
+    const auto grid = scene.grid();
+    constexpr int Pitch = 199, HalfFootprint = 17 * SceneCell;
     const int scroll = floorDiv(scene.camera, 3);
     const int left = scroll - scene.width / 2, right = left + scene.width - 1;
     const uint16_t inks[] = {shade(scene, WindowForm), shade(scene, WindowCloud), shade(scene, WindowFar)};
@@ -595,20 +595,20 @@ void drawLandmarks(const SceneView& scene) {
         const uint32_t seed = hash(slot, 0xC06u);
         const int anchor = slot * Pitch + 20 + static_cast<int>(seed % 98u);
         if (anchor + HalfFootprint < left || anchor - HalfFootprint > right) continue;
-        const int x = scene.x + anchor - left, base = scene.horizon - 3;
+        const int x = grid.column(scene.x + anchor - left), base = -2;
         const uint32_t phase = (seed >> 12) % 112u;
         switch (static_cast<Biome>(biomeAt(scene, anchor * 3))) {
-            case Biome::Board: coolingFan(scene.canvas, x, base, clock / 80u + phase, inks); break;
-            case Biome::Meadow: windmill(scene.canvas, x, base, clock / 180u + phase, inks); break;
-            case Biome::Road: cableCar(scene.canvas, x, base, clock / 82u + phase, inks); break;
-            case Biome::Waste: pumpjack(scene.canvas, x, base, clock / 160u + phase, inks); break;
+            case Biome::Board: coolingFan(grid, x, base, clock / 80u + phase, inks); break;
+            case Biome::Meadow: windmill(grid, x, base, clock / 180u + phase, inks); break;
+            case Biome::Road: cableCar(grid, x, base, clock / 82u + phase, inks); break;
+            case Biome::Waste: pumpjack(grid, x, base, clock / 160u + phase, inks); break;
             case Biome::Count: break;
         }
     }
 }
 
 void drawMid(const SceneView& scene) {
-    auto& canvas = scene.canvas;
+    const auto grid = scene.grid();
     // Props stand on the horizon and move at half his pace.
     constexpr int Slot = 64;
     const int scroll = floorDiv(scene.camera, 2);
@@ -623,7 +623,7 @@ void drawMid(const SceneView& scene) {
         uint16_t inks[3];
         inksFor(scene, biome, false, inks);
         const bool lit = !prop.blink || scene.still || ((scene.nowMs / 600u + static_cast<uint32_t>(k)) & 1u);
-        stamp(canvas, prop, centerX + layerX - scroll - prop.width, scene.horizon, 2, inks, lit);
+        stamp(grid, prop, grid.column(centerX + layerX - scroll - prop.width), 0, 1, inks, lit);
     }
     // A tumbleweed rolls through the waste on its own schedule.
     constexpr int Lap = 420;
@@ -635,20 +635,23 @@ void drawMid(const SceneView& scene) {
         inksFor(scene, static_cast<uint8_t>(Biome::Waste), false, inks);
         const uint32_t beat = scene.nowMs / 150u;
         const int bounce = scene.still ? 0 : static_cast<int>(beat % 4u == 1 ? 3 : beat % 4u == 2 ? 4 : beat % 4u == 3 ? 2 : 0);
-        stamp(canvas, beat & 1u ? TumbleweedA : TumbleweedB, centerX + layerX - scroll, scene.horizon - bounce, 2, inks);
+        stamp(grid, beat & 1u ? TumbleweedA : TumbleweedB, grid.column(centerX + layerX - scroll),
+              grid.row(scene.horizon - bounce), 1, inks);
     }
 }
 
 void drawGround(const SceneView& scene) {
-    auto& canvas = scene.canvas;
+    const auto grid = scene.grid();
     const int centerX = scene.x + scene.width / 2;
-    constexpr int Tile = 32;
-    for (int k = floorDiv(scene.camera - scene.width / 2, Tile); k <= floorDiv(scene.camera + scene.width / 2, Tile); ++k) {
+    constexpr int Tile = 16 * SceneCell;
+    const int left = scene.camera - scene.width / 2;
+    for (int k = floorDiv(left, Tile); k <= floorDiv(left + scene.width + SceneCell - 1, Tile); ++k) {
         const uint8_t biome = biomeAt(scene, k * Tile + Tile / 2);
         const ArtSet& set = Ground[biome % 4u];
         uint16_t inks[3];
         inksFor(scene, biome, true, inks);
-        stamp(canvas, *set.items[hash(k, 3) % set.count], centerX + k * Tile - scene.camera, scene.horizon + GroundHeight, 2, inks);
+        stamp(grid, *set.items[hash(k, 3) % set.count], grid.column(centerX + k * Tile - scene.camera),
+              GroundHeight / SceneCell, 1, inks);
     }
     constexpr int Slot = 26;
     for (int k = floorDiv(scene.camera - scene.width / 2 - Slot, Slot); k <= floorDiv(scene.camera + scene.width / 2, Slot); ++k) {
@@ -659,17 +662,18 @@ void drawGround(const SceneView& scene) {
         const ArtSet& set = Small[biome % 4u];
         uint16_t inks[3];
         inksFor(scene, biome, false, inks);
-        stamp(canvas, *set.items[(r >> 9) % set.count], centerX + worldX - scene.camera, scene.horizon, 2, inks);
+        stamp(grid, *set.items[(r >> 9) % set.count], grid.column(centerX + worldX - scene.camera), 0, 1, inks);
     }
 }
 
 void drawNear(const SceneView& scene) {
-    auto& canvas = scene.canvas;
+    const auto grid = scene.grid();
     // The foreground overtakes him: 17 pixels for every 10 of his.
     constexpr int Slot = 210;
     const int scroll = floorDiv(scene.camera * 17, 10);
     const int centerX = scene.x + scene.width / 2;
-    for (int k = floorDiv(scroll - scene.width / 2 - 45, Slot); k <= floorDiv(scroll + scene.width / 2, Slot); ++k) {
+    const int reach = 2 * SceneCell * Guardrail.width + 110;
+    for (int k = floorDiv(scroll - scene.width / 2 - reach, Slot); k <= floorDiv(scroll + scene.width / 2, Slot); ++k) {
         const uint32_t r = hash(k, 0xF00D);
         if (r % 5u >= 3) continue;
         const int layerX = k * Slot + static_cast<int>((r >> 4) % 110u);
@@ -677,14 +681,14 @@ void drawNear(const SceneView& scene) {
         uint16_t inks[3];
         inksFor(scene, biome, false, inks);
         const Art& prop = *((r & 0x10000u) ? NearWide : Near)[biome % 4u];
-        stamp(canvas, prop, centerX + layerX - scroll, scene.y + scene.height, 3, inks);
+        stamp(grid, prop, grid.column(centerX + layerX - scroll), grid.row(scene.y + scene.height), 2, inks);
     }
 }
 } // namespace sarge
 using namespace sarge;
 
-void Sarge::drawMotes(Canvas& canvas, int centerX, int horizon) const {
-    const auto& p = canvas.palette();
+void Sarge::drawMotes(const SceneGrid& grid, int centerX) const {
+    const auto& p = grid.target.palette();
     const uint16_t fg = restyle(p);
     for (const auto& mote : motes_) {
         if (!mote.lifeMs) continue;
@@ -699,9 +703,10 @@ void Sarge::drawMotes(Canvas& canvas, int centerX, int horizon) const {
         // Fade toward the background, still short of the balloon's own step.
         if (static_cast<uint32_t>(mote.ageMs) * 4u > static_cast<uint32_t>(mote.lifeMs) * 3u) eighth = WindowCloud;
         const uint16_t ink = windowShade(p, fg, eighth);
-        const int width = static_cast<int>(std::strlen(mote.glyph)) * 6 - 1;
-        canvas.text(centerX + static_cast<int>(std::lround(mote.x)) - width / 2,
-                    horizon - static_cast<int>(std::lround(mote.y)) - 7, mote.glyph, ink);
+        const int columns = static_cast<int>(std::strlen(mote.glyph)) * 6 - 1;
+        const int x = grid.column(centerX + static_cast<int>(std::lround(mote.x))) - columns / 2;
+        const int y = grid.row(grid.horizon - static_cast<int>(std::lround(mote.y))) - 7;
+        grid.target.text(grid.screenX(x), grid.screenY(y), mote.glyph, ink, SceneCell);
     }
 }
 
@@ -785,7 +790,13 @@ void Sarge::draw(Canvas& canvas, int x, int y, int width, int height) const {
     const uint32_t hueMs = still_ ? 0u : nowMs_;
     const SceneView scene{canvas, x, y, width, height, horizon, static_cast<int>(std::floor(camera_)),
                           segment_, biomes_, hueMs, still_, restyleInk(canvas.palette().pig, cosmetic_, hueMs)};
-    const PigSprite pig = sprite(x + width / 2, horizon);
+    const auto grid = scene.grid();
+    const int centerX = x + width / 2;
+    PigSprite pig = sprite(centerX, horizon);
+    if (pig.cell == SceneCell) {
+        pig.x = grid.screenX(grid.column(pig.x));
+        pig.y = grid.screenY(grid.row(pig.y));
+    }
     drawSky(scene);
     drawFar(scene);
     drawLandmarks(scene);
@@ -793,9 +804,9 @@ void Sarge::draw(Canvas& canvas, int x, int y, int width, int height) const {
     if (pig.cell < 2) drawPigSprite(canvas, pig, hueMs);
     drawMid(scene);
     drawGround(scene);
-    drawFooting(canvas, x + width / 2, horizon, pig);
+    drawFooting(grid, centerX, pig);
     if (pig.cell >= 2) drawPigSprite(canvas, pig, hueMs);
-    drawMotes(canvas, x + width / 2, horizon);
+    drawMotes(grid, centerX);
     drawNear(scene);
     drawBalloon(canvas, x, y, width, height, pig);
 }

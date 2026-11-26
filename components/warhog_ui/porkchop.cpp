@@ -162,7 +162,7 @@ void drawPorkchopGrass(Canvas& c,uint32_t now,bool walking,bool reducedMotion) {
 // --- posed sprite begin ---
 namespace warhog::ui {
 // The companion's own poses. The filled lines come from the donor's drawFilledPigLine, placed
-// with its line height, ear drop and tail offset.
+// with its line height and ear drop. The window's tail sits against the flank.
 void drawPigSprite(Canvas& c,const PigSprite& s,uint32_t hueMs) {
     using namespace porkchop;
     constexpr int StartY=40, LineHeight=22, EarDrop=5, CharWidth=18, BellyY=StartY+3*LineHeight+2;
@@ -174,11 +174,13 @@ void drawPigSprite(Canvas& c,const PigSprite& s,uint32_t hueMs) {
         pen.fillRect(8 * PX, BellyY, 3 * PX, PX, fg);
         pen.fillRect(25 * PX, BellyY, 3 * PX, PX, fg);
     }
-    char body[8]="(    )";
-    int bodyX=0;
-    if(s.tail&&s.faceRight) { std::snprintf(body,sizeof(body),"%c(    )",s.tail); bodyX=-CharWidth; }
-    else if(s.tail) std::snprintf(body,sizeof(body),"(    )%c",s.tail);
-    drawFilledPigLine(pen,body,bodyX,StartY+2*LineHeight,fg,bg,2);
+    const int bodyY = StartY + 2 * LineHeight;
+    if (s.tail) {
+        constexpr int Tuck = 3 * PX;
+        pen.setTextColor(fg);
+        pen.drawChar(s.tail, s.faceRight ? -CharWidth + Tuck : 6 * CharWidth - Tuck, bodyY);
+    }
+    drawFilledPigLine(pen,"(    )",0,bodyY,fg,bg,2);
     const int headY=StartY+LineHeight+s.headDrop;
     // A raised head would leave a slit above the body.
     if(s.headDrop<0) pen.fillRect(12,headY+LineHeight,81,-s.headDrop,fg);

@@ -101,6 +101,7 @@ enum class Gag : uint8_t {
 };
 enum class Biome : uint8_t { Board, Meadow, Road, Waste, Count };
 struct Step;
+struct SceneGrid;
 } // namespace sarge
 
 
@@ -203,8 +204,8 @@ private:
     sarge::Topic ambientTopic();
 
     PigSprite sprite(int centerX, int horizon) const;
-    void drawFooting(Canvas& canvas, int centerX, int horizon, const PigSprite& pig) const;
-    void drawMotes(Canvas& canvas, int centerX, int horizon) const;
+    void drawFooting(const sarge::SceneGrid& grid, int centerX, const PigSprite& pig) const;
+    void drawMotes(const sarge::SceneGrid& grid, int centerX) const;
     void drawBalloon(Canvas& canvas, int x, int y, int width, int height, const PigSprite& pig) const;
 
     // Randomness and time.

@@ -74,7 +74,7 @@ constexpr float Gravity = 900.0f;
 constexpr float SquashStiffness = 330.0f, SquashDamping = 11.0f;
 constexpr float EarStiffness = 210.0f, EarDamping = 7.5f;
 constexpr uint32_t TickMs = 16, GapMs = 4000, DrowsyAfterMs = 240000, QuietAfterMs = 150000;
-constexpr float PigWidth = 82.0f; // In his usual plane, tail included.
+constexpr float PigWidth = 74.0f; // In his usual plane, tucked tail included.
 constexpr int StepBlocks = 6;     // The body travels this far over one planted foot.
 constexpr float SeatedCompression = 0.12f;
 constexpr int ScriptTopic = -1, BiomeTopic = -2;
@@ -1325,35 +1325,36 @@ PigSprite Sarge::sprite(int centerX, int horizon) const {
     return pig;
 }
 
-void Sarge::drawFooting(Canvas& canvas, int centerX, int horizon, const PigSprite& pig) const {
+void Sarge::drawFooting(const SceneGrid& grid, int centerX, const PigSprite& pig) const {
     if (still_) return;
-    const auto& palette = canvas.palette();
+    const auto& palette = grid.target.palette();
     const uint16_t fg = restyle(palette);
     const int camera = static_cast<int>(std::floor(camera_));
     for (const auto& print : prints_) {
         if (!print.leftMs) continue;
-        const int px = centerX + print.worldX - camera;
-        const int py = horizon + FeetBelowHorizon[2] - 1;
+        const int px = grid.column(centerX + print.worldX - camera);
+        const int py = FeetBelowHorizon[SceneCell] / SceneCell - 1;
         const int step = print.leftMs > 700 ? WindowFrame : print.leftMs > 260 ? WindowFar : WindowCloud;
         const uint16_t ink = windowShade(palette, fg, step);
-        // Two little tapered toes with a pixel of ground showing in the cleft.
-        canvas.fillRect(px - 1, py - 1, 3, 1, ink);
-        canvas.fillRect(px - 1, py + 1, 3, 1, ink);
-        canvas.drawPixel(px - 2 * print.facing, py, ink);
+        // A split toe and heel, three blocks across in his own plane.
+        grid.fillRect(px, py, 2, 1, ink);
+        grid.fillRect(px, py + 2, 2, 1, ink);
+        grid.fillRect(px + (print.facing > 0 ? -1 : 2), py + 1, 1, 1, ink);
     }
 
     // The far sprite and its feet are already behind the props on the horizon.
     if (pig.cell < 2) return;
-    const int groundY = horizon + FeetBelowHorizon[pig.cell];
+    const int groundY = grid.horizon + FeetBelowHorizon[pig.cell];
     const int lift = groundY - pig.y;
     if (lift > 24 * pig.cell) return;
     const int radius = std::max(3 * pig.cell, 10 * pig.cell - lift / 2);
-    const int cx = centerX + static_cast<int>(std::lround(x_));
+    const int cx = grid.column(centerX + static_cast<int>(std::lround(x_)));
+    const int half = radius / SceneCell, row = grid.row(groundY);
     const uint16_t edge = windowShade(palette, fg, WindowCloud);
-    canvas.fillRect(cx - radius, groundY, 2 * radius + 1, 1, edge);
+    grid.fillRect(cx - half, row, 2 * half + 1, 1, edge);
     if (lift < 6 * pig.cell) {
         const uint16_t core = windowShade(palette, fg, WindowFar);
-        canvas.fillRect(cx - radius + 4, groundY + 1, 2 * radius - 7, 1, core);
+        grid.fillRect(cx - half + 2, row + 1, 2 * half - 3, 1, core);
     }
 }
 } // namespace warhog::ui

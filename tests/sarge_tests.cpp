@@ -236,7 +236,7 @@ void checkWrap() {
     assert(expand("ABC", facts, tiny, 1) == 0 && tiny[0] == 0);
 }
 
-// At the donor's own size and at rest, the posed sprite is the donor's pig pixel for pixel.
+// At native size the only change to a resting donor frame is the tail's translation.
 void checkSpriteMatchesDonorPath() {
     constexpr char Ears[7][2] = {{'?', '?'}, {'^', '^'}, {'!', '!'}, {'|', '|'}, {'v', 'v'}, {'.', '.'}, {'\\', '/'}};
     constexpr char Eyes[7] = {'o', '^', '@', '=', '-', 'T', '#'};
@@ -260,6 +260,11 @@ void checkSpriteMatchesDonorPath() {
                     sprite.cosmetic = look;
                     drawPigSprite(a, sprite, 0);
                     drawPig(b, 100, 90, 0, mood, right, false, look, true);
+                    const int left = right ? 100 - 18 : 100 + 108;
+                    const int bodyY = 90 + 44;
+                    // The original tail occupies a separate character outside the body.
+                    b.fillRect(left, bodyY, 15, 21, b.palette().background);
+                    b.text(left + (right ? 9 : -9), bodyY, "z", restyleInk(b.palette().pig, look, 0), 3);
                     assert(posed == donor);
                 }
             }
@@ -286,6 +291,35 @@ void checkSpriteMatchesDonorPath() {
         drawPigSprite(c, far, 0);
     }
     assert(guarded.front() == 0xBEEF && guarded.back() == 0xBEEF);
+}
+
+void checkTailsJoinBody() {
+    std::array<uint16_t, Width * Height> bare{}, tailed{};
+    Canvas a(bare.data()), b(tailed.data());
+    PigSprite pig;
+    pig.x = Width / 2;
+    pig.y = Height / 2;
+    for (bool right : {false, true}) for (uint8_t cell = 1; cell <= 6; ++cell) {
+        pig.faceRight = right;
+        pig.cell = cell;
+        pig.tail = 0;
+        a.clear();
+        drawPigSprite(a, pig, 0);
+        for (char tail : {'z', '~'}) {
+            pig.tail = tail;
+            b.clear();
+            drawPigSprite(b, pig, 0);
+            int added = 0, contacts = 0;
+            for (int y = 0; y < Height; ++y) for (int x = 0; x < Width; ++x) {
+                if (a.readPixel(x, y) == b.readPixel(x, y)) continue;
+                assert(b.readPixel(x, y) == b.palette().pig.body);
+                assert(right ? x < pig.x : x > pig.x);
+                ++added;
+                contacts += a.readPixel(x + (right ? 1 : -1), y) == a.palette().pig.body;
+            }
+            assert(added > 0 && contacts > 0);
+        }
+    }
 }
 
 void checkHoofTipPixels() {
@@ -649,7 +683,11 @@ LowerEdge lowerEdge(Rig& rig) {
         }
         if (ink) widths.push_back(ink);
         if (widths.empty()) continue;
-        if (*std::max_element(widths.begin(), widths.end()) >= 38) return {Underside::Belly, y};
+        const int longest = *std::max_element(widths.begin(), widths.end());
+        int visible = 0;
+        for (int width : widths) visible += width;
+        // A foreground prop may split an otherwise broad, flat belly into two runs.
+        if (longest >= 32 && visible >= 38) return {Underside::Belly, y};
         if (widths.size() == 2 && std::all_of(widths.begin(), widths.end(), [](int w) { return 4 <= w && w <= 8; }))
             return {Underside::Tips, y};
         return {Underside::Obscured, y};
@@ -860,13 +898,39 @@ void checkLandmarkParallax() {
         assert(changes >= 6);
         render(moved, biome, 0, 9193, true);
         assert(base == moved);
-        // Track a one-pixel pan across slot edges in both halves of the world. This catches
+        // Track a one-block pan across slot edges in both halves of the world. This catches
         // landmarks popping into view after their tip or outer cable support is already visible.
         for (int camera = -700; camera <= 700; camera += 9) {
             render(base, biome, camera, 543, false);
-            render(moved, biome, camera + 3, 543, false);
+            render(moved, biome, camera + 3 * SceneCell, 543, false);
             for (int y = 0; y < H; ++y)
-                assert(std::equal(base.begin() + y * W + 1, base.begin() + (y + 1) * W, moved.begin() + y * W));
+                assert(std::equal(base.begin() + y * W + SceneCell, base.begin() + (y + 1) * W, moved.begin() + y * W));
+        }
+    }
+}
+
+void checkSceneryGrid() {
+    constexpr int W = WideW + 4, H = NarrowH + 4;
+    std::array<uint16_t, W * H> pixels{};
+    Canvas canvas(pixels.data(), W, H);
+    for (int height : {NarrowH, WideH}) for (int camera : {-499, -1, 0, 3, 519}) {
+        std::array<uint8_t, 5> biomes{};
+        for (uint8_t biome = 0; biome < static_cast<uint8_t>(Biome::Count); ++biome) {
+            biomes.fill(biome);
+            const SceneView scene{canvas, 1, 3, WideW, height, 3 + height - GroundHeight, camera, 0,
+                                  biomes.data(), 4393, false, Classic.pig.body};
+            const Clipped clip(canvas, scene.x, scene.y, scene.width, scene.height);
+            for (const auto draw : {drawSky, drawFar, drawLandmarks, drawMid, drawGround, drawNear}) {
+                canvas.clear();
+                draw(scene);
+                for (int y = scene.y; y < scene.y + height; ++y)
+                    for (int x = scene.x; x < scene.x + scene.width; ++x) {
+                        const auto grid = scene.grid();
+                        const int left = grid.screenX(grid.column(x));
+                        const int top = std::max(scene.y, grid.screenY(grid.row(y)));
+                        assert(canvas.readPixel(x, y) == canvas.readPixel(left, top));
+                    }
+            }
         }
     }
 }
@@ -948,6 +1012,8 @@ int main() {
     checkPool();
     checkWrap();
     checkSpriteMatchesDonorPath();
+    checkTailsJoinBody();
+    checkSceneryGrid();
     checkHoofTipPixels();
     checkBootAndSpeech();
     checkReactions();

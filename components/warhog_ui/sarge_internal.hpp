@@ -16,6 +16,23 @@ uint32_t hash(int32_t a, uint32_t b);
 // Division that rounds toward negative infinity. The divisor is positive.
 int floorDiv(int a, int b);
 
+// The normal plane of the pig is two LCD pixels per authored block. World positions
+// stay in LCD pixels for physics and parallax; scenery is rasterized in whole blocks.
+constexpr int SceneCell = 2;
+struct SceneGrid {
+    Canvas& target;
+    int left, horizon;
+    int column(int x) const { return floorDiv(x - left, SceneCell); }
+    int row(int y) const { return floorDiv(y - horizon, SceneCell); }
+    int screenX(int col) const { return left + col * SceneCell; }
+    int screenY(int row) const { return horizon + row * SceneCell; }
+    void fillRect(int x, int y, int w, int h, uint16_t ink) const {
+        target.fillRect(screenX(x), screenY(y), w * SceneCell, h * SceneCell, ink);
+    }
+    void drawRect(int x, int y, int w, int h, uint16_t ink) const;
+    void drawLine(int x0, int y0, int x1, int y1, uint16_t ink) const;
+};
+
 // What the scenery needs to know about the world.
 struct SceneView {
     Canvas& canvas;
@@ -26,6 +43,7 @@ struct SceneView {
     uint32_t nowMs;        // Zero holds every animated detail still.
     bool still;
     uint16_t ink;          // Restyle foreground. Every other window color is a step toward it.
+    SceneGrid grid() const { return {canvas, x, horizon}; }
 };
 void drawSky(const SceneView& scene);
 void drawFar(const SceneView& scene);

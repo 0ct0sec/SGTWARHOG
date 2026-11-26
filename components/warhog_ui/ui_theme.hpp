@@ -8,7 +8,8 @@
 namespace warhog::ui::theme {
 constexpr int MessageHeight = 12;
 
-void drawHeading(Canvas& c, const char* title);
+constexpr int Margin = 8;
+void drawHeading(Canvas& c, const char* title, int y = 26);
 // Double-size glyphs with a one-pixel letter gap and narrow spaces.
 int labelWidth(const char* label);
 void drawLabel(Canvas& c, int x, int y, const char* label, uint16_t ink);
@@ -16,6 +17,9 @@ void drawLabel(Canvas& c, int x, int y, const char* label, uint16_t ink);
 void drawText(Canvas& c, int x, int y, std::string_view text, int maxChars, uint16_t ink);
 void drawButton(Canvas& c, int x, int y, int w, int h, const char* label,
                 bool enabled, bool primary, bool compact = false);
+// A cell in the bottom rail. A solid top rule marks the current page or active setting.
+void drawRailItem(Canvas& c, int x, int y, int w, const char* label, bool active = false,
+                  bool enabled = true);
 // A large line and a small line in one control. captionFirst puts the small
 // line on top, as a caption for the value beneath it.
 void drawStackedButton(Canvas& c, int x, int y, int w, int h, const char* large,

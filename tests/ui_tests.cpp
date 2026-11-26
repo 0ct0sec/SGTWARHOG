@@ -70,8 +70,10 @@ static void checkPalettes() {
             ui.render(canvas,model,0);
             assert(canvas.readPixel(0,48) == p.background);
             expectText(frame,8,5,60,"SGT.WARHOG",p.muted,p.background);
-            for (int tab=0; tab<4; ++tab)
-                assert(canvas.readPixel(tab*80+40,205) == (tab==int(page) ? p.accent : p.panel));
+            for (int tab = 0; tab < 4; ++tab) {
+                assert(canvas.readPixel(tab * 80 + 40, 209) == p.panel);
+                assert(canvas.readPixel(tab * 80 + 40, 205) == (tab == int(page) ? p.accent : p.panel));
+            }
         }
         ui.setPage(Page::Survey);
         ui.render(canvas,model,0);
@@ -133,7 +135,7 @@ static void checkSpectrumCell() {
     // With the instrument installed the readout becomes an outlined control with a chevron.
     m.spectrumInstalled=true;
     ui.render(canvas,m,0);
-    expectText(frame,140,169,72,"SPECTRUM",Classic.accent,Classic.panel);
+    expectText(frame,140,169,72,"SPECTRUM",Classic.text,Classic.panel);
     assert(canvas.readPixel(133,180)==Classic.panel && canvas.readPixel(134,180)==Classic.edge);
     assert(canvas.readPixel(213,168)==Classic.accent && canvas.readPixel(217,172)==Classic.accent);
     assert(canvas.readPixel(213,176)==Classic.accent);

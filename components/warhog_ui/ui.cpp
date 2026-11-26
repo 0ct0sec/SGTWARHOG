@@ -135,12 +135,8 @@ void chrome(Canvas& c, const Model& m, Page page) {
     } else {
         textRight(c, 312, 30, activityLabel(m), colors.secondary);
     }
-    c.fillRect(0, NavY, Width, Height - NavY, colors.panel);
     for (int i=0; i<4; ++i) {
-        const int x = i * 80;
-        const bool selected = static_cast<int>(page) == i;
-        if (selected) c.fillRect(x + 6, NavY, 68, 3, colors.accent);
-        drawLabel(c, x + (80-labelWidth(Tabs[i]))/2, 216, Tabs[i], selected ? colors.accent : colors.muted);
+        drawRailItem(c, i * 80, NavY, 80, Tabs[i], static_cast<int>(page) == i);
     }
 }
 // What a page says about itself when no timed notice is showing.
@@ -189,7 +185,7 @@ void survey(Canvas& c, const Model& m, const Sarge& sarge) {
     c.fillRect(8, 52, 156, 69, colors.panel);
     c.text(15, 56, "NETWORKS ON FILE", colors.secondary);
     number(line, sizeof(line), uint64_t(m.networks24) + m.networks5);
-    c.text(15, 68, countsReady ? line : "--", countsReady ? colors.accent : colors.muted,
+    c.text(15, 68, countsReady ? line : "--", countsReady ? colors.text : colors.muted,
            countsReady && std::strlen(line) > 7 ? 2 : 3);
     c.text(15, 93, "2.4 GHz", colors.secondary);
     c.text(92, 93, "5 GHz", colors.secondary);
@@ -215,7 +211,7 @@ void survey(Canvas& c, const Model& m, const Sarge& sarge) {
         // The channel readout is also the way into the instrument. Its outline divides the panel.
         const bool open = actionAvailable(Action::OpenSpectrum,m);
         buttonSurface(c, Spectrum, open, false);
-        c.text(140, 169, "SPECTRUM", open ? colors.accent : colors.muted);
+        c.text(140, 169, "SPECTRUM", open ? colors.text : colors.muted);
         if (open) drawChevron(c, 213, 168, colors.accent);
     } else {
         c.fillRect(133, ActionY+5, 1, 22, colors.edge);
@@ -444,8 +440,8 @@ void rebirth(Canvas& c, const Model& m) {
 }
 } // namespace
 
-void theme::drawHeading(Canvas& c, const char* title) {
-    c.text(8,26,title,c.palette().text,2);
+void theme::drawHeading(Canvas& c, const char* title, int y) {
+    c.text(Margin, y, title, c.palette().text, 2);
 }
 
 int theme::labelWidth(const char* label) {
@@ -486,6 +482,20 @@ void theme::drawButton(Canvas& c, int x, int y, int w, int h, const char* label,
         return;
     }
     c.text(x + (w - int(std::strlen(label))*6)/2, y + (h - 8)/2, label, ink);
+}
+void theme::drawRailItem(Canvas& c, int x, int y, int w, const char* label, bool active, bool enabled) {
+    const auto& p = c.palette();
+    const int h = Height - y;
+    if (enabled) {
+        c.fillRect(x, y, w, h, p.panel);
+        if (active) c.fillRect(x + 6, y, w - 12, 3, p.accent);
+    } else {
+        buttonSurface(c, {x, y, w, h}, false, false);
+    }
+    const uint16_t ink = active && enabled ? p.accent : p.muted;
+    const int width = labelWidth(label);
+    if (width <= w - 8) drawLabel(c, x + (w - width)/2, y + (h - 14)/2 + 1, label, ink);
+    else c.text(x + (w - int(std::strlen(label))*6)/2, y + (h - 8)/2 + 1, label, ink);
 }
 void theme::drawStackedButton(Canvas& c, int x, int y, int w, int h, const char* large,
                               const char* small, bool enabled, bool primary, bool captionFirst) {

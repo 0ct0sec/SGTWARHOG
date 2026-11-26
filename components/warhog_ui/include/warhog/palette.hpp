@@ -18,25 +18,27 @@ struct Palette {
 
 // Native RGB565. Keep small labels and control outlines legible on both surfaces.
 inline constexpr Palette Classic{
-    Black, 0x10C4, 0xEF9E, 0xC67B, 0xA578, 0x6BB1, 0xFC55, 0x1863,
+    Black, 0x18C3, 0xEF9D, 0xC638, 0xAD55, 0x73AE, 0xF516, 0x20C3,
     {Pink, 0xFC30, 0x6E5F, 0xFEA0, 0x77EC, 0xC39F},
     0xEF9E, Black
 };
 inline constexpr Palette Daylight{
-    0xF7BE, 0xDF3D, 0x1147, 0x2A2B, 0x326B, 0x63D1, 0x122D, 0xFFDF,
+    0xF7BE, 0xE73C, 0x1146, 0x3229, 0x3A6A, 0x6BD0, 0x1A2C, 0xFFDE,
     {0x912A, 0xA1AA, 0x0B0E, 0x7281, 0x32E7, 0x6211},
     0xFFDF, 0x1147
 };
 
-// Straight mix in RGB565. `eighths` is 0 at `from` and 8 at `to`.
-inline constexpr uint16_t lerp565(uint16_t from, uint16_t to, int eighths) {
-    if (eighths < 0) eighths = 0;
-    if (eighths > 8) eighths = 8;
+// The scene uses eighths. The spectrum uses fifteenths for its 16-level key.
+template<int Steps = 8>
+inline constexpr uint16_t lerp565(uint16_t from, uint16_t to, int step) {
+    static_assert(Steps > 0);
+    if (step < 0) step = 0;
+    if (step > Steps) step = Steps;
     const int fr = (from >> 11) & 31, fg = (from >> 5) & 63, fb = from & 31;
     const int tr = (to >> 11) & 31, tg = (to >> 5) & 63, tb = to & 31;
-    const int r = fr + (tr - fr) * eighths / 8;
-    const int g = fg + (tg - fg) * eighths / 8;
-    const int b = fb + (tb - fb) * eighths / 8;
+    const int r = fr + (tr - fr) * step / Steps;
+    const int g = fg + (tg - fg) * step / Steps;
+    const int b = fb + (tb - fb) * step / Steps;
     return static_cast<uint16_t>((r << 11) | (g << 5) | b);
 }
 

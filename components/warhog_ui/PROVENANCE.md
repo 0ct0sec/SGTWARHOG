@@ -22,9 +22,10 @@ adapter maps its font and rectangle operations onto the shared RGB565 canvas.
 `drawPig` still runs that function, and it is what the parity check compares.
 
 The companion's window does not run `drawFrame`. `drawPigSprite` composes the
-same three lines itself with the donor's `drawFilledPigLine`, placed with the
-donor's line height, ear drop and tail offset, so the ears, the head and the
-body can move apart. The adapter can pose what it draws: authored pixels scale
+same three lines itself with the donor's `drawFilledPigLine`. It retains the
+donor's line height and ear drop and draws the tail three authored blocks closer
+to the rump in either direction. At walking distance this moves the tail six
+screen pixels. The ears, head and body can move independently. Authored pixels scale
 about the feet by cell/3, with a stretch factor in height and part of it given
 back in width. Edges are rounded by one rule, so neighbouring blocks keep a
 shared edge at every size. Unposed, the adapter draws exactly as before.
@@ -69,10 +70,10 @@ extract the pinned files into a scratch directory without touching the donor.
 The poses were last compared that way on 2026-11-26.
 
 The host suite `sarge_contracts` ties the posed sprite to that verified path.
-At the donor's size and at rest, `drawPigSprite` equals `drawPig` pixel for
-pixel for all seven expressions, both directions, all eight looks and both
-schemes. Other sizes, the stretch and the legs have no donor counterpart to
-compare against.
+At the donor's size and at rest, the comparison accounts for the companion's
+inward tail offset and checks every pixel across seven expressions, both
+directions, eight looks and both schemes. Other sizes, the stretch and the legs
+have no donor counterpart to compare against.
 
 The MIT license from M5PORKCHOP is retained as `donor/LICENSE-M5PORKCHOP`.
 `donor/provenance.json` records source and port SHA-256 receipts. Donor excerpts
