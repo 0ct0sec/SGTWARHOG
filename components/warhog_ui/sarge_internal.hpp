@@ -29,6 +29,7 @@ struct SceneView {
 };
 void drawSky(const SceneView& scene);
 void drawFar(const SceneView& scene);
+void drawLandmarks(const SceneView& scene);
 void drawMid(const SceneView& scene);
 void drawGround(const SceneView& scene);
 void drawNear(const SceneView& scene);

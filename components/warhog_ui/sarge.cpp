@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 
 // The companion's simulation: a body with weight, routines that pose it, and the context that
 // decides what he does and says. sarge_scene.cpp draws the result.
@@ -275,6 +276,7 @@ void Sarge::update(const Model& model, uint32_t nowMs, int sceneWidth, int scene
         wishCount_ = 0;
         mouthRestMs_ = 0;
         for (auto& mote : motes_) mote.lifeMs = 0;
+        for (auto& print : prints_) print.leftMs = 0;
         vx_ = vy_ = y_ = squash_ = squashV_ = ear_ = earV_ = pose_ = 0;
         grounded_ = true; depth_ = 2;
         const int roam = std::max(0, (viewWidth_ - static_cast<int>(PigWidth)) / 2 - 6);
@@ -329,6 +331,7 @@ void Sarge::park() {
     hush();
     wishCount_ = 0;
     for (auto& mote : motes_) mote.lifeMs = 0;
+    for (auto& print : prints_) print.leftMs = 0;
     x_ = vx_ = y_ = vy_ = squash_ = squashV_ = ear_ = earV_ = pose_ = stride_ = 0;
     depth_ = 2; legs_ = 1;
     grounded_ = standing_ = faceRight_ = true;
@@ -777,6 +780,8 @@ void Sarge::tick(uint32_t stepMs) {
         return true;
     };
     drain(blinkMs_); drain(twitchMs_); drain(jitterMs_); drain(tapMs_); drain(sniffMs_); drain(moodMs_);
+    for (auto& print : prints_)
+        print.leftMs = print.leftMs > stepMs ? static_cast<uint16_t>(print.leftMs - stepMs) : 0;
     countUp(sincePoke_, stepMs); countUp(sinceFind_, stepMs); countUp(sinceAlert_, stepMs);
     countUp(sinceFoundLine_, stepMs); countUp(sinceMoveLine_, stepMs); countUp(sinceGpsLine_, stepMs);
     countUp(burstMs_, stepMs);
@@ -914,6 +919,16 @@ void Sarge::land(float impact) {
 }
 void Sarge::footfall() {
     tailFlip_ = !tailFlip_;
+    if (std::lround(depth_) == 2) {
+        // Stamp where the rear hoof pushed off. The mark stays with this patch of ground.
+        const int8_t facing = faceRight_ ? 1 : -1;
+        const int32_t worldX = static_cast<int32_t>(std::lround(camera_ + x_)) - facing * (tailFlip_ ? 21 : 16);
+        const int slot = std::clamp<int>(floorDiv(worldX, SegmentLength) - segment_ + 2, 0, 4);
+        const auto surface = static_cast<Biome>(biomes_[slot]);
+        const uint16_t life = surface == Biome::Waste || surface == Biome::Meadow ? 2800 : 1250;
+        prints_[nextPrint_] = {worldX, life, facing, tailFlip_};
+        nextPrint_ = static_cast<uint8_t>((nextPrint_ + 1) % std::size(prints_));
+    }
     const float speed = std::fabs(vx_);
     vy_ = speed > 85.0f ? 86.0f : speed > 42.0f ? 62.0f : 46.0f;
     grounded_ = false;
@@ -1287,9 +1302,42 @@ PigSprite Sarge::sprite(int centerX, int horizon) const {
     else if (tapMs_) pig.gait = (nowMs_ / 70u) & 1u ? 1 : 3;
     else if (std::fabs(vx_) > 3.0f) {
         const int half = static_cast<int>(stride_ * 2.0f);
-        pig.gait = static_cast<uint8_t>(half & 1 ? (half & 2 ? 0 : 2) : (half & 2 ? 3 : 1));
+        constexpr uint8_t walk[] = {1, 2, 3, 6};
+        pig.gait = walk[half % 4];
     }
     pig.cosmetic = cosmetic_;
     return pig;
+}
+
+void Sarge::drawFooting(Canvas& canvas, int centerX, int horizon, const PigSprite& pig) const {
+    if (still_) return;
+    const auto& palette = canvas.palette();
+    const uint16_t fg = restyle(palette);
+    const int camera = static_cast<int>(std::floor(camera_));
+    for (const auto& print : prints_) {
+        if (!print.leftMs) continue;
+        const int px = centerX + print.worldX - camera;
+        const int py = horizon + (print.near ? 6 : 3);
+        const int step = print.leftMs > 700 ? WindowFrame : print.leftMs > 260 ? WindowFar : WindowCloud;
+        const uint16_t ink = windowShade(palette, fg, step);
+        // Two little tapered toes with a pixel of ground showing in the cleft.
+        canvas.fillRect(px - 1, py - 1, 3, 1, ink);
+        canvas.fillRect(px - 1, py + 1, 3, 1, ink);
+        canvas.drawPixel(px - 2 * print.facing, py, ink);
+    }
+
+    // The far sprite and its feet are already behind the props on the horizon.
+    if (pig.cell < 2) return;
+    const int groundY = horizon + FeetBelowHorizon[pig.cell];
+    const int lift = groundY - pig.y;
+    if (lift > 24 * pig.cell) return;
+    const int radius = std::max(3 * pig.cell, 10 * pig.cell - lift / 2);
+    const int cx = centerX + static_cast<int>(std::lround(x_));
+    const uint16_t edge = windowShade(palette, fg, WindowCloud);
+    canvas.fillRect(cx - radius, groundY, 2 * radius + 1, 1, edge);
+    if (lift < 6 * pig.cell) {
+        const uint16_t core = windowShade(palette, fg, WindowFar);
+        canvas.fillRect(cx - radius + 4, groundY + 1, 2 * radius - 7, 1, core);
+    }
 }
 } // namespace warhog::ui

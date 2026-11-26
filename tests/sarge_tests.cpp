@@ -1,4 +1,5 @@
 #include "warhog/ui.hpp"
+#include "../components/warhog_ui/sarge_internal.hpp"
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -283,6 +284,22 @@ void checkSpriteMatchesDonorPath() {
     bool feet = false;
     for (int x = 0; x < Width; ++x) feet |= a.readPixel(x, 119) != Classic.background;
     assert(feet);
+    // At two pixels per block the four trot phases, tuck and landing each have a distinct silhouette.
+    for (bool right : {false, true}) {
+        small.faceRight = right;
+        std::set<std::vector<bool>> poses;
+        for (small.gait = 0; small.gait <= 6; ++small.gait) {
+            a.clear();
+            drawPigSprite(a, small, 0);
+            std::vector<bool> silhouette;
+            for (int y = small.y - 4; y < small.y; ++y)
+                for (int x = small.x - 30; x <= small.x + 30; ++x)
+                    silhouette.push_back(a.readPixel(x, y) != Classic.background);
+            assert(poses.insert(silhouette).second);
+            for (int x = small.x - 30; x <= small.x + 30; ++x)
+                assert(a.readPixel(x, small.y) == Classic.background);
+        }
+    }
     // A sprite far outside the target writes nothing out of bounds.
     std::array<uint16_t, Width * Height + 2> guarded{};
     guarded.front() = guarded.back() = 0xBEEF;
@@ -727,6 +744,41 @@ void checkPictureMoves() {
     assert(rig.until(10000, [&] { return rig.sarge.gag() != Gag::None; }));
 }
 
+void checkLandmarkParallax() {
+    constexpr int W = WideW, H = WideH;
+    const auto render = [](std::array<uint16_t, W * H>& pixels, Biome biome, int camera, uint32_t ms, bool still) {
+        Canvas canvas(pixels.data(), W, H);
+        canvas.clear();
+        std::array<uint8_t, 5> biomes;
+        biomes.fill(static_cast<uint8_t>(biome));
+        drawLandmarks({canvas, 0, 0, W, H, H - GroundHeight, camera, floorDiv(camera, SegmentLength),
+                       biomes.data(), ms, still, Classic.pig.body});
+    };
+    std::array<uint16_t, W * H> base{}, moved{};
+    for (Biome biome : {Biome::Board, Biome::Meadow, Biome::Road, Biome::Waste}) {
+        // The camera is stationary. Each mechanism has several distinct poses, or a single
+        // fixed one in reduced motion, even when its scene receives a non-zero clock.
+        render(base, biome, 0, 0, false);
+        assert(std::count(base.begin(), base.end(), Classic.background) < W * H);
+        unsigned changes = 0;
+        for (unsigned i = 1; i <= 12; ++i) {
+            render(moved, biome, 0, i * 160, false);
+            changes += moved != base;
+        }
+        assert(changes >= 6);
+        render(moved, biome, 0, 9193, true);
+        assert(base == moved);
+        // Track a one-pixel pan across slot edges in both halves of the world. This catches
+        // landmarks popping into view after their tip or outer cable support is already visible.
+        for (int camera = -700; camera <= 700; camera += 9) {
+            render(base, biome, camera, 543, false);
+            render(moved, biome, camera + 3, 543, false);
+            for (int y = 0; y < H; ++y)
+                assert(std::equal(base.begin() + y * W + 1, base.begin() + (y + 1) * W, moved.begin() + y * W));
+        }
+    }
+}
+
 // A long, rough life in both windows and both schemes at once. Nothing is ever drawn outside
 // the scene, and the two schemes always draw the same picture from the same palette entries.
 void checkLongRun() {
@@ -810,6 +862,7 @@ int main() {
     checkSleepAndTravel();
     checkStillness();
     checkPictureMoves();
+    checkLandmarkParallax();
     checkRoutinesFinish();
     checkLongRun();
     std::cout << "Companion contracts: " << LineCount << " lines that fit, clipping, both schemes, reactions, rest, travel, stillness\n";

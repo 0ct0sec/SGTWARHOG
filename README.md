@@ -8,7 +8,7 @@ The gamepad enclosure adds a rounded control deck for the Adafruit Mini I²C Gam
 
 The default **Classic** interface keeps the M5PORKCHOP pig in its original **P1NK `0xF92A` on black**, with rose accents and pale text around it. **Daylight** draws the pig in deep berry on the page’s pale blue-gray background, with navy text and controls. Both schemes use the donor pixel font and expressions. The landscape 320×240 UI uses large page titles, a prominent saved-network total, metric cards, and four touch tabs. Notices and faults appear in a marked strip above the action buttons.
 
-Sgt. Warhog lives in a window of his own on **RECON** and **WARHOG**. Scenery rolls past as he walks, he has enough weight to squash when he lands, and he comments on the survey in a comic balloon. His rank exceeds his antenna. [Voice and UI contract](docs/UI_VOICE.md)
+Sgt. Warhog lives in a window of his own on **RECON** and **WARHOG**. A fan spins inside the board, a windmill turns in the meadow, a cable car crosses town and a pumpjack works the wastes. He leaves split hoofprints as he trots past and comments on the survey in a comic balloon. His rank exceeds his antenna. [Voice and UI contract](docs/UI_VOICE.md)
 
 ## Daily use
 

@@ -171,21 +171,39 @@ void drawPigSprite(Canvas& c,const PigSprite& s,uint32_t hueMs) {
     M5Canvas pen(c,0,0);
     pen.pose(s.x,s.y,54,BellyY+s.legs,s.cell,s.stretch);
     if(s.legs) {
-        // Two pairs under the belly. The outer leg of one pair swings with the inner leg of the other.
-        constexpr int LegX[4]={21,30,72,81};
+        // The far pair goes down first. Opposite corners move together in a trot.
+        constexpr int LegX[4]={30,72,21,81};
+        const uint16_t farInk=windowShade(palette,fg,WindowFrame);
         for(int i=0;i<4;++i) {
-            const bool lead=i==1||i==2;
-            int shift=0, lift=0;
+            const bool lead=i==0||i==3;
+            int reach=0, lift=0;
             switch(s.gait) {
-                case 1: shift=lead?3:-3; lift=lead?3:0; break;
-                case 3: shift=lead?-3:3; lift=lead?0:3; break;
-                case 4: shift=i<2?-3:3; break;
-                case 5: lift=3; break;
+                case 1: case 3: {
+                    const bool swing=lead==(s.gait==1);
+                    reach=swing?4:-5; lift=swing?2:0; break;
+                }
+                case 2: case 6: {
+                    const bool swing=lead==(s.gait==2);
+                    reach=swing?-3:0; lift=swing?3:0; break;
+                }
+                case 4: reach=LegX[i]<54?-5:5; break;
+                case 5: reach=LegX[i]<54?4:-4; lift=3; break;
                 default: break;
             }
-            if(!s.faceRight) shift=-shift;
             const int length=int(s.legs)-lift;
-            if(length>0) pen.fillRect(LegX[i]+shift,BellyY-1,3,length+1,fg);
+            if(length<=0) continue;
+            const uint16_t ink=i<2&&s.gait?farInk:fg;
+            // Mirror a three-pixel leg about the body's pivot at 54.
+            const int hip=!s.faceRight&&s.gait?2*54-3-LegX[i]:LegX[i];
+            if(!reach) {
+                pen.fillRect(hip,BellyY-1,3,length+1,ink);
+                continue;
+            }
+            if(!s.faceRight) reach=-reach;
+            const int knee=(length+1)/2, hoof=std::min(2,length);
+            pen.fillRect(hip,BellyY-1,3,knee+1,ink);
+            pen.fillRect(hip+reach/2,BellyY+knee-1,3,length-knee+1,ink);
+            pen.fillRect(hip+reach,BellyY+length-hoof,3,hoof,ink);
         }
     }
     char body[8]="(    )";

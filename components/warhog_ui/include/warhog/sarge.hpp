@@ -22,7 +22,7 @@ struct PigSprite {
     int8_t headDrop = 0;         // Authored pixels the head sinks into the body. Negative lifts it.
     int8_t hatLift = 0;          // Authored pixels the headwear floats above the head.
     uint8_t legs = 0;            // Leg length in authored pixels. 0 rests the belly on the ground.
-    uint8_t gait = 0;            // 0 standing, 1 and 3 opposite strides, 2 passing, 4 splayed, 5 tucked.
+    uint8_t gait = 0;            // 0 standing, 1/3 opposite strides, 2/6 passing, 4 splayed, 5 tucked.
     uint8_t cosmetic = 0;
 };
 // hueMs steps the HYPE look through its inks.
@@ -140,6 +140,12 @@ private:
         char glyph[4];
         uint8_t ink, kind;
     };
+    struct Hoofprint {
+        int32_t worldX;
+        uint16_t leftMs;
+        int8_t facing;
+        bool near;
+    };
     // The model values whose changes he reacts to.
     struct Seen {
         uint64_t achievements = 0;
@@ -199,6 +205,7 @@ private:
     sarge::Topic ambientTopic();
 
     PigSprite sprite(int centerX, int horizon) const;
+    void drawFooting(Canvas& canvas, int centerX, int horizon, const PigSprite& pig) const;
     void drawMotes(Canvas& canvas, int centerX, int horizon) const;
     void drawBalloon(Canvas& canvas, int x, int y, int width, int height, const PigSprite& pig) const;
 
@@ -267,5 +274,7 @@ private:
     uint8_t recentAt_ = 0;
 
     Mote motes_[12] = {};
+    Hoofprint prints_[8] = {};
+    uint8_t nextPrint_ = 0;
 };
 } // namespace warhog::ui
