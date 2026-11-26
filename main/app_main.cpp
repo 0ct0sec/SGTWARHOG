@@ -32,7 +32,7 @@ SemaphoreHandle_t modelMutex, gpsMutex, configMutex;
 QueueHandle_t commands;
 TaskHandle_t uiTaskHandle, surveyTaskHandle; // Written once by app_main for the health report.
 ui::Model model;
-ui::BootStatus bootStatus{"starting survey", 0}; // Protected by modelMutex.
+ui::BootStatus bootStatus{"checking GPS link", 0}; // Protected by modelMutex.
 Config config;
 // Boot-only hardware settings remain immutable for the GPS reader.
 // The survey task alone persists and publishes mutable settings.
@@ -117,10 +117,20 @@ void networkProgress(const char *message, void *) {
     Lock l(modelMutex);
     copy(model.uploadStatus, message);
 }
-void journalProgress(unsigned percent, void *) {
-    Lock l(modelMutex);
-    snprintf(model.loadStatus, sizeof(model.loadStatus), "LOADING JOURNAL / %u%%", percent);
-    bootStatus.progress = 10 + percent / 2;
+void journalProgress(unsigned percent, void *context) {
+    {
+        Lock l(modelMutex);
+        snprintf(model.loadStatus, sizeof(model.loadStatus), "LOADING JOURNAL / %u%%", percent);
+        bootStatus.progress = 10 + percent / 2;
+    }
+    // Cached reads need not block. Give the lower-priority display a turn
+    // during long replays, without holding the model lock or pacing short ones.
+    auto &lastYield = *static_cast<TickType_t *>(context);
+    const auto now = xTaskGetTickCount();
+    if (now - lastYield >= pdMS_TO_TICKS(40)) {
+        lastYield = now;
+        vTaskDelay(1);
+    }
 }
 void publishBoot(ui::BootStatus state) {
     Lock l(modelMutex);
@@ -337,6 +347,7 @@ void uiTask(void *) {
         }
         return true;
     };
+    const char *handoffLine = nullptr;
     {
         ui::BootScreen boot(ui::BootMode::Wardrive);
         uint8_t brightness;
@@ -352,10 +363,17 @@ void uiTask(void *) {
             {
                 Lock l(modelMutex);
                 state = bootStatus;
+                // A GPS retry can succeed (or a link can drop) while the
+                // terminal result is still visible. Sample its current state.
+                if (state.result == ui::BootResult::Ready && model.gpsLink != ui::GpsLink::Ready) {
+                    state.line = model.gpsLink == ui::GpsLink::Retrying
+                                     ? "retrying GPS link" : "GPS unavailable";
+                    state.result = ui::BootResult::Limited;
+                }
             }
             boot.render(canvas, state, uint32_t(nowMs()), reducedMotion);
             if (present(brightness) && boot.presented(uint32_t(nowMs()))) {
-                ESP_LOGI(Tag, "Wardrive boot: %s", state.line);
+                handoffLine = state.line;
                 break;
             }
             vTaskDelay(pdMS_TO_TICKS(40));
@@ -370,7 +388,7 @@ void uiTask(void *) {
     while (true) {
         const auto now = nowMs();
         warhog_touch_t touch{};
-        const bool valid = warhog_board_touch_read(&touch) == ESP_OK;
+        const bool valid = !handoffLine && warhog_board_touch_read(&touch) == ESP_OK;
         const bool tapped = input.sample(now, valid, touch.pressed, touch.x, touch.y, controlsVisible);
         uint16_t timeoutSeconds;
         bool daylight, reducedMotion;
@@ -387,7 +405,7 @@ void uiTask(void *) {
                 pendingConfig = {};
             }
         }
-        if (input.idle(now, timeoutSeconds)) {
+        if (!handoffLine && input.idle(now, timeoutSeconds)) {
             if (!blanked) {
                 controlsVisible = false;
                 appliedBrightness = 0;
@@ -397,7 +415,7 @@ void uiTask(void *) {
             continue;
         }
         blanked = false;
-        if (now >= nextBatteryMs) {
+        if (controlsVisible && now >= nextBatteryMs) {
             uint16_t millivolts;
             uint8_t percent;
             batteryPercent = warhog_board_read_battery(&millivolts, &percent) == ESP_OK ? percent : -1;
@@ -489,6 +507,11 @@ void uiTask(void *) {
             view.render(canvas, snapshot, uint32_t(now));
         }
         controlsVisible = present(brightness);
+        if (controlsVisible && handoffLine) {
+            input = ScreenInput(nowMs());
+            ESP_LOGI(Tag, "Wardrive boot: %s", handoffLine);
+            handoffLine = nullptr;
+        }
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(40));
     }
 }
@@ -546,9 +569,11 @@ void surveyTask(void *) {
     SurveyEngine engine(131072);
     Store store("/sdcard/warhog");
     const auto replayStarted = nowMs();
-    if (warhog_board_sd_ready()) {
+    const bool sdMounted = warhog_board_sd_ready();
+    if (sdMounted) {
         publishBoot({"reading journal", 10});
-        store.open(engine, journalProgress, nullptr);
+        auto lastYield = xTaskGetTickCount();
+        store.open(engine, journalProgress, &lastYield);
     }
     // Counts and durations only. They show whether startup still scales with the card.
     ESP_LOGI(Tag, "Journal replay: events=%" PRIu64 " networks=%" PRIu32 " ready=%d ms=%" PRIu64,
@@ -562,14 +587,14 @@ void surveyTask(void *) {
     bool sealingRecovered = store.ready() && engine.sequence() != 0;
     activity(ui::Activity::Starting);
     publishBoot({"starting radio", 65});
-    bool radioReady = radioInit(config);
-    if (radioReady)
+    const bool radioStarted = radioInit(config);
+    if (radioStarted)
         publishBoot({"checking channels", 85});
     bool paused = consumeSpectrumPause();
     const auto* analyser = installedImage(BootApp::Analyser);
     std::vector<uint8_t> channels;
     wifi_country_t country{};
-    if (radioReady && esp_wifi_get_country(&country) == ESP_OK) {
+    if (radioStarted && esp_wifi_get_country(&country) == ESP_OK) {
         for (uint8_t c = country.schan; c < country.schan + country.nchan && c <= 14; ++c)
             channels.push_back(c);
         constexpr uint8_t five[] = {36,  40,  44,  48,  52,  56,  60,  64,  100, 104,
@@ -580,8 +605,7 @@ void surveyTask(void *) {
                 (country.wifi_5g_channel_mask & (1u << (i + 1))))
                 channels.push_back(five[i]);
     }
-    if (channels.empty())
-        radioReady = false;
+    bool radioReady = !channels.empty();
     updateModel(engine, store);
     // The file counts need every CSV's fingerprint, which the proof supplies.
     if (sealingRecovered)
@@ -595,11 +619,11 @@ void surveyTask(void *) {
         model.spectrumInstalled = analyser != nullptr;
         model.channelCount = uint8_t(channels.size());
         if (!radioReady)
-            bootStatus = {"radio unavailable", bootStatus.progress, ui::BootResult::Failed};
+            bootStatus = {radioStarted ? "channels unavailable" : "radio unavailable",
+                          bootStatus.progress, ui::BootResult::Failed};
         else if (!store.ready())
-            bootStatus = {"journal offline", 100, ui::BootResult::Limited};
-        else if (model.gpsLink != ui::GpsLink::Ready)
-            bootStatus = {"GPS offline", 100, ui::BootResult::Limited};
+            bootStatus = {sdMounted ? "journal offline" : "SD card unavailable",
+                          100, ui::BootResult::Limited};
         else if (model.configError[0])
             bootStatus = {"using defaults", 100, ui::BootResult::Limited};
         else
@@ -609,7 +633,7 @@ void surveyTask(void *) {
     ESP_LOGI(Tag, "Survey owner ready: radio=%d channels=%u ms=%" PRIu64, int(radioReady),
              unsigned(channels.size()), nowMs());
     if (!radioReady)
-        status("RADIO INIT FAILED");
+        status(radioStarted ? "CHANNELS UNAVAILABLE" : "RADIO INIT FAILED");
     size_t channelIndex = 0;
     uint64_t lastSync = 0, lastExportAttempt = engine.sequence();
     bool homeSeen = false, scanRetrying = false;
@@ -922,23 +946,21 @@ extern "C" void app_main() {
     savedConfig = config;
     hardwareConfig = {config.ddc, config.gpsBaud};
     publishConfig(config);
+    if (xTaskCreate(uiTask, "ui", 8192, nullptr, 3, &uiTaskHandle) != pdPASS)
+        ESP_LOGE(Tag, "UI task allocation failed");
     ESP_LOGI(Tag, "GPS configured: %s", config.ddc ? "I2C/DDC at 0x42" : "UART");
     const esp_err_t gpsInit = config.ddc ? warhog_board_gps_ddc_init(0x42)
                                          : warhog_board_gps_uart_init(config.gpsBaud);
     publishGpsLink(gpsInit == ESP_OK ? ui::GpsLink::Ready : ui::GpsLink::Retrying);
     if (gpsInit != ESP_OK)
         ESP_LOGW(Tag, "GPS transport unavailable (%s), retrying", esp_err_to_name(gpsInit));
-    model.scanning = false;
-    // No loading notice here: each page captions the journal load, and a
-    // configuration error posted above keeps its notice through boot.
-    if (xTaskCreate(uiTask, "ui", 8192, nullptr, 3, &uiTaskHandle) != pdPASS)
-        ESP_LOGE(Tag, "UI task allocation failed");
     if (xTaskCreate(gpsTask, "gps", 6144, nullptr, 5, nullptr) != pdPASS) {
         publishGpsLink(ui::GpsLink::TaskFailed);
         ESP_LOGE(Tag, "GPS task allocation failed");
     }
+    publishBoot({"preparing survey", 5});
     if (xTaskCreate(surveyTask, "survey", 12288, nullptr, 4, &surveyTaskHandle) != pdPASS) {
-        publishBoot({"survey unavailable", 0, ui::BootResult::Failed});
+        publishBoot({"survey unavailable", 5, ui::BootResult::Failed});
         activity(ui::Activity::RadioError);
         status("SURVEY TASK ALLOCATION FAILED");
         ESP_LOGE(Tag, "Survey task allocation failed");

@@ -30,7 +30,9 @@ He talks in a balloon, a beat at a time, about what the survey is doing: a line 
 
 **RECON → SPECTRUM** opens the raw-I/Q instrument. It takes exclusive control of the C5 radio in a second bootable image. Returning to Recon restores the survey's running or paused state and starts the GPS reader again. The instrument displays burst spectra in dBFS across a selectable slice of the 2.4 or 5 GHz band. Choose **TUNE → TRIGGER**, then **ARM** to freeze on a burst that reaches the selected level. Tap a frozen waterfall row to inspect its frequency bins and compare their levels with that burst's median. Both images are included in the standard build. [Controls, measurement limits and feature plan](docs/SPECTRUM_ANALYSER.md)
 
-Both boot screens show **urboarOS** in the panel’s pixel font. Beside it, a boar in the theme’s text color chews its tail as it rotates. Reduced motion holds the upright pose. The [transparent sprite strip](components/warhog_ui/assets/urboar_logo.png) contains five unrotated 64×64 frames, left to right. The [logo renderer](components/warhog_ui/include/warhog/urboar_logo.hpp) takes the frame and rotation angle separately. After editing the strip, run `python tools/pack_urboar_logo.py` with Pillow installed to regenerate the firmware masks.
+Wardrive and Spectrum open with **urboarOS** in the panel’s pixel font. The command types in while the hardware starts. The lower panel shows the current operation and its progress. A ready result stays on screen for 320 ms. A warning or failure stays for 1.6 seconds so you can read the reason before the controls appear.
+
+Beside the wordmark, the boar chews its tail and turns in chunky 3×3 pixels. Reduced motion holds it upright and shows the complete command immediately. The [transparent sprite strip](components/warhog_ui/assets/urboar_logo.png) contains five 64×64 source poses. After editing it, run `python tools/pack_urboar_logo.py` with Pillow installed to regenerate the 24×24 firmware masks.
 
 ## One-time configuration
 

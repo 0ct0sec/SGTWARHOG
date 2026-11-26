@@ -33,7 +33,7 @@ static void bootPreview(const std::filesystem::path& dir, Canvas& canvas,
     const bool survey = mode == BootMode::Wardrive;
     const std::string name = survey ? "boot-wardrive" : "boot-spectrum";
     constexpr BootStatus wardrive[] = {
-        {"starting survey", 0}, {"reading journal", 10}, {"starting radio", 65},
+        {"checking GPS link", 0}, {"preparing survey", 5}, {"reading journal", 10}, {"starting radio", 65},
         {"checking channels", 85}, {"survey ready", 100, BootResult::Ready},
     };
     constexpr BootStatus spectrum[] = {

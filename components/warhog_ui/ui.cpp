@@ -580,7 +580,7 @@ void Canvas::drawLine(int x0, int y0, int x1, int y1, uint16_t color) {
     }
 }
 void Canvas::text(int x, int y, const char* value, uint16_t color, int scale) {
-    if (!value || scale < 1 || scale > 4) return;
+    if (!value || scale < 1 || scale > 5) return;
     for (size_t i = 0; value[i] && i < 80; ++i) {
         const unsigned ch = static_cast<unsigned char>(value[i]);
         for (int col = 0; col < 5; ++col) {

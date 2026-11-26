@@ -49,12 +49,13 @@ extern "C" void app_main() {
     auto& screen = instrument.screen;
     Config preferences;
     std::string error;
-    loadConfig(preferences, "/sdcard/warhog.json", error);
+    const bool configValid = !warhog_board_sd_ready() || loadConfig(preferences, "/sdcard/warhog.json", error);
+    if (!configValid) ESP_LOGW("spectrum", "Using display defaults: %s", error.c_str());
     ui::Canvas canvas(pixels);
     canvas.setDaylight(preferences.daylight);
     ui::BootScreen boot(ui::BootMode::Spectrum);
     ui::BootStatus bootStatus{"starting receiver", 25};
-    bool booting = true, lit = false;
+    bool booting = true, lit = false, firstPlotShown = false;
     ScreenInput input(esp_timer_get_time() / 1000);
     auto present = [&] {
         if (warhog_board_present(pixels) != ESP_OK) return false;
@@ -64,12 +65,8 @@ extern "C" void app_main() {
     auto drawBoot = [&] {
         boot.render(canvas, bootStatus, uint32_t(esp_timer_get_time() / 1000), preferences.reducedMotion);
         if (!present()) return;
-        const auto shownAt = esp_timer_get_time() / 1000;
-        if (boot.presented(uint32_t(shownAt))) {
+        if (boot.presented(uint32_t(esp_timer_get_time() / 1000)))
             booting = false;
-            input = ScreenInput(shownAt);
-            ESP_LOGI("spectrum", "Boot: %s", bootStatus.line);
-        }
     };
     if (!returnArmed) {
         bootStatus = {"check recon image", 25, ui::BootResult::Failed};
@@ -93,7 +90,7 @@ extern "C" void app_main() {
     while (true) {
         const int64_t now = esp_timer_get_time() / 1000;
         warhog_touch_t contact{};
-        const bool valid = !booting && warhog_board_touch_read(&contact) == ESP_OK;
+        const bool valid = firstPlotShown && warhog_board_touch_read(&contact) == ESP_OK;
         if (input.sample(now, valid, contact.pressed, contact.x, contact.y, controlsVisible)) {
             const auto action = screen.touch(input.x(), input.y());
             if (action == ui::SpectrumAction::Exit) {
@@ -103,7 +100,7 @@ extern "C" void app_main() {
                 configure = true;
             }
         }
-        const bool sleeping = !booting && input.idle(now, preferences.screenTimeoutSeconds);
+        const bool sleeping = firstPlotShown && input.idle(now, preferences.screenTimeoutSeconds);
         if (sleeping) {
             if (!blanked) {
                 if (!screen.triggerArmed()) screen.markGap();
@@ -152,7 +149,9 @@ extern "C" void app_main() {
                     ESP_LOGI("spectrum", "Single shot center=%d MHz threshold=%d dBFS peak=%.1f dBFS",
                              settings.centerMHz, screen.triggerDbfs(), double(instrument.frame.peakDbfs));
                 }
-                if (booting) bootStatus = {"first frame captured", 100, ui::BootResult::Ready};
+                if (booting)
+                    bootStatus = configValid ? ui::BootStatus{"first frame captured", 100, ui::BootResult::Ready}
+                                             : ui::BootStatus{"using defaults", 100, ui::BootResult::Limited};
                 ++bursts;
                 nextCapture = now + 80;
             } else {
@@ -172,9 +171,14 @@ extern "C" void app_main() {
             }
         }
         if (booting) drawBoot();
-        else if (!sleeping) {
+        if (!booting && !sleeping) {
             screen.render(canvas);
             controlsVisible = present();
+            if (controlsVisible && !firstPlotShown) {
+                firstPlotShown = true;
+                input = ScreenInput(esp_timer_get_time() / 1000);
+                ESP_LOGI("spectrum", "Boot: %s", bootStatus.line);
+            }
         }
         vTaskDelay(pdMS_TO_TICKS(20));
     }
