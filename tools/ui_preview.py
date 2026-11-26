@@ -73,6 +73,7 @@ def figure(path, label):
 
 available = frames.keys() | daylight.keys()
 groups = {
+    'urboarOS startup': ['urboar-chew', 'boot-wardrive', 'boot-spectrum'],
     'Main screens': ['survey', 'avatar', 'journal', 'settings'],
     'Survey and journal': ['first-boot', 'survey-notice', 'survey-working', 'paused', 'syncing',
                            'survey-unchanged', 'survey-ascended', 'survey-no-analyser',
@@ -102,7 +103,8 @@ groups = {
                  'spectrum-controls', 'spectrum-controls-fixed', 'spectrum-controls-status'],
 }
 groups['Additional frames'] = sorted(available.difference(name for names in groups.values() for name in names))
-page_titles = {'survey': 'Recon', 'avatar': 'Warhog', 'journal': 'AAR log', 'settings': 'Comms'}
+page_titles = {'survey': 'Recon', 'avatar': 'Warhog', 'journal': 'AAR log', 'settings': 'Comms',
+               'urboar-chew': 'Five chewing poses', 'boot-wardrive': 'Wardrive', 'boot-spectrum': 'Spectrum'}
 
 def comparison(name):
     pair = ''.join(figure(images[name], label) for label, images in

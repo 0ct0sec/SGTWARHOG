@@ -1,8 +1,11 @@
 #include "warhog/boot_screen.hpp"
+#include "warhog/urboar_logo.hpp"
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 using namespace warhog::ui;
@@ -41,7 +44,7 @@ void expectCommand(const Pixels& pixels, const char* command, const Palette& pal
 }
 
 void expectBannerSuffix(const Pixels& pixels, const Palette& palette) {
-    constexpr int x = 214, y = 46, width = Width - x, height = 40;
+    constexpr int x = 214, y = 46, width = 24, height = 40;
     Pixels expected(width * height, palette.background);
     Canvas suffix(expected.data(), width, height);
     suffix.text(0, 78 - y, "OS", palette.accent);
@@ -49,6 +52,66 @@ void expectBannerSuffix(const Pixels& pixels, const Palette& palette) {
         const auto start = expected.begin() + row * width;
         assert(std::equal(start, start + width, pixels.begin() + 1 + x + (y + row) * Width));
     }
+}
+
+void expectBootLogo(const Pixels& pixels, const Palette& palette, unsigned frame, uint16_t angle) {
+    constexpr int left = 232, top = 16, width = Width - left, height = 92;
+    Pixels expected(width * height, palette.background);
+    Canvas reference(expected.data(), width, height);
+    drawUrboarLogo(reference, 272 - left, 64 - top, frame, angle, palette.text);
+    assert(std::count(expected.begin(), expected.end(), palette.text) > 0);
+    for (int row = 0; row < height; ++row) {
+        const auto start = expected.begin() + row * width;
+        assert(std::equal(start, start + width, pixels.begin() + 1 + left + (top + row) * Width));
+    }
+}
+
+void logoPosesAndPivot() {
+    constexpr int side = 96, center = side / 2;
+    constexpr uint16_t ink = 0x2345;
+    Pixels backdrop(side * side);
+    for (size_t i = 0; i < backdrop.size(); ++i) backdrop[i] = (i % 2) ? 0xF318 : 0x123;
+    auto sprite = [&](unsigned frame, uint16_t angle) {
+        auto pixels = backdrop;
+        Canvas canvas(pixels.data(), side, side);
+        drawUrboarLogo(canvas, center, center, frame, angle, ink);
+        return pixels;
+    };
+    std::array<Pixels, UrboarLogoFrameCount> poses;
+    for (unsigned frame = 0; frame < poses.size(); ++frame) {
+        poses[frame] = sprite(frame, 0);
+        for (unsigned previous = 0; previous < frame; ++previous) {
+            assert(poses[frame] != poses[previous]);
+        }
+        const auto turned = sprite(frame, 16384);
+        for (int y = 0; y < side; ++y) {
+            for (int x = 0; x < side; ++x) {
+                const int index = y * side + x;
+                assert(poses[frame][index] == ink || poses[frame][index] == backdrop[index]);
+                // Clockwise around the intersection between the four central pixels.
+                assert((poses[frame][index] == ink) == (turned[x * side + (side - 1 - y)] == ink));
+            }
+        }
+    }
+    assert(sprite(UrboarLogoFrameCount, 0) == poses[0]);
+
+    const auto diagonal = sprite(2, 8192);
+    auto edge = backdrop;
+    Canvas clipped(edge.data(), side, side);
+    clipped.setClip({0, 13, 29, 70});
+    drawUrboarLogo(clipped, 0, center, 2, 8192, ink);
+    for (int y = 0; y < side; ++y) {
+        for (int x = 0; x < side; ++x) {
+            const bool visibleInk = x < 29 && y >= 13 && y < 70 && diagonal[y * side + x + center] == ink;
+            assert(edge[y * side + x] == (visibleInk ? ink : backdrop[y * side + x]));
+        }
+    }
+    const auto before = edge;
+    for (int outside : {std::numeric_limits<int>::min(), std::numeric_limits<int>::max()}) {
+        drawUrboarLogo(clipped, outside, center, 1, 8192, ink);
+        drawUrboarLogo(clipped, center, outside, 1, 8192, ink);
+    }
+    assert(edge == before);
 }
 
 void workingAndTerminalStates() {
@@ -98,9 +161,13 @@ void displayModes() {
         const auto& palette = daylight ? Daylight : Classic;
         expectBannerSuffix(wardrivePrompt, palette);
         expectBannerSuffix(spectrumPrompt, palette);
+        expectBootLogo(wardrivePrompt, palette, 0, 0);
+        expectBootLogo(spectrumPrompt, palette, 0, 0);
         expectCommand(wardrivePrompt, "urboarOS wardrive", palette);
         expectCommand(spectrumPrompt, "urboarOS spectrum", palette);
         assert(wardrivePrompt != spectrumPrompt);
+        assert(!wardrive.presented(0));
+        assert(!spectrum.presented(0));
         assert(wardrivePrompt == render(wardrive, Working, 4321, true, daylight));
         assert(spectrumPrompt == render(spectrum, Working, 4321, true, daylight));
         assert(wardrivePrompt != render(wardrive, Working, 4321, true, !daylight));
@@ -109,6 +176,7 @@ void displayModes() {
         const auto firstFrame = render(animated, Working, 0, false, daylight);
         assert(!animated.presented(0));
         assert(firstFrame != spectrumPrompt);
+        expectBootLogo(render(animated, Working, 800, false, daylight), palette, 1, 8192);
         const auto typed = render(animated, Working, 3000, false, daylight);
         assert(firstFrame != typed);
         expectCommand(typed, "urboarOS spectrum", palette);
@@ -122,6 +190,7 @@ void displayModes() {
 } // namespace
 
 int main() {
+    logoPosesAndPivot();
     workingAndTerminalStates();
     changedTerminalGetsItsOwnHold();
     displayModes();

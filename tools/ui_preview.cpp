@@ -1,4 +1,6 @@
 #include "warhog/ui.hpp"
+#include "warhog/boot_screen.hpp"
+#include "warhog/urboar_logo.hpp"
 #include "warhog/settings.hpp"
 #include "warhog/core.hpp"
 #include <array>
@@ -28,6 +30,25 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     std::array<uint16_t, Width * Height> data{};
     Canvas c(data.data());
     c.setDaylight(daylight);
+    for (const BootMode mode : {BootMode::Wardrive, BootMode::Spectrum}) {
+        BootScreen boot(mode);
+        const bool survey = mode == BootMode::Wardrive;
+        const BootStatus status{survey ? "starting radio" : "tuning receiver", 65};
+        boot.render(c, status, 0, false);
+        boot.presented(0);
+        boot.render(c, status, 800, false);
+        ppm(dir / (survey ? "boot-wardrive.ppm" : "boot-spectrum.ppm"), data.data(), Width, Height);
+    }
+    constexpr int logoCell = UrboarLogoSize + 8;
+    std::array<uint16_t, logoCell * logoCell * UrboarLogoFrameCount> logoPixels{};
+    Canvas logos(logoPixels.data(), logoCell * UrboarLogoFrameCount, logoCell);
+    logos.setDaylight(daylight);
+    logos.clear();
+    for (unsigned pose = 0; pose < UrboarLogoFrameCount; ++pose) {
+        drawUrboarLogo(logos, int(pose) * logoCell + logoCell / 2, logoCell / 2, pose, 0,
+                      logos.palette().text);
+    }
+    ppm(dir / "urboar-chew.ppm", logoPixels.data(), logos.width(), logos.height());
     Ui ui;
     // The companion moves, so each screen is run for a moment and its last frame kept. Whatever
     // he is doing in a frame is incidental. sarge_preview shows his routines on purpose.

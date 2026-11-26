@@ -30,6 +30,8 @@ He talks in a balloon, a beat at a time, about what the survey is doing: a line 
 
 **RECON → SPECTRUM** opens the raw-I/Q instrument. It takes exclusive control of the C5 radio in a second bootable image. Returning to Recon restores the survey's running or paused state and starts the GPS reader again. The instrument displays burst spectra in dBFS across a selectable slice of the 2.4 or 5 GHz band. Both images are included in the standard build. [Controls, measurement limits and feature plan](docs/SPECTRUM_ANALYSER.md)
 
+The **urboarOS** boot mark chews its tail as both images start. It uses the active theme’s text color. Reduced motion holds the upright pose. The [transparent sprite strip](components/warhog_ui/assets/urboar_logo.png) contains five unrotated 64×64 frames, left to right. The [logo renderer](components/warhog_ui/include/warhog/urboar_logo.hpp) takes the frame and rotation angle separately. After editing the strip, run `python tools/pack_urboar_logo.py` with Pillow installed to regenerate the firmware masks.
+
 ## One-time configuration
 
 On a new device, **Add Wi-Fi** in **AAR LOG** or **COMMS** opens the first network form. Enter a name and password, then tap **Keep Edits → Back → Save Changes**. With a saved network, **Sync Time** can obtain UTC over Wi-Fi. The button changes to **Sync WiGLE** when the device also has a saved API key and a writable journal.

@@ -1,4 +1,5 @@
 #include "warhog/boot_screen.hpp"
+#include "warhog/urboar_logo.hpp"
 #include <algorithm>
 #include <cstring>
 
@@ -6,6 +7,8 @@ namespace warhog::ui {
 namespace {
 constexpr uint32_t TypeIntervalMs = 38;
 constexpr uint32_t FinisherHoldMs = 680;
+constexpr uint32_t ChewFrameMs = 128;
+constexpr uint32_t RevolutionMs = 10 * UrboarLogoFrameCount * ChewFrameMs;
 constexpr int Left = 16;
 constexpr int BarCells = 46;
 constexpr int SuffixColumn = 33;
@@ -32,6 +35,10 @@ const char* mark(BootResult result) {
 void BootScreen::render(Canvas& canvas, BootStatus status, uint32_t nowMs, bool reducedMotion) {
     const auto& ink = canvas.palette();
     canvas.clear();
+    const auto elapsed = visible_ ? nowMs - firstVisibleMs_ : 0u;
+    const auto motionMs = reducedMotion ? 0u : elapsed;
+    const auto angle = uint16_t((motionMs % RevolutionMs) * 65536u / RevolutionMs);
+    drawUrboarLogo(canvas, 272, 64, motionMs / ChewFrameMs, angle, ink.text);
     int y = 46;
     for (const char* row : Banner) {
         canvas.text(Left, y, row, ink.text);
@@ -41,7 +48,6 @@ void BootScreen::render(Canvas& canvas, BootStatus status, uint32_t nowMs, bool 
 
     const char* command = mode_ == BootMode::Wardrive ? "urboarOS wardrive" : "urboarOS spectrum";
     const auto length = std::strlen(command);
-    const auto elapsed = visible_ ? nowMs - firstVisibleMs_ : 0u;
     const auto typed = reducedMotion ? length : std::min<size_t>(length, elapsed / TypeIntervalMs);
     char prefix[sizeof("urboarOS spectrum")]{};
     std::memcpy(prefix, command, typed);
