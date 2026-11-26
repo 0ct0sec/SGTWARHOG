@@ -2,6 +2,7 @@
 #include "analyser_boot.hpp"
 #include "screen_input.hpp"
 #include "storage.hpp"
+#include "warhog/boot_screen.hpp"
 #include "warhog/ui.hpp"
 #include "warhog/settings.hpp"
 #include "warhog_board.h"
@@ -31,6 +32,7 @@ SemaphoreHandle_t modelMutex, gpsMutex, configMutex;
 QueueHandle_t commands;
 TaskHandle_t uiTaskHandle, surveyTaskHandle; // Written once by app_main for the health report.
 ui::Model model;
+ui::BootStatus bootStatus{"starting survey", 0}; // Protected by modelMutex.
 Config config;
 // Boot-only hardware settings remain immutable for the GPS reader.
 // The survey task alone persists and publishes mutable settings.
@@ -118,6 +120,11 @@ void networkProgress(const char *message, void *) {
 void journalProgress(unsigned percent, void *) {
     Lock l(modelMutex);
     snprintf(model.loadStatus, sizeof(model.loadStatus), "LOADING JOURNAL / %u%%", percent);
+    bootStatus.progress = 10 + percent / 2;
+}
+void publishBoot(ui::BootStatus state) {
+    Lock l(modelMutex);
+    bootStatus = state;
 }
 bool exportCsv(Store &store, uint64_t lastSequence, bool manual) {
     ExportReport report;
@@ -316,8 +323,46 @@ void uiTask(void *) {
     // A different life each boot.
     view.sarge().seed(esp_random());
     ui::SettingsEditor editor;
-    ScreenInput input(nowMs());
     uint8_t appliedBrightness = 0;
+    auto present = [&](uint8_t brightness) {
+        if (warhog_board_present(pixels) != ESP_OK) {
+            ESP_LOGE(Tag, "Display submit failed");
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            return false;
+        }
+        if (brightness != appliedBrightness) {
+            if (warhog_board_set_brightness(brightness) != ESP_OK)
+                return false;
+            appliedBrightness = brightness;
+        }
+        return true;
+    };
+    {
+        ui::BootScreen boot(ui::BootMode::Wardrive);
+        uint8_t brightness;
+        bool reducedMotion;
+        {
+            Lock l(configMutex);
+            canvas.setDaylight(savedConfig.daylight);
+            brightness = savedConfig.brightness;
+            reducedMotion = savedConfig.reducedMotion;
+        }
+        while (true) {
+            ui::BootStatus state;
+            {
+                Lock l(modelMutex);
+                state = bootStatus;
+            }
+            boot.render(canvas, state, uint32_t(nowMs()), reducedMotion);
+            if (present(brightness) && boot.presented(uint32_t(nowMs()))) {
+                ESP_LOGI(Tag, "Wardrive boot: %s", state.line);
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(40));
+        }
+    }
+    ScreenInput input(nowMs());
+    bool awaitRelease = true;
     bool blanked = false;
     int8_t batteryPercent = -1;
     uint64_t nextBatteryMs = 0;
@@ -326,7 +371,10 @@ void uiTask(void *) {
         const auto now = nowMs();
         warhog_touch_t touch{};
         const bool valid = warhog_board_touch_read(&touch) == ESP_OK;
-        const bool tapped = input.sample(now, valid, touch.pressed, touch.x, touch.y, appliedBrightness != 0);
+        if (valid && !touch.pressed)
+            awaitRelease = false;
+        const bool tapped = input.sample(now, valid, touch.pressed, touch.x, touch.y,
+                                         !awaitRelease && appliedBrightness != 0);
         uint16_t timeoutSeconds;
         bool daylight, reducedMotion;
         uint8_t brightness;
@@ -442,12 +490,7 @@ void uiTask(void *) {
             canvas.setDaylight(daylight);
             view.render(canvas, snapshot, uint32_t(now));
         }
-        if (warhog_board_present(pixels) != ESP_OK) {
-            ESP_LOGE(Tag, "Display submit failed");
-            vTaskDelay(pdMS_TO_TICKS(1000));
-        } else if (brightness != appliedBrightness && warhog_board_set_brightness(brightness) == ESP_OK) {
-            appliedBrightness = brightness;
-        }
+        present(brightness);
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(40));
     }
 }
@@ -505,8 +548,10 @@ void surveyTask(void *) {
     SurveyEngine engine(131072);
     Store store("/sdcard/warhog");
     const auto replayStarted = nowMs();
-    if (warhog_board_sd_ready())
+    if (warhog_board_sd_ready()) {
+        publishBoot({"reading journal", 10});
         store.open(engine, journalProgress, nullptr);
+    }
     // Counts and durations only. They show whether startup still scales with the card.
     ESP_LOGI(Tag, "Journal replay: events=%" PRIu64 " networks=%" PRIu32 " ready=%d ms=%" PRIu64,
              engine.sequence(), engine.progress().totalNetworks, int(store.ready()),
@@ -518,7 +563,10 @@ void surveyTask(void *) {
     // card before starting the radio delayed every boot as the journal grew.
     bool sealingRecovered = store.ready() && engine.sequence() != 0;
     activity(ui::Activity::Starting);
+    publishBoot({"starting radio", 65});
     bool radioReady = radioInit(config);
+    if (radioReady)
+        publishBoot({"checking channels", 85});
     bool paused = consumeSpectrumPause();
     const auto* analyser = installedImage(BootApp::Analyser);
     std::vector<uint8_t> channels;
@@ -548,6 +596,16 @@ void surveyTask(void *) {
         model.ownerReady = true;
         model.spectrumInstalled = analyser != nullptr;
         model.channelCount = uint8_t(channels.size());
+        if (!radioReady)
+            bootStatus = {"radio unavailable", bootStatus.progress, ui::BootResult::Failed};
+        else if (!store.ready())
+            bootStatus = {"journal offline", 100, ui::BootResult::Limited};
+        else if (model.gpsLink != ui::GpsLink::Ready)
+            bootStatus = {"GPS offline", 100, ui::BootResult::Limited};
+        else if (model.configError[0])
+            bootStatus = {"using defaults", 100, ui::BootResult::Limited};
+        else
+            bootStatus = {paused ? "survey paused" : "survey ready", 100, ui::BootResult::Ready};
     }
     surveyOwnerReady.store(true);
     ESP_LOGI(Tag, "Survey owner ready: radio=%d channels=%u ms=%" PRIu64, int(radioReady),
@@ -882,6 +940,7 @@ extern "C" void app_main() {
         ESP_LOGE(Tag, "GPS task allocation failed");
     }
     if (xTaskCreate(surveyTask, "survey", 12288, nullptr, 4, &surveyTaskHandle) != pdPASS) {
+        publishBoot({"survey unavailable", 0, ui::BootResult::Failed});
         activity(ui::Activity::RadioError);
         status("SURVEY TASK ALLOCATION FAILED");
         ESP_LOGE(Tag, "Survey task allocation failed");

@@ -55,7 +55,7 @@ target_link_libraries(network_tests PRIVATE warhog_core warhog_test_json)
 target_compile_options(network_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
 add_test(NAME network_lifecycle COMMAND network_tests)
 
-foreach(contract IN ITEMS ui sarge keyboard settings wifi_qr)
+foreach(contract IN ITEMS ui sarge keyboard settings wifi_qr boot_screen)
     add_executable(${contract}_tests ${contract}_tests.cpp)
     target_link_libraries(${contract}_tests PRIVATE warhog_ui)
     target_compile_options(${contract}_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)

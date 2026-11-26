@@ -1,6 +1,7 @@
 #include "analyser_boot.hpp"
 #include "c5_receiver.h"
 #include "screen_input.hpp"
+#include "warhog/boot_screen.hpp"
 #include "warhog/config.hpp"
 #include "warhog/spectrum_ui.hpp"
 #include "warhog_board.h"
@@ -51,16 +52,41 @@ extern "C" void app_main() {
     loadConfig(preferences, "/sdcard/warhog.json", error);
     ui::Canvas canvas(pixels);
     canvas.setDaylight(preferences.daylight);
-    screen.setStatus(returnArmed ? "STARTING RECEIVER" : "CHECK RECON IMAGE");
-    screen.render(canvas);
-    bool lit = warhog_board_present(pixels) == ESP_OK &&
-               warhog_board_set_brightness(preferences.brightness) == ESP_OK;
+    ui::BootScreen boot(ui::BootMode::Spectrum);
+    ui::BootStatus bootStatus{"starting receiver", 25};
+    bool booting = true, lit = false;
+    ScreenInput input(esp_timer_get_time() / 1000);
+    auto present = [&] {
+        if (warhog_board_present(pixels) != ESP_OK) return false;
+        if (!lit) lit = warhog_board_set_brightness(preferences.brightness) == ESP_OK;
+        return lit;
+    };
+    auto drawBoot = [&] {
+        boot.render(canvas, bootStatus, uint32_t(esp_timer_get_time() / 1000), preferences.reducedMotion);
+        if (!present()) return;
+        const auto shownAt = esp_timer_get_time() / 1000;
+        if (boot.presented(uint32_t(shownAt))) {
+            booting = false;
+            input = ScreenInput(shownAt);
+            ESP_LOGI("spectrum", "Boot: %s", bootStatus.line);
+        }
+    };
+    if (!returnArmed) {
+        bootStatus = {"check recon image", 25, ui::BootResult::Failed};
+        screen.setStatus("CHECK RECON IMAGE");
+    }
+    drawBoot();
 
     const bool receiverReady = returnArmed && c5_receiver_init();
-    if (returnArmed && !receiverReady)
+    if (receiverReady) {
+        bootStatus = {"tuning receiver", 50};
+        drawBoot();
+    } else if (returnArmed) {
+        bootStatus = {"receiver init failed", 25, ui::BootResult::Failed};
         screen.setStatus("RECEIVER INIT FAILED");
+    }
     bool configure = receiverReady, tuned = false;
-    ScreenInput input(esp_timer_get_time() / 1000);
+    bool touchArmed = false;
     int64_t nextCapture = 0;
     unsigned bursts = 0, misses = 0;
     int64_t observedFrom = 0;
@@ -68,7 +94,8 @@ extern "C" void app_main() {
         const int64_t now = esp_timer_get_time() / 1000;
         warhog_touch_t contact{};
         const bool valid = warhog_board_touch_read(&contact) == ESP_OK;
-        if (input.sample(now, valid, contact.pressed, contact.x, contact.y, lit)) {
+        if (!booting && valid && !contact.pressed) touchArmed = true;
+        if (input.sample(now, valid, contact.pressed, contact.x, contact.y, lit && touchArmed)) {
             const auto action = screen.touch(input.x(), input.y());
             if (action == ui::SpectrumAction::Exit) {
                 if (returnArmed || armReturnToRecon()) esp_restart();
@@ -77,7 +104,7 @@ extern "C" void app_main() {
                 configure = true;
             }
         }
-        if (input.idle(now, preferences.screenTimeoutSeconds)) {
+        if (!booting && input.idle(now, preferences.screenTimeoutSeconds)) {
             if (lit && warhog_board_set_brightness(0) == ESP_OK) {
                 screen.markGap();
                 lit = false;
@@ -91,6 +118,7 @@ extern "C" void app_main() {
             tuned = c5_receiver_tune(settings.centerMHz, settings.rateMHz,
                                      settings.autoGain ? -1 : settings.gainIndex, settings.filterMHz);
             if (tuned) {
+                if (booting) bootStatus = {"awaiting first frame", 75};
                 screen.setGainMax(c5_receiver_gain_max());
                 screen.setStatus(nullptr);
                 nextCapture = now;
@@ -99,19 +127,24 @@ extern "C" void app_main() {
                 ESP_LOGI("spectrum", "RX center=%d MHz rate=%d MS/s filter=%d MHz fft=%d gain=%d",
                          settings.centerMHz, settings.rateMHz, settings.filterMHz, settings.fftSize,
                          settings.autoGain ? -1 : settings.gainIndex);
-            } else screen.setStatus("TUNE FAILED / CHANGE SETUP");
-        }
-        if (tuned && !screen.frozen() && now >= nextCapture) {
+            } else {
+                if (booting) bootStatus = {"tune failed", 50, ui::BootResult::Failed};
+                screen.setStatus("TUNE FAILED / CHANGE SETUP");
+            }
+        } else if (tuned && !screen.frozen() && now >= nextCapture) {
             const auto count = static_cast<unsigned>(settings.fftSize);
             if (count <= sizeof(instrument.samples) / sizeof(instrument.samples[0]) &&
                 c5_receiver_capture(instrument.samples, count) &&
                 instrument.processor.process(instrument.samples, count, settings.rateMHz * 1000000U, instrument.frame)) {
                 screen.ingest(instrument.frame);
+                if (booting) bootStatus = {"first frame captured", 100, ui::BootResult::Ready};
                 ++bursts;
                 nextCapture = now + 80;
             } else {
                 screen.setStatus("MISSED CAPTURE / RETRYING");
                 ++misses;
+                if (booting && misses >= 3 && bootStatus.result == ui::BootResult::Working)
+                    bootStatus = {"retrying capture", 75, ui::BootResult::Limited};
                 nextCapture = now + 250;
             }
             if (now - observedFrom >= 10000) {
@@ -123,9 +156,11 @@ extern "C" void app_main() {
                 bursts = misses = 0;
             }
         }
-        screen.render(canvas);
-        if (warhog_board_present(pixels) == ESP_OK && !lit)
-            lit = warhog_board_set_brightness(preferences.brightness) == ESP_OK;
+        if (booting) drawBoot();
+        else {
+            screen.render(canvas);
+            present();
+        }
         vTaskDelay(pdMS_TO_TICKS(20));
     }
 }
