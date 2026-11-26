@@ -48,11 +48,11 @@ static SemaphoreHandle_t present_mutex, transfer_done, i2c_mutex;
 static uint16_t *dma_strip;
 static uint16_t *last_presented;
 static uint16_t valid_strip_mask;
-static bool panel_may_be_asleep;
+static bool panel_may_be_asleep, awaiting_lcd_completion;
 static sdmmc_card_t *sd_card;
 static esp_err_t sd_status = ESP_ERR_INVALID_STATE;
 static esp_err_t init_status = ESP_ERR_INVALID_STATE;
-static bool init_attempted, display_fault, uart_ready;
+static bool init_attempted, uart_ready;
 static QueueHandle_t gps_uart_events;
 
 static esp_err_t ch32_write(uint8_t reg, uint8_t value)
@@ -296,11 +296,26 @@ static esp_err_t set_backlight(uint8_t percent)
     return result;
 }
 
-esp_err_t warhog_board_set_brightness(uint8_t percent)
+/* The panel and its single DMA strip can be used again after a late callback.
+ * Poll under the same mutex as submission so exactly one caller consumes it. */
+static esp_err_t lock_display(void)
 {
     if (init_status != ESP_OK) return ESP_ERR_INVALID_STATE;
     if (xSemaphoreTake(present_mutex, pdMS_TO_TICKS(250)) != pdTRUE) return ESP_ERR_TIMEOUT;
-    esp_err_t result = ESP_OK;
+    if (awaiting_lcd_completion) {
+        if (xSemaphoreTake(transfer_done, 0) != pdTRUE) {
+            xSemaphoreGive(present_mutex);
+            return ESP_ERR_TIMEOUT;
+        }
+        awaiting_lcd_completion = false;
+    }
+    return ESP_OK;
+}
+
+esp_err_t warhog_board_set_brightness(uint8_t percent)
+{
+    esp_err_t result = lock_display();
+    if (result != ESP_OK) return result;
     if (percent == 0) {
         result = set_backlight(0);
         if (result == ESP_OK) {
@@ -334,10 +349,9 @@ static bool strip_row_matches(const uint16_t *frame, unsigned strip_y, unsigned 
 esp_err_t warhog_board_present(const uint16_t *rgb565)
 {
     if (!rgb565) return ESP_ERR_INVALID_ARG;
-    if (init_status != ESP_OK) return ESP_ERR_INVALID_STATE;
-    if (xSemaphoreTake(present_mutex, pdMS_TO_TICKS(250)) != pdTRUE) return ESP_ERR_TIMEOUT;
-    esp_err_t result = display_fault ? ESP_ERR_INVALID_STATE : ESP_OK;
-    for (unsigned y = 0; result == ESP_OK && y < NATIVE_HEIGHT; y += STRIP_ROWS) {
+    esp_err_t result = lock_display();
+    if (result != ESP_OK) return result;
+    for (unsigned y = 0; y < NATIVE_HEIGHT; y += STRIP_ROWS) {
         const uint16_t strip_bit = (uint16_t)(1U << (y / STRIP_ROWS));
         unsigned top = 0, bottom = WARHOG_SCREEN_HEIGHT;
         if (last_presented && (valid_strip_mask & strip_bit)) {
@@ -367,9 +381,10 @@ esp_err_t warhog_board_present(const uint16_t *rgb565)
             break;
         }
         if (xSemaphoreTake(transfer_done, pdMS_TO_TICKS(250)) != pdTRUE) {
-            /* DMA may still own the staging buffer. Keep it allocated and
-             * prohibit subsequent overwrites until reboot. */
-            display_fault = true;
+            /* DMA still owns the strip. The caller may reuse the source frame,
+             * so repaint this strip from the next frame once the callback arrives. */
+            awaiting_lcd_completion = true;
+            valid_strip_mask &= (uint16_t)~strip_bit;
             result = ESP_ERR_TIMEOUT;
             break;
         }

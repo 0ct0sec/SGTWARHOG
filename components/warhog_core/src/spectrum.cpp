@@ -41,6 +41,7 @@ void Sweep::reset(bool highBand) {
     for (auto &bank : columns_)
         std::fill_n(bank, Columns, SweepColumn{});
     misses_[0] = misses_[1] = 0;
+    strongestColumn_[0] = strongestColumn_[1] = -1;
 }
 
 int Sweep::dwellCount() const {
@@ -54,27 +55,29 @@ int Sweep::centerMHz() const {
     return lowMHz() + SweepEndInsetMHz + (dwell_ * distance + intervals / 2) / intervals;
 }
 
-void Sweep::advance(const Frame *frame) {
-    if (frame) {
-        const int centerKHz = centerMHz() * 1000;
+void Sweep::advance(const Dwell *dwell) {
+    if (dwell) {
+        constexpr int limit = SweepHalfWidthKHz * FftSize / (RateMHz * 1000);
         const int lowKHz = lowMHz() * 1000;
-        const int widthKHz = (highMHz() - lowMHz()) * 1000;
-        for (int i = 0; i < Columns; ++i) {
-            const int bin = i * (FftSize / Columns) + frame->binInColumn[i];
-            // Removing the burst mean suppresses DC. The overlapping neighbour
-            // measures these bins off centre, including a carrier exactly at the LO.
-            if (std::abs(bin - FftSize / 2) <= 1)
+        // Keep frequencies in units of 1/FftSize MHz through masking and binning.
+        const int center = (centerMHz() - lowMHz()) * FftSize;
+        const int width = (highMHz() - lowMHz()) * FftSize;
+        for (int bin = -limit; bin <= limit; ++bin) {
+            const int offset = center + bin * RateMHz;
+            if (std::abs(bin) <= 1 || offset < 0 || offset > width)
                 continue;
-            const int frequencyKHz = centerKHz - RateMHz * 500 +
-                                     (bin * RateMHz * 1000 + FftSize / 2) / FftSize;
-            const int offsetKHz = frequencyKHz - lowKHz;
-            if (std::abs(frequencyKHz - centerKHz) > SweepHalfWidthKHz ||
-                offsetKHz < 0 || offsetKHz > widthKHz)
-                continue;
-            const int dest = std::min(Columns - 1, offsetKHz * Columns / widthKHz);
+            const int dest = std::min(Columns - 1, offset * Columns / width);
+            const float power = (*dwell)[bin < 0 ? bin + FftSize : bin];
             auto &sample = columns_[writing_][dest];
-            if (!sample.frequencyKHz || frame->dbfs[i] > sample.dbfs)
-                sample = {frequencyKHz, frame->dbfs[i]};
+            // Empty columns always accept their first bin, including digital silence.
+            if (!sample.frequencyKHz || power > strongest_[dest]) {
+                strongest_[dest] = power;
+                sample.frequencyKHz = lowKHz + (offset * 1000 + FftSize / 2) / FftSize;
+                sample.dbfs = static_cast<int8_t>(std::lround(dbfs(power)));
+                int &peak = strongestColumn_[writing_];
+                if (sample.dbfs > FloorDbfs && (peak < 0 || power > strongest_[peak]))
+                    peak = dest;
+            }
         }
     } else {
         ++misses_[writing_];
@@ -86,6 +89,7 @@ void Sweep::advance(const Frame *frame) {
         writing_ = 1 - writing_;
         std::fill_n(columns_[writing_], Columns, SweepColumn{});
         misses_[writing_] = 0;
+        strongestColumn_[writing_] = -1;
     }
 }
 
@@ -213,9 +217,7 @@ void Processor::findPeaks(unsigned count, Frame &out) {
     }
 }
 
-bool Processor::process(const uint32_t *words, unsigned count, unsigned rateHz, Frame &out) {
-    if (!words || !rateHz || (count != 256 && count != 512 && count != 1024))
-        return false;
+void Processor::computePower(const uint32_t *words, unsigned count, Frame *metadata) {
     if (!tableReady_) {
         for (unsigned i = 0; i < MaxSamples / 4; ++i)
             cosineQuarter_[i] = std::cos(Tau * i / MaxSamples);
@@ -224,9 +226,8 @@ bool Processor::process(const uint32_t *words, unsigned count, unsigned rateHz, 
     }
 
     int sumI = 0, sumQ = 0;
-    out.clipped = false;
-    out.gainIndex = static_cast<uint8_t>(words[count / 2] >> 20);
-    out.gainChanged = false;
+    bool clipped = false, gainChanged = false;
+    const auto gainIndex = static_cast<uint8_t>(words[count / 2] >> 20);
     for (unsigned i = 0; i < count; ++i) {
         const int inPhase = signed10(words[i]);
         const int quadrature = signed10(words[i] >> 10);
@@ -234,8 +235,13 @@ bool Processor::process(const uint32_t *words, unsigned count, unsigned rateHz, 
         imag_[i] = quadrature;
         sumI += inPhase;
         sumQ += quadrature;
-        out.clipped |= inPhase == -512 || inPhase == 511 || quadrature == -512 || quadrature == 511;
-        out.gainChanged |= static_cast<uint8_t>(words[i] >> 20) != out.gainIndex;
+        clipped |= inPhase == -512 || inPhase == 511 || quadrature == -512 || quadrature == 511;
+        gainChanged |= static_cast<uint8_t>(words[i] >> 20) != gainIndex;
+    }
+    if (metadata) {
+        metadata->clipped = clipped;
+        metadata->gainChanged = gainChanged;
+        metadata->gainIndex = gainIndex;
     }
     const float meanI = static_cast<float>(sumI) / count;
     const float meanQ = static_cast<float>(sumQ) / count;
@@ -245,18 +251,28 @@ bool Processor::process(const uint32_t *words, unsigned count, unsigned rateHz, 
         imag_[i] = (imag_[i] - meanQ) * window;
     }
     fft(count);
-    out.binHz = static_cast<float>(rateHz) / count;
-    out.rbwHz = 1.5f * out.binHz; // Equivalent noise bandwidth of the periodic Hann.
-
     // Coherent gain is 1/2. A complex sinusoid of magnitude 512 is 0 dBFS.
     const float scale = 2.0f / (count * FullScale);
     const float powerScale = scale * scale;
-    unsigned peak = 0;
-    for (unsigned i = 0; i < count; ++i) {
+    for (unsigned i = 0; i < count; ++i)
         real_[i] = (real_[i] * real_[i] + imag_[i] * imag_[i]) * powerScale;
-        if (real_[i] > real_[peak])
-            peak = i;
-    }
+}
+
+bool Processor::processSweep(const uint32_t *words, unsigned count, Sweep::Dwell &out) {
+    if (!words || count != out.size())
+        return false;
+    computePower(words, count, nullptr);
+    std::copy_n(real_, count, out.begin());
+    return true;
+}
+
+bool Processor::process(const uint32_t *words, unsigned count, unsigned rateHz, Frame &out) {
+    if (!words || !rateHz || (count != 256 && count != 512 && count != 1024))
+        return false;
+    computePower(words, count, &out);
+    out.binHz = static_cast<float>(rateHz) / count;
+    out.rbwHz = 1.5f * out.binHz; // Equivalent noise bandwidth of the periodic Hann.
+    const unsigned peak = static_cast<unsigned>(std::max_element(real_, real_ + count) - real_);
     for (unsigned column = 0; column < Columns; ++column) {
         const unsigned width = count / Columns;
         const unsigned first = (column * width + count / 2) % count;

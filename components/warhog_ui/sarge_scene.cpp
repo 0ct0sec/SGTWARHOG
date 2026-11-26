@@ -550,12 +550,16 @@ void drawFar(const SceneView& scene) {
     // The far layer moves 4 pixels for every 25 of his.
     const int scroll = floorDiv(scene.camera * 4, 25);
     const int left = floorDiv(scroll - scene.width / 2, SceneCell) * SceneCell;
-    int previous = 0;
+    const auto heightInCells = [](uint8_t biome, int layerX) {
+        return (farHeight(biome, layerX) + SceneCell - 1) / SceneCell;
+    };
+    // The first visible column also connects to the ridge just outside the window.
+    const int before = left - SceneCell;
+    int previous = heightInCells(biomeAt(scene, before * 25 / 4), before);
     for (int column = 0; column * SceneCell < scene.width; ++column) {
         const int layerX = left + column * SceneCell;
         const uint8_t biome = biomeAt(scene, layerX * 25 / 4);
-        const int height = (farHeight(biome, layerX) + SceneCell - 1) / SceneCell;
-        if (column == 0) previous = height;
+        const int height = heightInCells(biome, layerX);
         const int top = std::max(height, previous);
         grid.fillRect(column, -top, 1, std::abs(height - previous) + 1, ridge);
         previous = height;
@@ -576,7 +580,7 @@ void drawFar(const SceneView& scene) {
         const int layerX = k * Slot + static_cast<int>(r % 90u);
         if (static_cast<Biome>(biomeAt(scene, layerX * 25 / 4)) != Biome::Meadow || (r >> 8) % 2u) continue;
         const int sx = floorDiv(layerX - left, SceneCell);
-        const int base = grid.row(scene.horizon - farHeight(static_cast<uint8_t>(Biome::Meadow), layerX));
+        const int base = -heightInCells(static_cast<uint8_t>(Biome::Meadow), left + sx * SceneCell);
         grid.fillRect(sx, base - 8, 1, 8, ridge);
         grid.fillRect(sx - 1, base - 5, 3, 1, ridge);
         if (scene.still || ((scene.nowMs / 700u + static_cast<uint32_t>(k)) & 1u))

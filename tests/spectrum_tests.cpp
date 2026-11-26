@@ -185,8 +185,8 @@ void silenceClippingAndErrors(Processor &dsp) {
 }
 
 void sweepCoverage() {
-    Frame constant{};
-    std::fill_n(constant.dbfs, Columns, -80);
+    Sweep::Dwell constant;
+    constant.fill(1.0e-8f);
     Sweep sweep;
     for (bool high : {false, true}) {
         sweep.reset(high);
@@ -211,7 +211,9 @@ void sweepCoverage() {
             const auto &sample = sweep.column(col);
             const int offsetKHz = sample.frequencyKHz - sweep.lowMHz() * 1000;
             assert(offsetKHz >= 0 && offsetKHz <= widthKHz);
-            assert(std::min(Columns - 1, offsetKHz * Columns / widthKHz) == col);
+            const double columnKHz = double(widthKHz) / Columns;
+            // The index uses the exact bin frequency; the reported kHz is rounded.
+            assert(offsetKHz >= col * columnKHz - 0.5 && offsetKHz <= (col + 1) * columnKHz + 0.5);
             assert(sample.dbfs == -80 && sweep.peakNear(col) == -1);
         }
 
@@ -224,7 +226,7 @@ void sweepCoverage() {
         assert(sweep.column(Columns - 1).frequencyKHz && sweep.missedDwells() == 1);
         while (sweep.passes() == 2)
             sweep.advance(nullptr);
-        assert(sweep.missedDwells() == sweep.dwellCount());
+        assert(sweep.missedDwells() == sweep.dwellCount() && sweep.strongestColumn() == -1);
         for (int col = 0; col < Columns; ++col)
             assert(!sweep.column(col).frequencyKHz);
     }
@@ -232,7 +234,7 @@ void sweepCoverage() {
 
 void sweptTones(Processor &dsp) {
     Sweep sweep;
-    Frame frame{};
+    Sweep::Dwell dwell{};
     std::array<uint32_t, Sweep::FftSize> words;
     for (bool high : {false, true}) {
         sweep.reset(high);
@@ -248,8 +250,8 @@ void sweptTones(Processor &dsp) {
                         signal += std::polar(160.0, Tau * offsetKHz * t / 20000);
                     words[t] = pack(std::lround(signal.real()), std::lround(signal.imag()));
                 }
-                assert(dsp.process(words.data(), words.size(), Rate, frame));
-                sweep.advance(&frame);
+                assert(dsp.processSweep(words.data(), words.size(), dwell));
+                sweep.advance(&dwell);
             }
             int peak = 0;
             for (int col = 1; col < Columns; ++col)
@@ -266,18 +268,70 @@ void sweptTones(Processor &dsp) {
 
 void nearbySweepPeaks() {
     Sweep sweep;
-    Frame frame{};
-    std::fill_n(frame.dbfs, Columns, -100);
-    // At 2405 MHz, these native-column winners land in panorama columns 19, 23, 24.
-    frame.dbfs[144] = -25;
-    frame.dbfs[160] = frame.dbfs[164] = -12;
-    sweep.advance(&frame);
+    Sweep::Dwell dwell;
+    dwell.fill(1.0e-10f);
+    // At 2405 MHz, these native bins land in panorama columns 19, 23, 24.
+    dwell[32] = 0.00316f;
+    dwell[64] = dwell[72] = 0.0631f;
+    sweep.advance(&dwell);
     assert(sweep.peakNear(19) == 19); // A weaker peak under the finger stays selected.
     assert(sweep.peakNear(20) == 19);
     assert(sweep.peakNear(21) == 23); // Equal distance chooses the stronger peak.
     assert(sweep.peakNear(24) == 24); // Keep the touched bin on a rounded plateau.
     assert(sweep.peakNear(30) == -1); // Outside the snap radius.
     assert(sweep.peakNear(35) == -1); // No samples from the next dwell yet.
+}
+
+void sweepBinBoundaries(Processor &dsp) {
+    Sweep sweep;
+    Sweep::Dwell dwell{};
+    std::array<uint32_t, Sweep::FftSize> words;
+    auto tone = [&](int bin) {
+        for (unsigned t = 0; t < words.size(); ++t) {
+            const auto sample = std::polar(256.0, Tau * bin * t / words.size());
+            words[t] = pack(std::lround(sample.real()), std::lround(sample.imag()));
+        }
+        assert(dsp.processSweep(words.data(), words.size(), dwell));
+    };
+    // A trace pixel groups bins 46 and 47, but they straddle two panorama columns.
+    // Hann windowing puts half the tone amplitude in the immediate neighbour.
+    tone(47);
+    sweep.advance(&dwell);
+    assert(sweep.column(20).frequencyKHz == 2406797 && sweep.column(20).dbfs == -12);
+    assert(sweep.column(21).frequencyKHz == 2406836 && sweep.column(21).dbfs == -6);
+
+    for (bool high : {false, true}) {
+        sweep.reset(high);
+        while (sweep.dwellIndex() + 1 < sweep.dwellCount())
+            sweep.advance(nullptr);
+        // The stronger bin immediately outside the upper band edge shares its
+        // trace pixel with the valid edge bin. Only the edge bin enters the panorama.
+        tone(129);
+        sweep.advance(&dwell);
+        assert(sweep.column(Columns - 1).frequencyKHz == sweep.highMHz() * 1000);
+        assert(sweep.column(Columns - 1).dbfs == -12);
+    }
+
+    sweep.reset(false);
+    dwell.fill(0.f);
+    dwell[32] = 0.120f;
+    dwell[33] = 0.125f; // Both display -9 dBFS. Keep the stronger bin's frequency.
+    dwell[64] = 0.130f; // Another panorama column also displays -9 dBFS and wins overall.
+    sweep.advance(&dwell);
+    assert(sweep.column(19).frequencyKHz == 2406289 && sweep.column(19).dbfs == -9);
+    assert(sweep.strongestColumn() == 23 && sweep.column(23).dbfs == -9);
+    while (!sweep.passes())
+        sweep.advance(nullptr);
+    const auto shownPeak = sweep.strongestColumn();
+    dwell[32] = 1.f;
+    sweep.advance(&dwell);
+    assert(shownPeak == 23 && sweep.strongestColumn() == shownPeak);
+    while (sweep.passes() == 1)
+        sweep.advance(nullptr);
+    assert(sweep.strongestColumn() == 19 && sweep.column(19).dbfs == 0);
+    const auto saved = dwell;
+    assert(!dsp.processSweep(nullptr, words.size(), dwell));
+    assert(!dsp.processSweep(words.data(), 256, dwell) && saved == dwell);
 }
 } // namespace
 
@@ -293,4 +347,5 @@ int main() {
     sweepCoverage();
     sweptTones(dsp);
     nearbySweepPeaks();
+    sweepBinBoundaries(dsp);
 }

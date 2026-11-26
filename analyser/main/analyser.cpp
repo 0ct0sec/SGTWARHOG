@@ -19,6 +19,7 @@ struct Instrument {
     ui::SpectrumUi screen;
     spectrum::Processor processor;
     spectrum::Frame frame{};
+    spectrum::Sweep::Dwell dwell{};
     uint32_t samples[1024]{};
 
     bool capture(unsigned count, unsigned rateMHz) {
@@ -51,14 +52,15 @@ struct SweepAcquisition {
         if (esp_timer_get_time() < captureAtUs) return false;
         const auto& sweep = screen.sweep();
         const int center = sweep.centerMHz();
-        const bool captured = tuned && instrument.capture(Sweep::FftSize, Sweep::RateMHz);
+        const bool captured = tuned && c5_receiver_capture(instrument.samples, Sweep::FftSize) &&
+                              instrument.processor.processSweep(instrument.samples, Sweep::FftSize, instrument.dwell);
         if (!captured)
             screen.setStatus(tuned ? "SWEEP CAPTURE MISSED" : "SWEEP TUNE FAILED");
         const auto finishedUs = esp_timer_get_time();
         const auto elapsedMs = (finishedUs - passStartedUs) / 1000;
         ESP_LOGD("spectrum", "Sweep dwell center=%d MHz at_ms=%lld captured=%d",
                  center, static_cast<long long>(finishedUs / 1000), int(captured));
-        screen.finishSweepDwell(captured ? &instrument.frame : nullptr, elapsedMs);
+        screen.finishSweepDwell(captured ? &instrument.dwell : nullptr, elapsedMs);
         if (sweep.dwellIndex() == 0) {
             const unsigned misses = unsigned(sweep.missedDwells());
             const unsigned bursts = unsigned(sweep.dwellCount()) - misses;

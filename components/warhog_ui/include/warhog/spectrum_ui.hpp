@@ -24,7 +24,7 @@ public:
     const SpectrumSettings& settings() const { return settings_; }
     bool sweeping() const { return sweeping_; }
     const spectrum::Sweep& sweep() const { return sweep_; }
-    void finishSweepDwell(const spectrum::Frame* frame, uint64_t passElapsedMs);
+    void finishSweepDwell(const spectrum::Sweep::Dwell* dwell, uint64_t passElapsedMs);
     bool frozen() const { return capture_ == Capture::Frozen || capture_ == Capture::Triggered; }
     bool triggerArmed() const { return capture_ == Capture::Armed; }
     int triggerDbfs() const { return triggerDbfs_; }

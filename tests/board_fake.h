@@ -26,15 +26,26 @@ typedef void *SemaphoreHandle_t;
 typedef void *QueueHandle_t;
 enum { pdTRUE = 1, pdFALSE = 0 };
 #define pdMS_TO_TICKS(ms) (ms)
-static bool fake_mutex_busy;
+static bool fake_mutex_busy, fake_transfer_done;
 static unsigned fake_lock_calls, fake_unlock_calls;
 static inline SemaphoreHandle_t xSemaphoreCreateMutex(void) { return (void *)1; }
 static inline SemaphoreHandle_t xSemaphoreCreateBinary(void) { return (void *)2; }
 static inline int xSemaphoreTake(SemaphoreHandle_t m, unsigned ticks) {
-    (void)m; (void)ticks; ++fake_lock_calls; return !fake_mutex_busy;
+    (void)ticks;
+    ++fake_lock_calls;
+    if (m == (void *)2) {
+        const bool ready = fake_transfer_done;
+        fake_transfer_done = false;
+        return ready;
+    }
+    return !fake_mutex_busy;
 }
 static inline void xSemaphoreGive(SemaphoreHandle_t m) { (void)m; ++fake_unlock_calls; }
-static inline void xSemaphoreGiveFromISR(SemaphoreHandle_t m, BaseType_t *wake) { (void)m; *wake = 0; }
+static inline void xSemaphoreGiveFromISR(SemaphoreHandle_t m, BaseType_t *wake) {
+    assert(m == (void *)2 && !fake_transfer_done);
+    fake_transfer_done = true;
+    *wake = 0;
+}
 static unsigned fake_delayed_ticks;
 static inline void vTaskDelay(unsigned ticks) { fake_delayed_ticks += ticks; }
 
@@ -178,9 +189,11 @@ typedef struct { int dc_gpio_num, cs_gpio_num, pclk_hz, lcd_cmd_bits, lcd_param_
     bool (*on_color_trans_done)(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t *, void *);
     void *user_ctx; } esp_lcd_panel_io_spi_config_t;
 typedef struct { int reset_gpio_num, rgb_ele_order, data_endian, bits_per_pixel; } esp_lcd_panel_dev_config_t;
+static esp_lcd_panel_io_spi_config_t fake_lcd_io;
+static bool fake_defer_completion;
 static inline esp_err_t esp_lcd_new_panel_io_spi(esp_lcd_spi_bus_handle_t b,
                       const esp_lcd_panel_io_spi_config_t *c, esp_lcd_panel_io_handle_t *io) {
-    (void)b; (void)c; (void)io; return ESP_OK;
+    (void)b; (void)io; fake_lcd_io = *c; return ESP_OK;
 }
 static inline esp_err_t esp_lcd_new_panel_st7789(esp_lcd_panel_io_handle_t io,
                        const esp_lcd_panel_dev_config_t *c, esp_lcd_panel_handle_t *p) {
@@ -214,5 +227,7 @@ static inline esp_err_t esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t p, int 
         memcpy(&fake_panel_ram[y][left], (const uint16_t *)pixels + (y - top) * width, width * sizeof(uint16_t));
     ++fake_bitmap_count;
     fake_bitmap_pixels += width * (bottom - top);
+    if (!fake_defer_completion)
+        fake_lcd_io.on_color_trans_done(NULL, NULL, fake_lcd_io.user_ctx);
     return ESP_OK;
 }

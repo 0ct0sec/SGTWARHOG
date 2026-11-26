@@ -874,38 +874,41 @@ void checkPictureMoves() {
     assert(rig.until(10000, [&] { return rig.sarge.gag() != Gag::None; }));
 }
 
-void checkLandmarkParallax() {
+void checkSceneryParallax() {
     constexpr int W = WideW, H = WideH;
-    const auto render = [](std::array<uint16_t, W * H>& pixels, Biome biome, int camera, uint32_t ms, bool still) {
+    const auto render = [](auto draw, std::array<uint16_t, W * H>& pixels, Biome biome, int camera, uint32_t ms, bool still) {
         Canvas canvas(pixels.data(), W, H);
         canvas.clear();
         std::array<uint8_t, 5> biomes;
         biomes.fill(static_cast<uint8_t>(biome));
-        drawLandmarks({canvas, 0, 0, W, H, H - GroundHeight, camera, floorDiv(camera, SegmentLength),
-                       biomes.data(), ms, still, Classic.pig.body});
+        draw({canvas, 0, 0, W, H, H - GroundHeight, camera, floorDiv(camera, SegmentLength),
+              biomes.data(), ms, still, Classic.pig.body});
     };
     std::array<uint16_t, W * H> base{}, moved{};
     for (Biome biome : {Biome::Board, Biome::Meadow, Biome::Road, Biome::Waste}) {
         // The camera is stationary. Each mechanism has several distinct poses, or a single
         // fixed one in reduced motion, even when its scene receives a non-zero clock.
-        render(base, biome, 0, 0, false);
+        render(drawLandmarks, base, biome, 0, 0, false);
         assert(std::count(base.begin(), base.end(), Classic.background) < W * H);
         unsigned changes = 0;
         for (unsigned i = 1; i <= 12; ++i) {
-            render(moved, biome, 0, i * 160, false);
+            render(drawLandmarks, moved, biome, 0, i * 160, false);
             changes += moved != base;
         }
         assert(changes >= 6);
-        render(moved, biome, 0, 9193, true);
+        render(drawLandmarks, moved, biome, 0, 9193, true);
         assert(base == moved);
-        // Track a one-block pan across slot edges in both halves of the world. This catches
-        // landmarks popping into view after their tip or outer cable support is already visible.
-        for (int camera = -700; camera <= 700; camera += 9) {
-            render(base, biome, camera, 543, false);
-            render(moved, biome, camera + 3 * SceneCell, 543, false);
-            for (int y = 0; y < H; ++y)
-                assert(std::equal(base.begin() + y * W + SceneCell, base.begin() + (y + 1) * W, moved.begin() + y * W));
-        }
+        // Every overlapping pixel must survive a pan, including clipped rooflines and cables.
+        const auto checkPan = [&](auto draw, int cameraStep, int screenStep) {
+            for (int camera = -700; camera <= 700; camera += 9) {
+                render(draw, base, biome, camera, 543, false);
+                render(draw, moved, biome, camera + cameraStep, 543, false);
+                for (int y = 0; y < H; ++y)
+                    assert(std::equal(base.begin() + y * W + screenStep, base.begin() + (y + 1) * W, moved.begin() + y * W));
+            }
+        };
+        checkPan(drawFar, 25, 4);
+        checkPan(drawLandmarks, 3 * SceneCell, SceneCell);
     }
 }
 
@@ -1022,7 +1025,7 @@ int main() {
     checkJumpOnlyHooves();
     checkStillness();
     checkPictureMoves();
-    checkLandmarkParallax();
+    checkSceneryParallax();
     checkRoutinesFinish();
     checkLongRun();
     std::cout << "Companion contracts: " << LineCount << " lines that fit, clipping, both schemes, reactions, rest, travel, stillness\n";

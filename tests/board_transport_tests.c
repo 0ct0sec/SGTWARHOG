@@ -8,6 +8,8 @@ static void reset_fake(void) {
     free(dma_strip); dma_strip = NULL;
     free(last_presented); last_presented = NULL;
     valid_strip_mask = 0;
+    awaiting_lcd_completion = false;
+    fake_transfer_done = fake_defer_completion = false;
     panel_may_be_asleep = false;
     fake_panel_command_count = fake_bitmap_count = 0;
     fake_bitmap_pixels = 0;
@@ -169,6 +171,32 @@ static void display_update_contracts(void) {
     check_panel_pixels(frame);
 }
 
+static void delayed_display_completion(void) {
+    static uint16_t frame[WARHOG_SCREEN_WIDTH * WARHOG_SCREEN_HEIGHT];
+    reset_fake();
+    assert(warhog_board_init() == ESP_OK && warhog_board_present(frame) == ESP_OK);
+    const unsigned first_frame = fake_bitmap_count;
+
+    frame[STRIP_ROWS] = 0x1234;
+    fake_defer_completion = true;
+    assert(warhog_board_present(frame) == ESP_ERR_TIMEOUT);
+    assert(fake_bitmap_count == first_frame + 1 && dma_strip[0] == 0x3412);
+
+    /* The caller reuses the frame while the LCD still owns the first update. */
+    frame[STRIP_ROWS] = 0;
+    frame[0] = 0x5678;
+    assert(warhog_board_present(frame) == ESP_ERR_TIMEOUT);
+    assert(dma_strip[0] == 0x3412 && fake_bitmap_count == first_frame + 1);
+    assert(warhog_board_set_brightness(0) == ESP_ERR_TIMEOUT && fake_panel_command_count == 0);
+
+    fake_lcd_io.on_color_trans_done(NULL, NULL, fake_lcd_io.user_ctx);
+    fake_defer_completion = false;
+    assert(warhog_board_present(frame) == ESP_OK && fake_bitmap_count == first_frame + 3);
+    check_panel_pixels(frame);
+    assert(warhog_board_present(frame) == ESP_OK && fake_bitmap_count == first_frame + 3);
+    assert(warhog_board_set_brightness(0) == ESP_OK);
+}
+
 static void uart_contracts(void) {
     uint8_t data[256];
     reset_fake();
@@ -295,6 +323,7 @@ int main(void) {
     onboard_probe_contracts();
     display_power_contracts();
     display_update_contracts();
+    delayed_display_completion();
     uart_contracts();
     ddc_contracts();
     battery_contracts();

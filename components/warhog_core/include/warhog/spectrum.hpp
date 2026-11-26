@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 namespace warhog::spectrum {
@@ -35,6 +36,7 @@ struct SweepColumn {
 class Sweep {
   public:
     static constexpr int RateMHz = 20, FilterMHz = 20, FftSize = 512;
+    using Dwell = std::array<float, FftSize>; // Linear bin powers in FFT order, DC at index zero.
     void reset(bool highBand);
     int lowMHz() const { return highBand_ ? 5150 : 2400; }
     int highMHz() const { return highBand_ ? 5895 : 2483; }
@@ -42,16 +44,18 @@ class Sweep {
     int dwellIndex() const { return dwell_; } // Zero-based index of the next dwell.
     int centerMHz() const;
     unsigned passes() const { return passes_; }
-    // Submit one dwell at centerMHz() with the profile above. A null frame marks a miss.
-    void advance(const Frame *frame);
+    // Submit one dwell at centerMHz() with the profile above. A null dwell marks a miss.
+    void advance(const Dwell *dwell);
     // Show the first pass as it arrives; keep later passes stable until the next one finishes.
     const SweepColumn &column(int index) const { return columns_[visibleBank()][index]; }
     int missedDwells() const { return misses_[visibleBank()]; }
+    int strongestColumn() const { return strongestColumn_[visibleBank()]; }
     int peakNear(int column) const; // Nearby peak in this measured segment, or -1.
 
   private:
     SweepColumn columns_[2][Columns]{};
-    int misses_[2]{};
+    float strongest_[Columns]{}; // Unrounded maxima for the pass being assembled.
+    int misses_[2]{}, strongestColumn_[2]{-1, -1};
     bool highBand_ = false;
     int writing_ = 0, dwell_ = 0;
     unsigned passes_ = 0;
@@ -65,6 +69,7 @@ class Processor {
     // Returns false on invalid inputs and leaves out untouched. Use one instance
     // per worker; its FFT workspace is owned by the instance.
     bool process(const uint32_t *words, unsigned count, unsigned rateHz, Frame &out);
+    bool processSweep(const uint32_t *words, unsigned count, Sweep::Dwell &out);
 
   private:
     static constexpr unsigned MaxSamples = 1024;
@@ -73,6 +78,7 @@ class Processor {
     bool tableReady_ = false;
     float cosine(unsigned phase) const;
     void fft(unsigned count);
+    void computePower(const uint32_t *words, unsigned count, Frame *metadata);
     void findPeaks(unsigned count, Frame &out);
 };
 

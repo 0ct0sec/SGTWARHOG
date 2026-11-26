@@ -261,6 +261,15 @@ void inspectFrozenWaterfall() {
     expectLabel(earlier, 133, 39, "CLIP", p.onAccent, p.accent);
     assert(earlier[1 + 31 + 115 * ui::Width] == p.text);
     assert(earlier[1 + 294 + 115 * ui::Width] == p.text);
+    s.touch(120, 165); // Reading the frequency, median or gain must preserve this burst.
+    s.touch(280, 178);
+    s.touch(30, 192);
+    assert(render(s) == earlier);
+    s.setStatus("CAPTURE FAILED");
+    const auto fault = render(s);
+    s.touch(275, 192); // The fault strip replaces the history controls.
+    assert(render(s) == fault);
+    s.setStatus(nullptr);
     s.touch(195, 192); // Step back through the gap, counting observed bursts only.
     auto older = render(s);
     expectLabel(older, 8, 162, "M 2412.781 MHz   -100 dBFS", p.text);
@@ -391,7 +400,9 @@ void sweepPeakDrillDown(bool highBand) {
     assert(s.touch(100, 80) == SpectrumAction::None); // Waiting for the first dwell.
     assert(s.touch(280, 20) == SpectrumAction::Exit);
     const int center = s.sweep().centerMHz();
-    auto dwell = signal(144, 1); // Exactly 1.25 MHz above the sweep dwell's LO.
+    spectrum::Sweep::Dwell dwell{};
+    dwell[32] = 0.125f; // -9 dBFS, exactly 1.25 MHz above the sweep dwell's LO.
+    dwell[dwell.size() - 64] = 0.12f; // A weaker peak to its left rounds to the same level.
     s.finishSweepDwell(&dwell, 1000);
     s.touch(200, 220);
     assert(s.frozen());
@@ -440,8 +451,8 @@ void sweepPeakDrillDown(bool highBand) {
 void sweepPeakAtPlotEdge() {
     SpectrumUi s;
     s.touch(210, 15);
-    auto dwell = signal(64, 12); // -5 MHz from the first LO, at the lower band limit.
-    dwell.dbfs[64] = 0;
+    spectrum::Sweep::Dwell dwell{};
+    dwell[dwell.size() - 128] = 1.f; // -5 MHz from the first LO, at the lower band limit.
     s.finishSweepDwell(&dwell, 1000);
     assert(render(s)[1 + 34 + 46 * ui::Width] == ui::Classic.text);
     assert(s.touch(34, 46) == SpectrumAction::Reconfigure); // Outer tip of the peak chevron.
@@ -451,7 +462,7 @@ void shownTimeFollowsVisiblePass() {
     SpectrumUi s;
     s.touch(210, 15);
     s.touch(120, 220);
-    auto dwell = signal(144, 1);
+    spectrum::Sweep::Dwell dwell{};
     s.finishSweepDwell(&dwell, 30);
     expectLabel(render(s), 8, 175, "SHOWN 1/124 DWELLS   0.03 s", ui::Classic.secondary);
     for (int i = 2; i <= 124; ++i) s.finishSweepDwell(&dwell, i * 30);
