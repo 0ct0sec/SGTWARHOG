@@ -719,7 +719,7 @@ void Sarge::drawBalloon(Canvas& canvas, int x, int y, int width, int height, con
 
     const int toSnout = pig.faceRight ? 1 : -1;
     const int headX = pig.x + toSnout * 8 * pig.cell;
-    const int headTop = pig.y - (63 + pig.legs) * pig.cell * pig.stretch / 768;
+    const int headTop = pig.y - 63 * pig.cell * pig.stretch / 768;
     const int bx = std::clamp(headX - w / 2, x + 2, std::max(x + 2, x + width - 2 - w));
     const int by = std::clamp(headTop - 6 - h, y + 2, std::max(y + 2, y + height - GroundHeight - h));
     const int bottom = by + h;

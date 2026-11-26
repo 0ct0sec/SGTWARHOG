@@ -7,16 +7,9 @@ namespace warhog::ui {
 class Canvas;
 struct Model;
 
-// Measured in the same square blocks as the face. Positive reach moves right on screen.
-struct HoofPose {
-    static constexpr int RestOffset = 10; // Blocks from the body centre to either sole.
-    int8_t reach = 0;
-    uint8_t lift = 0;
-};
-
 // One frame of the character. The geometry is the donor's and these fields pose it.
 struct PigSprite {
-    int x = 0, y = 0;            // Screen pixel under the middle of the body, at ground level.
+    int x = 0, y = 0;            // Screen pixel just below the middle of the belly.
     uint8_t cell = 3;            // Pixels per authored block. The donor draws at 3.
     int16_t stretch = 256;       // Height in 1/256. The width gives part of the difference back.
     char ears[2] = {'?', '?'};   // Left and right as they appear on screen.
@@ -28,8 +21,7 @@ struct PigSprite {
     int8_t earLift[2] = {0, 0};  // Authored pixels. Positive raises that ear.
     int8_t headDrop = 0;         // Authored pixels the head sinks into the body. Negative lifts it.
     int8_t hatLift = 0;          // Authored pixels the headwear floats above the head.
-    uint8_t legs = 0;            // Leg length in authored pixels. 0 rests the belly on the ground.
-    HoofPose feet[2] = {};       // Screen left, then screen right.
+    bool showHoofTips = false;   // A single row peeks out in mid-jump.
     uint8_t cosmetic = 0;
 };
 // hueMs steps the HYPE look through its inks.
@@ -229,6 +221,7 @@ private:
     float home_ = 0; // Where the camera lets him settle. Not always the middle of the window.
     uint8_t depthGoal_ = 2;
     bool faceRight_ = true, grounded_ = true, follow_ = true, standing_ = true, backward_ = false;
+    bool hopping_ = false; // From a scripted takeoff until first contact.
     bool asleep_ = false, traveling_ = false, tailFlip_ = false;
 
     // Face. A zero leaves the mood's own character in place.

@@ -282,73 +282,41 @@ void checkSpriteMatchesDonorPath() {
     Canvas c(guarded.data() + 1);
     for (int x : {-400, -40, 0, 160, 330, 700}) for (int y : {-300, 0, 120, 250, 600}) for (uint8_t cell = 1; cell <= 6; ++cell) {
         PigSprite far;
-        far.x = x; far.y = y; far.cell = cell; far.legs = 6; far.stretch = cell & 1 ? 180 : 330; far.cosmetic = 7;
+        far.x = x; far.y = y; far.cell = cell; far.showHoofTips = true; far.stretch = cell & 1 ? 180 : 330; far.cosmetic = 7;
         drawPigSprite(c, far, 0);
     }
     assert(guarded.front() == 0xBEEF && guarded.back() == 0xBEEF);
 }
 
-// Read the footprint from the rendered pixels. Each run is a filled span on the belly's block grid.
-using HoofSpan = std::pair<int, int>; // first block, one past last block, relative to sprite center
-std::vector<HoofSpan> hoofRow(const Canvas& canvas, const PigSprite& pig, int row) {
-    std::vector<HoofSpan> spans;
-    const uint16_t ink = canvas.palette().pig.body;
-    const int top = pig.y - row * pig.cell;
-    for (int block = -22; block < 22; ++block) {
-        const int left = pig.x + block * pig.cell;
-        const uint16_t color = canvas.readPixel(left, top);
-        assert(color == ink || color == canvas.palette().background);
-        for (int y = top; y < top + pig.cell; ++y)
-            for (int x = left; x < left + pig.cell; ++x)
-                assert(canvas.readPixel(x, y) == color);
-        if (color != ink) continue;
-        if (!spans.empty() && spans.back().second == block) spans.back().second = block + 1;
-        else spans.emplace_back(block, block + 1);
-    }
-    return spans;
-}
-
-void checkBipedHooves() {
-    std::array<uint16_t, Width * Height> pixels{};
-    Canvas canvas(pixels.data());
+void checkHoofTipPixels() {
+    std::array<uint16_t, Width * Height> bare{}, jumping{};
+    Canvas a(bare.data()), b(jumping.data());
     PigSprite pig;
     pig.x = Width / 2;
     pig.y = Height / 2;
-    pig.legs = 9;
-    for (bool right : {false, true}) for (int cell : {1, 2, 3, 4, 5, 6}) {
+    for (bool daylight : {false, true}) for (bool right : {false, true}) for (uint8_t cell = 1; cell <= 6; ++cell) {
+        a.setDaylight(daylight);
+        b.setDaylight(daylight);
+        a.clear();
+        b.clear();
+        pig.cell = cell;
         pig.faceRight = right;
-        pig.cell = static_cast<uint8_t>(cell);
-        pig.feet[0] = pig.feet[1] = {};
-        canvas.clear();
-        drawPigSprite(canvas, pig, 0);
-        const auto standing = hoofRow(canvas, pig, 1);
-        const auto thighs = hoofRow(canvas, pig, 3);
-        assert(standing.size() == 2 && standing[0].second <= -2 && standing[1].first >= 2);
-        assert(thighs.size() == 2);
-        assert(thighs[1].first - thighs[0].second < standing[1].first - standing[0].second);
-        for (const auto& sole : standing) assert(sole.second - sole.first >= 4);
-        for (const auto& thigh : thighs)
-            for (int block = thigh.first; block < thigh.second; ++block)
-                assert(canvas.readPixel(pig.x + block * cell, pig.y - 3 * cell - 1) == Classic.pig.body);
-        assert(hoofRow(canvas, pig, 0).empty());
-        // The feet can pass inward or reach outward. One carries the pig while the other clears the floor.
-        for (int swing : {0, 1}) for (int direction : {-1, 1}) {
-            const int support = 1 - swing;
-            pig.feet[swing] = {static_cast<int8_t>(3 * direction), 1};
-            pig.feet[support] = {static_cast<int8_t>(-3 * direction), 0};
-            canvas.clear();
-            drawPigSprite(canvas, pig, 0);
-            const auto floor = hoofRow(canvas, pig, 1);
-            const auto above = hoofRow(canvas, pig, 2);
-            assert(hoofRow(canvas, pig, 0).empty());
-            assert(floor.size() == 1 && above.size() == 2);
-            assert(floor[0].second - floor[0].first >= 4);
-            assert(above[swing].second - above[swing].first >= 4);
-            assert((floor[0].first - standing[support].first) * -direction > 0);
-            assert((above[swing].first - standing[swing].first) * direction > 0);
-            assert(above[support].first < floor[0].second && floor[0].first < above[support].second);
-            for (int side : {0, 1})
-                assert(thighs[side].first < above[side].second && above[side].first < thighs[side].second);
+        pig.showHoofTips = false;
+        drawPigSprite(a, pig, 0);
+        pig.showHoofTips = true;
+        drawPigSprite(b, pig, 0);
+        // The belly stays put. The only added pixels are two attached, three-block-wide tips.
+        const auto ground = bare.begin() + pig.y * Width;
+        assert(std::equal(bare.begin(), ground, jumping.begin()));
+        assert(std::all_of(ground, bare.end(), [&](uint16_t pixel) { return pixel == a.palette().background; }));
+        const auto below = jumping.begin() + (pig.y + cell) * Width;
+        assert(std::all_of(below, jumping.end(), [&](uint16_t pixel) { return pixel == b.palette().background; }));
+        for (int x = 0; x < Width; ++x) {
+            const int dx = x - pig.x;
+            const bool tip = (-10 * cell <= dx && dx < -7 * cell) || (7 * cell <= dx && dx < 10 * cell);
+            if (tip) assert(a.readPixel(x, pig.y - 1) == a.palette().pig.body);
+            for (int y = pig.y; y < pig.y + cell; ++y)
+                assert(b.readPixel(x, y) == (tip ? b.palette().pig.body : b.palette().background));
         }
     }
 }
@@ -662,29 +630,87 @@ void checkSleepAndTravel() {
     assert(!road.sarge.traveling());
 }
 
-void checkWalkingContact() {
-    Rig road;
-    road.run(8000);
-    road.sarge.perform(Gag::None);
-    road.model.gpsFresh = true;
-    road.model.speedKph = 5;
-    road.run(1000);
-    const int floor = Rig::Margin + road.height - GroundHeight + FeetBelowHorizon[2] - 1;
-    // Find two uninterrupted seconds of visible footfalls. A passing prop can cover the feet
-    // and a deliberate hop can clear the ground, so either can end the visible sequence.
-    unsigned consecutive = 0;
-    for (int frame = 0; frame < 15 * 25 && consecutive < 2 * 25; ++frame) {
-        road.frame();
-        assert(road.sarge.traveling());
-        road.draw();
-        int run = 0, widest = 0;
-        for (int x = Rig::Margin; x < Rig::Margin + road.width; ++x) {
-            run = road.canvas.readPixel(x, floor) == Classic.pig.body ? run + 1 : 0;
-            widest = std::max(widest, run);
+// Read the lowest visible body-ink row. A cropped or obscured silhouette can be indeterminate.
+enum class Underside { Obscured, Belly, Tips };
+struct LowerEdge {
+    Underside shape;
+    int y;
+};
+
+LowerEdge lowerEdge(Rig& rig) {
+    rig.draw();
+    const int floor = Rig::Margin + rig.height - GroundHeight + FeetBelowHorizon[2] - 1;
+    for (int y = floor + 3; y >= floor - 28; --y) {
+        std::vector<int> widths;
+        int ink = 0;
+        for (int x = Rig::Margin; x < Rig::Margin + rig.width; ++x) {
+            if (rig.canvas.readPixel(x, y) == Classic.pig.body) ++ink;
+            else if (ink) { widths.push_back(ink); ink = 0; }
         }
-        consecutive = road.sarge.gag() == Gag::None && widest >= 6 ? consecutive + 1 : 0;
+        if (ink) widths.push_back(ink);
+        if (widths.empty()) continue;
+        if (*std::max_element(widths.begin(), widths.end()) >= 38) return {Underside::Belly, y};
+        if (widths.size() == 2 && std::all_of(widths.begin(), widths.end(), [](int w) { return 4 <= w && w <= 8; }))
+            return {Underside::Tips, y};
+        return {Underside::Obscured, y};
     }
-    assert(consecutive == 2 * 25);
+    return {Underside::Obscured, -1};
+}
+
+void checkJumpOnlyHooves() {
+    for (int speed : {5, 90}) {
+        Rig road;
+        road.run(8000);
+        road.sarge.perform(Gag::None);
+        road.model.gpsFresh = true;
+        road.model.speedKph = static_cast<float>(speed);
+        road.run(1000);
+        unsigned flat = 0;
+        for (int i = 0; i < 5 * 25; ++i) {
+            road.frame();
+            assert(road.sarge.traveling());
+            if (road.sarge.gag() != Gag::None) continue;
+            const auto edge = lowerEdge(road);
+            assert(edge.shape != Underside::Tips);
+            flat += edge.shape == Underside::Belly;
+        }
+        assert(flat >= 25);
+    }
+
+    for (Gag jump : {Gag::Hop, Gag::Cheer}) {
+        Rig rig;
+        rig.run(3500);
+        rig.sarge.perform(Gag::None);
+        rig.sarge.perform(jump);
+        const int floor = Rig::Margin + rig.height - GroundHeight + FeetBelowHorizon[2] - 1;
+        bool sawTips = false, landed = false;
+        for (int i = 0; i < 50; ++i) {
+            rig.frame();
+            const auto edge = lowerEdge(rig);
+            if (edge.shape == Underside::Tips) {
+                assert(edge.y <= floor);
+                if (jump == Gag::Cheer) assert(!landed); // Cheer jumps once, then bounces and taps.
+                sawTips = true;
+            }
+            if (sawTips && edge.shape == Underside::Belly && edge.y == floor) landed = true;
+        }
+        assert(sawTips && landed);
+    }
+
+    Rig entrance;
+    unsigned flat = 0;
+    for (int i = 0; i < 30; ++i) {
+        entrance.frame();
+        const auto edge = lowerEdge(entrance);
+        assert(edge.shape != Underside::Tips);
+        flat += edge.shape == Underside::Belly;
+    }
+    assert(flat > 0); // The scripted drop and its landing bounce are visible.
+    entrance.model.reducedMotion = true;
+    entrance.frame();
+    entrance.sarge.perform(Gag::Hop);
+    entrance.run(240);
+    assert(lowerEdge(entrance).shape == Underside::Belly);
 }
 
 void checkStillness() {
@@ -922,12 +948,12 @@ int main() {
     checkPool();
     checkWrap();
     checkSpriteMatchesDonorPath();
-    checkBipedHooves();
+    checkHoofTipPixels();
     checkBootAndSpeech();
     checkReactions();
     checkTouch();
     checkSleepAndTravel();
-    checkWalkingContact();
+    checkJumpOnlyHooves();
     checkStillness();
     checkPictureMoves();
     checkLandmarkParallax();

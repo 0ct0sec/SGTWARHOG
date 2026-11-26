@@ -76,6 +76,7 @@ constexpr float EarStiffness = 210.0f, EarDamping = 7.5f;
 constexpr uint32_t TickMs = 16, GapMs = 4000, DrowsyAfterMs = 240000, QuietAfterMs = 150000;
 constexpr float PigWidth = 82.0f; // In his usual plane, tail included.
 constexpr int StepBlocks = 6;     // The body travels this far over one planted foot.
+constexpr float SeatedCompression = 0.12f;
 constexpr int ScriptTopic = -1, BiomeTopic = -2;
 enum : int { Dust, Bang, Heart, Note, Stars, Zed, Waves, Dots, Curse, Achoo, Sweat, Streak, Spinner, Query };
 enum : int { Flip, Right, Left, Center, TowardSide, Either, Inward };
@@ -279,7 +280,9 @@ void Sarge::update(const Model& model, uint32_t nowMs, int sceneWidth, int scene
         for (auto& mote : motes_) mote.lifeMs = 0;
         for (auto& print : prints_) print.leftMs = 0;
         vx_ = vy_ = y_ = squash_ = squashV_ = ear_ = earV_ = pose_ = 0;
-        grounded_ = true; depth_ = 2;
+        grounded_ = true;
+        hopping_ = false;
+        depth_ = 2;
         const int roam = std::max(0, (viewWidth_ - static_cast<int>(PigWidth)) / 2 - 6);
         x_ = float(random(-roam, roam));
         faceRight_ = chance(50);
@@ -336,6 +339,7 @@ void Sarge::park() {
     x_ = vx_ = y_ = vy_ = squash_ = squashV_ = ear_ = earV_ = pose_ = stride_ = 0;
     depth_ = 2; legs_ = 1;
     grounded_ = standing_ = faceRight_ = true;
+    hopping_ = false;
     asleep_ = traveling_ = tailFlip_ = false;
     blinkMs_ = twitchMs_ = 0;
     script_ = nullptr; gag_ = Gag::None;
@@ -658,7 +662,9 @@ void Sarge::runScript(uint32_t stepMs) {
             case Op::Place: x_ = float(side_) * edge(step.a); vx_ = 0; break;
             case Op::Hop:
                 if (grounded_) {
-                    vy_ = float(step.a); grounded_ = false;
+                    vy_ = float(step.a);
+                    grounded_ = false;
+                    hopping_ = true;
                     squashV_ += 1.1f; earV_ -= float(step.a) * 0.25f;
                 }
                 break;
@@ -714,7 +720,12 @@ void Sarge::runScript(uint32_t stepMs) {
                 break;
             case Op::Chance: if (!chance(step.a)) pc_ = static_cast<uint8_t>(pc_ + step.b); break;
             case Op::NoBlink: noBlink_ = step.a != 0; break;
-            case Op::Drop: y_ = float(viewHeight_); vy_ = 0; grounded_ = false; break;
+            case Op::Drop:
+                y_ = float(viewHeight_);
+                vy_ = 0;
+                grounded_ = false;
+                hopping_ = false;
+                break;
             case Op::Feel:
                 moodOver_ = static_cast<Mood>(step.a);
                 moodHeld_ = step.b == 0;
@@ -909,6 +920,7 @@ void Sarge::physics(float dt) {
 
 void Sarge::land(float impact) {
     y_ = 0;
+    hopping_ = false;
     squashV_ -= impact * 0.0125f;
     earV_ -= impact * 0.33f;
     if (impact > 125.0f) {
@@ -927,7 +939,7 @@ void Sarge::footfall() {
         // as the body and camera continue past it.
         const int8_t facing = faceRight_ ? 1 : -1;
         const int support = static_cast<int>(stride_);
-        const int hip = support ? HoofPose::RestOffset : -HoofPose::RestOffset;
+        const int hip = support ? 10 : -10; // Blocks to either hidden foot.
         const float reach = (0.5f - (stride_ - support)) * StepBlocks;
         const int32_t worldX = static_cast<int32_t>(std::lround(camera_ + x_ + 2 * (hip + reach)));
         const int slot = std::clamp<int>(floorDiv(worldX, SegmentLength) - segment_ + 2, 0, 4);
@@ -995,7 +1007,7 @@ void Sarge::emit(int kind) {
     const int cell = std::clamp(static_cast<int>(std::lround(depth_)), 1, 6);
     // Heights are measured up from the horizon.
     const float feet = -float(FeetBelowHorizon[cell]);
-    const float top = feet + (y_ + 42.0f + legs_ * 6.0f) * scale;
+    const float top = feet + (y_ + 42.0f * (1.0f - SeatedCompression * (1.0f - legs_))) * scale;
     const float snout = x_ + facing * 34.0f * scale;
     switch (kind) {
         case Dust:
@@ -1243,7 +1255,8 @@ PigSprite Sarge::sprite(int centerX, int horizon) const {
     pig.x = centerX + static_cast<int>(std::lround(x_)) + shake;
     pig.y = horizon + FeetBelowHorizon[cell] - static_cast<int>(std::lround(y_ * scale));
 
-    float stretch = squash_ + pose_;
+    // Sitting settles his body toward the ground while the belly covers his feet.
+    float stretch = squash_ + pose_ - SeatedCompression * (1.0f - legs_);
     if (!grounded_) stretch += std::min(0.10f, std::fabs(vy_) * 0.0006f);
     if (asleep_) stretch -= 0.06f;
     if (!still_) {
@@ -1306,27 +1319,8 @@ PigSprite Sarge::sprite(int centerX, int horizon) const {
     const bool wag = !still_ && (tapMs_ || mood() == Mood::Excited);
     pig.tail = (wag ? ((nowMs_ / 120u) & 1u) != 0 : tailFlip_) ? '~' : 'z';
     pig.faceRight = faceRight_;
-    pig.legs = static_cast<uint8_t>(3 * std::lround(legs_ * 3.0f));
-    if (!grounded_) {
-        // Draw in on the way up and open the stance to meet the ground.
-        const bool rising = vy_ > 0;
-        pig.feet[0].reach = rising ? 1 : -1;
-        pig.feet[1].reach = -pig.feet[0].reach;
-        pig.feet[0].lift = pig.feet[1].lift = rising ? 1 : 0;
-    } else if (tapMs_) {
-        pig.feet[(nowMs_ / 70u) & 1u].lift = 1;
-    } else if (vx_ != 0) {
-        const int support = static_cast<int>(stride_);
-        const float t = stride_ - support;
-        const float amount = std::min(1.0f, std::fabs(vx_) / 12.0f);
-        pig.feet[support].reach = static_cast<int8_t>(std::lround((0.5f - t) * StepBlocks * amount));
-        // Ease the free foot between contacts. The planted one travels straight back
-        // by the distance the body has moved, to within one pixel-grid block.
-        const float swing = t * t * (3.0f - 2.0f * t);
-        HoofPose& swingFoot = pig.feet[1 - support];
-        swingFoot.reach = static_cast<int8_t>(std::lround((swing - 0.5f) * StepBlocks * amount));
-        swingFoot.lift = amount > 0.5f && t > 0.125f && t < 0.875f ? 1 : 0;
-    }
+    // Show a sliver only while a deliberate hop has at least two blocks of clearance.
+    pig.showHoofTips = hopping_ && y_ >= 4.0f;
     pig.cosmetic = cosmetic_;
     return pig;
 }
