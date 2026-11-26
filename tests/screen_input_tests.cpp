@@ -5,6 +5,32 @@ using warhog::ScreenInput;
 
 int main() {
     constexpr uint64_t boot = 9000000000ull;
+    {
+        ScreenInput handoff(boot);
+        auto sample = [&](unsigned elapsed, bool valid, bool down, bool controlsVisible) {
+            return handoff.sample(boot + elapsed, valid, down, 10, 20, controlsVisible);
+        };
+        // An already-held finger can be the first sample on the app screen.
+        assert(!sample(0, true, true, true));
+        assert(!sample(20, true, false, true));
+        // A failed app frame can leave the boot terminal on the lit panel.
+        assert(!sample(40, true, false, false));
+        assert(!sample(60, false, false, false));
+        assert(!sample(70, true, true, true));
+        assert(!sample(80, true, false, true));
+        assert(!sample(100, true, true, true));
+        assert(sample(120, true, false, true));
+
+        // A failed submission during a press invalidates that tap too.
+        assert(!sample(140, true, true, true));
+        assert(!sample(160, true, true, false));
+        assert(!sample(180, true, false, true));
+
+        // Missing an idle sample leaves the next fresh tap available.
+        assert(!sample(200, false, false, true));
+        assert(!sample(220, true, true, true));
+        assert(sample(240, true, false, true));
+    }
     ScreenInput input(boot);
     auto touch = [&](uint64_t elapsed, bool valid, bool down, bool lit, int x = 10, int y = 20) {
         return input.sample(boot + elapsed, valid, down, x, y, lit);

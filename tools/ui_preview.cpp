@@ -3,12 +3,15 @@
 #include "warhog/urboar_logo.hpp"
 #include "warhog/settings.hpp"
 #include "warhog/core.hpp"
+#include "preview_reel.hpp"
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -25,20 +28,47 @@ static void ppm(const std::filesystem::path& path, const uint16_t* data, int wid
     }
     if (!out) throw std::runtime_error("preview write failed");
 }
+static void bootPreview(const std::filesystem::path& dir, Canvas& canvas,
+                        const std::array<uint16_t, Width * Height>& pixels, BootMode mode) {
+    const bool survey = mode == BootMode::Wardrive;
+    const std::string name = survey ? "boot-wardrive" : "boot-spectrum";
+    constexpr BootStatus wardrive[] = {
+        {"starting survey", 0}, {"reading journal", 10}, {"starting radio", 65},
+        {"checking channels", 85}, {"survey ready", 100, BootResult::Ready},
+    };
+    constexpr BootStatus spectrum[] = {
+        {"starting receiver", 25}, {"tuning receiver", 50}, {"awaiting first frame", 75},
+        {"first frame captured", 100, BootResult::Ready},
+    };
+    const auto* stages = survey ? wardrive : spectrum;
+    const size_t count = survey ? std::size(wardrive) : std::size(spectrum);
+    BootScreen boot(mode);
+    PreviewReel reel;
+    constexpr unsigned frameMs = 40, stageMs = 400; // Synthetic milestone times.
+    for (unsigned now = 0; ; now += frameMs) {
+        const auto stage = std::min<size_t>(now / stageMs, count - 1);
+        boot.render(canvas, stages[stage], now, false);
+        reel.append(pixels);
+        if (boot.presented(now)) break;
+        if (now >= 5000) throw std::runtime_error("boot preview never reached handoff");
+    }
+    reel.save(dir / ("reel-" + name + ".idx"), frameMs);
+
+    BootScreen still(mode);
+    still.render(canvas, stages[2], 0, true);
+    ppm(dir / (name + ".ppm"), pixels.data(), Width, Height);
+    const BootStatus fault = survey ? BootStatus{"journal offline", 100, BootResult::Limited}
+                                    : BootStatus{"receiver init failed", 25, BootResult::Failed};
+    still.render(canvas, fault, 0, true);
+    ppm(dir / (name + "-fault.ppm"), pixels.data(), Width, Height);
+}
 static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     std::filesystem::create_directories(dir);
     std::array<uint16_t, Width * Height> data{};
     Canvas c(data.data());
     c.setDaylight(daylight);
-    for (const BootMode mode : {BootMode::Wardrive, BootMode::Spectrum}) {
-        BootScreen boot(mode);
-        const bool survey = mode == BootMode::Wardrive;
-        const BootStatus status{survey ? "starting radio" : "tuning receiver", 65};
-        boot.render(c, status, 0, false);
-        boot.presented(0);
-        boot.render(c, status, 800, false);
-        ppm(dir / (survey ? "boot-wardrive.ppm" : "boot-spectrum.ppm"), data.data(), Width, Height);
-    }
+    bootPreview(dir, c, data, BootMode::Wardrive);
+    bootPreview(dir, c, data, BootMode::Spectrum);
     constexpr int logoCell = UrboarLogoSize + 8;
     std::array<uint16_t, logoCell * logoCell * UrboarLogoFrameCount> logoPixels{};
     Canvas logos(logoPixels.data(), logoCell * UrboarLogoFrameCount, logoCell);

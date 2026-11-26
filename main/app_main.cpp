@@ -362,7 +362,7 @@ void uiTask(void *) {
         }
     }
     ScreenInput input(nowMs());
-    bool awaitRelease = true;
+    bool controlsVisible = false;
     bool blanked = false;
     int8_t batteryPercent = -1;
     uint64_t nextBatteryMs = 0;
@@ -371,10 +371,7 @@ void uiTask(void *) {
         const auto now = nowMs();
         warhog_touch_t touch{};
         const bool valid = warhog_board_touch_read(&touch) == ESP_OK;
-        if (valid && !touch.pressed)
-            awaitRelease = false;
-        const bool tapped = input.sample(now, valid, touch.pressed, touch.x, touch.y,
-                                         !awaitRelease && appliedBrightness != 0);
+        const bool tapped = input.sample(now, valid, touch.pressed, touch.x, touch.y, controlsVisible);
         uint16_t timeoutSeconds;
         bool daylight, reducedMotion;
         uint8_t brightness;
@@ -392,6 +389,7 @@ void uiTask(void *) {
         }
         if (input.idle(now, timeoutSeconds)) {
             if (!blanked) {
+                controlsVisible = false;
                 appliedBrightness = 0;
                 blanked = warhog_board_set_brightness(0) == ESP_OK;
             }
@@ -490,7 +488,7 @@ void uiTask(void *) {
             canvas.setDaylight(daylight);
             view.render(canvas, snapshot, uint32_t(now));
         }
-        present(brightness);
+        controlsVisible = present(brightness);
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(40));
     }
 }

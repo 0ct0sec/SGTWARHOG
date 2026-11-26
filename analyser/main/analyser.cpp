@@ -86,16 +86,15 @@ extern "C" void app_main() {
         screen.setStatus("RECEIVER INIT FAILED");
     }
     bool configure = receiverReady, tuned = false;
-    bool touchArmed = false;
+    bool controlsVisible = false, blanked = false;
     int64_t nextCapture = 0;
     unsigned bursts = 0, misses = 0;
     int64_t observedFrom = 0;
     while (true) {
         const int64_t now = esp_timer_get_time() / 1000;
         warhog_touch_t contact{};
-        const bool valid = warhog_board_touch_read(&contact) == ESP_OK;
-        if (!booting && valid && !contact.pressed) touchArmed = true;
-        if (input.sample(now, valid, contact.pressed, contact.x, contact.y, lit && touchArmed)) {
+        const bool valid = !booting && warhog_board_touch_read(&contact) == ESP_OK;
+        if (input.sample(now, valid, contact.pressed, contact.x, contact.y, controlsVisible)) {
             const auto action = screen.touch(input.x(), input.y());
             if (action == ui::SpectrumAction::Exit) {
                 if (returnArmed || armReturnToRecon()) esp_restart();
@@ -105,13 +104,17 @@ extern "C" void app_main() {
             }
         }
         if (!booting && input.idle(now, preferences.screenTimeoutSeconds)) {
-            if (lit && warhog_board_set_brightness(0) == ESP_OK) {
+            if (!blanked) {
                 screen.markGap();
+                controlsVisible = false;
+                // SLPIN can fail after the backlight has already gone dark.
                 lit = false;
+                blanked = warhog_board_set_brightness(0) == ESP_OK;
             }
             vTaskDelay(pdMS_TO_TICKS(20));
             continue;
         }
+        blanked = false;
         const auto& settings = screen.settings();
         if (configure) {
             configure = false;
@@ -159,7 +162,7 @@ extern "C" void app_main() {
         if (booting) drawBoot();
         else {
             screen.render(canvas);
-            present();
+            controlsVisible = present();
         }
         vTaskDelay(pdMS_TO_TICKS(20));
     }

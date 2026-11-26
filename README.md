@@ -113,7 +113,7 @@ python3 tools/ui_preview.py output/ui
 python3 tools/verify_porkchop.py /path/to/m5porkchop
 ```
 
-Open `output/ui/index.html` to compare the same firmware screens, spectrum instrument, seven expressions and eight cosmetic looks in Classic and Daylight. The page starts with two animated reels of the sergeant in his windows, followed by frame-by-frame sheets of each routine and each kind of country. The previews use synthetic telemetry, and the routines in the reels and sheets were requested for the preview. `verify_porkchop.py` needs the donor checkout at the pinned revision. Its header says how to check against a newer checkout. [Renderer provenance](components/warhog_ui/PROVENANCE.md)
+Open `output/ui/index.html` to compare Classic and Daylight. The first section replays Wardrive and Spectrum startup with simulated milestone times. A browser set to reduced motion shows the upright, still boot screens. The gallery also includes both boot fault examples, the instrument screens, and the sergeant’s reels, expressions and eight cosmetic looks. The previews use synthetic telemetry, and the routines in the reels and sheets were requested for the preview. `verify_porkchop.py` needs the donor checkout at the pinned revision. Its header says how to check against a newer checkout. [Renderer provenance](components/warhog_ui/PROVENANCE.md)
 
 ## Delivery boundary
 

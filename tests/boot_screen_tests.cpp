@@ -32,14 +32,15 @@ bool present(BootScreen& screen, const BootStatus& status, uint32_t now, bool re
     return screen.presented(now);
 }
 
-void expectCommand(const Pixels& pixels, const char* command, const Palette& palette) {
-    const int width = int(std::strlen(command)) * 12;
+void expectLargeText(const Pixels& pixels, int x, int y, const char* text,
+                     uint16_t ink, const Palette& palette) {
+    const int width = int(std::strlen(text)) * 12;
     Pixels expected(width * 16, palette.background);
     Canvas reference(expected.data(), width, 16);
-    reference.text(0, 0, command, palette.text, 2);
+    reference.text(0, 0, text, ink, 2);
     for (int row = 0; row < 16; ++row) {
         const auto start = expected.begin() + row * width;
-        assert(std::equal(start, start + width, pixels.begin() + 1 + 40 + (110 + row) * Width));
+        assert(std::equal(start, start + width, pixels.begin() + 1 + x + (y + row) * Width));
     }
 }
 
@@ -163,6 +164,32 @@ void changedTerminalGetsItsOwnHold() {
     assert(present(screen, recovered, 10000, true));
 }
 
+void milestoneFeedback() {
+    struct Sample { unsigned progress; const char* percent; int filled; };
+    constexpr Sample samples[] = {{0, "0%", 0}, {65, "65%", 14},
+                                  {100, "100%", 22}, {UINT32_MAX, "100%", 22}};
+    for (bool daylight : {false, true}) {
+        const auto& palette = daylight ? Daylight : Classic;
+        BootScreen screen(BootMode::Spectrum);
+        for (const auto& sample : samples) {
+            const auto pixels = render(screen, {"first frame captured", sample.progress}, 0, true, daylight);
+            expectLargeText(pixels, 304 - 12 * int(std::strlen(sample.percent)), 157,
+                            sample.percent, palette.secondary, palette);
+            // Read across the middle of each segment. Empty cells have a visible dot.
+            for (int cell = 0; cell < 22; ++cell) {
+                const int index = 1 + Width * 186 + 28 + cell * 12;
+                assert(pixels[index] == (cell < sample.filled ? palette.accent : palette.background));
+                assert(pixels[index + 4] == (cell < sample.filled ? palette.accent : palette.muted));
+            }
+        }
+        // The result tag takes the place of the number, even on a partial failure.
+        const auto failed = render(screen, {"receiver init failed", 25, BootResult::Failed},
+                                   0, true, daylight);
+        assert(failed[1 + Width * 159 + 303] == palette.accent);
+        assert(std::find(failed.begin(), failed.end(), palette.onAccent) != failed.end());
+    }
+}
+
 void displayModes() {
     for (bool daylight : {false, true}) {
         BootScreen wardrive(BootMode::Wardrive), spectrum(BootMode::Spectrum);
@@ -173,8 +200,8 @@ void displayModes() {
         expectWordmark(spectrumPrompt, palette);
         expectBootLogo(wardrivePrompt, palette, 0, 0);
         expectBootLogo(spectrumPrompt, palette, 0, 0);
-        expectCommand(wardrivePrompt, "urboarOS wardrive", palette);
-        expectCommand(spectrumPrompt, "urboarOS spectrum", palette);
+        expectLargeText(wardrivePrompt, 40, 110, "urboarOS wardrive", palette.text, palette);
+        expectLargeText(spectrumPrompt, 40, 110, "urboarOS spectrum", palette.text, palette);
         assert(wardrivePrompt != spectrumPrompt);
         assert(!wardrive.presented(0));
         assert(!spectrum.presented(0));
@@ -189,7 +216,7 @@ void displayModes() {
         expectBootLogo(render(animated, Working, 800, false, daylight), palette, 1, 8192);
         const auto typed = render(animated, Working, 3000, false, daylight);
         assert(firstFrame != typed);
-        expectCommand(typed, "urboarOS spectrum", palette);
+        expectLargeText(typed, 40, 110, "urboarOS spectrum", palette.text, palette);
         // A slow startup still reports the real stage after typing has stopped.
         const BootStatus moreProgress{Working.line, 90, BootResult::Working};
         assert(spectrumPrompt != render(spectrum, moreProgress, 4321, true, daylight));
@@ -203,5 +230,6 @@ int main() {
     logoPosesAndPivot();
     workingAndTerminalStates();
     changedTerminalGetsItsOwnHold();
+    milestoneFeedback();
     displayModes();
 }

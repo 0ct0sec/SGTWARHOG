@@ -1,6 +1,8 @@
 #include "warhog/boot_screen.hpp"
 #include "warhog/urboar_logo.hpp"
+#include "ui_theme.hpp"
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
 namespace warhog::ui {
@@ -10,7 +12,7 @@ constexpr uint32_t FinisherHoldMs = 680;
 constexpr uint32_t ChewFrameMs = 128;
 constexpr uint32_t RevolutionMs = 10 * UrboarLogoFrameCount * ChewFrameMs;
 constexpr int Left = 16;
-constexpr int BarCells = 46;
+constexpr int Right = Width - Left;
 
 void drawWordmark(Canvas& canvas) {
     constexpr char name[] = "urboarOS";
@@ -35,14 +37,14 @@ void drawWordmark(Canvas& canvas) {
     }
 }
 
-const char* mark(BootResult result) {
+const char* terminalLabel(BootResult result) {
     switch (result) {
-    case BootResult::Ready:   return "[ OK ]";
-    case BootResult::Limited: return "[WARN]";
-    case BootResult::Failed:  return "[FAIL]";
-    case BootResult::Working: return "[ .. ]";
+    case BootResult::Ready:   return "OK";
+    case BootResult::Limited: return "WARN";
+    case BootResult::Failed:  return "FAIL";
+    case BootResult::Working: break;
     }
-    return "";
+    return nullptr;
 }
 } // namespace
 
@@ -65,20 +67,35 @@ void BootScreen::render(Canvas& canvas, BootStatus status, uint32_t nowMs, bool 
     if (typed < length)
         canvas.fillRect(Left + 24 + int(typed)*12, 111, 10, 12, ink.accent);
 
-    // Only hardware and storage milestones fill the bar. Typing has its own clock.
-    const auto filled = std::min(status.progress, 100u) * BarCells / 100;
-    char bar[BarCells + 1]{};
-    std::memset(bar, '#', filled);
-    canvas.text(Left, 158, "[", ink.secondary);
-    canvas.text(Left + 6, 158, bar, ink.accent);
-    std::memset(bar, '.', BarCells - filled);
-    bar[BarCells - filled] = '\0';
-    canvas.text(Left + 6 + int(filled)*6, 158, bar, ink.muted);
-    canvas.text(Left + 6*(BarCells + 1), 158, "]", ink.secondary);
+    // Reserve space for "100%" even when the current result tag is shorter.
+    constexpr int lineWidth = Right - Left - 48 - 8;
+    const char* line = status.line ? status.line : "";
+    if (theme::labelWidth(line) <= lineWidth)
+        theme::drawLabel(canvas, Left, 157, line, ink.text);
+    else
+        theme::drawText(canvas, Left, 160, line, lineWidth / 6, ink.text);
+    const unsigned progress = std::min(status.progress, 100u);
+    if (const char* label = terminalLabel(status.result)) {
+        theme::drawBadge(canvas, Right, 159, label);
+    } else {
+        char percent[sizeof("100%")];
+        const int length = std::snprintf(percent, sizeof(percent), "%u%%", progress);
+        canvas.text(Right - length * 12, 157, percent, ink.secondary, 2);
+    }
 
-    canvas.text(Left, 180, mark(status.result),
-                status.result == BootResult::Working ? ink.muted : ink.accent);
-    canvas.text(Left + 48, 180, status.line, ink.text);
+    // Only hardware and storage milestones fill the bar. Typing has its own clock.
+    constexpr int cell = 12;
+    constexpr int cells = (Right - Left) / cell - 2;
+    const int filled = progress * cells / 100;
+    canvas.text(Left, 180, "[", ink.secondary, 2);
+    for (int i = 0; i < cells; ++i) {
+        const int x = Left + (i + 1) * cell;
+        if (i < filled)
+            canvas.fillRect(x, 183, cell - 2, 8, ink.accent);
+        else
+            canvas.fillRect(x + 4, 186, 2, 2, ink.muted);
+    }
+    canvas.text(Right - cell, 180, "]", ink.secondary, 2);
     renderedResult_ = typed == length ? status.result : BootResult::Working;
 }
 

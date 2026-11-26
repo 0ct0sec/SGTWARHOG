@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Pack the transparent urboarOS sprite strip into MSB-first firmware masks."""
 
+import math
 from pathlib import Path
 
 from PIL import Image
@@ -22,29 +23,52 @@ def packed_frames(source):
     if len(ink) != 1 or {pixel[3] for pixel in colors} != {0, 255}:
         raise ValueError("The strip must use one solid ink and transparent cutouts")
 
+    # All poses share most of their scanlines. Keep one copy of each packed row.
+    row_indices = {}
     frames = []
+    radius = 0.0
+    # Distance from the pivot to the farthest edge of a pixel on either axis.
+    extent = [max(SIZE // 2 - i, i + 1 - SIZE // 2) for i in range(SIZE)]
     for frame in range(FRAME_COUNT):
         left = frame * SIZE
         mask = alpha.crop((left, 0, left + SIZE, SIZE)).convert("1")
         data = mask.tobytes()
         stride = SIZE // 8
-        rows = []
-        for offset in range(0, len(data), stride):
-            values = ", ".join(f"0x{byte:02x}" for byte in data[offset:offset + stride])
-            rows.append("        {" + values + "},")
-        frames.append("    {\n" + "\n".join(rows) + "\n    },")
-    return "\n".join(frames)
+        indices = []
+        for y in range(SIZE):
+            row = data[y * stride:(y + 1) * stride]
+            indices.append(row_indices.setdefault(row, len(row_indices)))
+            for x in range(SIZE):
+                if mask.getpixel((x, y)):
+                    radius = max(radius, math.hypot(extent[x], extent[y]))
+        frames.append(indices)
+    return row_indices, frames, math.ceil(radius)
 
 
-if __name__ == "__main__":
-    frames = packed_frames(UI / "assets" / "urboar_logo.png")
-    (UI / "urboar_logo_masks.hpp").write_text(
+def header(source):
+    rows, frames, radius = packed_frames(source)
+    row_lines = ["    {" + ", ".join(f"0x{byte:02x}" for byte in row) + "}," for row in rows]
+    index_type = "std::uint8_t" if len(rows) <= 256 else "std::uint16_t"
+    frame_lines = []
+    for indices in frames:
+        frame_lines.append("    {")
+        for offset in range(0, len(indices), 16):
+            frame_lines.append("        " + ", ".join(map(str, indices[offset:offset + 16])) + ",")
+        frame_lines.append("    },")
+    return (
         "// Generated from assets/urboar_logo.png by tools/pack_urboar_logo.py.\n"
         "#pragma once\n#include <cstdint>\n\n"
         "namespace warhog::ui::urboar_art {\n"
         f"inline constexpr int Size = {SIZE};\n"
         f"inline constexpr unsigned FrameCount = {FRAME_COUNT};\n"
-        "inline constexpr std::uint8_t Frames[FrameCount][Size][Size / 8] = {\n"
-        + frames + "\n};\n} // namespace warhog::ui::urboar_art\n",
-        encoding="ascii",
+        f"inline constexpr int InkRadius = {radius};\n"
+        "inline constexpr std::uint8_t Rows[][Size / 8] = {\n"
+        + "\n".join(row_lines) + "\n};\n"
+        + f"inline constexpr {index_type} FrameRows[FrameCount][Size] = {{\n"
+        + "\n".join(frame_lines) + "\n};\n} // namespace warhog::ui::urboar_art\n"
     )
+
+
+if __name__ == "__main__":
+    source = UI / "assets" / "urboar_logo.png"
+    (UI / "urboar_logo_masks.hpp").write_bytes(header(source).encode("ascii"))

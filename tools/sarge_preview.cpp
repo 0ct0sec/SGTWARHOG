@@ -1,5 +1,6 @@
 #include "warhog/ui.hpp"
 #include "warhog/core.hpp"
+#include "preview_reel.hpp"
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -35,8 +36,8 @@ void ppm(const fs::path& path, const uint16_t* data, int width, int height) {
 struct Shot {
     int x, y, w, h;
 };
-// His window on each page with two pixels of the page around it, and the whole screen.
-constexpr Shot ReconShot{166, 50, 148, 89}, HogShot{6, 48, 308, 100}, PageShot{0, 0, Width, Height};
+// His window on each page with two pixels of the page around it.
+constexpr Shot ReconShot{166, 50, 148, 89}, HogShot{6, 48, 308, 100};
 constexpr uint32_t FrameMs = 40;
 
 // One device: a display, a model and a clock that advances a frame at a time.
@@ -126,37 +127,17 @@ void strip(const fs::path& dir, const std::string& name, bool daylight, Page pag
     sheet.save(dir / ("sarge-" + name + ".ppm"));
 }
 // Every frame of a directed scene, written as palette indices for ui_preview.py to animate.
-void reel(const fs::path& dir, const std::string& name, bool daylight, Page page, Shot shot,
+void reel(const fs::path& dir, const std::string& name, bool daylight, Page page,
           const std::vector<std::pair<uint32_t, Direct>>& cues, uint32_t lengthMs, uint32_t seed = 7) {
     Stage stage(daylight, page, seed);
-    std::vector<uint16_t> palette;
-    std::vector<uint8_t> frames;
+    PreviewReel frames;
     size_t next = 0;
-    uint32_t count = 0;
-    for (; stage.now < lengthMs; ++count) {
+    while (stage.now < lengthMs) {
         while (next < cues.size() && stage.now >= cues[next].first) cues[next++].second(stage);
         stage.frame();
-        for (int y = 0; y < shot.h; ++y) {
-            for (int x = 0; x < shot.w; ++x) {
-                const uint16_t color = stage.pixels[static_cast<size_t>(shot.y + y) * Width + shot.x + x];
-                size_t index = 0;
-                while (index < palette.size() && palette[index] != color) ++index;
-                if (index == palette.size()) palette.push_back(color);
-                if (index > 255) throw std::runtime_error("reel uses more than 256 colours");
-                frames.push_back(static_cast<uint8_t>(index));
-            }
-        }
+        frames.append(stage.pixels);
     }
-    std::ofstream out(dir / ("reel-" + name + ".idx"), std::ios::binary);
-    out << "WARHOGREEL " << shot.w << ' ' << shot.h << ' ' << count << ' ' << FrameMs << ' ' << palette.size() << '\n';
-    for (const uint16_t c : palette) {
-        const char rgb[] = {static_cast<char>(((c >> 11) & 31) * 255 / 31),
-                            static_cast<char>(((c >> 5) & 63) * 255 / 63),
-                            static_cast<char>((c & 31) * 255 / 31)};
-        out.write(rgb, 3);
-    }
-    out.write(reinterpret_cast<const char*>(frames.data()), static_cast<std::streamsize>(frames.size()));
-    if (!out) throw std::runtime_error("reel write failed");
+    frames.save(dir / ("reel-" + name + ".idx"), FrameMs);
 }
 Direct gag(Gag which) {
     return [which](Stage& stage) { stage.ui.sarge().perform(which); };
@@ -242,8 +223,8 @@ int main(int argc, char** argv) {
     };
     for (bool daylight : {false, true}) {
         const fs::path out = daylight ? dir / "daylight" : dir;
-        reel(out, "recon", daylight, Page::Survey, PageShot, recon, 42000);
-        reel(out, "warhog", daylight, Page::Avatar, PageShot, hog, 46000);
+        reel(out, "recon", daylight, Page::Survey, recon, 42000);
+        reel(out, "warhog", daylight, Page::Avatar, hog, 46000);
     }
     std::cout << "Rendered the companion's contact sheets and reels into " << dir << '\n';
 }

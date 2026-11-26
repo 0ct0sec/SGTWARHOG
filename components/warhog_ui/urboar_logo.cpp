@@ -17,11 +17,12 @@ void drawUrboarLogo(Canvas& canvas, int centerX, int centerY, unsigned frame,
     const float radians = angle * radiansPerAngle;
     const int cosine = std::lround(std::cos(radians) * unit);
     const int sine = std::lround(std::sin(radians) * unit);
-    const auto& mask = urboar_art::Frames[frame % UrboarLogoFrameCount];
+    const auto& rows = urboar_art::FrameRows[frame % UrboarLogoFrameCount];
 
-    // Bound the rotated square, then inverse-map destination pixel centers so
+    // The disk enclosing every inked pixel remains valid at any rotation.
+    // Inverse-map destination pixel centers within its bounding square so
     // diagonal edges stay filled. Each step across a row uses integer addition.
-    const int reach = (size * (std::abs(cosine) + std::abs(sine)) + pixelUnit - 1) / pixelUnit;
+    constexpr int reach = urboar_art::InkRadius;
     const auto clip = canvas.clip();
     const int left = std::max<int64_t>(int64_t{centerX} - reach, clip.x0);
     const int right = std::min<int64_t>(int64_t{centerX} + reach, clip.x1);
@@ -37,7 +38,7 @@ void drawUrboarLogo(Canvas& canvas, int centerX, int centerY, unsigned frame,
             if (unsigned(sourceX) < size * pixelUnit && unsigned(sourceY) < size * pixelUnit) {
                 const int sx = sourceX / pixelUnit;
                 const int sy = sourceY / pixelUnit;
-                if (mask[sy][sx / 8] & (0x80u >> (sx % 8))) {
+                if (urboar_art::Rows[rows[sy]][sx / 8] & (0x80u >> (sx % 8))) {
                     canvas.drawPixel(x, y, foreground);
                 }
             }

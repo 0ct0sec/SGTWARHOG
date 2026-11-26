@@ -963,7 +963,7 @@ void Sarge::addMote(float x, float y, float vx, float vy, uint16_t lifeMs, const
         if (mote.lifeMs - mote.ageMs < slot->lifeMs - slot->ageMs) slot = &mote;
     }
     *slot = Mote{x, y, vx, vy, 0, lifeMs, {0, 0, 0, 0}, ink, kind};
-    for (int i = 0; i < 3 && glyph[i]; ++i) slot->glyph[i] = glyph[i];
+    std::memcpy(slot->glyph, glyph, std::min(std::strlen(glyph), sizeof(slot->glyph) - 1));
 }
 void Sarge::emit(int kind) {
     const float facing = faceRight_ ? 1.0f : -1.0f;

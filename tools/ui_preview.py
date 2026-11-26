@@ -22,7 +22,7 @@ def convert(path):
     return out
 
 def animate(path):
-    """Turn a reel of palette-indexed frames from sarge_preview into an animated PNG."""
+    """Turn a reel of palette-indexed firmware frames into an animated PNG."""
     with path.open('rb') as f:
         magic,width,height,count,frame_ms,colours=f.readline().split()
         assert magic==b'WARHOGREEL'
@@ -60,9 +60,13 @@ frames.update({path.stem: path for path in sorted(root.glob('reel-*.png'))})
 daylight.update({path.stem: path for path in sorted((root/'daylight').glob('reel-*.png'))})
 assert frames, 'run ui_preview first'
 
-def figure(path, label):
+def figure(path, label, replay=None):
     src = html.escape(path.relative_to(root).as_posix(), quote=True)
-    if path.stem == 'porkchop-walk':
+    if replay:
+        animation = html.escape(replay.relative_to(root).as_posix(), quote=True)
+        art = (f'<picture><source media="(prefers-reduced-motion: no-preference)" srcset="{animation}">'
+               f'<img alt="{label} {html.escape(path.stem)} startup" src="{src}" loading="lazy"></picture>')
+    elif path.stem == 'porkchop-walk':
         art = (f'<div class="walk" role="img" aria-label="{label} walking animation" '
                f'style="background-image:url(&quot;{src}&quot;)"></div>')
     elif path.stem.startswith('reel-'):
@@ -73,7 +77,7 @@ def figure(path, label):
 
 available = frames.keys() | daylight.keys()
 groups = {
-    'urboarOS startup': ['urboar-chew', 'boot-wardrive', 'boot-spectrum'],
+    'urboarOS startup': ['boot-wardrive', 'boot-spectrum', 'boot-wardrive-fault', 'boot-spectrum-fault', 'urboar-chew'],
     'Main screens': ['survey', 'avatar', 'journal', 'settings'],
     'Survey and journal': ['first-boot', 'survey-notice', 'survey-working', 'paused', 'syncing',
                            'survey-unchanged', 'survey-ascended', 'survey-no-analyser',
@@ -102,12 +106,14 @@ groups = {
     'Spectrum': ['spectrum-trace', 'spectrum-isometric', 'spectrum-frozen', 'spectrum-status',
                  'spectrum-controls', 'spectrum-controls-fixed', 'spectrum-controls-status'],
 }
-groups['Additional frames'] = sorted(available.difference(name for names in groups.values() for name in names))
+boot_replays = {name[5:]: name for name in available if name.startswith('reel-boot-') and name[5:] in available}
+groups['Additional frames'] = sorted(available.difference(boot_replays.values(), *groups.values()))
 page_titles = {'survey': 'Recon', 'avatar': 'Warhog', 'journal': 'AAR log', 'settings': 'Comms',
-               'urboar-chew': 'Five chewing poses', 'boot-wardrive': 'Wardrive', 'boot-spectrum': 'Spectrum'}
+               'urboar-chew': 'Five chewing poses', 'boot-wardrive': 'Wardrive', 'boot-spectrum': 'Spectrum',
+               'boot-wardrive-fault': 'Journal offline', 'boot-spectrum-fault': 'Receiver initialization failed'}
 
 def comparison(name):
-    pair = ''.join(figure(images[name], label) for label, images in
+    pair = ''.join(figure(images[name], label, images.get(boot_replays.get(name))) for label, images in
                    [('Classic', frames), ('Daylight', daylight)] if name in images)
     layout = 'sheet' if name in ('porkchop-atlas', 'porkchop-cosmetics') or name.startswith('sarge-') else 'pair'
     title = page_titles.get(name, name.replace('-', ' '))
