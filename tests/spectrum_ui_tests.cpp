@@ -177,7 +177,7 @@ void controlsAndErrorRecovery() {
     expectMessage(render(s), 38, "INIT FAILED");
     s.touch(280, 220);
     const auto changed = render(s);
-    expectLabel(changed, 8, 162, "WAITING FOR FIRST I/Q BURST", ui::Classic.secondary);
+    expectLabel(changed, 8, 162, "NO BURSTS CAPTURED", ui::Classic.secondary);
     expectMessage(changed, 185, "INIT FAILED");
 }
 // The plot toolbar sizes each button to its label. Drawing and touch share the edges.
@@ -432,8 +432,8 @@ void sweepPeakDrillDown(bool highBand) {
     assert(settings.centerMHz == center); // Selected bin resolves to center+1.250 MHz.
     assert(settings.rateMHz == 4 && settings.fftSize == 1024 && settings.filterMHz == 11);
     assert(!settings.autoGain && settings.gainIndex == 1 && s.triggerDbfs() == -60);
-    expectLabel(render(s), 8, 162, "WAITING FOR FIRST I/Q BURST", ui::Classic.secondary);
     s.setStatus(nullptr); // Tuned but still awaiting its first burst.
+    expectLabel(render(s), 8, 162, "WAITING FOR FIRST I/Q BURST", ui::Classic.secondary);
     s.touch(185, 220);
     s.touch(195, 192); // No history controls or rows yet. Keep the selected live marker.
     s.touch(185, 220);
@@ -464,12 +464,52 @@ void shownTimeFollowsVisiblePass() {
     s.touch(120, 220);
     spectrum::Sweep::Dwell dwell{};
     s.finishSweepDwell(&dwell, 30);
-    expectLabel(render(s), 8, 175, "SHOWN 1/124 DWELLS   0.03 s", ui::Classic.secondary);
+    expectLabel(render(s), 8, 175, "SHOWN PASS 1   1/124 DWELLS   0.03 s", ui::Classic.secondary);
     for (int i = 2; i <= 124; ++i) s.finishSweepDwell(&dwell, i * 30);
     s.finishSweepDwell(&dwell, 60);
-    expectLabel(render(s), 8, 175, "SHOWN 124/124 DWELLS   3.72 s", ui::Classic.secondary);
+    expectLabel(render(s), 8, 175, "SHOWN PASS 1   124/124 DWELLS   3.72 s", ui::Classic.secondary);
     for (int i = 2; i <= 124; ++i) s.finishSweepDwell(&dwell, i * 60);
-    expectLabel(render(s), 8, 175, "SHOWN 124/124 DWELLS   7.44 s", ui::Classic.secondary);
+    expectLabel(render(s), 8, 175, "SHOWN PASS 2   124/124 DWELLS   7.44 s", ui::Classic.secondary);
+}
+void emptyAndHeldReadouts() {
+    for (bool daylight : {false, true}) {
+        const auto& p = daylight ? ui::Daylight : ui::Classic;
+        SpectrumUi s;
+        s.touch(185, 220);
+        expectLabel(render(s, daylight), 8, 162, "RESUME TO CAPTURE A BURST", p.secondary, p.background);
+        s.touch(185, 220);
+        s.ingest(signal(160, 12));
+        s.setStatus("MISSED CAPTURE / RETRYING");
+        const auto last = render(s, daylight);
+        expectLabel(last, 44, 39, "LAST BURST", p.accent, p.background);
+        expectMessage(last, 185, "MISSED CAPTURE / RETRYING", p);
+        s.ingest(signal(161, 12));
+        expectLabel(render(s, daylight), 44, 39, "LIVE BURSTS", p.secondary, p.background);
+
+        s.touch(210, 15);
+        for (bool high : {false, true}) {
+            if (high) s.touch(120, 220);
+            auto sweep = render(s, daylight);
+            expectLabel(sweep, 8, 162, "WAITING FOR FIRST DWELL", p.secondary, p.background);
+            expectLabel(sweep, 135, 149, high ? "5522.5 MHz" : "2441.5 MHz", p.text, p.background);
+            s.touch(200, 220);
+            sweep = render(s, daylight);
+            expectLabel(sweep, 8, 162, "NO DWELLS CAPTURED", p.secondary, p.background);
+            expectLabel(sweep, 8, 187, "RESUME TO COLLECT DWELLS", p.muted, p.background);
+            s.touch(200, 220);
+            s.finishSweepDwell(nullptr, 40);
+            sweep = render(s, daylight);
+            expectLabel(sweep, 8, 162, "NO DWELLS CAPTURED", p.secondary, p.background);
+            expectMessage(sweep, 185, "MISSED DWELL", p);
+            spectrum::Sweep::Dwell silence{};
+            s.finishSweepDwell(&silence, 80);
+            sweep = render(s, daylight);
+            expectLabel(sweep, 8, 162, "NO MEASURABLE PEAK", p.secondary, p.background);
+            for (int y = 187; y < 195; ++y)
+                for (int x = 8; x < 312; ++x)
+                    assert(sweep[1 + x + y * ui::Width] == p.background);
+        }
+    }
 }
 } // namespace
 int main() {
@@ -486,5 +526,6 @@ int main() {
     sweepPeakDrillDown(true);
     sweepPeakAtPlotEdge();
     shownTimeFollowsVisiblePass();
+    emptyAndHeldReadouts();
     std::cout << "Spectrum UI controls, markers, capture history, trigger, sweep and peak drill-down passed\n";
 }

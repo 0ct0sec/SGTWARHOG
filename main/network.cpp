@@ -91,9 +91,10 @@ struct Http {
         cfg.buffer_size = 2048;
         cfg.buffer_size_tx = 1024;
         h = esp_http_client_init(&cfg);
-        if (h) {
-            esp_http_client_set_header(h, "Authorization", authorization.c_str());
-            esp_http_client_set_header(h, "Accept", "application/json");
+        if (h && (esp_http_client_set_header(h, "Authorization", authorization.c_str()) != ESP_OK ||
+                  esp_http_client_set_header(h, "Accept", "application/json") != ESP_OK)) {
+            esp_http_client_cleanup(h);
+            h = nullptr;
         }
     }
     ~Http() {
@@ -108,19 +109,6 @@ bool upload(const Config &c, Store &store, const Batch &b, std::string &message,
         message = "CREDENTIAL FORMAT ERROR";
         return false;
     }
-    FILE *f = fopen(store.path(b).c_str(), "rb");
-    if (!f) {
-        message = "CSV READ FAILED";
-        return false;
-    }
-    // Reserve this file on SD before the first possible request byte.
-    if (!store.beginUpload(b)) {
-        fclose(f);
-        message = store.error();
-        return false;
-    }
-    Http http("https://api.wigle.net/api/v2/file/upload", authorization);
-    const char *boundary = "----SGTWARHOGboundary1";
     std::string start;
     // Official schema: donate is optional, and 'on' is the opt-in value.
     if (c.donate)
@@ -130,14 +118,30 @@ bool upload(const Config &c, Store &store, const Batch &b, std::string &message,
         "------SGTWARHOGboundary1\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" +
         b.name + "\"\r\nContent-Type: text/csv\r\n\r\n";
     const std::string end = "\r\n------SGTWARHOGboundary1--\r\n";
-    bool ok = http.h && b.bytes < size_t(INT_MAX) - start.size() - end.size();
-    if (ok) {
-        esp_http_client_set_method(http.h, HTTP_METHOD_POST);
-        std::string type = "multipart/form-data; boundary=";
-        type += boundary;
-        esp_http_client_set_header(http.h, "Content-Type", type.c_str());
-        ok = esp_http_client_open(http.h, int(start.size() + b.bytes + end.size())) == ESP_OK;
+    if (b.bytes > size_t(INT_MAX) - start.size() - end.size()) {
+        message = "CSV TOO LARGE FOR UPLOAD";
+        return false;
     }
+    Http http("https://api.wigle.net/api/v2/file/upload", authorization);
+    if (!http.h || esp_http_client_set_method(http.h, HTTP_METHOD_POST) != ESP_OK ||
+        esp_http_client_set_header(http.h, "Content-Type",
+                                   "multipart/form-data; boundary=----SGTWARHOGboundary1") != ESP_OK) {
+        message = "UPLOAD SETUP FAILED / RETRY";
+        return false;
+    }
+    FILE *f = fopen(store.path(b).c_str(), "rb");
+    if (!f) {
+        message = "CSV READ FAILED";
+        return false;
+    }
+    // Opening the connection can send headers. Reserve the CSV immediately
+    // before that call so local setup failures keep it eligible for the next sync.
+    if (!store.beginUpload(b)) {
+        fclose(f);
+        message = store.error();
+        return false;
+    }
+    bool ok = esp_http_client_open(http.h, int(start.size() + b.bytes + end.size())) == ESP_OK;
     if (ok)
         ok = writeAll(http.h, start.data(), start.size());
     char buf[2048];

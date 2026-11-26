@@ -90,6 +90,11 @@ static void checkGpsLinkFeedback() {
     std::strcpy(model.configError,"CONFIG FILE INVALID");
     const auto expectGps = [&](GpsLink state, const char* label) {
         model.gpsLink = state;
+        ui.setPage(Page::Survey);
+        ui.render(canvas,model,0);
+        const char* readout = model.gpsFresh && state == GpsLink::Ready ? "GNSS 12 SAT <1m" : label;
+        expectText(frame,14,183,115,readout,Classic.text,Classic.panel);
+        ui.setPage(Page::Settings);
         ui.render(canvas,model,0);
         Frame expected{};
         Canvas row(expected.data()+1);
@@ -120,6 +125,28 @@ static void checkGpsLinkFeedback() {
     std::strcpy(model.configError,"CONFIG FILE INVALID");
     ui.render(canvas,model,0);
     expectMessage(frame,"CONFIG FILE INVALID",Daylight);
+}
+
+static void checkReviewReminder() {
+    Ui ui;
+    ui.setPage(Page::Journal);
+    Model model;
+    model.ownerReady = true;
+    std::strcpy(model.uploadStatus,"CSV FILES UP TO DATE");
+    Frame frame{}, expected{};
+    Canvas canvas(frame.data()+1), reference(expected.data()+1);
+    for (bool daylight : {false,true}) {
+        canvas.setDaylight(daylight);
+        reference.setDaylight(daylight);
+        for (bool ready : {false,true}) for (bool known : {false,true}) for (unsigned count : {0u,2u}) {
+            model.storageReady=ready; model.receiptCountsValid=known; model.reviewFiles=count;
+            ui.render(canvas,model,0);
+            reference.clear();
+            if (ready && known && count) theme::drawBadge(reference,312,97,"REVIEW / CHECK WIGLE HISTORY");
+            sameRegion(frame,expected,120,97,192,11);
+            if (ready) expectCaption(frame,model.uploadStatus,canvas.palette());
+        }
+    }
 }
 
 static void checkSpectrumCell() {
@@ -440,6 +467,7 @@ int main() {
     checkPalettes();
     checkSyncControl();
     checkGpsLinkFeedback();
+    checkReviewReminder();
     checkSpectrumCell();
     checkCompanionWindows();
     checkRestyleStaysInTheFrame();
@@ -627,7 +655,7 @@ int main() {
     ui.setPage(Page::Survey);
     m.ownerReady=m.storageReady=m.journalCountsValid=true; m.activity=Activity::Surveying;
 
-    m.gpsFresh=true; m.fixSource=FixSource::Fused; m.satellites=255;
+    m.gpsLink=GpsLink::Ready; m.gpsFresh=true; m.fixSource=FixSource::Fused; m.satellites=255;
     m.accuracyM=100; m.accuracyEstimated=false;
     ui.render(c,m,2100);
     expectText(target,14,183,115,"FUSED 255 SAT 100m",Classic.text,Classic.panel);

@@ -297,7 +297,11 @@ void SettingsEditor::render(Canvas& c) const {
     case Screen::Home: {
         char label[24]; snprintf(label,sizeof(label),"%zu / %zu",draft_.wifiNetworks.size(),Config::MaxWifiNetworks);
         card(c,8,ContentY,"WI-FI PROFILES",label,!saving_);
-        card(c,164,ContentY,"WIGLE ACCOUNT",draft_.credentials() ? "READY" : "SET UP",!saving_);
+        const char* account = "SET UP";
+        if (draft_.credentials()) account = "READY";
+        else if (!draft_.apiName.empty()) account = "ADD TOKEN";
+        else if (!draft_.apiToken.empty()) account = "ADD NAME";
+        card(c,164,ContentY,"WIGLE ACCOUNT",account,!saving_);
         switchRow(c,8,HomeSwitchY,148,HomeCardHeight,"AUTO SYNC",draft_.autoSync,!saving_);
         switchRow(c,164,HomeSwitchY,148,HomeCardHeight,"REDUCED MOTION",draft_.reducedMotion,!saving_);
         c.fillRect(8,DisplayRowY,304,DisplayRowHeight,colors.panel);
@@ -383,6 +387,7 @@ void SettingsEditor::render(Canvas& c) const {
         field(c,ContentY,"API NAME",draft_.apiName,"TAP TO ENTER");
         field(c,SecondFieldY,"API TOKEN",draft_.apiToken.empty() ? "" : "********","TAP TO ENTER");
         switchRow(c,8,SwitchY,304,SwitchHeight,"ALLOW COMMERCIAL USE OF UPLOADS",draft_.donate);
+        if (!draft_.credentials()) c.text(8,ForgetY+8,"UPLOADS NEED BOTH AN API NAME AND TOKEN.",colors.secondary);
         button(c,8,FooterY,304,"BACK / KEEP EDITS");
         break;
     case Screen::Delete:

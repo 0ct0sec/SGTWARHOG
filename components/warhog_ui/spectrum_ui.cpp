@@ -285,7 +285,10 @@ void SpectrumUi::drawReadouts(Canvas& c) const {
     const auto& p = c.palette();
     const auto& frame = row(markerAge_);
     if (!rows_) {
-        c.text(theme::Margin, 162, "WAITING FOR FIRST I/Q BURST", p.secondary);
+        const char* empty = "WAITING FOR FIRST I/Q BURST";
+        if (error_[0]) empty = "NO BURSTS CAPTURED";
+        else if (frozen()) empty = "RESUME TO CAPTURE A BURST";
+        c.text(theme::Margin, 162, empty, p.secondary);
     } else if (marker_ >= 0) {
         // Read the bin that produced the displayed maximum in this burst.
         const int group = settings_.fftSize / spectrum::Columns;
@@ -379,8 +382,8 @@ void SpectrumUi::drawSweep(Canvas& c) const {
     const auto& p = c.palette();
     char label[64];
     theme::drawHeading(c, sweep_.lowMHz() < 3000 ? "2.4 GHz SWEEP" : "5 GHz SWEEP", 18);
-    std::snprintf(label, sizeof(label), "%d MS/s  IF ~%d MHz  FFT %d",
-                  spectrum::Sweep::RateMHz, spectrum::Sweep::FilterMHz, spectrum::Sweep::FftSize);
+    std::snprintf(label, sizeof(label), "%d MS/s  IF ~%d MHz  FFT %d  %s", spectrum::Sweep::RateMHz,
+                  spectrum::Sweep::FilterMHz, spectrum::Sweep::FftSize, settings_.autoGain ? "AGC" : "FIXED");
     c.text(theme::Margin, 5, label, p.muted);
     c.text(theme::Margin, 39, "dBFS", p.secondary);
     std::snprintf(label, sizeof(label), "PASS %u   DWELL %d/%d", sweep_.passes() + 1,
@@ -407,23 +410,33 @@ void SpectrumUi::drawSweep(Canvas& c) const {
     }
     std::snprintf(label, sizeof(label), "%d", sweep_.lowMHz());
     centered(c, X, 149, label, p.secondary);
-    centered(c, X + spectrum::Columns / 2, 149, "MHz", p.secondary);
+    std::snprintf(label, sizeof(label), "%.1f MHz", (sweep_.lowMHz() + sweep_.highMHz()) * 0.5);
+    centered(c, X + spectrum::Columns / 2, 149, label, p.text);
     std::snprintf(label, sizeof(label), "%d", sweep_.highMHz());
     centered(c, LastX, 149, label, p.secondary);
     const int strongest = sweep_.strongestColumn();
-    if (strongest >= 0 && sweep_.peakNear(strongest) == strongest) {
+    const bool markedPeak = strongest >= 0 && sweep_.peakNear(strongest) == strongest;
+    const int attempted = sweep_.passes() ? sweep_.dwellCount() : sweep_.dwellIndex();
+    const int measured = attempted - sweep_.missedDwells();
+    if (markedPeak) {
         const auto& peak = sweep_.column(strongest);
         marker(c, X + strongest, SweepBottom - level(peak.dbfs, SweepBottom - TraceTop), p.text);
         std::snprintf(label, sizeof(label), "PK %.3f MHz   %d dBFS", peak.frequencyKHz / 1000.0, int(peak.dbfs));
         c.text(theme::Margin, 162, label, p.text);
-    } else c.text(theme::Margin, 162, "NO MEASURABLE PEAK", p.secondary);
-    const int dwellsShown = sweep_.passes() ? sweep_.dwellCount() : sweep_.dwellIndex();
-    std::snprintf(label, sizeof(label), "SHOWN %d/%d DWELLS   %.2f s   %s",
-                  dwellsShown - sweep_.missedDwells(), sweep_.dwellCount(), shownSweepMs_ / 1000.0,
-                  settings_.autoGain ? "AGC" : "FIXED GAIN");
+    } else {
+        const char* empty = "NO MEASURABLE PEAK";
+        if (!measured) {
+            if (!attempted && !frozen() && !error_[0]) empty = "WAITING FOR FIRST DWELL";
+            else empty = "NO DWELLS CAPTURED";
+        }
+        c.text(theme::Margin, 162, empty, p.secondary);
+    }
+    std::snprintf(label, sizeof(label), "SHOWN PASS %u   %d/%d DWELLS   %.2f s",
+                  std::max(1u, sweep_.passes()), measured, sweep_.dwellCount(), shownSweepMs_ / 1000.0);
     c.text(theme::Margin, 175, label, p.secondary);
     if (error_[0]) theme::drawMessage(c, StatusY, error_);
-    else c.text(theme::Margin, 187, "TAP A PEAK TO OPEN ITS TRACE", p.muted);
+    else if (markedPeak) c.text(theme::Margin, 187, "TAP A PEAK TO OPEN ITS TRACE", p.muted);
+    else if (frozen() && !measured) c.text(theme::Margin, 187, "RESUME TO COLLECT DWELLS", p.muted);
     theme::drawRailItem(c, 0, FootY, HighBandX, "2.4 GHz", sweep_.lowMHz() < 3000);
     theme::drawRailItem(c, HighBandX, FootY, PauseX - HighBandX, "5 GHz", sweep_.lowMHz() >= 3000);
     theme::drawRailItem(c, PauseX, FootY, TraceButtonX - PauseX, frozen() ? "RESUME" : "PAUSE", frozen());
@@ -452,8 +465,8 @@ void SpectrumUi::render(Canvas& c) const {
     if (capture_ == Capture::Triggered) theme::drawBadge(c, 100, 37, "TRIGGERED");
     else if (frozen()) theme::drawBadge(c, 82, 37, "FROZEN");
     else if (triggerArmed()) theme::drawBadge(c, 76, 37, "ARMED");
-    else c.text(44, 39, error_[0] ? "RX STATUS" : rows_ ? "LIVE BURSTS" : "ARMING",
-                error_[0] ? p.accent : p.secondary);
+    else if (error_[0]) c.text(44, 39, rows_ ? "LAST BURST" : "RX STATUS", p.accent);
+    else c.text(44, 39, rows_ ? "LIVE BURSTS" : "WAITING", p.secondary);
     if (rows_ && row(markerAge_).clipped) theme::drawBadge(c, 159, 37, "CLIP");
     if (hold_) c.text(174, 39, "MAX", p.secondary);
     if (triggerDbfs_) {

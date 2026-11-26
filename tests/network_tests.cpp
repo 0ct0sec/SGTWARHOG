@@ -161,13 +161,29 @@ void uploadFailure(const std::string &root) {
     assert(store.exportBatches(engine.sequence()));
     const auto batches = store.batches();
     assert(batches.size() == 1);
-    assert(synchronize(config, store, clockOwner).message == "UPLOAD UNKNOWN / CHECK ACCOUNT");
+    // The local client could not be allocated. The file must stay ready.
+    assert(synchronize(config, store, clockOwner).message == "UPLOAD SETUP FAILED / RETRY");
     assert(fake::state.disconnects == 2 && !networkConnected());
+    assert(store.receipt(batches[0]).state == 'N');
+    for (const char *failure : {"Authorization", "Accept", "http_method", "Content-Type"}) {
+        fake::state.httpReplies.push_back({});
+        fake::state.failAt = failure;
+        assert(synchronize(config, store, clockOwner).message == "UPLOAD SETUP FAILED / RETRY");
+        assert(store.receipt(batches[0]).state == 'N');
+        assert(!fs::exists(store.path(batches[0]) + ".sent"));
+        assert(!fake::called("http_open") && !networkConnected());
+    }
+    assert(fake::state.httpCleanups == 4);
+    // Once open was attempted, request bytes may have left the board.
+    fake::state.httpReplies.push_back({});
+    fake::state.failAt = "http_open";
+    assert(synchronize(config, store, clockOwner).message == "UPLOAD UNKNOWN / CHECK ACCOUNT");
+    assert(fake::called("http_open") && !networkConnected());
     assert(store.receipt(batches[0]).state == 'U');
     Receipt pending; pending.state = 'P'; pending.transaction = "transaction1";
     assert(store.saveReceipt(batches[0], pending));
     assert(synchronize(config, store, clockOwner).message == "RECEIPT CHECK FAILED");
-    assert(fake::state.disconnects == 3 && !networkConnected());
+    assert(fake::state.disconnects == 8 && !networkConnected());
     assert(store.receipt(batches[0]).state == 'P');
 }
 Config privateConfig() {
@@ -232,15 +248,13 @@ void mixedReceiptsAndUploadBound(const std::string &root) {
         fake::state.httpReplies.push_back({200,
             "{\"success\":true,\"results\":{\"transids\":[{\"transId\":\"new-" + std::to_string(i) + "\"}]}}", true});
     unsigned uploadsStarted = 0;
-    fake::state.onHttpInit = [&](const std::string &url) {
+    fake::state.onPostOpen = [&] {
         assert(networkConnected());
-        if (url.find("/upload") != std::string::npos) {
-            // The durable unknown/in-flight receipt precedes all request bytes.
-            const auto &batch = batches[3 + uploadsStarted];
-            assert(store.receipt(batch).state == 'S');
-            assert(fs::is_regular_file(store.path(batch) + ".sent"));
-            ++uploadsStarted;
-        }
+        // The durable in-flight receipt precedes all request bytes.
+        const auto &batch = batches[3 + uploadsStarted];
+        assert(store.receipt(batch).state == 'S');
+        assert(fs::is_regular_file(store.path(batch) + ".sent"));
+        ++uploadsStarted;
     };
     ProgressLog progress{config, {}};
     assert(synchronize(config, store, clockOwner, progress.observer()).message == "ACCEPTED / REVIEW RECEIPTS");

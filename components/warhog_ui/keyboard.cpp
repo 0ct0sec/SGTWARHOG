@@ -20,34 +20,6 @@ bool inside(int px, int py, int x, int y, int w, int h) {
 char keyCharacter(char ch, unsigned page, int row) {
     return page == 0 && row > 0 && ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch + ('a' - 'A')) : ch;
 }
-// Return one complete valid UTF-8 code point, or one byte for invalid input.
-// Preserving unsupported imported bytes lets a user repair a field with BKSP.
-size_t glyphBytes(const std::string& text, size_t at) {
-    const auto lead = static_cast<unsigned char>(text[at]);
-    const size_t n = lead >= 0xC2 && lead <= 0xDF ? 2 :
-                     lead >= 0xE0 && lead <= 0xEF ? 3 :
-                     lead >= 0xF0 && lead <= 0xF4 ? 4 : 1;
-    if (at + n > text.size()) return 1;
-    for (size_t i = 1; i < n; ++i)
-        if ((static_cast<unsigned char>(text[at + i]) & 0xC0) != 0x80) return 1;
-    if (n >= 3) {
-        const auto second = static_cast<unsigned char>(text[at + 1]);
-        if ((lead == 0xE0 && second < 0xA0) || (lead == 0xED && second >= 0xA0) ||
-            (lead == 0xF0 && second < 0x90) || (lead == 0xF4 && second >= 0x90)) return 1;
-    }
-    return n;
-}
-std::string glyphPreview(const std::string& text, bool masked) {
-    std::string out;
-    out.reserve(text.size());
-    for (size_t i = 0; i < text.size();) {
-        const size_t n = glyphBytes(text, i);
-        const auto ch = static_cast<unsigned char>(text[i]);
-        out += masked ? '*' : n == 1 && ch >= 32 && ch < 127 ? static_cast<char>(ch) : '?';
-        i += n;
-    }
-    return out;
-}
 void centered(Canvas& c, int x, int y, int w, int h, const char* label, uint16_t color, int scale) {
     c.text(x + (w - static_cast<int>(std::strlen(label)) * 6 * scale) / 2,
            y + (h - 8 * scale) / 2, label, color, scale);
@@ -58,10 +30,10 @@ void SoftKeyboard::start(const char* title, const std::string& initial, size_t l
     // Copy first: a caller may reopen the value() from a previously accepted edit.
     std::string next = initial;
     size_t end = 0;
-    while (end < next.size()) {
-        const size_t n = glyphBytes(next, end);
-        if (end > limit || n > limit - end) break;
-        end += n;
+    for (size_t at = 0; at < next.size();) {
+        nextPanelGlyph(next, at);
+        if (at > limit) break;
+        end = at;
     }
     next.resize(end);
     stop();
@@ -90,7 +62,7 @@ void SoftKeyboard::backspace() {
     size_t previous = 0;
     for (size_t i = 0; i < draft_.size();) {
         previous = i;
-        i += glyphBytes(draft_, i);
+        nextPanelGlyph(draft_, i);
     }
     std::fill(draft_.begin() + static_cast<std::string::difference_type>(previous), draft_.end(), '\0');
     draft_.resize(previous);
@@ -139,20 +111,25 @@ void SoftKeyboard::render(Canvas& c) const {
     const bool full = draft_.size() >= limit_;
     const int right = secret_ ? RevealX - 6 : Width - Pad;
     const int countX = right - static_cast<int>(std::strlen(count)) * 6 - (full ? 5 : 0);
-    const size_t titleCells = countX > Pad + 6 ? static_cast<size_t>((countX - Pad - 6) / 6) : 0;
-    std::string heading = glyphPreview(title_, false);
-    if (heading.size() > titleCells) heading.resize(titleCells);
-    c.text(Pad, 6, heading.c_str());
+    drawText(c, Pad, 6, title_, (countX - Pad - 6) / 6, colors.text);
     if (full) drawBadge(c, right, 4, count);
     else c.text(countX, 6, count, colors.secondary);
     if (secret_) drawButton(c, RevealX, 0, RevealWidth, 20, revealed_ ? "HIDE" : "SHOW", true, false);
     // Keep the insertion tail and a steady caret visible. Non-ASCII imported
     // code points render as one '?' because the native panel font is ASCII.
-    std::string preview = glyphPreview(draft_, secret_ && !revealed_);
     constexpr int FieldRight = Width - 4, TextX = 8, CaretWidth = 6;
     constexpr size_t Visible = (FieldRight - TextX - CaretWidth) / 12;
-    const bool scrolled = preview.size() > Visible;
-    if (scrolled) preview.erase(0, preview.size() - (Visible - 1));
+    size_t glyphs = 0;
+    for (size_t at = 0; at < draft_.size(); ++glyphs) nextPanelGlyph(draft_, at);
+    const bool scrolled = glyphs > Visible;
+    const size_t shown = scrolled ? Visible - 1 : glyphs;
+    size_t at = 0;
+    for (size_t skip = glyphs - shown; skip > 0; --skip) nextPanelGlyph(draft_, at);
+    char preview[Visible + 1]{};
+    for (size_t i = 0; i < shown; ++i) {
+        const char glyph = nextPanelGlyph(draft_, at);
+        preview[i] = secret_ && !revealed_ ? '*' : glyph;
+    }
     const int textX = scrolled ? TextX + 12 : TextX;
     c.fillRect(4, 20, Width - 8, 18, colors.panel);
     c.fillRect(4, 37, Width - 8, 1, colors.edge);
@@ -161,27 +138,33 @@ void SoftKeyboard::render(Canvas& c) const {
         c.drawLine(8, 29, 11, 26, colors.accent);
         c.drawLine(8, 29, 11, 32, colors.accent);
     }
-    c.text(textX, 22, preview.c_str(), colors.text, 2);
-    const int caretX = textX + static_cast<int>(preview.size()) * 12;
+    c.text(textX, 22, preview, colors.text, 2);
+    const int caretX = textX + static_cast<int>(shown) * 12;
     c.fillRect(caretX, 35, CaretWidth, 2, colors.accent);
-    if (draft_.size() >= limit_) c.fillRect(caretX, 33, CaretWidth, 1, colors.accent);
+    if (full) c.fillRect(caretX, 33, CaretWidth, 1, colors.accent);
     for (int row = 0; row < 4; ++row) {
         const char* keys = page_ == 2 ? Symbols[row] : Letters[row];
         const int n = static_cast<int>(std::strlen(keys));
         const int left = (Width - (n * KeyWidth + (n - 1) * Gap)) / 2;
         for (int i = 0; i < n; ++i) {
             const int x = left + i * (KeyWidth + Gap), y = KeyY + row * (RowHeight + Gap);
-            c.fillRect(x, y, KeyWidth, RowHeight, colors.panel);
-            c.fillRect(x, y + RowHeight - 1, KeyWidth, 1, colors.edge);
+            if (full) {
+                for (int dx = 0; dx < KeyWidth; dx += 8)
+                    c.fillRect(x + dx, y + RowHeight - 1, 4, 1, colors.edge);
+            } else {
+                c.fillRect(x, y, KeyWidth, RowHeight, colors.panel);
+                c.fillRect(x, y + RowHeight - 1, KeyWidth, 1, colors.edge);
+            }
             const char label[] = {keyCharacter(keys[i], page_, row), '\0'};
-            centered(c, x, y, KeyWidth, RowHeight, label, colors.text, 2);
+            centered(c, x, y, KeyWidth, RowHeight, label, full ? colors.muted : colors.text, 2);
         }
     }
     const char* labels[] = {page_ == 0 ? "ABC" : page_ == 1 ? "!@#" : "abc", "BKSP", "SPACE", "OK", "CANCEL"};
     int left = Pad;
     for (int i = 0; i < 5; ++i) {
         const int w = CommandUnits[i] * CommandUnitWidth;
-        drawButton(c, left, CommandY, w, RowHeight, labels[i], true, i == 3, true);
+        const bool enabled = !(i == 1 && draft_.empty()) && !(i == 2 && full);
+        drawButton(c, left, CommandY, w, RowHeight, labels[i], enabled, i == 3, true);
         left += w + Gap;
     }
 }

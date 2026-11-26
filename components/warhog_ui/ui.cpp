@@ -88,6 +88,15 @@ const char* fixLabel(const Model& m) {
         default: return "NO FIX";
     }
 }
+const char* gpsLinkLabel(GpsLink link) {
+    switch (link) {
+        case GpsLink::Starting: return "STARTING";
+        case GpsLink::Ready: return "WAITING FOR FIX";
+        case GpsLink::Retrying: return "RETRYING LINK";
+        case GpsLink::TaskFailed: return "REBOOT FOR GPS";
+    }
+    return "NO FIX";
+}
 const char* activityLabel(const Model& m) {
     if (m.commandPending && m.activity != Activity::Exporting &&
         m.activity != Activity::Synchronizing && m.activity != Activity::Saving) return "WORKING";
@@ -217,14 +226,14 @@ void survey(Canvas& c, const Model& m, const Sarge& sarge) {
         c.fillRect(133, ActionY+5, 1, 22, colors.edge);
         c.text(140, 169, "CHANNEL", colors.secondary);
     }
-    if (m.gpsFresh) {
+    if (m.gpsLink == GpsLink::Ready && m.gpsFresh) {
         char accuracy[12];
         if (m.accuracyM < 1.0f) std::snprintf(accuracy, sizeof(accuracy), "<1m");
         else std::snprintf(accuracy, sizeof(accuracy), "%.0fm", double(m.accuracyM));
         std::snprintf(line, sizeof(line), "%s %u SAT %s%s", fixLabel(m), unsigned(m.satellites),
                       m.accuracyEstimated ? "~" : "", accuracy);
         boundedText(c, 14, 183, line, sizeof(line), 19, colors.text);
-    } else c.text(14, 183, "NO FIX");
+    } else c.text(14, 183, gpsLinkLabel(m.gpsLink));
     if (m.activity == Activity::Surveying && m.scanning && m.scanChannel && m.channelCount) {
         std::snprintf(line, sizeof(line), "CH%u (%u/%u)", unsigned(m.scanChannel), unsigned(m.channelIndex), unsigned(m.channelCount));
         c.text(140, 183, line);
@@ -315,6 +324,8 @@ void journal(Canvas& c, const Model& m) {
     metric(c,{8,52,148,41},"OBSERVATIONS",m.observations,3,m.journalCountsValid);
     metric(c,{164,52,148,41},"MAPPED NETWORKS",m.geotagged,3,m.journalCountsValid);
     c.text(8,99,"UPLOAD FILES",colors.secondary);
+    if (m.storageReady && m.receiptCountsValid && m.reviewFiles)
+        drawBadge(c,312,97,"REVIEW / CHECK WIGLE HISTORY");
     metric(c,{8,110,77,34},"READY",m.queuedFiles,2,m.receiptCountsValid);
     metric(c,{85,110,77,34},"PROCESSING",m.processingFiles,2,m.receiptCountsValid);
     metric(c,{162,110,77,34},"REVIEW",m.reviewFiles,2,m.receiptCountsValid);
@@ -350,18 +361,10 @@ void settings(Canvas& c, const Model& m) {
     commsRow(c,52,"WI-FI",m.wifiConnected ? "CONNECTED" : m.wifiConfigured ? "SAVED / OFFLINE" : "NO PROFILE",WifiIcon);
     commsRow(c,83,"WIGLE",m.wigleConfigured ? "KEY SAVED" : "NO API KEY",KeyIcon);
     char fix[24];
-    const char* gps = "STARTING";
-    switch (m.gpsLink) {
-        case GpsLink::Starting: break;
-        case GpsLink::Retrying: gps = "RETRYING LINK"; break;
-        case GpsLink::TaskFailed: gps = "REBOOT FOR GPS"; break;
-        case GpsLink::Ready:
-            gps = "WAITING FOR FIX";
-            if (m.gpsFresh) {
-                std::snprintf(fix,sizeof(fix),"%s / %u SAT",fixLabel(m),unsigned(m.satellites));
-                gps = fix;
-            }
-            break;
+    const char* gps = gpsLinkLabel(m.gpsLink);
+    if (m.gpsLink == GpsLink::Ready && m.gpsFresh) {
+        std::snprintf(fix,sizeof(fix),"%s / %u SAT",fixLabel(m),unsigned(m.satellites));
+        gps = fix;
     }
     commsRow(c,114,"GPS",gps,PinIcon);
     caption(c,m,m.configError[0] ? Caption{m.configError,sizeof(m.configError),true}
@@ -458,15 +461,28 @@ void theme::drawLabel(Canvas& c, int x, int y, const char* label, uint16_t ink) 
         x += largeAdvance(*label);
     }
 }
+char theme::nextPanelGlyph(std::string_view text, size_t& at) {
+    const auto lead = static_cast<unsigned char>(text[at++]);
+    if (lead < 128) return lead >= 32 && lead < 127 ? static_cast<char>(lead) : '?';
+    const size_t tail = lead >= 0xC2 && lead <= 0xDF ? 1 :
+                        lead >= 0xE0 && lead <= 0xEF ? 2 :
+                        lead >= 0xF0 && lead <= 0xF4 ? 3 : 0;
+    if (!tail || tail > text.size() - at) return '?';
+    const auto second = static_cast<unsigned char>(text[at]);
+    if ((lead == 0xE0 && second < 0xA0) || (lead == 0xED && second >= 0xA0) ||
+        (lead == 0xF0 && second < 0x90) || (lead == 0xF4 && second >= 0x90)) return '?';
+    for (size_t i = 0; i < tail; ++i)
+        if ((static_cast<unsigned char>(text[at + i]) & 0xC0) != 0x80) return '?';
+    at += tail;
+    return '?';
+}
 void theme::drawText(Canvas& c, int x, int y, std::string_view value, int maxChars, uint16_t ink) {
     char line[Width / 6 + 1]{};
     const size_t limit = std::min<size_t>(maxChars > 0 ? maxChars : 0, sizeof(line) - 1);
-    const size_t count = std::min(value.size(), limit);
-    for (size_t i = 0; i < count; ++i) {
-        const auto ch = static_cast<unsigned char>(value[i]);
-        line[i] = ch >= 32 && ch < 127 ? static_cast<char>(ch) : '?';
-    }
-    if (value.size() > count && count >= 2) line[count-2] = line[count-1] = '.';
+    size_t count = 0, at = 0;
+    while (count < limit && at < value.size())
+        line[count++] = nextPanelGlyph(value, at);
+    if (at < value.size() && count >= 2) line[count-2] = line[count-1] = '.';
     c.text(x, y, line, ink);
 }
 

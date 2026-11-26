@@ -1,4 +1,5 @@
 #include "warhog/keyboard.hpp"
+#include "../components/warhog_ui/ui_theme.hpp"
 #include <array>
 #include <cassert>
 #include <iostream>
@@ -8,10 +9,11 @@
 using warhog::ui::SoftKeyboard;
 using Result = SoftKeyboard::Result;
 using Frame = std::array<uint16_t, warhog::ui::Width * warhog::ui::Height + 2>;
-static Frame frame(const SoftKeyboard& keyboard) {
+static Frame frame(const SoftKeyboard& keyboard, bool daylight = false) {
     Frame data{};
     data.front() = data.back() = 0xBEEF;
     warhog::ui::Canvas canvas(data.data() + 1);
+    canvas.setDaylight(daylight);
     keyboard.render(canvas);
     assert(data.front() == 0xBEEF && data.back() == 0xBEEF);
     return data;
@@ -20,6 +22,25 @@ static void tap(SoftKeyboard& keyboard, int x, int y) {
     assert(keyboard.touch(x, y) == Result::None);
 }
 int main() {
+    // Recon, saved profiles and the keyboard count the same display cells.
+    // Check the rendered pixels, including clipping and invalid imported bytes.
+    {
+        const auto checkText = [](std::string_view input, int cells, const char* expectedText) {
+            constexpr int width = 60;
+            std::array<uint16_t, width * 8> actual{}, expected{};
+            warhog::ui::Canvas canvas(actual.data(), width, 8), reference(expected.data(), width, 8);
+            warhog::ui::theme::drawText(canvas, 0, 0, input, cells, 0xffff);
+            reference.text(0, 0, expectedText, 0xffff);
+            assert(actual == expected);
+        };
+        checkText(u8"Aż豚🐷Z", 5, "A???Z");
+        checkText(u8"Aż豚🐷Z", 4, "A?..");
+        checkText(std::string_view("A\0B", 3), 3, "A?B");
+        checkText("A\xE0\x80\x80Z", 5, "A???Z");
+        checkText("A\xED\xA0\x80Z", 5, "A???Z");
+        checkText("A\xF4\x90\x80\x80Z", 6, "A????Z");
+        checkText("A\xF0\x9F", 3, "A??");
+    }
     SoftKeyboard keyboard;
     assert(!keyboard.active());
     tap(keyboard, 6, 40);
@@ -120,6 +141,23 @@ int main() {
 
     keyboard.start("LONG TOKEN HEADING THAT MUST NOT OVERLAP THE COUNT", std::string(64, 'a'), 64, true);
     const auto full = frame(keyboard);
+    // The same dashed edge marks unavailable character, space and backspace
+    // keys in both schemes. Backspace becomes available after typing.
+    for (const bool daylight : {false, true}) {
+        SoftKeyboard field;
+        const auto& palette = daylight ? warhog::ui::Daylight : warhog::ui::Classic;
+        field.start("SSID", "", 1);
+        auto pixel = [](const Frame& image, int x, int y) { return image[1 + y * 320 + x]; };
+        const auto empty = frame(field, daylight);
+        assert(pixel(empty, 10, 76) == palette.edge && pixel(empty, 6, 40) == palette.panel);
+        assert(pixel(empty, 62, 200) == palette.background);
+        tap(field, 6, 40);
+        const auto filled = frame(field, daylight);
+        assert(pixel(filled, 6, 76) == palette.edge && pixel(filled, 10, 76) == palette.background);
+        assert(pixel(filled, 62, 200) == palette.edge && pixel(filled, 113, 200) == palette.background);
+        tap(field, 57, 200);
+        assert(frame(field, daylight) == empty);
+    }
     // A full field shows its byte count as an inverse tag left of the reveal button.
     const int tag = 1 + 5 * warhog::ui::Width + 214;
     assert(full[tag] == warhog::ui::Classic.accent);

@@ -13,7 +13,10 @@ void drawHeading(Canvas& c, const char* title, int y = 26);
 // Double-size glyphs with a one-pixel letter gap and narrow spaces.
 int labelWidth(const char* label);
 void drawLabel(Canvas& c, int x, int y, const char* label, uint16_t ink);
-// Printable ASCII only, cut to maxChars with a trailing "..".
+// Read one panel character and advance the byte offset. An unsupported UTF-8
+// code point or a single malformed byte occupies one replacement cell.
+char nextPanelGlyph(std::string_view text, size_t& at);
+// Fit the text to maxChars display cells, with a trailing ".." on truncation.
 void drawText(Canvas& c, int x, int y, std::string_view text, int maxChars, uint16_t ink);
 void drawButton(Canvas& c, int x, int y, int w, int h, const char* label,
                 bool enabled, bool primary, bool compact = false);

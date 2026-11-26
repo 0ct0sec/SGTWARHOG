@@ -66,7 +66,7 @@ struct State {
     wifi_config_t wifiConfig{};
     int64_t monotonicUs = 1000000;
     std::function<void()> onConnect, onDelay, onSntpStop;
-    std::function<void(const std::string &)> onHttpInit;
+    std::function<void()> onPostOpen;
     std::vector<HttpReply> httpReplies;
     std::vector<std::string> httpUrls;
     std::vector<std::string> postBodies;
@@ -179,7 +179,6 @@ inline esp_http_client_handle_t esp_http_client_init(const esp_http_client_confi
     network_fake::call("http_init");
     auto &state = network_fake::state;
     state.httpUrls.emplace_back(config->url);
-    if (state.onHttpInit) state.onHttpInit(config->url);
     if (state.httpNext == state.httpReplies.size()) return nullptr;
     return new network_fake::HttpSession{state.httpReplies[state.httpNext++]};
 }
@@ -188,14 +187,20 @@ inline esp_err_t esp_http_client_cleanup(esp_http_client_handle_t client) {
     ++network_fake::state.httpCleanups;
     return ESP_OK;
 }
-inline esp_err_t esp_http_client_set_header(esp_http_client_handle_t, const char *, const char *) { return ESP_OK; }
+inline esp_err_t esp_http_client_set_header(esp_http_client_handle_t, const char *key, const char *) {
+    return network_fake::call(key);
+}
 inline esp_err_t esp_http_client_set_method(esp_http_client_handle_t client, int method) {
+    if (network_fake::call("http_method") != ESP_OK) return ESP_FAIL;
     static_cast<network_fake::HttpSession *>(client)->post = method == HTTP_METHOD_POST;
     return ESP_OK;
 }
 inline esp_err_t esp_http_client_open(esp_http_client_handle_t client, int) {
     if (!client) return ESP_FAIL;
-    if (static_cast<network_fake::HttpSession *>(client)->post)
+    const bool post = static_cast<network_fake::HttpSession *>(client)->post;
+    if (post && network_fake::state.onPostOpen) network_fake::state.onPostOpen();
+    if (network_fake::call("http_open") != ESP_OK) return ESP_FAIL;
+    if (post)
         network_fake::state.postBodies.emplace_back();
     return ESP_OK;
 }

@@ -26,14 +26,14 @@ static uint16_t pixel(const SettingsEditor& editor, int x, int y) {
     return frame(editor)[1 + y * Width + x];
 }
 static void expectText(const SettingsEditor& editor, int x, int y, const char* text,
-                       uint16_t ink, uint16_t surface) {
+                       uint16_t ink, uint16_t surface, int scale = 1) {
     const auto actual = frame(editor);
     Frame expected{};
     Canvas canvas(expected.data() + 1);
-    const int width = int(std::strlen(text)) * 6;
-    canvas.fillRect(x, y, width, 8, surface);
-    canvas.text(x, y, text, ink);
-    for (int py = y; py < y + 8; ++py)
+    const int width = int(std::strlen(text)) * 6 * scale;
+    canvas.fillRect(x, y, width, 8 * scale, surface);
+    canvas.text(x, y, text, ink, scale);
+    for (int py = y; py < y + 8 * scale; ++py)
         for (int px = x; px < x + width; ++px)
             assert(actual[1 + py * Width + px] == expected[1 + py * Width + px]);
 }
@@ -156,6 +156,15 @@ int main() {
     const Config source = initial();
     tap(editor, 10, 40);
     assert(!editor.active());
+    for (bool namePresent : {false,true}) {
+        Config partial = source;
+        if (namePresent) partial.apiToken.clear();
+        else partial.apiName.clear();
+        editor.start(partial);
+        expectText(editor,172,72,namePresent ? "ADD TOKEN" : "ADD NAME",Classic.text,Classic.panel,2);
+        tap(editor,180,60);
+        expectText(editor,8,161,"UPLOADS NEED BOTH AN API NAME AND TOKEN.",Classic.secondary,Classic.background);
+    }
     editor.start(source);
     const auto home = frame(editor);
     assertFooter(editor, false);
