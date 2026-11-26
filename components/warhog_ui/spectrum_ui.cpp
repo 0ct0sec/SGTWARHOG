@@ -95,14 +95,13 @@ SpectrumAction SpectrumUi::startSweep(bool highBand) {
     sweeping_ = true;
     resetCapture();
     sweep_.reset(highBand);
-    firstDwellMs_ = shownSweepMs_ = 0;
+    shownSweepMs_ = 0;
     return SpectrumAction::Reconfigure;
 }
-void SpectrumUi::finishSweepDwell(const spectrum::Frame* frame, uint64_t nowMs) {
+void SpectrumUi::finishSweepDwell(const spectrum::Frame* frame, uint64_t passElapsedMs) {
     if (!sweeping_ || frozen()) return;
-    if (sweep_.dwellIndex() == 0) firstDwellMs_ = nowMs;
     sweep_.advance(frame);
-    if (!sweep_.passes() || sweep_.dwellIndex() == 0) shownSweepMs_ = nowMs - firstDwellMs_;
+    if (!sweep_.passes() || sweep_.dwellIndex() == 0) shownSweepMs_ = passElapsedMs;
     if (frame) setStatus(nullptr);
     else if (!error_[0]) setStatus("MISSED DWELL");
 }

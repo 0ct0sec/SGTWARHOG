@@ -29,38 +29,52 @@ struct Instrument {
 };
 
 struct SweepAcquisition {
+    static constexpr int64_t SettleUs = 20000;
     bool tuned = false;
-    int64_t passStartedMs = 0;
+    int64_t captureAtUs = 0, passStartedUs = 0;
 
-    void step(Instrument& instrument) {
+    void tune(const ui::SpectrumUi& screen) {
+        using spectrum::Sweep;
+        const auto& sweep = screen.sweep();
+        if (sweep.dwellIndex() == 0) passStartedUs = esp_timer_get_time();
+        const auto& settings = screen.settings();
+        tuned = c5_receiver_tune(sweep.centerMHz(), Sweep::RateMHz, settings.autoGain ? -1 : settings.gainIndex,
+                                 Sweep::FilterMHz);
+        captureAtUs = esp_timer_get_time() + SettleUs;
+    }
+
+    // Returns true whenever the panorama available for tap-to-tune changes.
+    bool step(Instrument& instrument) {
         using spectrum::Sweep;
         auto& screen = instrument.screen;
+        if (!captureAtUs) tune(screen);
+        if (esp_timer_get_time() < captureAtUs) return false;
         const auto& sweep = screen.sweep();
         const int center = sweep.centerMHz();
-        const auto nowMs = esp_timer_get_time() / 1000;
-        if (!tuned) {
-            if (sweep.dwellIndex() == 0) passStartedMs = nowMs;
-            const auto& settings = screen.settings();
-            tuned = c5_receiver_tune(center, Sweep::RateMHz, settings.autoGain ? -1 : settings.gainIndex,
-                                     Sweep::FilterMHz);
-            // Leave the receiver on frequency until the next input/display tick.
-            if (tuned) return;
-        }
-
         const bool captured = tuned && instrument.capture(Sweep::FftSize, Sweep::RateMHz);
         if (!captured)
             screen.setStatus(tuned ? "SWEEP CAPTURE MISSED" : "SWEEP TUNE FAILED");
-        tuned = false;
+        const auto finishedUs = esp_timer_get_time();
+        const auto elapsedMs = (finishedUs - passStartedUs) / 1000;
         ESP_LOGD("spectrum", "Sweep dwell center=%d MHz at_ms=%lld captured=%d",
-                 center, static_cast<long long>(nowMs), int(captured));
-        screen.finishSweepDwell(captured ? &instrument.frame : nullptr, nowMs);
+                 center, static_cast<long long>(finishedUs / 1000), int(captured));
+        screen.finishSweepDwell(captured ? &instrument.frame : nullptr, elapsedMs);
         if (sweep.dwellIndex() == 0) {
             const unsigned misses = unsigned(sweep.missedDwells());
             const unsigned bursts = unsigned(sweep.dwellCount()) - misses;
             ESP_LOGI("spectrum", "Sweep band=%s GHz pass=%u bursts=%u missed=%u span_ms=%lld sampled_us=%.1f",
                      center < 3000 ? "2.4" : "5", sweep.passes(), bursts, misses,
-                     static_cast<long long>(nowMs - passStartedMs), double(bursts) * Sweep::FftSize / Sweep::RateMHz);
+                     static_cast<long long>(elapsedMs), double(bursts) * Sweep::FftSize / Sweep::RateMHz);
         }
+        const bool panoramaChanged = !sweep.passes() || sweep.dwellIndex() == 0;
+        tune(screen); // The next dwell settles during paint, input polling and the task delay.
+        return panoramaChanged;
+    }
+
+    TickType_t waitTicks() const {
+        const auto leftUs = captureAtUs - esp_timer_get_time();
+        // Always yield, even if painting took the whole settling interval.
+        return leftUs > 0 ? 1 + pdMS_TO_TICKS(leftUs / 1000) : 1;
     }
 };
 
@@ -128,13 +142,15 @@ extern "C" void app_main() {
     SweepAcquisition sweepRx;
     bool controlsVisible = false, blanked = false;
     int64_t nextCapture = 0;
+    int64_t nextSweepPaintMs = 0;
     unsigned bursts = 0, misses = 0;
     int64_t observedFrom = 0;
     while (true) {
         const int64_t now = esp_timer_get_time() / 1000;
         warhog_touch_t contact{};
         const bool valid = firstPlotShown && warhog_board_touch_read(&contact) == ESP_OK;
-        if (input.sample(now, valid, contact.pressed, contact.x, contact.y, controlsVisible)) {
+        const bool tapped = input.sample(now, valid, contact.pressed, contact.x, contact.y, controlsVisible);
+        if (tapped) {
             const auto action = screen.touch(input.x(), input.y());
             if (action == ui::SpectrumAction::Exit) {
                 if (returnArmed || armReturnToRecon()) esp_restart();
@@ -162,11 +178,12 @@ extern "C" void app_main() {
             blanked = false;
         }
         const auto& settings = screen.settings();
+        bool acquiringSweep = false, panoramaChanged = false;
         if (screen.sweeping()) {
             // A tap is delivered on release. Keep the pressed panorama stable
             // so its selected bin belongs to the trace the operator touched.
-            if (receiverReady && !screen.frozen() && !(valid && contact.pressed))
-                sweepRx.step(instrument);
+            acquiringSweep = receiverReady && !screen.frozen() && !(valid && contact.pressed);
+            if (acquiringSweep) panoramaChanged = sweepRx.step(instrument);
         } else if (configure) {
             configure = false;
             tuned = c5_receiver_tune(settings.centerMHz, settings.rateMHz,
@@ -218,15 +235,19 @@ extern "C" void app_main() {
             }
         }
         if (booting) drawBoot();
-        if (!booting && !sleeping) {
+        // Publish every visible first-pass update and bank swap before polling touch again.
+        // While a later pass fills the hidden bank, only the progress readout needs refreshing.
+        if (!booting && !sleeping && (!screen.sweeping() || panoramaChanged || tapped ||
+                                      !controlsVisible || now >= nextSweepPaintMs)) {
             screen.render(canvas);
             controlsVisible = present();
+            if (screen.sweeping()) nextSweepPaintMs = esp_timer_get_time() / 1000 + 100;
             if (controlsVisible && !firstPlotShown) {
                 firstPlotShown = true;
                 input = ScreenInput(esp_timer_get_time() / 1000);
                 ESP_LOGI("spectrum", "Boot: %s", bootStatus.line);
             }
         }
-        vTaskDelay(pdMS_TO_TICKS(20));
+        vTaskDelay(acquiringSweep ? sweepRx.waitTicks() : pdMS_TO_TICKS(20));
     }
 }

@@ -24,7 +24,7 @@ public:
     const SpectrumSettings& settings() const { return settings_; }
     bool sweeping() const { return sweeping_; }
     const spectrum::Sweep& sweep() const { return sweep_; }
-    void finishSweepDwell(const spectrum::Frame* frame, uint64_t nowMs);
+    void finishSweepDwell(const spectrum::Frame* frame, uint64_t passElapsedMs);
     bool frozen() const { return capture_ == Capture::Frozen || capture_ == Capture::Triggered; }
     bool triggerArmed() const { return capture_ == Capture::Armed; }
     int triggerDbfs() const { return triggerDbfs_; }
@@ -39,7 +39,7 @@ private:
     static constexpr int Depth = 32;
     SpectrumSettings settings_;
     spectrum::Sweep sweep_;
-    uint64_t firstDwellMs_ = 0, shownSweepMs_ = 0;
+    uint64_t shownSweepMs_ = 0;
     std::array<spectrum::Frame, Depth> history_{};
     std::array<bool, Depth> gapBefore_{};
     std::array<int8_t, spectrum::Columns> maximum_{};

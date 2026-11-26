@@ -422,6 +422,19 @@ void sweepPeakAtPlotEdge() {
     assert(s.touch(34, 46) == SpectrumAction::Reconfigure); // Outer tip of the peak chevron.
     assert(!s.sweeping() && s.settings().centerMHz == 2401);
 }
+void shownTimeFollowsVisiblePass() {
+    SpectrumUi s;
+    s.touch(210, 15);
+    s.touch(120, 220);
+    auto dwell = signal(144, 1);
+    s.finishSweepDwell(&dwell, 30);
+    expectLabel(render(s), 6, 175, "SHOWN 1/124 DWELLS   0.03 s", ui::Classic.secondary);
+    for (int i = 2; i <= 124; ++i) s.finishSweepDwell(&dwell, i * 30);
+    s.finishSweepDwell(&dwell, 60);
+    expectLabel(render(s), 6, 175, "SHOWN 124/124 DWELLS   3.72 s", ui::Classic.secondary);
+    for (int i = 2; i <= 124; ++i) s.finishSweepDwell(&dwell, i * 60);
+    expectLabel(render(s), 6, 175, "SHOWN 124/124 DWELLS   7.44 s", ui::Classic.secondary);
+}
 } // namespace
 int main() {
     historyAndMarkers();
@@ -435,5 +448,6 @@ int main() {
     sweepPeakDrillDown(false);
     sweepPeakDrillDown(true);
     sweepPeakAtPlotEdge();
+    shownTimeFollowsVisiblePass();
     std::cout << "Spectrum UI controls, markers, capture history, trigger, sweep and peak drill-down passed\n";
 }

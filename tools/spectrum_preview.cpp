@@ -111,7 +111,7 @@ static void render(const fs::path& path, bool daylight) {
                         addTone(offset * iq.size() / spectrum::Sweep::RateMHz, 30 + 230 * fraction);
                 }
             });
-            screen.finishSweepDwell(&frame, sweep.dwellIndex() * 80);
+            screen.finishSweepDwell(&frame, (sweep.dwellIndex() + 1) * 80);
         }
         capture(highBand ? "spectrum-sweep-5g.ppm" : "spectrum-sweep-24g.ppm");
     }
