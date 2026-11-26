@@ -38,8 +38,7 @@ static void render(const fs::path& path, bool daylight) {
     spectrum::Frame frame{};
     std::array<uint32_t, 512> iq{};
     constexpr double tau = 6.283185307179586;
-    // `overdrive` scales the hopping tone past full scale to exercise the clip tag.
-    auto ingest = [&](int burst, double overdrive = 1.0) {
+    auto makeFrame = [&](auto addTones) {
         for (unsigned i = 0; i < iq.size(); ++i) {
             double real = noise(generator), imag = noise(generator);
             auto addTone = [&](double bin, double amplitude) {
@@ -47,13 +46,19 @@ static void render(const fs::path& path, bool daylight) {
                 real += amplitude * std::cos(phase);
                 imag += amplitude * std::sin(phase);
             };
-            addTone(-105.3, 84);
-            addTone(-45 + burst * 2.75, 118 * overdrive);
-            addTone(87.9, burst % 12 < 6 ? 155 : 12);
+            addTones(addTone);
             auto code = [](double v) { return uint32_t(std::clamp(int(std::lround(v)), -512, 511)) & 1023; };
             iq[i] = code(real) | (code(imag) << 10) | (18u << 20);
         }
         if (!fft.process(iq.data(), iq.size(), 20000000u, frame)) throw std::runtime_error("Invalid fixture");
+    };
+    // `overdrive` scales the hopping tone past full scale to exercise the clip tag.
+    auto ingest = [&](int burst, double overdrive = 1.0) {
+        makeFrame([&](auto addTone) {
+            addTone(-105.3, 84);
+            addTone(-45 + burst * 2.75, 118 * overdrive);
+            addTone(87.9, burst % 12 < 6 ? 155 : 12);
+        });
         screen.ingest(frame);
     };
     for (int burst = 0; burst < 40; ++burst) ingest(burst);
@@ -92,6 +97,24 @@ static void render(const fs::path& path, bool daylight) {
     ingest(33, 2.8);
     if (!screen.frozen()) throw std::runtime_error("Expected a single-shot trigger");
     capture("spectrum-triggered.ppm");
+    screen.touch(210, 18);
+    for (bool highBand : {false, true}) {
+        if (highBand) screen.touch(120, 220);
+        const auto& sweep = screen.sweep();
+        const double span = sweep.highMHz() - sweep.lowMHz();
+        while (!sweep.passes()) {
+            // Three stationary transmitters observed through each successive receiver window.
+            makeFrame([&](auto addTone) {
+                for (double fraction : {0.15, 0.41, 0.86}) {
+                    const double offset = sweep.lowMHz() + fraction * span - sweep.centerMHz();
+                    if (std::abs(offset) < 9.0)
+                        addTone(offset * iq.size() / spectrum::Sweep::RateMHz, 30 + 230 * fraction);
+                }
+            });
+            screen.finishSweepDwell(&frame, sweep.dwellIndex() * 80);
+        }
+        capture(highBand ? "spectrum-sweep-5g.ppm" : "spectrum-sweep-24g.ppm");
+    }
 }
 int main(int argc, char** argv) {
     if (argc != 2) { std::cerr << "Usage: spectrum_preview OUTPUT_DIR\n"; return 1; }

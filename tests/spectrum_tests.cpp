@@ -183,6 +183,102 @@ void silenceClippingAndErrors(Processor &dsp) {
     assert(out.medianDbfs == sentinel.medianDbfs);
     assert(out.gainIndex == sentinel.gainIndex && out.peakDbfs == sentinel.peakDbfs);
 }
+
+void sweepCoverage() {
+    Frame constant{};
+    std::fill_n(constant.dbfs, Columns, -80);
+    Sweep sweep;
+    for (bool high : {false, true}) {
+        sweep.reset(high);
+        assert(sweep.lowMHz() == (high ? 5150 : 2400) && sweep.highMHz() == (high ? 5895 : 2483));
+        assert(sweep.dwellCount() == (high ? 124 : 14));
+        assert(sweep.centerMHz() == sweep.lowMHz() + 5 && sweep.passes() == 0);
+        assert(sweep.peakNear(0) == -1 && sweep.peakNear(-1) == -1 && sweep.peakNear(Columns) == -1);
+        int previous = 0;
+        for (int i = 0; i < sweep.dwellCount(); ++i) {
+            assert(sweep.dwellIndex() == i);
+            const int center = sweep.centerMHz();
+            assert(!i || (center > previous && center - previous <= 6));
+            previous = center;
+            sweep.advance(&constant);
+            if (i == 0)
+                assert(sweep.column(0).frequencyKHz && !sweep.column(Columns - 1).frequencyKHz);
+        }
+        assert(previous == sweep.highMHz() - 5);
+        assert(sweep.passes() == 1 && sweep.dwellIndex() == 0 && !sweep.missedDwells());
+        const int widthKHz = (sweep.highMHz() - sweep.lowMHz()) * 1000;
+        for (int col = 0; col < Columns; ++col) {
+            const auto &sample = sweep.column(col);
+            const int offsetKHz = sample.frequencyKHz - sweep.lowMHz() * 1000;
+            assert(offsetKHz >= 0 && offsetKHz <= widthKHz);
+            assert(std::min(Columns - 1, offsetKHz * Columns / widthKHz) == col);
+            assert(sample.dbfs == -80 && sweep.peakNear(col) == -1);
+        }
+
+        // Until the second pass is published, a tap still refers to the visible first pass.
+        sweep.advance(nullptr);
+        assert(sweep.column(0).frequencyKHz && !sweep.missedDwells());
+        while (sweep.passes() == 1)
+            sweep.advance(&constant);
+        assert(!sweep.column(0).frequencyKHz && sweep.peakNear(0) == -1);
+        assert(sweep.column(Columns - 1).frequencyKHz && sweep.missedDwells() == 1);
+        while (sweep.passes() == 2)
+            sweep.advance(nullptr);
+        assert(sweep.missedDwells() == sweep.dwellCount());
+        for (int col = 0; col < Columns; ++col)
+            assert(!sweep.column(col).frequencyKHz);
+    }
+}
+
+void sweptTones(Processor &dsp) {
+    Sweep sweep;
+    Frame frame{};
+    std::array<uint32_t, Sweep::FftSize> words;
+    for (bool high : {false, true}) {
+        sweep.reset(high);
+        const int lowKHz = 1000 * sweep.lowMHz(), highKHz = 1000 * sweep.highMHz();
+        for (int toneKHz : {lowKHz, lowKHz + 5000, (lowKHz + highKHz) / 2 + 250, highKHz}) {
+            sweep.reset(high);
+            while (!sweep.passes()) {
+                const int offsetKHz = toneKHz - sweep.centerMHz() * 1000;
+                for (unsigned t = 0; t < words.size(); ++t) {
+                    // A stronger receiver spur near the FFT edge must never enter the stitched view.
+                    auto signal = std::polar(260.0, Tau * 8750 * t / 20000);
+                    if (std::abs(offsetKHz) < 10000)
+                        signal += std::polar(160.0, Tau * offsetKHz * t / 20000);
+                    words[t] = pack(std::lround(signal.real()), std::lround(signal.imag()));
+                }
+                assert(dsp.process(words.data(), words.size(), Rate, frame));
+                sweep.advance(&frame);
+            }
+            int peak = 0;
+            for (int col = 1; col < Columns; ++col)
+                if (sweep.column(col).dbfs > sweep.column(peak).dbfs)
+                    peak = col;
+            const auto &sample = sweep.column(peak);
+            assert(std::abs(sample.frequencyKHz - toneKHz) <= 20); // Half a native bin.
+            assert(sample.dbfs >= -12 && sample.dbfs <= -10);
+            assert(sweep.peakNear(peak) == peak);
+            assert(sweep.peakNear(peak == Columns - 1 ? peak - 1 : peak + 1) == peak);
+        }
+    }
+}
+
+void nearbySweepPeaks() {
+    Sweep sweep;
+    Frame frame{};
+    std::fill_n(frame.dbfs, Columns, -100);
+    // At 2405 MHz, these native-column winners land in panorama columns 19, 23, 24.
+    frame.dbfs[144] = -25;
+    frame.dbfs[160] = frame.dbfs[164] = -12;
+    sweep.advance(&frame);
+    assert(sweep.peakNear(19) == 19); // A weaker peak under the finger stays selected.
+    assert(sweep.peakNear(20) == 19);
+    assert(sweep.peakNear(21) == 23); // Equal distance chooses the stronger peak.
+    assert(sweep.peakNear(24) == 24); // Keep the touched bin on a rounded plateau.
+    assert(sweep.peakNear(30) == -1); // Outside the snap radius.
+    assert(sweep.peakNear(35) == -1); // No samples from the next dwell yet.
+}
 } // namespace
 
 int main() {
@@ -194,4 +290,7 @@ int main() {
     nyquistEdges(dsp);
     peakCandidates(dsp);
     silenceClippingAndErrors(dsp);
+    sweepCoverage();
+    sweptTones(dsp);
+    nearbySweepPeaks();
 }

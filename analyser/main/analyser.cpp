@@ -20,6 +20,48 @@ struct Instrument {
     spectrum::Processor processor;
     spectrum::Frame frame{};
     uint32_t samples[1024]{};
+
+    bool capture(unsigned count, unsigned rateMHz) {
+        return count <= sizeof(samples) / sizeof(samples[0]) &&
+               c5_receiver_capture(samples, count) &&
+               processor.process(samples, count, rateMHz * 1000000U, frame);
+    }
+};
+
+struct SweepAcquisition {
+    bool tuned = false;
+    int64_t passStartedMs = 0;
+
+    void step(Instrument& instrument) {
+        using spectrum::Sweep;
+        auto& screen = instrument.screen;
+        const auto& sweep = screen.sweep();
+        const int center = sweep.centerMHz();
+        const auto nowMs = esp_timer_get_time() / 1000;
+        if (!tuned) {
+            if (sweep.dwellIndex() == 0) passStartedMs = nowMs;
+            const auto& settings = screen.settings();
+            tuned = c5_receiver_tune(center, Sweep::RateMHz, settings.autoGain ? -1 : settings.gainIndex,
+                                     Sweep::FilterMHz);
+            // Leave the receiver on frequency until the next input/display tick.
+            if (tuned) return;
+        }
+
+        const bool captured = tuned && instrument.capture(Sweep::FftSize, Sweep::RateMHz);
+        if (!captured)
+            screen.setStatus(tuned ? "SWEEP CAPTURE MISSED" : "SWEEP TUNE FAILED");
+        tuned = false;
+        ESP_LOGD("spectrum", "Sweep dwell center=%d MHz at_ms=%lld captured=%d",
+                 center, static_cast<long long>(nowMs), int(captured));
+        screen.finishSweepDwell(captured ? &instrument.frame : nullptr, nowMs);
+        if (sweep.dwellIndex() == 0) {
+            const unsigned misses = unsigned(sweep.missedDwells());
+            const unsigned bursts = unsigned(sweep.dwellCount()) - misses;
+            ESP_LOGI("spectrum", "Sweep band=%s GHz pass=%u bursts=%u missed=%u span_ms=%lld sampled_us=%.1f",
+                     center < 3000 ? "2.4" : "5", sweep.passes(), bursts, misses,
+                     static_cast<long long>(nowMs - passStartedMs), double(bursts) * Sweep::FftSize / Sweep::RateMHz);
+        }
+    }
 };
 
 bool armReturnToRecon() {
@@ -83,6 +125,7 @@ extern "C" void app_main() {
         screen.setStatus("RECEIVER INIT FAILED");
     }
     bool configure = receiverReady, tuned = false;
+    SweepAcquisition sweepRx;
     bool controlsVisible = false, blanked = false;
     int64_t nextCapture = 0;
     unsigned bursts = 0, misses = 0;
@@ -97,7 +140,8 @@ extern "C" void app_main() {
                 if (returnArmed || armReturnToRecon()) esp_restart();
                 screen.setStatus("RECON BOOT FAILED");
             } else if (action == ui::SpectrumAction::Reconfigure && receiverReady) {
-                configure = true;
+                sweepRx = {};
+                configure = !screen.sweeping();
             }
         }
         const bool sleeping = firstPlotShown && input.idle(now, preferences.screenTimeoutSeconds);
@@ -118,7 +162,12 @@ extern "C" void app_main() {
             blanked = false;
         }
         const auto& settings = screen.settings();
-        if (configure) {
+        if (screen.sweeping()) {
+            // A tap is delivered on release. Keep the pressed panorama stable
+            // so its selected bin belongs to the trace the operator touched.
+            if (receiverReady && !screen.frozen() && !(valid && contact.pressed))
+                sweepRx.step(instrument);
+        } else if (configure) {
             configure = false;
             tuned = c5_receiver_tune(settings.centerMHz, settings.rateMHz,
                                      settings.autoGain ? -1 : settings.gainIndex, settings.filterMHz);
@@ -138,9 +187,7 @@ extern "C" void app_main() {
             }
         } else if (tuned && !screen.frozen() && now >= nextCapture) {
             const auto count = static_cast<unsigned>(settings.fftSize);
-            if (count <= sizeof(instrument.samples) / sizeof(instrument.samples[0]) &&
-                c5_receiver_capture(instrument.samples, count) &&
-                instrument.processor.process(instrument.samples, count, settings.rateMHz * 1000000U, instrument.frame)) {
+            if (instrument.capture(count, settings.rateMHz)) {
                 const bool armed = screen.triggerArmed();
                 screen.ingest(instrument.frame);
                 if (armed && screen.frozen()) {

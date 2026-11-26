@@ -7,6 +7,9 @@ namespace warhog::spectrum {
 namespace {
 constexpr float Tau = 6.2831853071795864769f;
 constexpr float FullScale = 512.0f;
+constexpr int SweepEndInsetMHz = 5;
+constexpr int SweepMaxStepMHz = 6;
+constexpr int SweepHalfWidthKHz = 6250;
 
 int signed10(uint32_t value) {
     return static_cast<int>((value & 1023u) ^ 512u) - 512;
@@ -30,6 +33,98 @@ Peak measurePeak(const float *power, unsigned count, unsigned peak, float binHz)
     return {bin * binHz, level};
 }
 } // namespace
+
+void Sweep::reset(bool highBand) {
+    highBand_ = highBand;
+    writing_ = dwell_ = 0;
+    passes_ = 0;
+    for (auto &bank : columns_)
+        std::fill_n(bank, Columns, SweepColumn{});
+    misses_[0] = misses_[1] = 0;
+}
+
+int Sweep::dwellCount() const {
+    const int distance = highMHz() - lowMHz() - 2 * SweepEndInsetMHz;
+    return 1 + (distance + SweepMaxStepMHz - 1) / SweepMaxStepMHz;
+}
+
+int Sweep::centerMHz() const {
+    const int distance = highMHz() - lowMHz() - 2 * SweepEndInsetMHz;
+    const int intervals = dwellCount() - 1;
+    return lowMHz() + SweepEndInsetMHz + (dwell_ * distance + intervals / 2) / intervals;
+}
+
+void Sweep::advance(const Frame *frame) {
+    if (frame) {
+        const int centerKHz = centerMHz() * 1000;
+        const int lowKHz = lowMHz() * 1000;
+        const int widthKHz = (highMHz() - lowMHz()) * 1000;
+        for (int i = 0; i < Columns; ++i) {
+            const int bin = i * (FftSize / Columns) + frame->binInColumn[i];
+            // Removing the burst mean suppresses DC. The overlapping neighbour
+            // measures these bins off centre, including a carrier exactly at the LO.
+            if (std::abs(bin - FftSize / 2) <= 1)
+                continue;
+            const int frequencyKHz = centerKHz - RateMHz * 500 +
+                                     (bin * RateMHz * 1000 + FftSize / 2) / FftSize;
+            const int offsetKHz = frequencyKHz - lowKHz;
+            if (std::abs(frequencyKHz - centerKHz) > SweepHalfWidthKHz ||
+                offsetKHz < 0 || offsetKHz > widthKHz)
+                continue;
+            const int dest = std::min(Columns - 1, offsetKHz * Columns / widthKHz);
+            auto &sample = columns_[writing_][dest];
+            if (!sample.frequencyKHz || frame->dbfs[i] > sample.dbfs)
+                sample = {frequencyKHz, frame->dbfs[i]};
+        }
+    } else {
+        ++misses_[writing_];
+    }
+
+    if (++dwell_ == dwellCount()) {
+        dwell_ = 0;
+        ++passes_;
+        writing_ = 1 - writing_;
+        std::fill_n(columns_[writing_], Columns, SweepColumn{});
+        misses_[writing_] = 0;
+    }
+}
+
+int Sweep::peakNear(int tapped) const {
+    if (tapped < 0 || tapped >= Columns || !column(tapped).frequencyKHz)
+        return -1;
+    constexpr int radius = 5;
+    int lo = tapped, hi = tapped;
+    while (lo > std::max(0, tapped - radius) && column(lo - 1).frequencyKHz)
+        --lo;
+    while (hi < std::min(Columns - 1, tapped + radius) && column(hi + 1).frequencyKHz)
+        ++hi;
+
+    int best = -1;
+    for (int start = lo; start <= hi;) {
+        // Rounded levels can form a flat-topped peak. Check both flanks of
+        // the entire plateau, even when one falls outside the tap radius.
+        const int level = column(start).dbfs;
+        int left = start, right = start;
+        while (left > 0 && column(left - 1).frequencyKHz && column(left - 1).dbfs == level)
+            --left;
+        while (right + 1 < Columns && column(right + 1).frequencyKHz && column(right + 1).dbfs == level)
+            ++right;
+        const bool haveLeft = left > 0 && column(left - 1).frequencyKHz;
+        const bool haveRight = right + 1 < Columns && column(right + 1).frequencyKHz;
+        const bool isPeak = level > FloorDbfs && (haveLeft || haveRight) &&
+                            (!haveLeft || column(left - 1).dbfs < level) &&
+                            (!haveRight || column(right + 1).dbfs < level);
+        if (isPeak) {
+            const int candidate = std::clamp(tapped, left, right);
+            const int distance = std::abs(candidate - tapped);
+            if (best < 0 || distance < std::abs(best - tapped) ||
+                (distance == std::abs(best - tapped) && level > column(best).dbfs))
+                best = candidate;
+        }
+        start = right + 1;
+    }
+    return best;
+}
 
 float Processor::cosine(unsigned phase) const {
     phase %= MaxSamples;

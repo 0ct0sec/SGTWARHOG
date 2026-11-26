@@ -22,6 +22,9 @@ enum class SpectrumAction { None, Reconfigure, Exit };
 class SpectrumUi {
 public:
     const SpectrumSettings& settings() const { return settings_; }
+    bool sweeping() const { return sweeping_; }
+    const spectrum::Sweep& sweep() const { return sweep_; }
+    void finishSweepDwell(const spectrum::Frame* frame, uint64_t nowMs);
     bool frozen() const { return capture_ == Capture::Frozen || capture_ == Capture::Triggered; }
     bool triggerArmed() const { return capture_ == Capture::Armed; }
     int triggerDbfs() const { return triggerDbfs_; }
@@ -35,6 +38,8 @@ public:
 private:
     static constexpr int Depth = 32;
     SpectrumSettings settings_;
+    spectrum::Sweep sweep_;
+    uint64_t firstDwellMs_ = 0, shownSweepMs_ = 0;
     std::array<spectrum::Frame, Depth> history_{};
     std::array<bool, Depth> gapBefore_{};
     std::array<int8_t, spectrum::Columns> maximum_{};
@@ -44,11 +49,14 @@ private:
     enum class Capture { Live, Frozen, Armed, Triggered };
     Capture capture_ = Capture::Live;
     int triggerDbfs_ = 0; // Off until the operator selects a negative threshold.
-    bool setup_ = false, iso_ = false, hold_ = false, gapPending_ = false;
+    bool setup_ = false, iso_ = false, hold_ = false, gapPending_ = false, sweeping_ = false;
     char error_[48]{};
 
     const spectrum::Frame& row(int age) const;
     void resetCapture();
+    SpectrumAction startSweep(bool highBand);
+    SpectrumAction openTrace(int peakColumn);
+    void drawSweep(Canvas& canvas) const;
     void drawTrace(Canvas& canvas) const;
     void drawHistory(Canvas& canvas) const;
     void drawSetup(Canvas& canvas) const;

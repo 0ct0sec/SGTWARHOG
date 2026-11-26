@@ -28,7 +28,9 @@ The sergeant keeps himself busy in his window. He patrols, sniffs, peeks around 
 
 He talks in a balloon, a beat at a time, about what the survey is doing: a line or two a minute. The captions and notices still carry the facts. None of this limits scanning or rewards, there is no offline neglect penalty, and **Reduced motion** parks him in one still pose and keeps him quiet.
 
-**RECON → SPECTRUM** opens the raw-I/Q instrument. It takes exclusive control of the C5 radio in a second bootable image. Returning to Recon restores the survey's running or paused state and starts the GPS reader again. The instrument displays burst spectra in dBFS across a selectable slice of the 2.4 or 5 GHz band. Choose **TUNE → TRIGGER**, then **ARM** to freeze on a burst that reaches the selected level. Tap a frozen waterfall row to inspect its frequency bins and compare their levels with that burst's median. Both images are included in the standard build. [Controls, measurement limits and feature plan](docs/SPECTRUM_ANALYSER.md)
+**RECON → SPECTRUM** opens the raw-I/Q instrument. Tap **SWEEP**, choose **2.4 GHz** or **5 GHz**, then tap a peak in the whole-band plot to open its live trace and waterfall. **SWEEP** takes you back to the overview. The instrument takes exclusive control of the C5 radio in a second bootable image. Returning to Recon restores the survey's running or paused state and starts the GPS reader again.
+
+Choose **TUNE → TRIGGER**, then **ARM** to freeze on a burst that reaches the selected level in dBFS. Tap a frozen waterfall row to inspect its frequency bins and compare their levels with that burst's median. Both images are included in the standard build. [Controls and measurement limits](docs/SPECTRUM_ANALYSER.md)
 
 Wardrive and Spectrum open with **urboarOS** in the panel’s pixel font. The command types in while the hardware starts. The lower panel shows the current operation and its progress. A ready result stays on screen for 320 ms. A warning or failure stays for 1.6 seconds so you can read the reason before the controls appear.
 

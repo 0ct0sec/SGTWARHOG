@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cstdio>
 #include <cstring>
 #include <iostream>
 #include <set>
@@ -341,6 +342,86 @@ void singleShot() {
     s.touch(295, 220); // With threshold off, MAX HOLD covers this column again.
     assert(!s.triggerArmed());
 }
+void sweepPeakDrillDown(bool highBand) {
+    SpectrumUi s;
+    s.setGainMax(48);
+    s.touch(30, 220); // Set the narrowest detail span and a non-default profile.
+    for (int i = 0; i < 3; ++i) s.touch(45, 142);
+    s.touch(140, 142);
+    s.touch(245, 142);
+    s.touch(30, 180);
+    s.touch(280, 180);
+    s.touch(150, 220);
+    s.touch(280, 220);
+    s.ingest(signal(128, 1));
+    s.touch(105, 220); // ISO, already armed when entering the sweep.
+    s.touch(295, 220);
+    assert(s.triggerArmed());
+
+    assert(s.touch(210, 15) == SpectrumAction::Reconfigure && s.sweeping());
+    assert(!s.triggerArmed() && !s.frozen() && s.sweep().lowMHz() == 2400);
+    if (highBand) assert(s.touch(120, 220) == SpectrumAction::Reconfigure);
+    assert(s.sweep().lowMHz() == (highBand ? 5150 : 2400));
+    assert(s.touch(highBand ? 120 : 40, 220) == SpectrumAction::None); // Current band.
+    assert(s.touch(100, 80) == SpectrumAction::None); // Waiting for the first dwell.
+    assert(s.touch(280, 20) == SpectrumAction::Exit);
+    const int center = s.sweep().centerMHz();
+    auto dwell = signal(144, 1); // Exactly 1.25 MHz above the sweep dwell's LO.
+    s.finishSweepDwell(&dwell, 1000);
+    s.touch(200, 220);
+    assert(s.frozen());
+    const auto paused = render(s);
+    s.finishSweepDwell(nullptr, 1010);
+    assert(render(s) == paused);
+    s.touch(200, 220);
+    assert(!s.frozen());
+    assert(s.touch(292, 130) == SpectrumAction::None); // Unmeasured far end of this pass.
+    s.finishSweepDwell(nullptr, 1020);
+    expectMessage(render(s), 185, "MISSED DWELL");
+
+    const int offsetKHz = (center - s.sweep().lowMHz()) * 1000 + 1250;
+    const int peak = offsetKHz * spectrum::Columns / ((s.sweep().highMHz() - s.sweep().lowMHz()) * 1000);
+    for (bool daylight : {false, true}) {
+        const auto& p = daylight ? ui::Daylight : ui::Classic;
+        const auto view = render(s, daylight);
+        assert(view[1 + 37 + peak + 144 * ui::Width] == p.secondary); // Measured strip.
+        assert(view[1 + 292 + 144 * ui::Width] == p.edge);
+        char label[64];
+        std::snprintf(label, sizeof(label), "PK %d.250 MHz   -9 dBFS", center + 1);
+        expectLabel(view, 6, 162, label, p.text, p.background);
+    }
+    assert(s.touch(37 + peak + 1, 88) == SpectrumAction::Reconfigure);
+    assert(!s.sweeping() && !s.frozen() && !s.triggerArmed());
+    const auto& settings = s.settings();
+    assert(settings.centerMHz == center); // Selected bin resolves to center+1.250 MHz.
+    assert(settings.rateMHz == 4 && settings.fftSize == 1024 && settings.filterMHz == 11);
+    assert(!settings.autoGain && settings.gainIndex == 1 && s.triggerDbfs() == -60);
+    expectLabel(render(s), 6, 162, "WAITING FOR FIRST I/Q BURST", ui::Classic.secondary);
+    s.setStatus(nullptr); // Tuned but still awaiting its first burst.
+    s.touch(185, 220);
+    s.touch(195, 192); // No history controls or rows yet. Keep the selected live marker.
+    s.touch(185, 220);
+    s.ingest(signal(208, 1)); // Marker at +1.25 MHz in the narrow detail span.
+    char marked[64];
+    std::snprintf(marked, sizeof(marked), "M %d.250 MHz   -9 dBFS", center + 1);
+    expectLabel(render(s), 6, 162, marked, ui::Classic.text);
+
+    assert(s.touch(210, 15) == SpectrumAction::Reconfigure);
+    assert(s.sweep().passes() == 0 && s.sweep().dwellIndex() == 0);
+    assert(s.sweep().lowMHz() == (highBand ? 5150 : 2400));
+    assert(s.touch(280, 220) == SpectrumAction::Reconfigure);
+    assert(!s.sweeping() && s.settings().centerMHz == center);
+}
+void sweepPeakAtPlotEdge() {
+    SpectrumUi s;
+    s.touch(210, 15);
+    auto dwell = signal(64, 12); // -5 MHz from the first LO, at the lower band limit.
+    dwell.dbfs[64] = 0;
+    s.finishSweepDwell(&dwell, 1000);
+    assert(render(s)[1 + 34 + 46 * ui::Width] == ui::Classic.text);
+    assert(s.touch(34, 46) == SpectrumAction::Reconfigure); // Outer tip of the peak chevron.
+    assert(!s.sweeping() && s.settings().centerMHz == 2401);
+}
 } // namespace
 int main() {
     historyAndMarkers();
@@ -351,5 +432,8 @@ int main() {
     inspectFrozenWaterfall();
     peakAtPeriodicBoundary();
     singleShot();
-    std::cout << "Spectrum UI controls, markers, capture history, single shot, freeze and hold passed\n";
+    sweepPeakDrillDown(false);
+    sweepPeakDrillDown(true);
+    sweepPeakAtPlotEdge();
+    std::cout << "Spectrum UI controls, markers, capture history, trigger, sweep and peak drill-down passed\n";
 }

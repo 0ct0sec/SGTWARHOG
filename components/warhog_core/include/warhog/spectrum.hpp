@@ -27,6 +27,37 @@ struct Frame {
     Peak peaks[MaxPeaks]; // Separated narrow local maxima, strongest first.
 };
 
+struct SweepColumn {
+    int frequencyKHz = 0; // Absolute frequency of the winning native bin. Zero means unobserved.
+    int8_t dbfs = FloorDbfs;
+};
+
+class Sweep {
+  public:
+    static constexpr int RateMHz = 20, FilterMHz = 20, FftSize = 512;
+    void reset(bool highBand);
+    int lowMHz() const { return highBand_ ? 5150 : 2400; }
+    int highMHz() const { return highBand_ ? 5895 : 2483; }
+    int dwellCount() const;
+    int dwellIndex() const { return dwell_; } // Zero-based index of the next dwell.
+    int centerMHz() const;
+    unsigned passes() const { return passes_; }
+    // Submit one dwell at centerMHz() with the profile above. A null frame marks a miss.
+    void advance(const Frame *frame);
+    // Show the first pass as it arrives; keep later passes stable until the next one finishes.
+    const SweepColumn &column(int index) const { return columns_[visibleBank()][index]; }
+    int missedDwells() const { return misses_[visibleBank()]; }
+    int peakNear(int column) const; // Nearby peak in this measured segment, or -1.
+
+  private:
+    SweepColumn columns_[2][Columns]{};
+    int misses_[2]{};
+    bool highBand_ = false;
+    int writing_ = 0, dwell_ = 0;
+    unsigned passes_ = 0;
+    int visibleBank() const { return passes_ ? 1 - writing_ : writing_; }
+};
+
 class Processor {
   public:
     // One packed signed 10-bit I/Q pair per word (I at bit 0, Q at bit 10,

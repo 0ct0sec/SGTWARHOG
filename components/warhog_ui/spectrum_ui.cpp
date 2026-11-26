@@ -11,7 +11,8 @@ namespace {
 constexpr int X = 37, LastX = X + spectrum::Columns - 1;
 constexpr int TraceTop = 51, TraceBottom = 108, WaterY = 114;
 constexpr int IsoX = 35, IsoWidth = 216, IsoY = 144;
-constexpr int ExitX = 247, ExitH = 36, FootY = 200;
+constexpr int SweepX = 179, ExitX = 247, ExitH = 36, FootY = 200;
+constexpr int SweepBottom = 139, HighBandX = 84, PauseX = 160, TraceButtonX = 240;
 constexpr int StatusY = 185, SetupStatusY = 38;
 constexpr int OlderX = 176, NewerX = 247;
 struct BandLimits { int minMHz, maxMHz; };
@@ -58,6 +59,20 @@ void marker(Canvas& c, int x, int y, uint16_t ink) {
     c.drawLine(x - 3, y - 5, x, y - 2, ink);
     c.drawLine(x, y - 2, x + 3, y - 5, ink);
 }
+void grid(Canvas& c, int bottom, int floorDb) {
+    const auto& p = c.palette();
+    for (int i = 0; i <= 3; ++i) {
+        const int y = TraceTop + i * (bottom - TraceTop) / 3;
+        char tick[16];
+        std::snprintf(tick, sizeof(tick), "%d", i * floorDb / 3);
+        c.text(X - 3 - int(std::strlen(tick)) * 6, y - 3, tick, p.secondary);
+        c.drawLine(X, y, LastX, y, p.edge);
+    }
+    for (int i = 0; i <= 4; ++i) {
+        const int x = X + i * (spectrum::Columns - 1) / 4;
+        for (int y = TraceTop; y < bottom; y += 4) c.drawPixel(x, y, p.muted);
+    }
+}
 } // namespace
 
 void SpectrumUi::setGainMax(int value) {
@@ -75,8 +90,40 @@ void SpectrumUi::resetCapture() {
     capture_ = Capture::Live;
     gapPending_ = false;
 }
+SpectrumAction SpectrumUi::startSweep(bool highBand) {
+    setup_ = false;
+    sweeping_ = true;
+    resetCapture();
+    sweep_.reset(highBand);
+    firstDwellMs_ = shownSweepMs_ = 0;
+    return SpectrumAction::Reconfigure;
+}
+void SpectrumUi::finishSweepDwell(const spectrum::Frame* frame, uint64_t nowMs) {
+    if (!sweeping_ || frozen()) return;
+    if (sweep_.dwellIndex() == 0) firstDwellMs_ = nowMs;
+    sweep_.advance(frame);
+    if (!sweep_.passes() || sweep_.dwellIndex() == 0) shownSweepMs_ = nowMs - firstDwellMs_;
+    if (frame) setStatus(nullptr);
+    else if (!error_[0]) setStatus("MISSED DWELL");
+}
+SpectrumAction SpectrumUi::openTrace(int peak) {
+    if (settings_.centerMHz < 3000) lastLowMHz_ = settings_.centerMHz;
+    else lastHighMHz_ = settings_.centerMHz;
+    resetCapture();
+    sweeping_ = iso_ = false;
+    if (peak < 0) {
+        settings_.centerMHz = sweep_.lowMHz() < 3000 ? lastLowMHz_ : lastHighMHz_;
+    } else {
+        const int khz = sweep_.column(peak).frequencyKHz;
+        const int nearestMHz = (khz + 500) / 1000;
+        // Leave room between the selected peak and the DC-removal notch, even at 4 MS/s.
+        settings_.centerMHz = nearestMHz > sweep_.lowMHz() ? nearestMHz - 1 : nearestMHz + 1;
+        marker_ = peakColumn((khz - settings_.centerMHz * 1000) * 1000.f);
+    }
+    return SpectrumAction::Reconfigure;
+}
 void SpectrumUi::ingest(const spectrum::Frame& frame) {
-    if (frozen()) return;
+    if (sweeping_ || frozen()) return;
     history_[next_] = frame;
     gapBefore_[next_] = gapPending_;
     gapPending_ = false;
@@ -112,17 +159,7 @@ int SpectrumUi::level(int db, int height) const {
 void SpectrumUi::drawTrace(Canvas& c) const {
     const auto& p = c.palette();
     constexpr int h = TraceBottom - TraceTop;
-    for (int i = 0; i <= 3; ++i) {
-        const int y = TraceTop + i * h / 3;
-        char tick[16];
-        std::snprintf(tick, sizeof(tick), "%d", i * floorDb_ / 3);
-        c.text(X - 3 - int(std::strlen(tick)) * 6, y - 3, tick, p.secondary);
-        c.drawLine(X, y, LastX, y, p.edge);
-    }
-    for (int i = 0; i <= 4; ++i) {
-        const int x = X + i * (spectrum::Columns - 1) / 4;
-        for (int y = TraceTop; y < TraceBottom; y += 4) c.drawPixel(x, y, p.muted);
-    }
+    grid(c, TraceBottom, floorDb_);
     if (triggerDbfs_) {
         const int y = TraceBottom - level(triggerDbfs_, h);
         for (int x = X; x < LastX; x += 6) c.drawLine(x, y, x + 2, y, p.pig.ice);
@@ -326,15 +363,76 @@ void SpectrumUi::drawSetup(Canvas& c) const {
     button(c, 213, FootY, 104, 39, "BACK TO PLOT", true);
 }
 
+void SpectrumUi::drawSweep(Canvas& c) const {
+    const auto& p = c.palette();
+    char label[64];
+    c.text(6, 3, sweep_.lowMHz() < 3000 ? "2.4 GHz SWEEP" : "5 GHz SWEEP", p.text, 2);
+    std::snprintf(label, sizeof(label), "%d MS/s   IF ~%d MHz   FFT %d",
+                  spectrum::Sweep::RateMHz, spectrum::Sweep::FilterMHz, spectrum::Sweep::FftSize);
+    c.text(6, 23, label, p.secondary);
+    c.text(6, 39, "dBFS", p.secondary);
+    std::snprintf(label, sizeof(label), "PASS %u   DWELL %d/%d", sweep_.passes() + 1,
+                  sweep_.dwellIndex() + 1, sweep_.dwellCount());
+    c.text(48, 39, label, p.secondary);
+    if (frozen()) theme::drawBadge(c, 308, 37, "PAUSED");
+    else theme::drawMeter(c, 233, 40, 75, 100 * sweep_.dwellIndex() / sweep_.dwellCount(), true);
+
+    grid(c, SweepBottom, floorDb_);
+    // The strip shows measured coverage. Break the trace at unobserved columns.
+    c.fillRect(X, SweepBottom + 4, spectrum::Columns, 3, p.edge);
+    int strongest = -1, previousY = 0;
+    for (int i = 0; i < spectrum::Columns; ++i) {
+        const auto& col = sweep_.column(i);
+        if (!col.frequencyKHz) {
+            previousY = 0;
+            continue;
+        }
+        const int y = SweepBottom - level(col.dbfs, SweepBottom - TraceTop);
+        if (previousY) c.drawLine(X + i - 1, previousY, X + i, y, p.accent);
+        else c.drawPixel(X + i, y, p.accent);
+        c.fillRect(X + i, SweepBottom + 4, 1, 3, p.secondary);
+        previousY = y;
+        if (col.dbfs > spectrum::FloorDbfs && (strongest < 0 || col.dbfs > sweep_.column(strongest).dbfs))
+            strongest = i;
+    }
+    std::snprintf(label, sizeof(label), "%d", sweep_.lowMHz());
+    centered(c, X, 149, label, p.secondary);
+    centered(c, X + spectrum::Columns / 2, 149, "MHz", p.secondary);
+    std::snprintf(label, sizeof(label), "%d", sweep_.highMHz());
+    centered(c, LastX, 149, label, p.secondary);
+    if (strongest >= 0 && sweep_.peakNear(strongest) == strongest) {
+        const auto& peak = sweep_.column(strongest);
+        marker(c, X + strongest, SweepBottom - level(peak.dbfs, SweepBottom - TraceTop), p.text);
+        std::snprintf(label, sizeof(label), "PK %.3f MHz   %d dBFS", peak.frequencyKHz / 1000.0, int(peak.dbfs));
+        c.text(6, 162, label, p.text);
+    } else c.text(6, 162, "NO MEASURABLE PEAK", p.secondary);
+    const int dwellsShown = sweep_.passes() ? sweep_.dwellCount() : sweep_.dwellIndex();
+    std::snprintf(label, sizeof(label), "SHOWN %d/%d DWELLS   %.2f s   %s",
+                  dwellsShown - sweep_.missedDwells(), sweep_.dwellCount(), shownSweepMs_ / 1000.0,
+                  settings_.autoGain ? "AGC" : "FIXED GAIN");
+    c.text(6, 175, label, p.secondary);
+    if (error_[0]) theme::drawMessage(c, StatusY, error_);
+    else c.text(6, 187, "TAP A PEAK TO OPEN ITS TRACE", p.muted);
+    button(c, 0, FootY, HighBandX, Height - FootY, "2.4 GHz", sweep_.lowMHz() < 3000);
+    button(c, HighBandX, FootY, PauseX - HighBandX, Height - FootY, "5 GHz", sweep_.lowMHz() >= 3000);
+    button(c, PauseX, FootY, TraceButtonX - PauseX, Height - FootY, frozen() ? "RESUME" : "PAUSE", frozen());
+    button(c, TraceButtonX, FootY, Width - TraceButtonX, Height - FootY, "TRACE");
+}
+
 void SpectrumUi::render(Canvas& c) const {
     const auto& p = c.palette();
     c.clear();
+    button(c, ExitX, 0, Width - ExitX, ExitH, "RECON");
+    if (sweeping_) {
+        drawSweep(c);
+        return;
+    }
+    button(c, SweepX, 0, ExitX - SweepX, ExitH, "SWEEP");
     c.text(6, 3, setup_ ? "RF SETUP" : iso_ ? "ISO HISTORY" : "SPECTRUM", p.text, 2);
     char label[48];
     std::snprintf(label, sizeof(label), "%d MHz   %d MS/s   FFT %d",
                   settings_.centerMHz, settings_.rateMHz, settings_.fftSize);
     c.text(6, 23, label, p.secondary);
-    button(c, ExitX, 0, Width - ExitX, ExitH, "RECON");
     if (setup_) {
         drawSetup(c);
         return;
@@ -367,6 +465,21 @@ void SpectrumUi::render(Canvas& c) const {
 SpectrumAction SpectrumUi::touch(int x, int y) {
     if (x < 0 || y < 0 || x >= Width || y >= Height) return SpectrumAction::None;
     if (x >= ExitX && y < ExitH) return SpectrumAction::Exit;
+    if (sweeping_) {
+        if (y >= FootY) {
+            if (x < PauseX) {
+                const bool highBand = x >= HighBandX;
+                if (highBand != (sweep_.lowMHz() >= 3000)) return startSweep(highBand);
+            } else if (x < TraceButtonX) {
+                capture_ = frozen() ? Capture::Live : Capture::Frozen;
+            } else return openTrace(-1);
+        } else if (x >= X - 3 && x <= LastX + 3 && y >= TraceTop - 5 && y <= SweepBottom + 7) {
+            const int peak = sweep_.peakNear(std::clamp(x - X, 0, spectrum::Columns - 1));
+            if (peak >= 0) return openTrace(peak);
+        }
+        return SpectrumAction::None;
+    }
+    if (x >= SweepX && y < ExitH) return startSweep(settings_.centerMHz >= 3000);
     if (!setup_) {
         if (y >= FootY) {
             switch (int(std::upper_bound(std::begin(Tool), std::end(Tool), x) - std::begin(Tool)) - 1) {
@@ -405,10 +518,10 @@ SpectrumAction SpectrumUi::touch(int x, int y) {
                 }
                 marker_ = x - X;
             }
-        } else if (frozen() && !iso_ && marker_ >= 0 && !error_[0] &&
+        } else if (rows_ && frozen() && !iso_ && marker_ >= 0 && !error_[0] &&
                    y >= StatusY - 1 && x >= OlderX) {
             markerAge_ = std::clamp(markerAge_ + (x < NewerX ? 1 : -1), 0, rows_ - 1);
-        } else if (y >= 159 && y < FootY) {
+        } else if (rows_ && y >= 159 && y < FootY) {
             marker_ = -1;
             markerAge_ = 0;
         }
