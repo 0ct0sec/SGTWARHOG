@@ -10,13 +10,12 @@ constexpr int Left = 16;
 constexpr int BarCells = 46;
 constexpr int SuffixColumn = 33;
 
-// The two pieces share a character grid so the OS suffix can use the theme ink.
-const char* const Banner[][2] = {
-    {R"(            _)",                     R"(  ___    ____)"},
-    {R"(           | |)",                    R"( / _ \  / ___|)"},
-    {R"( _  _  _ _ | |__  ___  __ _  _ _)",  R"(| | | | \___ \)"},
-    {R"(| || || '_|| '_ \/ _ \/ _` || '_|)",  R"(| |_| |  ___) |)"},
-    {R"( \_,_||_|  |_.__/\___/\__,_||_|)", R"( \___/  |____/)"},
+const char* const Banner[] = {
+    R"(            _)",
+    R"(           | |)",
+    R"( _  _  _ _ | |__  ___  __ _  _ _)",
+    R"(| || || '_|| '_ \/ _ \/ _` || '_|)",
+    R"( \_,_||_|  |_.__/\___/\__,_||_|)",
 };
 
 const char* mark(BootResult result) {
@@ -34,11 +33,11 @@ void BootScreen::render(Canvas& canvas, BootStatus status, uint32_t nowMs, bool 
     const auto& ink = canvas.palette();
     canvas.clear();
     int y = 46;
-    for (const auto& row : Banner) {
-        canvas.text(Left, y, row[0], ink.text);
-        canvas.text(Left + SuffixColumn * 6, y, row[1], ink.accent);
+    for (const char* row : Banner) {
+        canvas.text(Left, y, row, ink.text);
         y += 8;
     }
+    canvas.text(Left + SuffixColumn * 6, y - 8, "OS", ink.accent);
 
     const char* command = mode_ == BootMode::Wardrive ? "urboarOS wardrive" : "urboarOS spectrum";
     const auto length = std::strlen(command);

@@ -40,6 +40,17 @@ void expectCommand(const Pixels& pixels, const char* command, const Palette& pal
     }
 }
 
+void expectBannerSuffix(const Pixels& pixels, const Palette& palette) {
+    constexpr int x = 214, y = 46, width = Width - x, height = 40;
+    Pixels expected(width * height, palette.background);
+    Canvas suffix(expected.data(), width, height);
+    suffix.text(0, 78 - y, "OS", palette.accent);
+    for (int row = 0; row < height; ++row) {
+        const auto start = expected.begin() + row * width;
+        assert(std::equal(start, start + width, pixels.begin() + 1 + x + (y + row) * Width));
+    }
+}
+
 void workingAndTerminalStates() {
     for (bool reducedMotion : {false, true}) {
         for (auto result : {BootResult::Ready, BootResult::Limited, BootResult::Failed}) {
@@ -85,6 +96,8 @@ void displayModes() {
         const auto wardrivePrompt = render(wardrive, Working, 0, true, daylight);
         const auto spectrumPrompt = render(spectrum, Working, 0, true, daylight);
         const auto& palette = daylight ? Daylight : Classic;
+        expectBannerSuffix(wardrivePrompt, palette);
+        expectBannerSuffix(spectrumPrompt, palette);
         expectCommand(wardrivePrompt, "urboarOS wardrive", palette);
         expectCommand(spectrumPrompt, "urboarOS spectrum", palette);
         assert(wardrivePrompt != spectrumPrompt);
