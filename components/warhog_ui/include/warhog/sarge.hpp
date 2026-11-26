@@ -1,4 +1,5 @@
 #pragma once
+#include "warhog/palette.hpp"
 #include <cstddef>
 #include <cstdint>
 
@@ -114,6 +115,8 @@ public:
     void update(const Model& model, uint32_t nowMs, int sceneWidth, int sceneHeight);
     // Draws the scene, the companion and his balloon. Nothing lands outside the rectangle.
     void draw(Canvas& canvas, int x, int y, int width, int height) const;
+    // Foreground of the window: the restyle on screen. Reduced motion holds HYPE on its first ink.
+    uint16_t restyle(const Palette& palette) const;
     // A tap on his window.
     void poke();
     // Starts a routine or a line at once, whatever he was doing.

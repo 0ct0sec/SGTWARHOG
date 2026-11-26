@@ -33,7 +33,11 @@ constexpr Rect sceneIn(Rect frame, int plate) {
 }
 void sargeWindow(Canvas& c, Rect frame, int plate, const Sarge& sarge) {
     const Rect scene = sceneIn(frame, plate);
-    c.drawRect(frame.x, frame.y, frame.w, frame.h, c.palette().edge);
+    // The frame is part of the restyle. The nameplate drawn over the companion page
+    // stays in the page palette: it is a readout, not part of his world.
+    const auto& palette = c.palette();
+    c.drawRect(frame.x, frame.y, frame.w, frame.h,
+               windowShade(palette, sarge.restyle(palette), WindowFrame));
     sarge.draw(c, scene.x, scene.y, scene.w, scene.h);
 }
 bool working(const Model& m) {

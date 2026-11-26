@@ -113,17 +113,7 @@ static const char** frameFor(uint8_t mood,bool right) {
     const unsigned index=mood<7?static_cast<unsigned>(mood):6u; return right?r[index]:l[index];
 }
 static uint16_t inkFor(const Palette& palette,uint8_t cosmetic,uint32_t hueMs) {
-    const auto& pig = palette.pig;
-    switch (cosmetic) {
-        case 1: return pig.rose;
-        case 2: return pig.ice;
-        case 3: return pig.gold;
-        case 5: {
-            const uint16_t hues[] = {pig.body, pig.rose, pig.gold, pig.green, pig.ice, pig.violet};
-            return hues[(hueMs / 360u) % 6u];
-        }
-        default: return pig.body;
-    }
+    return restyleInk(palette.pig, cosmetic, hueMs);
 }
 static void prepare(const Palette& palette,uint32_t now,bool right,bool walking,bool reducedMotion,uint8_t cosmetic) {
     renderNow=reducedMotion?0:now;

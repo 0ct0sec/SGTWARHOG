@@ -241,6 +241,9 @@ int Sarge::random(int low, int high) {
 }
 bool Sarge::chance(int percent) { return static_cast<int>(random() % 100u) < percent; }
 Biome Sarge::biome() const { return static_cast<Biome>(biomes_[2]); }
+uint16_t Sarge::restyle(const Palette& palette) const {
+    return restyleInk(palette.pig, cosmetic_, still_ ? 0u : nowMs_);
+}
 
 void Sarge::update(const Model& model, uint32_t nowMs, int sceneWidth, int sceneHeight) {
     sceneWidth = std::clamp(sceneWidth, 48, 400);

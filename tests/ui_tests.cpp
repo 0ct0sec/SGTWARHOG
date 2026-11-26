@@ -186,8 +186,18 @@ static void checkCompanionWindows() {
         assert(daylightInks[ink]!=Black && daylightInks[ink]!=Pink);
         assert(contrast(original[ink],Classic.background)>=4.5 && contrast(daylightInks[ink],Daylight.background)>=4.5);
     }
-    // His balloon is dark lettering on a light sheet in both schemes.
+    // The palette still carries a paper pair. The window itself is a restyle ramp:
+    // letters on the first step, and the frame against the page background.
     assert(contrast(Classic.paperInk,Classic.paper)>=7.0 && contrast(Daylight.paperInk,Daylight.paper)>=7.0);
+    for (bool daylight : {false, true}) {
+        const Palette& p = daylight ? Daylight : Classic;
+        for (uint32_t hue = 0; hue < 6 * 360; hue += 360) {
+            const uint16_t fg = restyleInk(p.pig, 5, hue);
+            assert(contrast(fg, p.background) >= 4.5);
+            assert(contrast(fg, windowShade(p, fg, WindowSheet)) >= 4.5);
+            assert(contrast(windowShade(p, fg, WindowFrame), p.background) >= 3.0);
+        }
+    }
     constexpr int inkByLook[] = {0,1,2,3,0,0,0,0};
     Frame dark{}, light{};
     Canvas classic(dark.data()+1), daylight(light.data()+1);
@@ -204,13 +214,15 @@ static void checkCompanionWindows() {
             model.selectedCosmetic=look;
             ui.render(classic,model,200);
             ui.render(daylight,model,200);
+            const uint16_t darkFrame = windowShade(Classic, restyleInk(Classic.pig, look, 0), WindowFrame);
+            const uint16_t lightFrame = windowShade(Daylight, restyleInk(Daylight.pig, look, 0), WindowFrame);
             for (int x=window.x; x<window.x+window.w; ++x) {
                 for (int y : {window.y, window.y+window.h-1})
-                    assert(classic.readPixel(x,y)==Classic.edge && daylight.readPixel(x,y)==Daylight.edge);
+                    assert(classic.readPixel(x,y)==darkFrame && daylight.readPixel(x,y)==lightFrame);
             }
             for (int y=window.y; y<window.y+window.h; ++y) {
                 for (int x : {window.x, window.x+window.w-1})
-                    assert(classic.readPixel(x,y)==Classic.edge && daylight.readPixel(x,y)==Daylight.edge);
+                    assert(classic.readPixel(x,y)==darkFrame && daylight.readPixel(x,y)==lightFrame);
             }
             const uint16_t ink=original[inkByLook[look]], lightInk=daylightInks[inkByLook[look]];
             for (int y=sy; y<sy+sh; ++y) {
@@ -250,6 +262,58 @@ static void checkCompanionWindows() {
     expectText(dark,14,53,150,model.title,Classic.secondary,Classic.panel); // The longest rank clears the level.
     expectText(dark,164,53,36,"LV 100",Classic.accent,Classic.panel);
     expectText(dark,282,53,24,"100%",Classic.text,Classic.panel);
+}
+
+// A new restyle recolors the frame and the world inside it. The page around the frame,
+// and the companion nameplate, stay on the page palette. HYPE's clock does the same.
+static void checkRestyleStaysInTheFrame() {
+    Frame frame{};
+    Canvas canvas(frame.data()+1);
+    Model model;
+    model.ownerReady = model.journalCountsValid = model.storageReady = true;
+    model.reducedMotion = true;
+    model.level = 4;
+    model.levelPercent = 40;
+    std::strcpy(model.title, "SIGNAL SGT");
+    for (const auto& window : CompanionWindows) {
+        Ui ui;
+        ui.setPage(window.page);
+        model.selectedCosmetic = 0;
+        ui.render(canvas, model, 2000);
+        const auto classic = frame;
+        model.selectedCosmetic = 3;
+        ui.render(canvas, model, 2000);
+        unsigned inside = 0;
+        for (int y = 0; y < Height; ++y) for (int x = 0; x < Width; ++x) {
+            const bool in = x >= window.x && y >= window.y && x < window.x + window.w && y < window.y + window.h;
+            // The RESTYLE button names the look. It is the control, not the window.
+            const bool restyleButton = window.page == Page::Avatar && x >= 112 && x < 208 && y >= 164 && y < 196;
+            if (!in && !restyleButton)
+                assert(frame[1 + y * Width + x] == classic[1 + y * Width + x]);
+            else if (in) inside += frame[1 + y * Width + x] != classic[1 + y * Width + x];
+        }
+        assert(inside > 100);
+        assert(canvas.readPixel(window.x, window.y) == windowShade(Classic, Classic.pig.gold, WindowFrame));
+        if (window.plate)
+            expectText(frame, 14, 53, 150, "SIGNAL SGT", Classic.secondary, Classic.panel);
+    }
+    Ui ui;
+    ui.setPage(Page::Survey);
+    model.reducedMotion = false;
+    model.selectedCosmetic = 5;
+    model.activity = Activity::Surveying;
+    model.scanning = model.radioReady = true;
+    ui.render(canvas, model, 2000);
+    const auto held = frame;
+    ui.render(canvas, model, 2360);
+    const auto& window = CompanionWindows[0];
+    unsigned inside = 0;
+    for (int y = 0; y < Height; ++y) for (int x = 0; x < Width; ++x) {
+        const bool in = x >= window.x && y >= window.y && x < window.x + window.w && y < window.y + window.h;
+        if (!in) assert(frame[1 + y * Width + x] == held[1 + y * Width + x]);
+        else inside += frame[1 + y * Width + x] != held[1 + y * Width + x];
+    }
+    assert(inside > 50);
 }
 
 // Whatever he does, the rest of the page is untouched and a tap on his window is only a poke.
@@ -376,6 +440,7 @@ int main() {
     checkGpsLinkFeedback();
     checkSpectrumCell();
     checkCompanionWindows();
+    checkRestyleStaysInTheFrame();
     checkCompanionStaysInWindow();
     Frame target{}; target.front()=target.back()=0xBEEF;
     Canvas c(target.data()+1);

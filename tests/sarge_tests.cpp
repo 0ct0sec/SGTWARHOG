@@ -305,6 +305,10 @@ bool sameSlot(uint16_t dark, uint16_t light) {
         {a.pig.body, b.pig.body}, {a.pig.rose, b.pig.rose}, {a.pig.ice, b.pig.ice}, {a.pig.gold, b.pig.gold},
         {a.pig.green, b.pig.green}, {a.pig.violet, b.pig.violet}, {a.paper, b.paper}, {a.paperInk, b.paperInk}};
     for (const auto& slot : slots) if (slot.first == dark && slot.second == light) return true;
+    const uint16_t darkInks[] = {a.pig.body, a.pig.rose, a.pig.gold, a.pig.green, a.pig.ice, a.pig.violet};
+    const uint16_t lightInks[] = {b.pig.body, b.pig.rose, b.pig.gold, b.pig.green, b.pig.ice, b.pig.violet};
+    for (int i = 0; i < 6; ++i) for (int step = 1; step <= 7; ++step)
+        if (dark == windowShade(a, darkInks[i], step) && light == windowShade(b, lightInks[i], step)) return true;
     return false;
 }
 
@@ -317,9 +321,10 @@ void checkBootAndSpeech() {
     assert(rig.until(2500, [&] { return rig.count(Classic.pig.body) > 1500; }));
     assert(rig.hears(Topic::Boot, 4000));
     assert(rig.sarge.voice() == Voice::Say && std::strlen(rig.sarge.speech()) >= 1);
-    // The balloon is lettered on paper.
+    // The balloon's fill is the first step off the background.
     rig.run(1500);
-    assert(rig.count(Classic.paper) > 100);
+    const uint16_t sheet = windowShade(Classic, Classic.pig.body, WindowSheet);
+    assert(rig.count(sheet) > 100);
     // A line is told beat by beat and then he falls silent.
     std::set<std::string> beats;
     assert(rig.until(30000, [&] {
@@ -328,7 +333,7 @@ void checkBootAndSpeech() {
     }));
     assert(!beats.empty() && beats.size() <= 4 && rig.sarge.speech()[0] == 0);
     for (const auto& beat : beats) assert(checkBeats(beat) == 1);
-    assert(rig.count(Classic.paper) == 0);
+    assert(rig.count(sheet) == 0);
     // Small talk follows on its own, with silence in between.
     unsigned lines = 0, silent = 0, frames = 0;
     bool wasSpeaking = false;
@@ -663,9 +668,34 @@ void checkRoutinesFinish() {
             if (tabled) continue;
             assert(rig.sarge.speaking() && rig.sarge.topic() == static_cast<Topic>(topic));
             rig.run(400);
-            assert(rig.count(Classic.paper) > 60); // A balloon is on screen.
+            assert(rig.count(windowShade(Classic, Classic.pig.body, WindowSheet)) > 60); // A balloon is on screen.
         }
     }
+}
+
+// The clocks that move him also change the picture, and an idle device starts a routine on its own.
+void checkPictureMoves() {
+    Rig rig;
+    rig.frame();
+    rig.draw();
+    const auto first = rig.pixels;
+    bool changed = false;
+    for (int i = 0; i < 50 && !changed; ++i) {
+        rig.frame();
+        rig.draw();
+        changed = rig.pixels != first;
+    }
+    assert(changed);
+    rig.run(1200); // On the ground, so the hop is the step that fires.
+    rig.sarge.perform(Gag::Hop);
+    assert(rig.sarge.gag() == Gag::Hop);
+    rig.draw();
+    const auto hopped = rig.pixels;
+    rig.run(240);
+    rig.draw();
+    assert(rig.pixels != hopped);
+    rig.sarge.perform(Gag::None);
+    assert(rig.until(10000, [&] { return rig.sarge.gag() != Gag::None; }));
 }
 
 // A long, rough life in both windows and both schemes at once. Nothing is ever drawn outside
@@ -750,6 +780,7 @@ int main() {
     checkTouch();
     checkSleepAndTravel();
     checkStillness();
+    checkPictureMoves();
     checkRoutinesFinish();
     checkLongRun();
     std::cout << "Companion contracts: " << LineCount << " lines that fit, clipping, both schemes, reactions, rest, travel, stillness\n";

@@ -307,22 +307,23 @@ constexpr const Art* WasteSmall[] = {&Pebble, &DryGrass};
 constexpr ArtSet Small[] = {{BoardSmall, 2}, {MeadowSmall, 2}, {RoadSmall, 2}, {WasteSmall, 2}};
 constexpr const Art* Near[] = {&NearPin, &NearGrass, &NearPost, &NearRock};
 
-// Outline, greenery or glass, and a highlight for each biome.
-void inksFor(const Palette& p, uint8_t biome, bool ground, uint16_t inks[3]) {
-    inks[0] = p.muted;
-    inks[1] = p.pig.green;
-    inks[2] = p.pig.gold;
-    switch (static_cast<Biome>(biome)) {
-        case Biome::Meadow:
-            inks[2] = p.pig.violet;
-            if (ground) inks[0] = p.edge;
-            break;
-        case Biome::Road: inks[1] = p.pig.ice; break;
-        case Biome::Waste:
-            if (ground) inks[0] = p.edge;
-            break;
-        default: break;
+uint16_t shade(const SceneView& scene, int eighth) {
+    return windowShade(scene.canvas.palette(), scene.ink, eighth);
+}
+// Outline, fill and a highlight. Same steps for both themes; the biome only changes which step.
+void inksFor(const SceneView& scene, uint8_t biome, bool ground, uint16_t inks[3]) {
+    int outline = WindowFrame, fill = WindowFar, spark = WindowSpark;
+    if (!ground) {
+        switch (static_cast<Biome>(biome)) {
+            case Biome::Meadow: fill = WindowForm; break;
+            case Biome::Road: outline = WindowForm; fill = WindowCloud; break;
+            case Biome::Waste: outline = WindowForm; fill = WindowCloud; spark = WindowFrame; break;
+            default: break;
+        }
     }
+    inks[0] = shade(scene, outline);
+    inks[1] = shade(scene, fill);
+    inks[2] = shade(scene, spark);
 }
 uint8_t biomeAt(const SceneView& scene, int worldX) {
     const int offset = floorDiv(worldX, SegmentLength) - scene.segment + 2;
@@ -370,7 +371,6 @@ int farHeight(uint8_t biome, int x) {
 
 void drawSky(const SceneView& scene) {
     auto& canvas = scene.canvas;
-    const auto& p = canvas.palette();
     const int sky = scene.horizon - scene.y;
     // Specks: stars on the dark scheme, dust on the light one.
     const int count = scene.width / 14;
@@ -382,11 +382,14 @@ void drawSky(const SceneView& scene) {
         if (sx < 0) sx += span;
         const int sy = static_cast<int>((r >> 10) % static_cast<uint32_t>(std::max(8, sky - 24)));
         if (!scene.still && hash(i, scene.nowMs / 1100u) % 7u == 0) continue; // Twinkle.
-        canvas.fillRect(scene.x + sx - 8, scene.y + 2 + sy, 1, 1, (r >> 20) % 3u ? p.muted : p.pig.gold);
+        canvas.fillRect(scene.x + sx - 8, scene.y + 2 + sy, 1, 1,
+                        (r >> 20) % 3u ? shade(scene, WindowForm) : shade(scene, WindowSpark));
     }
-    const uint16_t moonInks[3] = {p.pig.gold, p.pig.gold, p.pig.gold};
+    const uint16_t moon = shade(scene, WindowSpark);
+    const uint16_t moonInks[3] = {moon, moon, moon};
     stamp(canvas, Moon, scene.x + scene.width - 20, scene.y + 16, 2, moonInks);
-    const uint16_t cloudInks[3] = {p.edge, p.edge, p.edge};
+    const uint16_t cloud = shade(scene, WindowCloud);
+    const uint16_t cloudInks[3] = {cloud, cloud, cloud};
     const Art* clouds[2] = {&CloudA, &CloudB};
     for (int i = 0; i < 2; ++i) {
         const int span = scene.width + 60;
@@ -400,7 +403,6 @@ void drawSky(const SceneView& scene) {
 
 void drawFar(const SceneView& scene) {
     auto& canvas = scene.canvas;
-    const auto& p = canvas.palette();
     // The far layer moves 4 pixels for every 25 of his.
     const int scroll = floorDiv(scene.camera * 4, 25);
     int previous = -1;
@@ -410,14 +412,16 @@ void drawFar(const SceneView& scene) {
         const int height = farHeight(biome, layerX);
         if (previous < 0) previous = height;
         const int top = std::max(height, previous);
-        canvas.fillRect(scene.x + column, scene.horizon - top, 1, std::abs(height - previous) + 1, p.edge);
+        canvas.fillRect(scene.x + column, scene.horizon - top, 1, std::abs(height - previous) + 1,
+                        shade(scene, WindowFar));
         previous = height;
         if (static_cast<Biome>(biome) == Biome::Road && height > 9) {
             // Lit windows.
             const int block = floorDiv(layerX, 13), local = layerX - block * 13;
             if (local == 3 || local == 8) {
                 for (int row = 3; row < height - 2; row += 4)
-                    if (hash(block * 31 + row, 5) % 3u) canvas.fillRect(scene.x + column, scene.horizon - height + row, 2, 2, p.pig.gold);
+                    if (hash(block * 31 + row, 5) % 3u)
+                        canvas.fillRect(scene.x + column, scene.horizon - height + row, 2, 2, shade(scene, WindowSpark));
             }
         }
     }
@@ -429,15 +433,15 @@ void drawFar(const SceneView& scene) {
         if (static_cast<Biome>(biomeAt(scene, layerX * 25 / 4)) != Biome::Meadow || (r >> 8) % 2u) continue;
         const int sx = scene.x + scene.width / 2 + layerX - scroll;
         const int base = scene.horizon - farHeight(static_cast<uint8_t>(Biome::Meadow), layerX);
-        canvas.fillRect(sx, base - 17, 1, 17, p.edge);
-        canvas.fillRect(sx - 2, base - 11, 5, 1, p.edge);
-        if (scene.still || ((scene.nowMs / 700u + static_cast<uint32_t>(k)) & 1u)) canvas.fillRect(sx - 1, base - 19, 3, 2, p.pig.gold);
+        canvas.fillRect(sx, base - 17, 1, 17, shade(scene, WindowFar));
+        canvas.fillRect(sx - 2, base - 11, 5, 1, shade(scene, WindowFar));
+        if (scene.still || ((scene.nowMs / 700u + static_cast<uint32_t>(k)) & 1u))
+            canvas.fillRect(sx - 1, base - 19, 3, 2, shade(scene, WindowSpark));
     }
 }
 
 void drawMid(const SceneView& scene) {
     auto& canvas = scene.canvas;
-    const auto& p = canvas.palette();
     // Props stand on the horizon and move at half his pace.
     constexpr int Slot = 64;
     const int scroll = floorDiv(scene.camera, 2);
@@ -450,7 +454,7 @@ void drawMid(const SceneView& scene) {
         const ArtSet& set = Mid[biome % 4u];
         const Art& prop = *set.items[(r >> 12) % set.count];
         uint16_t inks[3];
-        inksFor(p, biome, false, inks);
+        inksFor(scene, biome, false, inks);
         const bool lit = !prop.blink || scene.still || ((scene.nowMs / 600u + static_cast<uint32_t>(k)) & 1u);
         stamp(canvas, prop, centerX + layerX - scroll - prop.width, scene.horizon, 2, inks, lit);
     }
@@ -461,7 +465,7 @@ void drawMid(const SceneView& scene) {
         const int layerX = k * Lap + roll;
         if (static_cast<Biome>(biomeAt(scene, layerX * 2)) != Biome::Waste) continue;
         uint16_t inks[3];
-        inksFor(p, static_cast<uint8_t>(Biome::Waste), false, inks);
+        inksFor(scene, static_cast<uint8_t>(Biome::Waste), false, inks);
         const uint32_t beat = scene.nowMs / 150u;
         const int bounce = scene.still ? 0 : static_cast<int>(beat % 4u == 1 ? 3 : beat % 4u == 2 ? 4 : beat % 4u == 3 ? 2 : 0);
         stamp(canvas, beat & 1u ? TumbleweedA : TumbleweedB, centerX + layerX - scroll, scene.horizon - bounce, 2, inks);
@@ -470,14 +474,13 @@ void drawMid(const SceneView& scene) {
 
 void drawGround(const SceneView& scene) {
     auto& canvas = scene.canvas;
-    const auto& p = canvas.palette();
     const int centerX = scene.x + scene.width / 2;
     constexpr int Tile = 32;
     for (int k = floorDiv(scene.camera - scene.width / 2, Tile); k <= floorDiv(scene.camera + scene.width / 2, Tile); ++k) {
         const uint8_t biome = biomeAt(scene, k * Tile + Tile / 2);
         const ArtSet& set = Ground[biome % 4u];
         uint16_t inks[3];
-        inksFor(p, biome, true, inks);
+        inksFor(scene, biome, true, inks);
         stamp(canvas, *set.items[hash(k, 3) % set.count], centerX + k * Tile - scene.camera, scene.horizon + GroundHeight, 2, inks);
     }
     constexpr int Slot = 26;
@@ -488,14 +491,13 @@ void drawGround(const SceneView& scene) {
         const uint8_t biome = biomeAt(scene, worldX);
         const ArtSet& set = Small[biome % 4u];
         uint16_t inks[3];
-        inksFor(p, biome, false, inks);
+        inksFor(scene, biome, false, inks);
         stamp(canvas, *set.items[(r >> 9) % set.count], centerX + worldX - scene.camera, scene.horizon, 2, inks);
     }
 }
 
 void drawNear(const SceneView& scene) {
     auto& canvas = scene.canvas;
-    const auto& p = canvas.palette();
     // The foreground overtakes him: 17 pixels for every 10 of his.
     constexpr int Slot = 210;
     const int scroll = floorDiv(scene.camera * 17, 10);
@@ -506,7 +508,7 @@ void drawNear(const SceneView& scene) {
         const int layerX = k * Slot + static_cast<int>((r >> 4) % 110u);
         const uint8_t biome = biomeAt(scene, layerX * 10 / 17);
         uint16_t inks[3];
-        inksFor(p, biome, false, inks);
+        inksFor(scene, biome, false, inks);
         stamp(canvas, *Near[biome % 4u], centerX + layerX - scroll, scene.y + scene.height, 3, inks);
     }
 }
@@ -515,19 +517,20 @@ using namespace sarge;
 
 void Sarge::drawMotes(Canvas& canvas, int centerX, int horizon) const {
     const auto& p = canvas.palette();
+    const uint16_t fg = restyle(p);
     for (const auto& mote : motes_) {
         if (!mote.lifeMs) continue;
-        uint16_t ink = p.muted;
+        int eighth = WindowFar;
         switch (mote.ink) {
-            case InkText: ink = p.text; break;
-            case InkGold: ink = p.pig.gold; break;
-            case InkAccent: ink = p.accent; break;
-            case InkIce: ink = p.pig.ice; break;
-            case InkPig: ink = p.pig.body; break;
+            case InkText: eighth = WindowFrame; break;
+            case InkGold: case InkAccent: eighth = WindowSpark; break;
+            case InkIce: eighth = WindowForm; break;
+            case InkPig: eighth = WindowSpark; break;
             default: break;
         }
-        // Fade out through the dimmest ink.
-        if (static_cast<uint32_t>(mote.ageMs) * 4u > static_cast<uint32_t>(mote.lifeMs) * 3u) ink = p.edge;
+        // Fade toward the background, still short of the balloon's own step.
+        if (static_cast<uint32_t>(mote.ageMs) * 4u > static_cast<uint32_t>(mote.lifeMs) * 3u) eighth = WindowCloud;
+        const uint16_t ink = windowShade(p, fg, eighth);
         const int width = static_cast<int>(std::strlen(mote.glyph)) * 6 - 1;
         canvas.text(centerX + static_cast<int>(std::lround(mote.x)) - width / 2,
                     horizon - static_cast<int>(std::lround(mote.y)) - 7, mote.glyph, ink);
@@ -552,7 +555,9 @@ void Sarge::drawBalloon(Canvas& canvas, int x, int y, int width, int height, con
     const int bx = std::clamp(headX - w / 2, x + 2, std::max(x + 2, x + width - 2 - w));
     const int by = std::clamp(headTop - 6 - h, y + 2, std::max(y + 2, y + height - GroundHeight - h));
     const int bottom = by + h;
-    const uint16_t paper = p.paper, ink = p.paperInk;
+    // Fill is the first step off the background. The outline and the letters are the restyle.
+    const uint16_t ink = restyle(p);
+    const uint16_t paper = windowShade(p, ink, WindowSheet);
 
     // A thought has a dotted edge and a mutter a dashed one. The gaps are cut into the sheet as
     // well, because the outline alone does not show on the dark scheme.
@@ -609,10 +614,10 @@ void Sarge::draw(Canvas& canvas, int x, int y, int width, int height) const {
     const Clipped clip(canvas, x, y, width, height);
     canvas.fillRect(x, y, width, height, canvas.palette().background);
     const int horizon = y + height - GroundHeight;
-    const SceneView scene{canvas, x, y, width, height, horizon, static_cast<int>(std::floor(camera_)),
-                          segment_, biomes_, still_ ? 0u : nowMs_, still_};
-    const PigSprite pig = sprite(x + width / 2, horizon);
     const uint32_t hueMs = still_ ? 0u : nowMs_;
+    const SceneView scene{canvas, x, y, width, height, horizon, static_cast<int>(std::floor(camera_)),
+                          segment_, biomes_, hueMs, still_, restyleInk(canvas.palette().pig, cosmetic_, hueMs)};
+    const PigSprite pig = sprite(x + width / 2, horizon);
     drawSky(scene);
     drawFar(scene);
     // Out by the horizon he walks behind the props.

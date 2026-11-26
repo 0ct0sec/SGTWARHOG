@@ -25,6 +25,7 @@ struct SceneView {
     const uint8_t* biomes; // The five segments around the camera.
     uint32_t nowMs;        // Zero holds every animated detail still.
     bool still;
+    uint16_t ink;          // Restyle foreground. Every other window color is a step toward it.
 };
 void drawSky(const SceneView& scene);
 void drawFar(const SceneView& scene);
