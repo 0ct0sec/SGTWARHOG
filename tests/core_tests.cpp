@@ -338,9 +338,58 @@ void progressionAndRebirth() {
     CHECK(restored.selectCosmetic(0, Journal::write, &journal));
     CHECK(restored.sequence() == sequence);
 }
+void checksums() {
+    const uint8_t digits[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
+    CHECK(crc32(digits, sizeof(digits)) == 0xcbf43926u); // The published CRC-32 check value.
+    CHECK(crc32(digits, 0) == 0);
+    // A checksum continued across any split equals the checksum of the whole.
+    uint8_t bytes[300];
+    for (unsigned i = 0; i < sizeof(bytes); ++i) bytes[i] = uint8_t(i * 151 + 7);
+    const auto whole = crc32(bytes, sizeof(bytes));
+    for (const size_t split : {size_t(0), size_t(1), size_t(140), size_t(299), sizeof(bytes)})
+        CHECK(crc32(bytes + split, sizeof(bytes) - split, crc32(bytes, split)) == whole);
+}
+void ledgerIndex() {
+    // The ledger takes addresses that share a vendor prefix and count up or
+    // down, fills to its limit, and finds every one of them again.
+    constexpr unsigned capacity = 5000;
+    const auto key = [](unsigned i) { return i % 2 ? i : 0x40000000u - i; };
+    SurveyEngine engine(capacity);
+    TrustedClock clock;
+    Journal journal;
+    for (unsigned i = 0; i < capacity; ++i)
+        CHECK(engine.observe(scan(key(i)), {}, clock, i, Journal::write, &journal) == ObserveResult::Stored);
+    CHECK(engine.identityCount() == capacity && engine.ledgerFull());
+    CHECK(engine.progress().totalNetworks == capacity);
+    for (unsigned i = 0; i < capacity; ++i)
+        CHECK(engine.observe(scan(key(i)), {}, clock, capacity + i, Journal::write, &journal) ==
+              ObserveResult::Duplicate);
+    // A known identity that changes channel is recorded again without a second reward.
+    CHECK(engine.observe(scan(key(1), 11), {}, clock, 20000, Journal::write, &journal) == ObserveResult::Stored);
+    CHECK(engine.progress().totalNetworks == capacity);
+    // Past the limit an unknown identity is recorded, but earns nothing and takes no entry.
+    for (unsigned repeat = 0; repeat < 2; ++repeat) {
+        CHECK(engine.observe(scan(0x50000000u), {}, clock, 20001 + repeat, Journal::write, &journal) ==
+              ObserveResult::Stored);
+        CHECK(!journal.events.back().rewardEligible);
+    }
+    CHECK(engine.identityCount() == capacity && engine.progress().totalNetworks == capacity);
+    SurveyEngine restored(capacity);
+    for (const auto& e : journal.events) CHECK(restored.replay(e));
+    CHECK(restored.sequence() == engine.sequence() && restored.identityCount() == capacity);
+    CHECK(restored.progress().xp == engine.progress().xp);
+    CHECK(restored.observationCount() == engine.observationCount());
+    CHECK(restored.observe(scan(key(capacity - 1)), {}, clock, 30000, Journal::write, &journal) ==
+          ObserveResult::Duplicate);
+    // A smaller ledger refuses the first reward it has no room for.
+    SurveyEngine small(capacity - 1);
+    unsigned replayed = 0;
+    while (replayed < journal.events.size() && small.replay(journal.events[replayed])) ++replayed;
+    CHECK(replayed == capacity - 1 && small.identityCount() == capacity - 1);
+}
 } // namespace
 int main() {
     clockAndCoordinates(); nmeaPolicy(); nmeaEvidenceMatching(); ubxPolicy(); journalAndRewards(); exportPolicy();
-    fusedAchievementAdmission(); progressionAndRebirth();
+    fusedAchievementAdmission(); progressionAndRebirth(); checksums(); ledgerIndex();
     std::printf("warhog core: %u checks passed\n", checks);
 }

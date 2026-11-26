@@ -139,6 +139,7 @@ Caption fault(const char* literal) { return {literal, std::strlen(literal) + 1, 
 Caption storageFault(const Model& m) { return {m.storageStatus, sizeof(m.storageStatus), true}; }
 // The survey task has not published SD or journal state yet.
 bool loading(const Model& m) { return !m.ownerReady && m.activity != Activity::RadioError; }
+Caption loadCaption(const Model& m) { return {m.loadStatus, sizeof(m.loadStatus), false}; }
 // Sync progress replaces the caption. Timed notices and faults use the message strip.
 void caption(Canvas& c, const Model& m, Caption fallback) {
     if (m.activity == Activity::Synchronizing || m.uploadBusy) {
@@ -157,7 +158,7 @@ Caption surveyCaption(const Model& m) {
     if (m.activity == Activity::Exporting) return state("EXPORTING CSV / SURVEY HELD");
     if (m.activity == Activity::Saving) return state("SAVING CHANGES / SURVEY HELD");
     if (m.activity == Activity::Starting && m.journalCountsValid) return state("STARTING RADIO");
-    if (!m.ownerReady || m.activity == Activity::Starting) return state("LOADING JOURNAL / PLEASE WAIT");
+    if (!m.ownerReady || m.activity == Activity::Starting) return loadCaption(m);
     if (!m.storageReady) return storageFault(m);
     if (!m.radioReady) return fault("RADIO UNAVAILABLE");
     if (m.activity == Activity::Retrying) return fault("SCAN FAILED / RETRYING");
@@ -274,7 +275,7 @@ void avatar(Canvas& c, const Model& m, uint32_t now, bool sleeping, bool reactin
     textRight(c, 304, 124, m.journalCountsValid ? line : "--", colors.text);
     const char* voice = sleeping ? "RESTING / TAP WARHOG TO WAKE" :
         reacting ? "MORALE UP. SKILLS UNCHANGED." : "TAP WARHOG / MY RANK EXCEEDS MY ANTENNA.";
-    caption(c, m, loading(m) ? state("LOADING JOURNAL / PLEASE WAIT") : !m.storageReady ? storageFault(m) :
+    caption(c, m, loading(m) ? loadCaption(m) : !m.storageReady ? storageFault(m) :
                   working(m) ? state("WORKING / PLEASE WAIT") : state(voice));
     std::snprintf(line, sizeof(line), "%u/%u EARNED", earnedCount(m), AwardCount);
     companionButton(c, Record, "RECORD", m.journalCountsValid ? line : "UNAVAILABLE", true);
@@ -310,7 +311,7 @@ void journal(Canvas& c, const Model& m) {
     metric(c,{85,110,77,34},"PROCESSING",m.processingFiles,2,m.receiptCountsValid);
     metric(c,{162,110,77,34},"REVIEW",m.reviewFiles,2,m.receiptCountsValid);
     metric(c,{239,110,73,34},"PROCESSED",m.uploadedFiles,2,m.receiptCountsValid);
-    caption(c,m,loading(m) ? state("LOADING JOURNAL / PLEASE WAIT") : !m.storageReady ? storageFault(m) :
+    caption(c,m,loading(m) ? loadCaption(m) : !m.storageReady ? storageFault(m) :
                 Caption{m.uploadStatus,sizeof(m.uploadStatus),false});
     button(c,Left,"EXPORT CSV",actionAvailable(Action::Export,m));
     const auto sync = syncControl(m);

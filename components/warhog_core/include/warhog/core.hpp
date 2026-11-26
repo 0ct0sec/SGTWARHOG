@@ -152,10 +152,17 @@ private:
         uint32_t radioHash = 0;
         uint8_t flags = 0;
     };
+    static constexpr size_t kNoIdentity = SIZE_MAX;
+    // Position in identities_, or kNoIdentity.
     size_t findIdentity(uint64_t key) const;
     void apply(const JournalEvent&);
     bool validEvent(const JournalEvent&) const;
+    // First-seen order. A sorted ledger moved megabytes of PSRAM for every new
+    // network, which made replay quadratic in the number of identities.
     std::vector<Identity> identities_;
+    // Open-addressed index over identities_, at most half full. A slot holds
+    // position + 1; zero is free. Identities are never removed.
+    std::vector<uint32_t> slots_;
     size_t capacity_;
     uint64_t sequence_ = 0, observations_ = 0;
     Progress progress_{};
@@ -178,5 +185,7 @@ constexpr size_t kJournalFrameSize = 144;
 std::array<uint8_t, kJournalFrameSize> encodeEvent(const JournalEvent&);
 bool decodeEvent(const uint8_t* data, size_t size, JournalEvent& output);
 uint32_t crc32(const uint8_t* data, size_t size);
+// Continues a checksum: `previous` is the CRC of the bytes that came before.
+uint32_t crc32(const uint8_t* data, size_t size, uint32_t previous);
 
 } // namespace warhog

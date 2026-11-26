@@ -291,6 +291,7 @@ void identicalExportsAcrossRestarts(const std::string &root) {
     const auto config = privateConfig();
     const auto target = root + "/identical-exports";
     initialize(config); gps();
+    std::string original, second, colliding;
     {
         Store store(target);
         SurveyEngine engine;
@@ -302,17 +303,26 @@ void identicalExportsAcrossRestarts(const std::string &root) {
         addBatch(engine, store, 2, PositionSource::Gnss, "0pj7swi");
         const auto batches = store.batches();
         assert(batches.size() == 3 && batches[0].name != batches[1].name);
-        const auto original = csvContents(store, batches[0]);
+        original = csvContents(store, batches[0]);
         assert(original == csvContents(store, batches[1]));
         assert(batches[0].bytes == batches[2].bytes && batches[0].checksum == batches[2].checksum);
-        const auto second = csvContents(store, batches[2]);
+        second = csvContents(store, batches[2]);
         assert(original != second);
+        colliding = store.path(batches[2]);
+    }
+    {
         // A size/CRC collision must not let the wrong CSV seal a journal range.
-        assert(durableFile(store.path(batches[2]), original));
+        // The swap happens with the power off; the next power-up proves every byte.
+        assert(durableFile(colliding, original));
+        Store store(target);
+        SurveyEngine engine;
+        assert(store.open(engine));
         assert(!store.exportBatches(engine.sequence()) && store.ready());
         assert(store.error() == "CSV JOURNAL MISMATCH");
-        assert(durableFile(store.path(batches[2]), second));
+        assert(durableFile(colliding, second));
         assert(store.exportBatches(engine.sequence()));
+        const auto batches = store.batches();
+        assert(batches.size() == 3 && store.path(batches[2]) == colliding);
         fake::state.httpReplies = {accepted("first"), accepted("second"), accepted("unexpected")};
         synchronize(config, store, clockOwner);
         const auto &posts = fake::state.postBodies;

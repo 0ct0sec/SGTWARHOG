@@ -232,6 +232,8 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     ui.setPage(Page::Survey); m = Model{}; m.scanning = false;
     ui.render(c, m, 0);
     ppm(dir / "first-boot.ppm", data.data(), Width, Height);
+    // The owner replaces the wait with the share of the journal replayed so far.
+    std::strcpy(m.loadStatus, "LOADING JOURNAL / 42%");
     ui.setPage(Page::Journal); ui.render(c, m, 0);
     ppm(dir / "journal-loading.ppm", data.data(), Width, Height);
     m.ownerReady = m.radioReady = m.scanning = true;

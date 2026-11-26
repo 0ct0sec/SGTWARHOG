@@ -493,6 +493,10 @@ int main() {
     for (Page page : {Page::Survey,Page::Avatar,Page::Journal}) {
         ui.setPage(page);
         expectStatus(Activity::Starting,"LOADING JOURNAL / PLEASE WAIT",false);
+        // The survey task reports replay progress in the same caption.
+        std::strcpy(m.loadStatus,"LOADING JOURNAL / 42%");
+        expectStatus(Activity::Starting,"LOADING JOURNAL / 42%",false);
+        std::strcpy(m.loadStatus,"LOADING JOURNAL / PLEASE WAIT");
     }
     ui.setPage(Page::Survey);
     m.ownerReady=m.storageReady=m.journalCountsValid=true; m.activity=Activity::Surveying;

@@ -21,6 +21,26 @@ bool radioValid(const ScanObservation& s) {
            channelFrequency(s.channel) != 0 && s.rssi >= -127 && s.rssi <= 0 &&
            static_cast<unsigned>(s.auth) <= static_cast<unsigned>(Auth::Unknown);
 }
+// BSSIDs share vendor prefixes and count upward. Spread them across the index.
+size_t identitySlot(uint64_t key, size_t mask) {
+    key ^= key >> 33;
+    key *= 0xff51afd7ed558ccdull;
+    key ^= key >> 33;
+    key *= 0xc4ceb9fe1a85ec53ull;
+    key ^= key >> 33;
+    return static_cast<size_t>(key) & mask;
+}
+constexpr std::array<uint32_t, 256> crcTable() {
+    std::array<uint32_t, 256> table{};
+    for (uint32_t byte = 0; byte < 256; ++byte) {
+        uint32_t crc = byte;
+        for (unsigned bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+        table[byte] = crc;
+    }
+    return table;
+}
+// Replay and export checksum every journal byte. One lookup replaces eight shifts.
+constexpr auto kCrcTable = crcTable();
 uint32_t radioHash(const ScanObservation& s) {
     uint32_t hash = crc32(reinterpret_cast<const uint8_t*>(s.ssid.data()), 33);
     return hash ^ (uint32_t(s.channel) << 16) ^ (uint32_t(s.auth) << 24);
@@ -204,10 +224,17 @@ const char* achievementName(uint64_t flag) {
 
 SurveyEngine::SurveyEngine(size_t capacity) : capacity_(std::min<size_t>(capacity, 1048576)) {
     identities_.reserve(capacity_);
+    size_t slots = 16;
+    while (slots < capacity_ * 2) slots *= 2;
+    slots_.assign(slots, 0);
 }
 size_t SurveyEngine::findIdentity(uint64_t key) const {
-    return static_cast<size_t>(std::lower_bound(identities_.begin(), identities_.end(), key,
-        [](const Identity& item, uint64_t value) { return item.key < value; }) - identities_.begin());
+    const size_t mask = slots_.size() - 1;
+    for (size_t slot = identitySlot(key, mask);; slot = (slot + 1) & mask) {
+        const uint32_t entry = slots_[slot];
+        if (!entry) return kNoIdentity;
+        if (identities_[entry - 1].key == key) return entry - 1;
+    }
 }
 ObserveResult SurveyEngine::observe(const ScanObservation& scan, const Position& position,
                                    const TrustedClock& clock, uint64_t nowMs,
@@ -215,7 +242,7 @@ ObserveResult SurveyEngine::observe(const ScanObservation& scan, const Position&
     if (!radioValid(scan) || sequence_ == UINT64_MAX) return ObserveResult::Invalid;
     const uint64_t key = bssidKey(scan);
     const size_t index = findIdentity(key);
-    const bool existing = index < identities_.size() && identities_[index].key == key;
+    const bool existing = index != kNoIdentity;
     JournalEvent event;
     event.rewardEligible = existing || !ledgerFull();
     event.sequence = sequence_ + 1;
@@ -255,8 +282,7 @@ bool SurveyEngine::validEvent(const JournalEvent& e) const {
     if (e.record.utc && (e.record.utc < kMinEpoch || e.record.utc >= kMaxEpoch || e.record.timeSource == TimeSource::None)) return false;
     if (!e.record.utc && e.record.timeSource != TimeSource::None) return false;
     if (e.record.position.valid && !e.record.position.usable(e.record.capturedMs)) return false;
-    const size_t i = findIdentity(bssidKey(e.record.radio));
-    const bool existing = i < identities_.size() && identities_[i].key == bssidKey(e.record.radio);
+    const bool existing = findIdentity(bssidKey(e.record.radio)) != kNoIdentity;
     return existing || !e.rewardEligible || !ledgerFull();
 }
 bool SurveyEngine::replay(const JournalEvent& e) {
@@ -280,13 +306,19 @@ void SurveyEngine::apply(const JournalEvent& e) {
     lastRecord_ = e.record;
     const auto& s = e.record.radio;
     const uint64_t key = bssidKey(s);
-    const size_t index = findIdentity(key);
-    const bool fresh = index == identities_.size() || identities_[index].key != key;
-    if (fresh && !e.rewardEligible) return;
+    size_t index = findIdentity(key);
+    const bool fresh = index == kNoIdentity;
+    // The index stays at most half full, so every probe ends at a free slot.
+    if (fresh && (!e.rewardEligible || ledgerFull())) return;
     if (fresh) {
         Identity identity{};
         identity.key = key;
-        identities_.insert(identities_.begin() + static_cast<std::ptrdiff_t>(index), identity);
+        index = identities_.size();
+        identities_.push_back(identity);
+        const size_t mask = slots_.size() - 1;
+        size_t slot = identitySlot(key, mask);
+        while (slots_[slot]) slot = (slot + 1) & mask;
+        slots_[slot] = static_cast<uint32_t>(index + 1);
         ++progress_.totalNetworks;
         uint64_t award = 10;
         if (e.record.frequencyMhz >= 5000) { ++progress_.networks5G; award += 5; progress_.achievements |= HighFive; }
@@ -364,12 +396,10 @@ std::string diagnosticCsvRow(const Record& record) {
         unsigned(record.timeSource), static_cast<unsigned long long>(record.capturedMs), unsigned(record.exportable()));
     return row + values;
 }
-uint32_t crc32(const uint8_t* data, size_t size) {
-    uint32_t crc = 0xffffffffu;
-    for (size_t i = 0; i < size; ++i) {
-        crc ^= data[i];
-        for (unsigned bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
-    }
+uint32_t crc32(const uint8_t* data, size_t size) { return crc32(data, size, 0); }
+uint32_t crc32(const uint8_t* data, size_t size, uint32_t previous) {
+    uint32_t crc = ~previous;
+    for (size_t i = 0; i < size; ++i) crc = (crc >> 8) ^ kCrcTable[(crc ^ data[i]) & 0xffu];
     return ~crc;
 }
 std::array<uint8_t, kJournalFrameSize> encodeEvent(const JournalEvent& e) {

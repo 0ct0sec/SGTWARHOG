@@ -28,6 +28,7 @@ constexpr const char *Tag = "warhog";
 constexpr const char *ScanRetryNotice = "SCAN FAILED / RETRYING";
 SemaphoreHandle_t modelMutex, gpsMutex, configMutex;
 QueueHandle_t commands;
+TaskHandle_t uiTaskHandle, surveyTaskHandle; // Written once by app_main for the health report.
 ui::Model model;
 Config config;
 // Boot-only hardware settings remain immutable for the GPS reader.
@@ -112,6 +113,10 @@ bool enqueueCommand(ui::Action action) {
 void networkProgress(const char *message, void *) {
     Lock l(modelMutex);
     copy(model.uploadStatus, message);
+}
+void journalProgress(unsigned percent, void *) {
+    Lock l(modelMutex);
+    snprintf(model.loadStatus, sizeof(model.loadStatus), "LOADING JOURNAL / %u%%", percent);
 }
 void exportCsv(Store &store, uint64_t lastSequence, bool manual) {
     ExportReport report;
@@ -226,14 +231,19 @@ void gpsTask(void *) {
             }
             // No coordinates or credentials: retain enough evidence to
             // distinguish GPS traffic/errors, memory pressure and real resets.
+            // A zero stack figure means that task was never created.
             ESP_LOGI(Tag, "Health uptime=%" PRIu64 "s gps=%s ready=%d bytes=%" PRIu64
                      " valid=%" PRIu32 " rejected=%" PRIu32 " read_errors=%" PRIu32
-                     " init_errors=%" PRIu32 " internal_free=%u internal_min=%u gps_stack_min_bytes=%u",
+                     " init_errors=%" PRIu32 " internal_free=%u internal_min=%u gps_stack_min_bytes=%u"
+                     " ui_stack_min_bytes=%u survey_stack_min_bytes=%u psram_free=%u",
                      now / 1000, hardwareConfig.ddc ? "ddc" : "uart", int(transportReady), receivedBytes,
                      valid, rejected, readErrors, initErrors,
                      unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
                      unsigned(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
-                     unsigned(uxTaskGetStackHighWaterMark(nullptr)));
+                     unsigned(uxTaskGetStackHighWaterMark(nullptr)),
+                     unsigned(uiTaskHandle ? uxTaskGetStackHighWaterMark(uiTaskHandle) : 0),
+                     unsigned(surveyTaskHandle ? uxTaskGetStackHighWaterMark(surveyTaskHandle) : 0),
+                     unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
         }
         if (!transportReady) {
             transportReady = (hardwareConfig.ddc ? warhog_board_gps_ddc_init(0x42)
@@ -294,6 +304,7 @@ void uiTask(void *) {
         heap_caps_malloc(ui::Width * ui::Height * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (!pixels) {
         ESP_LOGE(Tag, "No framebuffer PSRAM");
+        uiTaskHandle = nullptr; // The health report must not query a deleted task.
         vTaskDelete(nullptr);
         return;
     }
@@ -488,18 +499,19 @@ void surveyTask(void *) {
     // eviction/reward farming; bounded 131072 entries (~3 MiB in PSRAM).
     SurveyEngine engine(131072);
     Store store("/sdcard/warhog");
+    const auto replayStarted = nowMs();
     if (warhog_board_sd_ready())
-        store.open(engine);
+        store.open(engine, journalProgress, nullptr);
+    // Counts and durations only. They show whether startup still scales with the card.
+    ESP_LOGI(Tag, "Journal replay: events=%" PRIu64 " networks=%" PRIu32 " ready=%d ms=%" PRIu64,
+             engine.sequence(), engine.progress().totalNetworks, int(store.ready()),
+             nowMs() - replayStarted);
     updateModel(engine, store);
     // Replay can recover records that were never exported before power loss.
-    // Seal that work now even when the next survey sees only duplicates.
-    if (store.ready() && engine.sequence() != 0) {
-        activity(ui::Activity::Exporting);
-        if (!store.exportBatches(engine.sequence())) {
-            status(store.error().c_str());
-            networkProgress(store.error().c_str(), nullptr);
-        }
-    }
+    // Seal that work even when the next survey sees only duplicates, but first
+    // prove the saved exports a file at a time between scans. Reading the whole
+    // card before starting the radio delayed every boot as the journal grew.
+    bool sealingRecovered = store.ready() && engine.sequence() != 0;
     activity(ui::Activity::Starting);
     bool radioReady = radioInit(config);
     bool paused = consumeSpectrumPause();
@@ -520,7 +532,11 @@ void surveyTask(void *) {
     if (channels.empty())
         radioReady = false;
     updateModel(engine, store);
-    receiptCounts(store);
+    // The file counts need every CSV's fingerprint, which the proof supplies.
+    if (sealingRecovered)
+        networkProgress("CHECKING SAVED CSV FILES", nullptr);
+    else
+        receiptCounts(store);
     surveyActivity(radioReady, paused);
     {
         Lock l(modelMutex);
@@ -529,6 +545,8 @@ void surveyTask(void *) {
         model.channelCount = uint8_t(channels.size());
     }
     surveyOwnerReady.store(true);
+    ESP_LOGI(Tag, "Survey owner ready: radio=%d channels=%u ms=%" PRIu64, int(radioReady),
+             unsigned(channels.size()), nowMs());
     if (!radioReady)
         status("RADIO INIT FAILED");
     size_t channelIndex = 0;
@@ -677,6 +695,27 @@ void surveyTask(void *) {
             activity(ui::Activity::Retrying);
         if (action != ui::Action::None)
             releaseCommand();
+        if (sealingRecovered && !store.proveNextExport(engine.sequence())) {
+            // Every saved export is proven, or the pass stopped at a fault
+            // that the export below finds again and reports.
+            if (!store.ready()) {
+                sealingRecovered = false;
+                receiptCounts(store);
+            } else if (reserveCommand(ui::Action::Export)) {
+                sealingRecovered = false;
+                activity(ui::Activity::Exporting);
+                lastExportAttempt = engine.sequence();
+                exportCsv(store, lastExportAttempt, false);
+                receiptCounts(store);
+                updateModel(engine, store);
+                surveyActivity(radioReady, paused);
+                if (scanRetrying && radioReady && !paused)
+                    activity(ui::Activity::Retrying);
+                releaseCommand();
+                ESP_LOGI(Tag, "Saved exports proven and recovered work sealed: ms=%" PRIu64,
+                         nowMs());
+            }
+        }
         if (!radioReady || paused) {
             vTaskDelay(pdMS_TO_TICKS(40));
             continue;
@@ -826,13 +865,13 @@ extern "C" void app_main() {
     model.scanning = false;
     // No loading notice here: each page captions the journal load, and a
     // configuration error posted above keeps its notice through boot.
-    if (xTaskCreate(uiTask, "ui", 6144, nullptr, 3, nullptr) != pdPASS)
+    if (xTaskCreate(uiTask, "ui", 6144, nullptr, 3, &uiTaskHandle) != pdPASS)
         ESP_LOGE(Tag, "UI task allocation failed");
     if (xTaskCreate(gpsTask, "gps", 6144, nullptr, 5, nullptr) != pdPASS) {
         publishGpsLink(ui::GpsLink::TaskFailed);
         ESP_LOGE(Tag, "GPS task allocation failed");
     }
-    if (xTaskCreate(surveyTask, "survey", 12288, nullptr, 4, nullptr) != pdPASS) {
+    if (xTaskCreate(surveyTask, "survey", 12288, nullptr, 4, &surveyTaskHandle) != pdPASS) {
         activity(ui::Activity::RadioError);
         status("SURVEY TASK ALLOCATION FAILED");
         ESP_LOGE(Tag, "Survey task allocation failed");

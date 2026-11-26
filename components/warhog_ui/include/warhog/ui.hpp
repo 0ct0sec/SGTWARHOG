@@ -97,6 +97,8 @@ struct Model {
     char storageStatus[32] = "NO SD CARD";
     char uploadStatus[32] = "WIGLE NOT CONFIGURED";
     char configError[48] = "";
+    // Shown until the survey task reports. The owner adds the replay percentage.
+    char loadStatus[32] = "LOADING JOURNAL / PLEASE WAIT";
 };
 
 // The renderer and input dispatcher share the same availability decisions.

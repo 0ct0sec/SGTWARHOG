@@ -1,4 +1,5 @@
 #include "storage.hpp"
+#include <algorithm>
 #include <cassert>
 #include <cerrno>
 #include <csignal>
@@ -14,12 +15,21 @@ namespace fs = std::filesystem;
 // During the lock regression, emulate FatFs denying a second open of the
 // journal while Store owns its read/write handle.
 static std::string writeLockedJournal;
+// Each open is a linear directory search on the card, and a CSV open is
+// followed by reading the whole file.
+static unsigned csvOpens, receiptOpens;
+static bool endsWith(const std::string &text, const char *suffix) {
+    const auto length = strlen(suffix);
+    return text.size() >= length && text.compare(text.size() - length, length, suffix) == 0;
+}
 extern "C" FILE *__real_fopen(const char *, const char *);
 extern "C" FILE *__wrap_fopen(const char *path, const char *mode) {
     if (writeLockedJournal == path) {
         errno = EACCES;
         return nullptr;
     }
+    csvOpens += endsWith(path, ".csv");
+    receiptOpens += endsWith(path, ".receipt");
     return __real_fopen(path, mode);
 }
 static ScanObservation network(int n) {
@@ -144,8 +154,16 @@ int main() {
         captureContinues(engine, store, clock);
         assert(store.exportBatches(3));
         assert(store.batches().size() == 2);
-
-        // Fail a proof before EOF, then append without overwriting later frames.
+        writeLockedJournal.clear();
+    }
+    {
+        // A card edited while the power was off fails its proof before EOF.
+        // The next append must still land after the last frame.
+        const auto target = root + "/fat-lock";
+        SurveyEngine engine;
+        Store store(target);
+        assert(store.open(engine) && engine.sequence() == 3);
+        writeLockedJournal = target + "/journal.bin";
         const auto batch = store.batches().front();
         const auto csv = contents(store.path(batch));
         const auto journal = contents(writeLockedJournal);
@@ -363,23 +381,33 @@ int main() {
     }
     for (const auto mode : {"empty-csv", "truncated-csv", "changed-csv"}) {
         const auto target = root + "/" + mode;
-        SurveyEngine engine(10);
-        Store store(target);
-        assert(store.open(engine));
-        assert(engine.observe(network(1), fix(), clock, 1000, Store::append, &store) ==
-               ObserveResult::Stored);
-        assert(store.exportBatches(engine.sequence()));
-        const auto batch = store.batches().front();
-        assert(store.receipt(batch).state == 'N');
-        const auto file = store.path(batch);
+        std::string file;
+        size_t exportedBytes = 0;
+        {
+            SurveyEngine engine(10);
+            Store store(target);
+            assert(store.open(engine));
+            assert(engine.observe(network(1), fix(), clock, 1000, Store::append, &store) ==
+                   ObserveResult::Stored);
+            assert(store.exportBatches(engine.sequence()));
+            const auto batch = store.batches().front();
+            assert(store.receipt(batch).state == 'N');
+            file = store.path(batch);
+            exportedBytes = batch.bytes;
+        }
+        // Nothing but this firmware writes a mounted card. A file damaged while
+        // the power was off is found by the proof after the next power-up.
         if (!strcmp(mode, "changed-csv")) {
             std::fstream changed(file, std::ios::in | std::ios::out | std::ios::binary);
             changed.seekp(0);
             changed.put('X');
         } else {
-            fs::resize_file(file, !strcmp(mode, "empty-csv") ? 0 : batch.bytes - 1);
+            fs::resize_file(file, !strcmp(mode, "empty-csv") ? 0 : exportedBytes - 1);
         }
         const auto damagedBytes = fs::file_size(file);
+        SurveyEngine engine(10);
+        Store store(target);
+        assert(store.open(engine) && engine.sequence() == 1);
         assert(!store.exportBatches(engine.sequence()));
         assert(store.error() == "CSV JOURNAL MISMATCH");
         assert(fs::file_size(file) == damagedBytes); // Preserve evidence for repair.
@@ -461,49 +489,220 @@ int main() {
         }
     }
     // The operation/capture split must never turn proved journal damage into a
-    // retryable export fault. All three paths must preserve the damaged bytes.
-    for (const auto exported : {"new", "csv", "empty"}) {
+    // retryable export fault. Every path must preserve the damaged bytes.
+    const auto damageJournal = [](const std::string &journal, const char *damage) {
+        if (!strcmp(damage, "truncated")) {
+            fs::resize_file(journal, kJournalFrameSize - 1);
+            return;
+        }
+        auto bytes = contents(journal);
+        if (!strcmp(damage, "crc")) {
+            bytes[30] ^= 0x7f;
+        } else {
+            JournalEvent event;
+            assert(decodeEvent(reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size(),
+                               event));
+            event.sequence = 2;
+            const auto frame = encodeEvent(event);
+            bytes.assign(reinterpret_cast<const char *>(frame.data()), frame.size());
+        }
+        std::ofstream file(journal, std::ios::binary | std::ios::trunc);
+        file.write(bytes.data(), bytes.size());
+        assert(file.good());
+    };
+    // Frames that no export has sealed yet are read by the next export.
+    for (const auto damage : {"crc", "truncated", "sequence"}) {
+        const auto target = root + "/fatal-new-" + damage;
+        SurveyEngine engine(10);
+        Store store(target);
+        assert(store.open(engine));
+        assert(engine.observe(network(1), fix(), clock, 1000, Store::append, &store) ==
+               ObserveResult::Stored);
+        const auto journal = target + "/journal.bin";
+        damageJournal(journal, damage);
+        const auto damaged = contents(journal);
+        assert(!store.exportBatches(engine.sequence()));
+        assert(store.error() == "JOURNAL CORRUPT / PRESERVED" && !store.ready());
+        assert(engine.observe(network(2), fix(), clock, 1000, Store::append, &store) ==
+               ObserveResult::StorageError);
+        assert(engine.sequence() == 1 && contents(journal) == damaged);
+    }
+    // Sealed frames are proven once per power-up, so damage to them is found
+    // when the next power-up replays the journal and proves its exports.
+    for (const auto exported : {"csv", "empty"}) {
         for (const auto damage : {"crc", "truncated", "sequence"}) {
             const auto target = root + "/fatal-" + exported + "-" + damage;
+            const auto journal = target + "/journal.bin";
+            const bool csv = !strcmp(exported, "csv");
+            {
+                SurveyEngine engine(10);
+                Store store(target);
+                assert(store.open(engine));
+                assert(engine.observe(network(1), csv ? fix() : Position{}, clock, 1000,
+                                      Store::append, &store) == ObserveResult::Stored);
+                assert(store.exportBatches(engine.sequence()));
+            }
+            damageJournal(journal, damage);
+            const auto damaged = contents(journal);
             SurveyEngine engine(10);
             Store store(target);
-            assert(store.open(engine));
-            assert(engine.observe(network(1), !strcmp(exported, "empty") ? Position{} : fix(),
-                                  clock, 1000, Store::append, &store) == ObserveResult::Stored);
-            if (strcmp(exported, "new"))
-                assert(store.exportBatches(engine.sequence()));
-            const auto journal = target + "/journal.bin";
             if (!strcmp(damage, "truncated")) {
-                fs::resize_file(journal, kJournalFrameSize - 1);
-            } else {
-                auto bytes = contents(journal);
-                if (!strcmp(damage, "crc")) {
-                    bytes[30] ^= 0x7f;
-                } else {
-                    JournalEvent event;
-                    assert(decodeEvent(reinterpret_cast<const uint8_t *>(bytes.data()),
-                                       bytes.size(), event));
-                    event.sequence = 2;
-                    const auto frame = encodeEvent(event);
-                    bytes.assign(reinterpret_cast<const char *>(frame.data()), frame.size());
+                // A short final frame is a torn tail. The export it once fed
+                // now claims frames the journal no longer holds.
+                assert(store.open(engine) && engine.sequence() == 0);
+                assert(fs::file_size(journal) == 0);
+                assert(!store.exportBatches(engine.sequence()) && store.ready());
+                assert(store.error() ==
+                       (csv ? "CSV JOURNAL MISMATCH" : "INVALID EMPTY EXPORT MARKER"));
+                while (store.proveNextExport(engine.sequence())) {
                 }
-                std::ofstream file(journal, std::ios::binary | std::ios::trunc);
-                file.write(bytes.data(), bytes.size());
-                assert(file.good());
+                assert(store.ready() && store.batches().size() == (csv ? 1u : 0u));
+                continue;
             }
-            const auto damaged = contents(journal);
-            assert(!store.exportBatches(engine.sequence()));
+            assert(!store.open(engine));
             assert(store.error() == "JOURNAL CORRUPT / PRESERVED" && !store.ready());
+            assert(!store.proveNextExport(engine.sequence()));
             assert(engine.observe(network(2), fix(), clock, 1000, Store::append, &store) ==
                    ObserveResult::StorageError);
-            assert(engine.sequence() == 1 && contents(journal) == damaged);
-            if (!strcmp(exported, "csv")) {
+            assert(engine.sequence() == 0 && contents(journal) == damaged);
+            if (csv) {
                 const auto batch = store.batches().front();
                 Receipt accepted{'D', "confirmed-transaction", batch.bytes, batch.checksum};
                 assert(store.saveReceipt(batch, accepted));
                 assert(store.error() == "JOURNAL CORRUPT / PRESERVED" && !store.ready());
             }
         }
+    }
+    {
+        // Sealed exports are proven against the journal once per power-up.
+        // Re-reading every CSV and probing for every receipt on each export
+        // held the survey for longer every time the journal grew.
+        const auto target = root + "/sealed-once";
+        std::string first;
+        {
+            SurveyEngine engine(1000);
+            Store store(target);
+            assert(store.open(engine));
+            for (int i = 1; i <= 600; ++i)
+                assert(engine.observe(network(i), fix(), clock, 1000, Store::append, &store) ==
+                       ObserveResult::Stored);
+            ExportReport report;
+            assert(store.exportBatches(engine.sequence(), &report) && report.filesWritten == 3);
+            csvOpens = receiptOpens = 0;
+            assert(store.exportBatches(engine.sequence(), &report));
+            assert(report.outcome == ExportOutcome::UpToDate);
+            std::vector<UploadBatch> queue;
+            assert(store.uploadQueue(queue) && queue.size() == 3);
+            assert(csvOpens == 0 && receiptOpens == 0);
+            for (const auto &item : queue) {
+                // The fingerprint kept from the proof is the one the card would give.
+                const auto bytes = contents(store.path(item.batch));
+                assert(item.batch.bytes == bytes.size() && item.receipt.state == 'N');
+                assert(item.batch.checksum ==
+                       crc32(reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size()));
+            }
+            assert(queue[0].batch.first == 1 && queue[0].batch.last == 256);
+            assert(queue[2].batch.first == 513 && queue[2].batch.last == 600);
+            // New work is rendered and written without reading the sealed files.
+            csvOpens = 0;
+            captureContinues(engine, store, clock);
+            assert(store.exportBatches(engine.sequence(), &report) && report.filesWritten == 1);
+            assert(store.uploadQueue(queue) && queue.size() == 4);
+            assert(csvOpens == 0 && receiptOpens == 0);
+            // A receipt this firmware wrote is known without reading it back.
+            first = store.path(queue[0].batch);
+            assert(store.saveReceipt(queue[0].batch, Receipt{'P', "transaction-1"}));
+            assert(durableFile(store.path(queue[1].batch) + ".sent", ""));
+            receiptOpens = 0;
+            assert(store.uploadQueue(queue) && queue.size() == 4);
+            assert(queue[0].receipt.state == 'P');
+            assert(queue[0].receipt.transaction == "transaction-1");
+            assert(queue[0].receipt.bytes == queue[0].batch.bytes);
+            assert(queue[1].receipt.state == 'U' && queue[2].receipt.state == 'N');
+            assert(csvOpens == 0 && receiptOpens == 0);
+            // A failed replacement is read back from the card, not assumed.
+            assert(fs::create_directory(first + ".receipt.tmp"));
+            assert(!store.saveReceipt(queue[0].batch, Receipt{'D', "transaction-1"}));
+            assert(fs::remove(first + ".receipt.tmp"));
+            assert(store.uploadQueue(queue) && queue[0].receipt.state == 'P');
+            assert(receiptOpens == 1);
+        }
+        // The next power-up proves each file again, one per step, so the
+        // survey can scan between steps instead of waiting for the whole card.
+        SurveyEngine engine(1000);
+        Store store(target);
+        assert(store.open(engine) && engine.sequence() == 601);
+        csvOpens = receiptOpens = 0;
+        unsigned steps = 0;
+        while (store.proveNextExport(engine.sequence())) {
+            ++steps;
+            assert(csvOpens == steps);
+            // Capture goes on between steps and lands after the last frame.
+            captureContinues(engine, store, clock);
+        }
+        assert(steps == 3 && csvOpens == 4 && store.error().empty());
+        assert(!store.proveNextExport(engine.sequence()));
+        assert(fs::file_size(target + "/journal.bin") == 604 * kJournalFrameSize);
+        ExportReport report;
+        assert(store.exportBatches(engine.sequence(), &report) && report.filesWritten == 1);
+        assert(csvOpens == 4);
+        std::vector<UploadBatch> queue;
+        assert(store.uploadQueue(queue) && queue.size() == 5);
+        assert(queue[0].receipt.state == 'P' && queue[1].receipt.state == 'U');
+        assert(csvOpens == 4 && receiptOpens == 1);
+        assert(store.uploadQueue(queue) && receiptOpens == 1);
+        SurveyEngine replayed(1000);
+        Store reopened(target + "-copy");
+        fs::create_directories(target + "-copy");
+        fs::copy_file(target + "/journal.bin", target + "-copy/journal.bin");
+        assert(reopened.open(replayed) && replayed.sequence() == 604);
+    }
+    {
+        // The stepwise proof stops quietly at a damaged file. The export that
+        // follows it reports the fault, and capture is unaffected.
+        const auto target = root + "/stepwise-fault";
+        std::string second;
+        {
+            SurveyEngine engine(1000);
+            Store store(target);
+            assert(store.open(engine));
+            for (int i = 1; i <= 600; ++i)
+                assert(engine.observe(network(i), fix(), clock, 1000, Store::append, &store) ==
+                       ObserveResult::Stored);
+            assert(store.exportBatches(engine.sequence()));
+            second = store.path(store.batches()[1]);
+        }
+        const auto original = contents(second);
+        {
+            std::fstream changed(second, std::ios::in | std::ios::out | std::ios::binary);
+            changed.seekp(200);
+            changed.put('X');
+        }
+        SurveyEngine engine(1000);
+        Store store(target);
+        assert(store.open(engine));
+        assert(store.proveNextExport(engine.sequence()));
+        assert(!store.proveNextExport(engine.sequence()));
+        assert(store.error().empty() && store.ready());
+        assert(!store.exportBatches(engine.sequence()) && store.ready());
+        assert(store.error() == "CSV JOURNAL MISMATCH");
+        captureContinues(engine, store, clock);
+        assert(contents(second) != original);
+        assert(durableFile(second, original));
+        assert(store.exportBatches(engine.sequence()) && store.error().empty());
+    }
+    {
+        // A load reports how much of the journal has been replayed.
+        const auto target = root + "/sealed-once";
+        SurveyEngine engine(1000);
+        Store store(target);
+        std::vector<unsigned> reported;
+        const auto record = [](unsigned percent, void *context) {
+            static_cast<std::vector<unsigned> *>(context)->push_back(percent);
+        };
+        assert(store.open(engine, record, &reported));
+        assert(reported.size() == 100 && reported.front() == 1 && reported.back() == 100);
+        assert(std::is_sorted(reported.begin(), reported.end()));
     }
     {
         const auto target = root + "/append-failure";
