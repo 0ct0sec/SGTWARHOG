@@ -121,13 +121,13 @@ const Line Lines[] = {
     {Topic::Idle, Say, "0X%x NETWORKS.|I COUNT IN HEX NOW.|IT FEELS SMALLER."},
     {Topic::Idle, Say, "LEVEL %l %p.|IT'S ON MY BUSINESS CARD.|I HAVE NO HANDS."},
     {Topic::Idle, Mutter, "(nobody look at the stack high-water mark)"},
-    {Topic::Idle, Mutter, "(four legs. four pixels each. I counted.)"},
+    {Topic::Idle, Mutter, "(two feet. counted twice. still two.)"},
 
     // Surveying, said about the work itself.
     {Topic::Scan, Say, "SNIFFING CHANNEL %h.|SMELLS LIKE MICROWAVE POPCORN|AND REGRET."},
     {Topic::Scan, Say, "140 MS PER CHANNEL.|SPEED DATING|FOR ROUTERS."},
     {Topic::Scan, Say, "LISTENING ONLY.|I'M A GENTLEMAN.|ALSO IT'S THE LAW."},
-    {Topic::Scan, Say, "CHANNEL HOPPING.|CARDIO FOR A PIG|WITH FOUR-PIXEL LEGS."},
+    {Topic::Scan, Say, "CHANNEL HOPPING.|CARDIO FOR A PIG|ON VERY SHORT LEGS."},
     {Topic::Scan, Say, "SWEEPING THE SECTOR.|THE SECTOR|IS MOSTLY PRINTERS."},
     {Topic::Scan, Say, "SITREP:|STILL LISTENING.|STILL UNDERAPPRECIATED."},
     {Topic::Scan, Say, "RECON IN PROGRESS, SIR.|YOU'RE THE SIR.|I CHECKED. NOBODY ELSE IS HERE."},

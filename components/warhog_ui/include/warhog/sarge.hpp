@@ -7,6 +7,13 @@ namespace warhog::ui {
 class Canvas;
 struct Model;
 
+// Measured in the same square blocks as the face. Positive reach moves right on screen.
+struct HoofPose {
+    static constexpr int RestOffset = 10; // Blocks from the body centre to either sole.
+    int8_t reach = 0;
+    uint8_t lift = 0;
+};
+
 // One frame of the character. The geometry is the donor's and these fields pose it.
 struct PigSprite {
     int x = 0, y = 0;            // Screen pixel under the middle of the body, at ground level.
@@ -22,7 +29,7 @@ struct PigSprite {
     int8_t headDrop = 0;         // Authored pixels the head sinks into the body. Negative lifts it.
     int8_t hatLift = 0;          // Authored pixels the headwear floats above the head.
     uint8_t legs = 0;            // Leg length in authored pixels. 0 rests the belly on the ground.
-    uint8_t gait = 0;            // 0 standing, 1/3 opposite strides, 2/6 passing, 4 splayed, 5 tucked.
+    HoofPose feet[2] = {};       // Screen left, then screen right.
     uint8_t cosmetic = 0;
 };
 // hueMs steps the HYPE look through its inks.
@@ -144,7 +151,6 @@ private:
         int32_t worldX;
         uint16_t leftMs;
         int8_t facing;
-        bool near;
     };
     // The model values whose changes he reacts to.
     struct Seen {

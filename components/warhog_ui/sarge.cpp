@@ -75,6 +75,7 @@ constexpr float SquashStiffness = 330.0f, SquashDamping = 11.0f;
 constexpr float EarStiffness = 210.0f, EarDamping = 7.5f;
 constexpr uint32_t TickMs = 16, GapMs = 4000, DrowsyAfterMs = 240000, QuietAfterMs = 150000;
 constexpr float PigWidth = 82.0f; // In his usual plane, tail included.
+constexpr int StepBlocks = 6;     // The body travels this far over one planted foot.
 constexpr int ScriptTopic = -1, BiomeTopic = -2;
 enum : int { Dust, Bang, Heart, Note, Stars, Zed, Waves, Dots, Curse, Achoo, Sweat, Streak, Spinner, Query };
 enum : int { Flip, Right, Left, Center, TowardSide, Either, Inward };
@@ -857,12 +858,14 @@ void Sarge::physics(float dt) {
         vy_ -= Gravity * dt;
         y_ += vy_ * dt;
         if (y_ <= 0.0f) land(-vy_);
-    } else if (speed > 5.0f && legs_ > 0.6f) {
-        const float stepLength = speed > 85.0f ? 20.0f : speed > 42.0f ? 14.0f : 9.0f;
-        const int before = static_cast<int>(stride_);
-        stride_ += std::fabs(dx) / stepLength;
-        if (static_cast<int>(stride_) != before) footfall();
-        if (stride_ > 1024.0f) stride_ -= 1024.0f;
+    } else if (dx != 0 && legs_ > 0.6f) {
+        // One half-cycle per step. Reversing travel runs the same footpath backwards.
+        const int support = static_cast<int>(stride_);
+        const int cell = static_cast<int>(std::lround(depth_));
+        stride_ += dx / (StepBlocks * cell);
+        if (stride_ < 0) stride_ += 2.0f;
+        if (stride_ >= 2.0f) stride_ -= 2.0f;
+        if (static_cast<int>(stride_) != support && speed > 5.0f) footfall();
     }
 
     squashV_ += (-SquashStiffness * squash_ - SquashDamping * squashV_) * dt;
@@ -920,20 +923,26 @@ void Sarge::land(float impact) {
 void Sarge::footfall() {
     tailFlip_ = !tailFlip_;
     if (std::lround(depth_) == 2) {
-        // Stamp where the rear hoof pushed off. The mark stays with this patch of ground.
+        // The new support foot is level with the ground. Leave its print there
+        // as the body and camera continue past it.
         const int8_t facing = faceRight_ ? 1 : -1;
-        const int32_t worldX = static_cast<int32_t>(std::lround(camera_ + x_)) - facing * (tailFlip_ ? 21 : 16);
+        const int support = static_cast<int>(stride_);
+        const int hip = support ? HoofPose::RestOffset : -HoofPose::RestOffset;
+        const float reach = (0.5f - (stride_ - support)) * StepBlocks;
+        const int32_t worldX = static_cast<int32_t>(std::lround(camera_ + x_ + 2 * (hip + reach)));
         const int slot = std::clamp<int>(floorDiv(worldX, SegmentLength) - segment_ + 2, 0, 4);
         const auto surface = static_cast<Biome>(biomes_[slot]);
         const uint16_t life = surface == Biome::Waste || surface == Biome::Meadow ? 2800 : 1250;
-        prints_[nextPrint_] = {worldX, life, facing, tailFlip_};
+        prints_[nextPrint_] = {worldX, life, facing};
         nextPrint_ = static_cast<uint8_t>((nextPrint_ + 1) % std::size(prints_));
     }
     const float speed = std::fabs(vx_);
-    vy_ = speed > 85.0f ? 86.0f : speed > 42.0f ? 62.0f : 46.0f;
-    grounded_ = false;
-    squashV_ += 0.5f;
-    earV_ -= vy_ * 0.25f;
+    if (speed > 85.0f) {
+        vy_ = 86.0f;
+        grounded_ = false;
+    }
+    squashV_ -= 0.85f;
+    earV_ -= 9.0f;
     if (speed > 70.0f && chance(60)) emit(Dust);
 }
 
@@ -986,7 +995,7 @@ void Sarge::emit(int kind) {
     const int cell = std::clamp(static_cast<int>(std::lround(depth_)), 1, 6);
     // Heights are measured up from the horizon.
     const float feet = -float(FeetBelowHorizon[cell]);
-    const float top = feet + (y_ + 42.0f + legs_ * 4.0f) * scale;
+    const float top = feet + (y_ + 42.0f + legs_ * 6.0f) * scale;
     const float snout = x_ + facing * 34.0f * scale;
     switch (kind) {
         case Dust:
@@ -1297,13 +1306,26 @@ PigSprite Sarge::sprite(int centerX, int horizon) const {
     const bool wag = !still_ && (tapMs_ || mood() == Mood::Excited);
     pig.tail = (wag ? ((nowMs_ / 120u) & 1u) != 0 : tailFlip_) ? '~' : 'z';
     pig.faceRight = faceRight_;
-    pig.legs = static_cast<uint8_t>(std::lround(std::clamp(legs_, 0.0f, 1.0f) * 6.0f));
-    if (!grounded_) pig.gait = vy_ > 0 ? 5 : 4;
-    else if (tapMs_) pig.gait = (nowMs_ / 70u) & 1u ? 1 : 3;
-    else if (std::fabs(vx_) > 3.0f) {
-        const int half = static_cast<int>(stride_ * 2.0f);
-        constexpr uint8_t walk[] = {1, 2, 3, 6};
-        pig.gait = walk[half % 4];
+    pig.legs = static_cast<uint8_t>(3 * std::lround(legs_ * 3.0f));
+    if (!grounded_) {
+        // Draw in on the way up and open the stance to meet the ground.
+        const bool rising = vy_ > 0;
+        pig.feet[0].reach = rising ? 1 : -1;
+        pig.feet[1].reach = -pig.feet[0].reach;
+        pig.feet[0].lift = pig.feet[1].lift = rising ? 1 : 0;
+    } else if (tapMs_) {
+        pig.feet[(nowMs_ / 70u) & 1u].lift = 1;
+    } else if (vx_ != 0) {
+        const int support = static_cast<int>(stride_);
+        const float t = stride_ - support;
+        const float amount = std::min(1.0f, std::fabs(vx_) / 12.0f);
+        pig.feet[support].reach = static_cast<int8_t>(std::lround((0.5f - t) * StepBlocks * amount));
+        // Ease the free foot between contacts. The planted one travels straight back
+        // by the distance the body has moved, to within one pixel-grid block.
+        const float swing = t * t * (3.0f - 2.0f * t);
+        HoofPose& swingFoot = pig.feet[1 - support];
+        swingFoot.reach = static_cast<int8_t>(std::lround((swing - 0.5f) * StepBlocks * amount));
+        swingFoot.lift = amount > 0.5f && t > 0.125f && t < 0.875f ? 1 : 0;
     }
     pig.cosmetic = cosmetic_;
     return pig;
@@ -1317,7 +1339,7 @@ void Sarge::drawFooting(Canvas& canvas, int centerX, int horizon, const PigSprit
     for (const auto& print : prints_) {
         if (!print.leftMs) continue;
         const int px = centerX + print.worldX - camera;
-        const int py = horizon + (print.near ? 6 : 3);
+        const int py = horizon + FeetBelowHorizon[2] - 1;
         const int step = print.leftMs > 700 ? WindowFrame : print.leftMs > 260 ? WindowFar : WindowCloud;
         const uint16_t ink = windowShade(palette, fg, step);
         // Two little tapered toes with a pixel of ground showing in the cleft.

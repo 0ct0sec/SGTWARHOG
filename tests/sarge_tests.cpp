@@ -276,30 +276,6 @@ void checkSpriteMatchesDonorPath() {
     int painted = 0;
     for (int y = 0; y < Height; ++y) for (int x = 0; x < Width; ++x) painted += a.readPixel(x, y) != Classic.background;
     assert(painted > 1500 && painted < 3200);
-    // Standing lifts the body by the length of the legs and nothing reaches below the feet.
-    a.clear();
-    small.legs = 6;
-    drawPigSprite(a, small, 0);
-    for (int x = 0; x < Width; ++x) assert(a.readPixel(x, 120) == Classic.background);
-    bool feet = false;
-    for (int x = 0; x < Width; ++x) feet |= a.readPixel(x, 119) != Classic.background;
-    assert(feet);
-    // At two pixels per block the four trot phases, tuck and landing each have a distinct silhouette.
-    for (bool right : {false, true}) {
-        small.faceRight = right;
-        std::set<std::vector<bool>> poses;
-        for (small.gait = 0; small.gait <= 6; ++small.gait) {
-            a.clear();
-            drawPigSprite(a, small, 0);
-            std::vector<bool> silhouette;
-            for (int y = small.y - 4; y < small.y; ++y)
-                for (int x = small.x - 30; x <= small.x + 30; ++x)
-                    silhouette.push_back(a.readPixel(x, y) != Classic.background);
-            assert(poses.insert(silhouette).second);
-            for (int x = small.x - 30; x <= small.x + 30; ++x)
-                assert(a.readPixel(x, small.y) == Classic.background);
-        }
-    }
     // A sprite far outside the target writes nothing out of bounds.
     std::array<uint16_t, Width * Height + 2> guarded{};
     guarded.front() = guarded.back() = 0xBEEF;
@@ -310,6 +286,71 @@ void checkSpriteMatchesDonorPath() {
         drawPigSprite(c, far, 0);
     }
     assert(guarded.front() == 0xBEEF && guarded.back() == 0xBEEF);
+}
+
+// Read the footprint from the rendered pixels. Each run is a filled span on the belly's block grid.
+using HoofSpan = std::pair<int, int>; // first block, one past last block, relative to sprite center
+std::vector<HoofSpan> hoofRow(const Canvas& canvas, const PigSprite& pig, int row) {
+    std::vector<HoofSpan> spans;
+    const uint16_t ink = canvas.palette().pig.body;
+    const int top = pig.y - row * pig.cell;
+    for (int block = -22; block < 22; ++block) {
+        const int left = pig.x + block * pig.cell;
+        const uint16_t color = canvas.readPixel(left, top);
+        assert(color == ink || color == canvas.palette().background);
+        for (int y = top; y < top + pig.cell; ++y)
+            for (int x = left; x < left + pig.cell; ++x)
+                assert(canvas.readPixel(x, y) == color);
+        if (color != ink) continue;
+        if (!spans.empty() && spans.back().second == block) spans.back().second = block + 1;
+        else spans.emplace_back(block, block + 1);
+    }
+    return spans;
+}
+
+void checkBipedHooves() {
+    std::array<uint16_t, Width * Height> pixels{};
+    Canvas canvas(pixels.data());
+    PigSprite pig;
+    pig.x = Width / 2;
+    pig.y = Height / 2;
+    pig.legs = 9;
+    for (bool right : {false, true}) for (int cell : {1, 2, 3, 4, 5, 6}) {
+        pig.faceRight = right;
+        pig.cell = static_cast<uint8_t>(cell);
+        pig.feet[0] = pig.feet[1] = {};
+        canvas.clear();
+        drawPigSprite(canvas, pig, 0);
+        const auto standing = hoofRow(canvas, pig, 1);
+        const auto thighs = hoofRow(canvas, pig, 3);
+        assert(standing.size() == 2 && standing[0].second <= -2 && standing[1].first >= 2);
+        assert(thighs.size() == 2);
+        assert(thighs[1].first - thighs[0].second < standing[1].first - standing[0].second);
+        for (const auto& sole : standing) assert(sole.second - sole.first >= 4);
+        for (const auto& thigh : thighs)
+            for (int block = thigh.first; block < thigh.second; ++block)
+                assert(canvas.readPixel(pig.x + block * cell, pig.y - 3 * cell - 1) == Classic.pig.body);
+        assert(hoofRow(canvas, pig, 0).empty());
+        // The feet can pass inward or reach outward. One carries the pig while the other clears the floor.
+        for (int swing : {0, 1}) for (int direction : {-1, 1}) {
+            const int support = 1 - swing;
+            pig.feet[swing] = {static_cast<int8_t>(3 * direction), 1};
+            pig.feet[support] = {static_cast<int8_t>(-3 * direction), 0};
+            canvas.clear();
+            drawPigSprite(canvas, pig, 0);
+            const auto floor = hoofRow(canvas, pig, 1);
+            const auto above = hoofRow(canvas, pig, 2);
+            assert(hoofRow(canvas, pig, 0).empty());
+            assert(floor.size() == 1 && above.size() == 2);
+            assert(floor[0].second - floor[0].first >= 4);
+            assert(above[swing].second - above[swing].first >= 4);
+            assert((floor[0].first - standing[support].first) * -direction > 0);
+            assert((above[swing].first - standing[swing].first) * direction > 0);
+            assert(above[support].first < floor[0].second && floor[0].first < above[support].second);
+            for (int side : {0, 1})
+                assert(thighs[side].first < above[side].second && above[side].first < thighs[side].second);
+        }
+    }
 }
 
 // A slot is a palette entry. Both schemes must draw every pixel from the same one.
@@ -621,6 +662,31 @@ void checkSleepAndTravel() {
     assert(!road.sarge.traveling());
 }
 
+void checkWalkingContact() {
+    Rig road;
+    road.run(8000);
+    road.sarge.perform(Gag::None);
+    road.model.gpsFresh = true;
+    road.model.speedKph = 5;
+    road.run(1000);
+    const int floor = Rig::Margin + road.height - GroundHeight + FeetBelowHorizon[2] - 1;
+    // Find two uninterrupted seconds of visible footfalls. A passing prop can cover the feet
+    // and a deliberate hop can clear the ground, so either can end the visible sequence.
+    unsigned consecutive = 0;
+    for (int frame = 0; frame < 15 * 25 && consecutive < 2 * 25; ++frame) {
+        road.frame();
+        assert(road.sarge.traveling());
+        road.draw();
+        int run = 0, widest = 0;
+        for (int x = Rig::Margin; x < Rig::Margin + road.width; ++x) {
+            run = road.canvas.readPixel(x, floor) == Classic.pig.body ? run + 1 : 0;
+            widest = std::max(widest, run);
+        }
+        consecutive = road.sarge.gag() == Gag::None && widest >= 6 ? consecutive + 1 : 0;
+    }
+    assert(consecutive == 2 * 25);
+}
+
 void checkStillness() {
     // Reduced motion: one pose per state, nothing scrolls, nothing is said.
     Rig rig;
@@ -856,10 +922,12 @@ int main() {
     checkPool();
     checkWrap();
     checkSpriteMatchesDonorPath();
+    checkBipedHooves();
     checkBootAndSpeech();
     checkReactions();
     checkTouch();
     checkSleepAndTravel();
+    checkWalkingContact();
     checkStillness();
     checkPictureMoves();
     checkLandmarkParallax();

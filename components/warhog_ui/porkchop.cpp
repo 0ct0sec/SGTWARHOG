@@ -161,6 +161,23 @@ void drawPorkchopGrass(Canvas& c,uint32_t now,bool walking,bool reducedMotion) {
 }
 // --- posed sprite begin ---
 namespace warhog::ui {
+// Three rows of body ink. Both thighs meet the belly, the inner edges step
+// outwards, and the sole stays level as its foot swings through.
+static void drawHaunch(porkchop::M5Canvas& pen, int bellyY, int legHeight, bool right,
+                       const HoofPose& foot, uint16_t ink) {
+    constexpr int block = porkchop::PX;
+    const int height = legHeight - foot.lift * block;
+    if (height <= 0) return;
+    const int side = right ? 1 : -1;
+    const int sole = 18 + side * HoofPose::RestOffset;
+    const int soleTop = std::max(0, height - block);
+    const int thighHeight = std::min(block, soleTop);
+    pen.fillRect((sole - side * 3 - 6) * block, bellyY, 12 * block, thighHeight, ink);
+    pen.fillRect((sole - side + foot.reach / 2 - 5) * block, bellyY + thighHeight,
+                 10 * block, soleTop - thighHeight, ink);
+    pen.fillRect((sole + foot.reach - 3) * block, bellyY + soleTop, 6 * block, height - soleTop, ink);
+}
+
 // The companion's own poses. The filled lines come from the donor's drawFilledPigLine, placed
 // with its line height, ear drop and tail offset. The legs, stretch and motion are this firmware's.
 void drawPigSprite(Canvas& c,const PigSprite& s,uint32_t hueMs) {
@@ -170,42 +187,8 @@ void drawPigSprite(Canvas& c,const PigSprite& s,uint32_t hueMs) {
     const uint16_t fg=inkFor(palette,s.cosmetic,hueMs), bg=palette.background;
     M5Canvas pen(c,0,0);
     pen.pose(s.x,s.y,54,BellyY+s.legs,s.cell,s.stretch);
-    if(s.legs) {
-        // The far pair goes down first. Opposite corners move together in a trot.
-        constexpr int LegX[4]={30,72,21,81};
-        const uint16_t farInk=windowShade(palette,fg,WindowFrame);
-        for(int i=0;i<4;++i) {
-            const bool lead=i==0||i==3;
-            int reach=0, lift=0;
-            switch(s.gait) {
-                case 1: case 3: {
-                    const bool swing=lead==(s.gait==1);
-                    reach=swing?4:-5; lift=swing?2:0; break;
-                }
-                case 2: case 6: {
-                    const bool swing=lead==(s.gait==2);
-                    reach=swing?-3:0; lift=swing?3:0; break;
-                }
-                case 4: reach=LegX[i]<54?-5:5; break;
-                case 5: reach=LegX[i]<54?4:-4; lift=3; break;
-                default: break;
-            }
-            const int length=int(s.legs)-lift;
-            if(length<=0) continue;
-            const uint16_t ink=i<2&&s.gait?farInk:fg;
-            // Mirror a three-pixel leg about the body's pivot at 54.
-            const int hip=!s.faceRight&&s.gait?2*54-3-LegX[i]:LegX[i];
-            if(!reach) {
-                pen.fillRect(hip,BellyY-1,3,length+1,ink);
-                continue;
-            }
-            if(!s.faceRight) reach=-reach;
-            const int knee=(length+1)/2, hoof=std::min(2,length);
-            pen.fillRect(hip,BellyY-1,3,knee+1,ink);
-            pen.fillRect(hip+reach/2,BellyY+knee-1,3,length-knee+1,ink);
-            pen.fillRect(hip+reach,BellyY+length-hoof,3,hoof,ink);
-        }
-    }
+    drawHaunch(pen, BellyY, s.legs, false, s.feet[0], fg);
+    drawHaunch(pen, BellyY, s.legs, true,  s.feet[1], fg);
     char body[8]="(    )";
     int bodyX=0;
     if(s.tail&&s.faceRight) { std::snprintf(body,sizeof(body),"%c(    )",s.tail); bodyX=-CharWidth; }
