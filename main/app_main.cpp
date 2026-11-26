@@ -7,6 +7,7 @@
 #include "warhog_board.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
@@ -309,7 +310,10 @@ void uiTask(void *) {
         return;
     }
     ui::Canvas canvas(pixels);
-    ui::Ui view;
+    // The companion's state lives in the view. Keep it off this task's stack.
+    static ui::Ui view;
+    // A different life each boot.
+    view.sarge().seed(esp_random());
     ui::SettingsEditor editor;
     ScreenInput input(nowMs());
     uint8_t appliedBrightness = 0;
@@ -865,7 +869,7 @@ extern "C" void app_main() {
     model.scanning = false;
     // No loading notice here: each page captions the journal load, and a
     // configuration error posted above keeps its notice through boot.
-    if (xTaskCreate(uiTask, "ui", 6144, nullptr, 3, &uiTaskHandle) != pdPASS)
+    if (xTaskCreate(uiTask, "ui", 8192, nullptr, 3, &uiTaskHandle) != pdPASS)
         ESP_LOGE(Tag, "UI task allocation failed");
     if (xTaskCreate(gpsTask, "gps", 6144, nullptr, 5, nullptr) != pdPASS) {
         publishGpsLink(ui::GpsLink::TaskFailed);

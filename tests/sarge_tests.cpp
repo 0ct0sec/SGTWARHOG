@@ -1,0 +1,756 @@
+#include "warhog/ui.hpp"
+#include <algorithm>
+#include <array>
+#include <cassert>
+#include <cstring>
+#include <iostream>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace warhog::ui;
+using namespace warhog::ui::sarge;
+
+namespace {
+// The two scenes he is drawn in: the survey page's window and the companion page's.
+constexpr int NarrowW = 142, NarrowH = 83, WideW = 302, WideH = 82;
+constexpr uint32_t FrameMs = 40;
+
+Model surveying() {
+    Model m;
+    m.ownerReady = m.radioReady = m.scanning = m.storageReady = m.journalCountsValid = true;
+    m.timeValid = true;
+    m.activity = Activity::Surveying;
+    m.level = 42;
+    m.networks24 = 1284;
+    m.networks5 = 637;
+    m.lastChannel = 6;
+    m.lastRssi = -62;
+    m.batteryPercent = 65;
+    std::strcpy(m.time, "14:32");
+    std::strcpy(m.title, "SIGNAL SGT");
+    return m;
+}
+
+// A scene with eight pixels of margin all round, so anything drawn outside it shows.
+struct Rig {
+    static constexpr int Margin = 8, W = WideW + 2 * Margin, H = NarrowH + 2 * Margin;
+    static constexpr uint16_t Untouched = 0x1234;
+    std::array<uint16_t, W * H> pixels{};
+    Canvas canvas{pixels.data(), W, H};
+    Sarge sarge;
+    Model model = surveying();
+    uint32_t now = 1000;
+    int width = NarrowW, height = NarrowH;
+    explicit Rig(uint32_t seed = 7, bool daylight = false) {
+        sarge.seed(seed);
+        canvas.setDaylight(daylight);
+    }
+    void frame() {
+        sarge.update(model, now, width, height);
+        now += FrameMs;
+    }
+    void run(uint32_t ms) {
+        for (const uint32_t end = now + ms; now < end;) frame();
+    }
+    template <class Done> bool until(uint32_t limitMs, Done done) {
+        for (const uint32_t end = now + limitMs; now < end;) {
+            frame();
+            if (done()) return true;
+        }
+        return false;
+    }
+    void draw() {
+        pixels.fill(Untouched);
+        sarge.draw(canvas, Margin, Margin, width, height);
+    }
+    bool inScene(int x, int y) const {
+        return x >= Margin && y >= Margin && x < Margin + width && y < Margin + height;
+    }
+    int count(uint16_t color) {
+        draw();
+        return static_cast<int>(std::count(pixels.begin(), pixels.end(), color));
+    }
+    // A new network reaches the ledger.
+    void discover() {
+        ++model.networks24;
+        model.lastDiscoveryMs = now;
+    }
+    // Lets him finish what he is saying.
+    void silence() {
+        assert(until(40000, [&] { return !sarge.speaking(); }));
+        run(200);
+    }
+    // Waits out the boot line and the first small talk, until he is silent with nothing to do.
+    void quietMoment() {
+        run(30000);
+        for (int attempt = 0; attempt < 8; ++attempt) {
+            assert(until(40000, [&] { return !sarge.speaking(); }));
+            run(6500);
+            if (!sarge.speaking()) break;
+        }
+        assert(!sarge.speaking());
+        sarge.perform(Gag::None);
+    }
+    bool hears(Topic topic, uint32_t limitMs) {
+        return until(limitMs, [&] { return sarge.speaking() && sarge.topic() == topic; });
+    }
+};
+
+bool printable(const char* text) {
+    for (; *text; ++text) if (*text < 32 || *text > 126) return false;
+    return true;
+}
+// Counts the beats of an expanded line and requires each to fit the narrowest balloon.
+unsigned checkBeats(const std::string& text) {
+    unsigned beats = 0;
+    std::string previous;
+    for (size_t at = 0; at <= text.size();) {
+        const size_t end = std::min(text.find('|', at), text.size());
+        assert(end > at); // No empty beat.
+        // A beat that repeats the one before it would look like a balloon that never changed.
+        assert(text.substr(at, end - at) != previous);
+        previous = text.substr(at, end - at);
+        assert(end - at < static_cast<size_t>(BeatCapacity));
+        Wrap block;
+        assert(wrap(text.data() + at, end - at, BeatColumns, block));
+        assert(block.rows >= 1 && block.rows <= BeatRows && block.columns <= BeatColumns);
+        // The rows cover the beat in order, without overlap.
+        size_t covered = 0;
+        for (int row = 0; row < block.rows; ++row) {
+            assert(block.length[row] >= 1 && block.length[row] <= block.columns);
+            assert(block.start[row] >= covered);
+            covered = static_cast<size_t>(block.start[row]) + block.length[row];
+        }
+        assert(covered == end - at);
+        ++beats;
+        at = end + 1;
+    }
+    return beats;
+}
+void checkLine(const char* pattern, const Facts& worst) {
+    assert(pattern && *pattern && printable(pattern));
+    for (const char* at = pattern; *at; ++at) {
+        if (*at != '%') continue;
+        ++at;
+        assert(*at && std::strchr("nxlopskmbchrtu%", *at)); // Only fields that expand() knows.
+    }
+    char expanded[200];
+    const size_t length = expand(pattern, worst, expanded, sizeof(expanded));
+    assert(length && length + 1 < sizeof(expanded) && printable(expanded));
+    const unsigned beats = checkBeats(expanded);
+    assert(beats >= 1 && beats <= 4);
+}
+
+void checkPool() {
+    // The longest value each field can take.
+    Facts worst;
+    worst.networks = 4294967295u;
+    worst.uptimeMinutes = 99999u * 60u;
+    worst.kph = 999;
+    worst.tour = 65535;
+    worst.level = 100;
+    worst.satellites = 255;
+    worst.channel = worst.scanChannel = 177;
+    worst.rssi = 127;
+    worst.battery = 100;
+    worst.rank = "WIRELESS WARRANT ACTUAL";
+    worst.time = "23:59";
+    std::set<std::string> seen;
+    std::array<unsigned, static_cast<size_t>(Topic::Count)> perTopic{};
+    for (size_t i = 0; i < LineCount; ++i) {
+        const Line& line = Lines[i];
+        assert(line.topic < Topic::Count && line.topic != Topic::Clock && line.topic != Topic::Milestone);
+        checkLine(line.text, worst);
+        assert(seen.insert(line.text).second); // No line twice.
+        ++perTopic[static_cast<size_t>(line.topic)];
+    }
+    for (size_t topic = 0; topic < perTopic.size(); ++topic) {
+        const bool tabled = topic == static_cast<size_t>(Topic::Clock) || topic == static_cast<size_t>(Topic::Milestone);
+        assert(tabled || perTopic[topic] >= 1);
+    }
+    // Small talk has to last, or he repeats himself within the hour.
+    assert(perTopic[static_cast<size_t>(Topic::Idle)] >= 60);
+    assert(perTopic[static_cast<size_t>(Topic::Found)] >= 10);
+    assert(LineCount >= 250);
+    uint32_t previous = 0;
+    for (size_t i = 0; i < MilestoneCount; ++i) {
+        assert(Milestones[i].networks > previous);
+        previous = Milestones[i].networks;
+        checkLine(Milestones[i].text, worst);
+        assert(seen.insert(Milestones[i].text).second);
+    }
+    std::set<int> minutes;
+    for (size_t i = 0; i < ClockLineCount; ++i) {
+        assert(ClockLines[i].hour < 24 && ClockLines[i].minute < 60);
+        assert(minutes.insert(ClockLines[i].hour * 60 + ClockLines[i].minute).second);
+        checkLine(ClockLines[i].text, worst);
+        assert(seen.insert(ClockLines[i].text).second);
+    }
+}
+
+void checkWrap() {
+    Wrap block;
+    assert(wrap("A BB CCC", 8, 21, block) && block.rows == 1 && block.columns == 8);
+    // Rows are balanced: the block narrows while the row count holds.
+    assert(wrap("AA BB CC DD", 11, 8, block) && block.rows == 2 && block.columns == 5);
+    assert(block.start[0] == 0 && block.length[0] == 5 && block.start[1] == 6 && block.length[1] == 5);
+    assert(wrap("  LEADING AND TRAILING  ", 24, 21, block) && block.rows == 1 && block.start[0] == 2 && block.length[0] == 20);
+    assert(wrap("ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE TEN ELEVEN", 55, 21, block) && block.rows == 3);
+    assert(!wrap("ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE TEN ELEVEN TWELVE", 62, 21, block));
+    assert(!wrap("ABCDEFGHIJKLMNOPQRSTUVWXYZ", 26, 21, block)); // One word wider than the balloon.
+    assert(!wrap("AAAAAAAAAAAAAAAAAAAA BBBBBBBBBBBBBBBBBBBB CCCCCCCCCCCCCCCCCCCC DDDD", 67, 21, block)); // Four rows.
+    assert(!wrap("", 0, 21, block) && !wrap(nullptr, 4, 21, block) && !wrap("A", 1, 0, block));
+    assert(!wrap("     ", 5, 21, block));
+
+    Facts facts;
+    facts.networks = 1337;
+    facts.level = 42;
+    facts.tour = 3;
+    facts.satellites = 14;
+    facts.kph = 100;
+    facts.battery = 9;
+    facts.channel = 6;
+    facts.scanChannel = 44;
+    facts.rssi = 71;
+    facts.uptimeMinutes = 125;
+    facts.rank = "SIGNAL SGT";
+    facts.time = "13:37";
+    char out[64];
+    const auto expands = [&](const char* pattern, const char* expected) {
+        const size_t length = expand(pattern, facts, out, sizeof(out));
+        return length == std::strlen(expected) && !std::strcmp(out, expected);
+    };
+    assert(expands("%n %x %l %o %s", "1337 539 42 3 14"));
+    assert(expands("%k KM/H %m M", "100 KM/H 4 M")); // 27.8 m/s for 140 ms.
+    assert(expands("%b%% CH%c CH%h -%r DBM", "9% CH6 CH44 -71 DBM"));
+    assert(expands("%p AT %t UP %uH", "SIGNAL SGT AT 13:37 UP 2H"));
+    assert(expands("NO FIELDS", "NO FIELDS") && expands("ODD %q FIELD%", "ODD  FIELD"));
+    facts.battery = -1;
+    assert(expands("%b", "0"));
+    // A full buffer stays terminated.
+    char tiny[6];
+    assert(expand("%n NETWORKS", facts, tiny, sizeof(tiny)) == 5 && !std::strcmp(tiny, "1337 "));
+    assert(expand("ABC", facts, tiny, 1) == 0 && tiny[0] == 0);
+}
+
+// At the donor's own size and at rest, the posed sprite is the donor's pig pixel for pixel.
+void checkSpriteMatchesDonorPath() {
+    constexpr char Ears[7][2] = {{'?', '?'}, {'^', '^'}, {'!', '!'}, {'|', '|'}, {'v', 'v'}, {'.', '.'}, {'\\', '/'}};
+    constexpr char Eyes[7] = {'o', '^', '@', '=', '-', 'T', '#'};
+    std::array<uint16_t, Width * Height> posed{}, donor{};
+    Canvas a(posed.data()), b(donor.data());
+    for (bool daylight : {false, true}) {
+        a.setDaylight(daylight);
+        b.setDaylight(daylight);
+        for (uint8_t mood = 0; mood < 7; ++mood) {
+            for (bool right : {false, true}) {
+                for (uint8_t look = 0; look < 8; ++look) {
+                    a.clear();
+                    b.clear();
+                    PigSprite sprite;
+                    sprite.x = 100 + 54;
+                    sprite.y = 90 + 68;
+                    sprite.ears[0] = Ears[mood][0];
+                    sprite.ears[1] = Ears[mood][1];
+                    sprite.eye = Eyes[mood];
+                    sprite.faceRight = right;
+                    sprite.cosmetic = look;
+                    drawPigSprite(a, sprite, 0);
+                    drawPig(b, 100, 90, 0, mood, right, false, look, true);
+                    assert(posed == donor);
+                }
+            }
+        }
+    }
+    // Two pixels per block gives about four ninths of the native sprite's area.
+    a.setDaylight(false);
+    a.clear();
+    PigSprite small;
+    small.x = 100;
+    small.y = 120;
+    small.cell = 2;
+    drawPigSprite(a, small, 0);
+    int painted = 0;
+    for (int y = 0; y < Height; ++y) for (int x = 0; x < Width; ++x) painted += a.readPixel(x, y) != Classic.background;
+    assert(painted > 1500 && painted < 3200);
+    // Standing lifts the body by the length of the legs and nothing reaches below the feet.
+    a.clear();
+    small.legs = 6;
+    drawPigSprite(a, small, 0);
+    for (int x = 0; x < Width; ++x) assert(a.readPixel(x, 120) == Classic.background);
+    bool feet = false;
+    for (int x = 0; x < Width; ++x) feet |= a.readPixel(x, 119) != Classic.background;
+    assert(feet);
+    // A sprite far outside the target writes nothing out of bounds.
+    std::array<uint16_t, Width * Height + 2> guarded{};
+    guarded.front() = guarded.back() = 0xBEEF;
+    Canvas c(guarded.data() + 1);
+    for (int x : {-400, -40, 0, 160, 330, 700}) for (int y : {-300, 0, 120, 250, 600}) for (uint8_t cell = 1; cell <= 6; ++cell) {
+        PigSprite far;
+        far.x = x; far.y = y; far.cell = cell; far.legs = 6; far.stretch = cell & 1 ? 180 : 330; far.cosmetic = 7;
+        drawPigSprite(c, far, 0);
+    }
+    assert(guarded.front() == 0xBEEF && guarded.back() == 0xBEEF);
+}
+
+// A slot is a palette entry. Both schemes must draw every pixel from the same one.
+bool sameSlot(uint16_t dark, uint16_t light) {
+    const Palette& a = Classic;
+    const Palette& b = Daylight;
+    const std::pair<uint16_t, uint16_t> slots[] = {
+        {a.background, b.background}, {a.panel, b.panel}, {a.text, b.text}, {a.secondary, b.secondary},
+        {a.muted, b.muted}, {a.edge, b.edge}, {a.accent, b.accent}, {a.onAccent, b.onAccent},
+        {a.pig.body, b.pig.body}, {a.pig.rose, b.pig.rose}, {a.pig.ice, b.pig.ice}, {a.pig.gold, b.pig.gold},
+        {a.pig.green, b.pig.green}, {a.pig.violet, b.pig.violet}, {a.paper, b.paper}, {a.paperInk, b.paperInk}};
+    for (const auto& slot : slots) if (slot.first == dark && slot.second == light) return true;
+    return false;
+}
+
+void checkBootAndSpeech() {
+    Rig rig;
+    rig.frame();
+    assert(rig.sarge.gag() == Gag::Enter && !rig.sarge.speaking());
+    // He starts above the window: the first frame holds scenery and no pig.
+    assert(rig.count(Classic.pig.body) == 0);
+    assert(rig.until(2500, [&] { return rig.count(Classic.pig.body) > 1500; }));
+    assert(rig.hears(Topic::Boot, 4000));
+    assert(rig.sarge.voice() == Voice::Say && std::strlen(rig.sarge.speech()) >= 1);
+    // The balloon is lettered on paper.
+    rig.run(1500);
+    assert(rig.count(Classic.paper) > 100);
+    // A line is told beat by beat and then he falls silent.
+    std::set<std::string> beats;
+    assert(rig.until(30000, [&] {
+        if (rig.sarge.speaking()) beats.insert(rig.sarge.speech());
+        return !rig.sarge.speaking();
+    }));
+    assert(!beats.empty() && beats.size() <= 4 && rig.sarge.speech()[0] == 0);
+    for (const auto& beat : beats) assert(checkBeats(beat) == 1);
+    assert(rig.count(Classic.paper) == 0);
+    // Small talk follows on its own, with silence in between.
+    unsigned lines = 0, silent = 0, frames = 0;
+    bool wasSpeaking = false;
+    std::set<int> topics;
+    for (; frames < 15 * 60 * 25; ++frames) {
+        rig.frame();
+        if (rig.sarge.speaking() && !wasSpeaking) { ++lines; topics.insert(static_cast<int>(rig.sarge.topic())); }
+        if (!rig.sarge.speaking()) ++silent;
+        wasSpeaking = rig.sarge.speaking();
+    }
+    // A quarter of an hour: a line every half minute or so, never a monologue.
+    assert(lines >= 8 && lines <= 45);
+    assert(silent > frames / 2);
+    assert(topics.size() >= 2);
+}
+
+void checkReactions() {
+    {
+        // A new network always gives him a start. A remark follows some of the time.
+        Rig rig;
+        rig.quietMoment();
+        rig.discover();
+        rig.frame();
+        assert(rig.sarge.gag() == Gag::Alert);
+        const auto remarking = [&] {
+            const Topic said = rig.sarge.topic();
+            return rig.sarge.speaking() &&
+                   (said == Topic::Found || said == Topic::FoundStrong || said == Topic::FoundWeak || said == Topic::FoundFive ||
+                    said == Topic::FoundOdd || said == Topic::FoundDfs || said == Topic::FoundHidden || said == Topic::FoundMany);
+        };
+        bool remarked = rig.until(600, remarking);
+        for (int find = 0; find < 12 && !remarked; ++find) {
+            rig.run(6000);
+            rig.discover();
+            remarked = rig.until(4500, remarking);
+        }
+        assert(remarked);
+        rig.silence();
+        // A stream of networks does not become a stream of remarks.
+        unsigned remarks = 0;
+        bool wasSpeaking = true;
+        for (int i = 0; i < 60 * 25; ++i) {
+            if (i % 12 == 0) rig.discover();
+            rig.frame();
+            if (rig.sarge.speaking() && !wasSpeaking) ++remarks;
+            wasSpeaking = rig.sarge.speaking();
+        }
+        assert(remarks <= 6);
+    }
+    {
+        // The first network ever is announced at once.
+        Rig rig;
+        rig.model.networks24 = rig.model.networks5 = 0;
+        rig.run(1200);
+        rig.discover();
+        assert(rig.hears(Topic::FoundFirst, 600));
+        // A line that quotes a reading is not said without the reading.
+        rig.silence();
+        rig.model.scanChannel = 0;
+        rig.model.satellites = 0;
+        rig.model.batteryPercent = -1;
+        rig.frame();
+        for (int attempt = 0; attempt < 300; ++attempt) {
+            for (Topic topic : {Topic::Scan, Topic::GpsBack, Topic::LowBattery, Topic::Move, Topic::Fast}) {
+                if (!rig.sarge.say(topic)) continue;
+                assert(!std::strstr(rig.sarge.speech(), "CHANNEL 0") && !std::strstr(rig.sarge.speech(), "0 SATELLITES"));
+                assert(!std::strstr(rig.sarge.speech(), "0 BIRDS") && !std::strstr(rig.sarge.speech(), "BATTERY 0"));
+                assert(std::strncmp(rig.sarge.speech(), "0 KM/H", 6) != 0 && std::strncmp(rig.sarge.speech(), "0%", 2) != 0);
+            }
+        }
+    }
+    {
+        // Totals that mean something to a certain kind of person.
+        Rig rig;
+        rig.model.networks24 = 41;
+        rig.model.networks5 = 0;
+        rig.run(1200);
+        rig.discover();
+        assert(rig.hears(Topic::Milestone, 600) && std::strstr(rig.sarge.speech(), "42"));
+        // A replay finishing is not a survey passing a total.
+        Rig loading;
+        loading.model.journalCountsValid = false;
+        loading.model.networks24 = loading.model.networks5 = 0;
+        loading.run(1200);
+        loading.model.journalCountsValid = true;
+        loading.model.networks24 = 5000;
+        assert(!loading.hears(Topic::Milestone, 20000));
+    }
+    {
+        // Promotion, decoration and rebirth interrupt whatever he was saying.
+        Rig rig;
+        rig.run(2500);
+        ++rig.model.level;
+        rig.frame();
+        assert(rig.sarge.gag() == Gag::Cheer);
+        assert(rig.hears(Topic::LevelUp, 600) && std::strstr(rig.sarge.speech(), "LEVEL"));
+        // News of the same weight waits its turn.
+        rig.model.level = 50;
+        std::strcpy(rig.model.title, "FIELD SCRIBE");
+        rig.frame();
+        assert(rig.sarge.topic() == Topic::LevelUp);
+        assert(rig.hears(Topic::NewRank, 11000));
+        rig.silence();
+        rig.model.achievements |= 4;
+        assert(rig.hears(Topic::Award, 600));
+        rig.silence();
+        ++rig.model.reincarnations;
+        assert(rig.hears(Topic::Rebirth, 600));
+        rig.silence();
+        rig.model.selectedCosmetic = 4;
+        assert(rig.hears(Topic::LookFedora, 600));
+    }
+    {
+        // The clock, the battery and the survey's own state.
+        Rig rig;
+        rig.quietMoment();
+        std::strcpy(rig.model.time, "13:36");
+        rig.run(200);
+        std::strcpy(rig.model.time, "13:37");
+        assert(rig.hears(Topic::Clock, 21000) && std::strstr(rig.sarge.speech(), "13:37"));
+        rig.model.batteryPercent = 18;
+        assert(rig.hears(Topic::LowBattery, 600)); // Cuts in on the remark about the time.
+        rig.silence();
+        // Hovering around a threshold is not news.
+        for (int percent : {21, 19, 22, 20, 24}) {
+            rig.model.batteryPercent = static_cast<int8_t>(percent);
+            assert(!rig.hears(Topic::LowBattery, 400));
+        }
+        rig.silence();
+        rig.model.batteryPercent = 5;
+        assert(rig.hears(Topic::CriticalBattery, 600));
+        rig.silence();
+        rig.model.batteryPercent = 60;
+        assert(rig.hears(Topic::PowerBack, 600));
+        rig.silence();
+        rig.model.storageReady = false;
+        assert(rig.hears(Topic::SdFault, 600));
+        rig.silence();
+        rig.model.storageReady = true;
+        rig.model.activity = Activity::RadioError;
+        rig.model.radioReady = rig.model.scanning = false;
+        assert(rig.hears(Topic::RadioFault, 600));
+        rig.silence();
+        rig.model.ledgerFull = true;
+        assert(rig.hears(Topic::LedgerFull, 600));
+    }
+    {
+        Rig rig;
+        rig.quietMoment();
+        rig.model.activity = Activity::Paused;
+        rig.model.scanning = false;
+        assert(rig.hears(Topic::Paused, 600));
+        rig.silence();
+        rig.model.activity = Activity::Surveying;
+        rig.model.scanning = true;
+        assert(rig.hears(Topic::Resumed, 600));
+        rig.silence();
+        rig.model.activity = Activity::Synchronizing;
+        rig.model.uploadBusy = true;
+        assert(rig.hears(Topic::Sync, 600));
+        rig.silence();
+        rig.model.activity = Activity::Surveying;
+        rig.model.uploadBusy = false;
+        assert(rig.hears(Topic::SyncDone, 600));
+    }
+}
+
+void checkTouch() {
+    Rig rig;
+    rig.quietMoment();
+    rig.sarge.poke();
+    assert(rig.sarge.gag() == Gag::PokeHappy || rig.sarge.gag() == Gag::PokeStartled);
+    rig.run(300);
+    for (int i = 0; i < 3; ++i) { rig.sarge.poke(); rig.run(200); }
+    assert(rig.sarge.gag() == Gag::PokeAnnoyed);
+    assert(rig.hears(Topic::PokeMany, 600));
+    for (int i = 0; i < 3; ++i) { rig.sarge.poke(); rig.run(200); }
+    // Enough is enough: he says so, leaves the window, and comes back in his own time.
+    assert(rig.sarge.gag() == Gag::Hide);
+    assert(rig.hears(Topic::Hide, 600));
+    assert(rig.until(30000, [&] { return rig.count(Classic.pig.body) == 0; }));
+    rig.sarge.poke(); // Poking an empty window does nothing.
+    assert(rig.sarge.gag() == Gag::Hide);
+    assert(rig.until(30000, [&] { return rig.sarge.gag() != Gag::Hide; }));
+    assert(rig.count(Classic.pig.body) > 500);
+}
+
+void checkSleepAndTravel() {
+    Rig rig;
+    // Left alone on a quiet street he dozes off, then wakes at the next network.
+    assert(rig.until(6 * 60000, [&] { return rig.sarge.asleep(); }));
+    assert(rig.until(10000, [&] { return rig.sarge.gag() == Gag::None; }));
+    assert(rig.hears(Topic::Dream, 80000) && rig.sarge.voice() == Voice::Think);
+    rig.discover();
+    rig.frame();
+    assert(!rig.sarge.asleep() && rig.sarge.gag() == Gag::WakeStartled);
+    // Asleep again, a tap wakes him too.
+    rig.sarge.perform(Gag::Doze);
+    assert(rig.until(20000, [&] { return rig.sarge.asleep(); }));
+    rig.sarge.poke();
+    rig.frame();
+    assert(!rig.sarge.asleep() && rig.sarge.gag() == Gag::WakeStartled);
+    assert(rig.until(6000, [&] { return rig.sarge.gag() == Gag::None; }));
+    // A nap ends by itself.
+    rig.sarge.perform(Gag::Doze);
+    assert(rig.until(20000, [&] { return rig.sarge.asleep(); }));
+    assert(rig.until(4 * 60000, [&] { return !rig.sarge.asleep(); }));
+
+    // The receiver's speed sets him travelling, and the ground rolls under him.
+    Rig road;
+    road.run(8000);
+    road.sarge.perform(Gag::None);
+    road.draw();
+    const auto parked = road.pixels;
+    road.run(400);
+    road.model.gpsFresh = true;
+    road.model.speedKph = 30;
+    road.frame();
+    assert(road.sarge.traveling());
+    unsigned inFrame = 0, frames = 0;
+    std::set<int> country;
+    auto previous = parked;
+    unsigned moved = 0;
+    for (; frames < 90 * 25; ++frames) {
+        road.frame();
+        assert(road.sarge.traveling() && !road.sarge.asleep());
+        if (frames % 5 == 0) {
+            inFrame += road.count(Classic.pig.body) > 1200;
+            moved += road.pixels != previous;
+            previous = road.pixels;
+            country.insert(static_cast<int>(road.sarge.biome()));
+        }
+    }
+    assert(inFrame == frames / 5); // He stays in his window while the device moves.
+    assert(moved > frames / 5 * 9 / 10); // The picture keeps changing.
+    assert(country.size() >= 2); // Ninety seconds at this pace crosses into other country.
+    road.model.speedKph = 0;
+    road.frame();
+    assert(!road.sarge.traveling());
+}
+
+void checkStillness() {
+    // Reduced motion: one pose per state, nothing scrolls, nothing is said.
+    Rig rig;
+    rig.model.reducedMotion = true;
+    rig.run(3000);
+    rig.draw();
+    const auto still = rig.pixels;
+    assert(rig.count(Classic.pig.body) > 1500);
+    rig.discover();
+    ++rig.model.level;
+    rig.sarge.poke();
+    assert(!rig.sarge.say(Topic::Idle));
+    rig.sarge.perform(Gag::Peek);
+    rig.model.speedKph = 80;
+    rig.model.gpsFresh = true;
+    for (int i = 0; i < 400; ++i) {
+        rig.frame();
+        assert(!rig.sarge.speaking() && !rig.sarge.traveling() && !rig.sarge.asleep() && rig.sarge.gag() == Gag::None);
+    }
+    rig.now += 500000;
+    rig.frame();
+    rig.draw();
+    assert(rig.pixels == still);
+    // A fault still shows on his face, which is a change of state and not motion.
+    rig.model.activity = Activity::RadioError;
+    rig.model.radioReady = false;
+    rig.frame();
+    rig.draw();
+    assert(rig.pixels != still);
+    // Motion comes back with a fresh entrance.
+    rig.model = surveying();
+    rig.frame();
+    assert(rig.sarge.gag() == Gag::Enter);
+
+    // Drawing twice at one time gives one picture, and a change he has no interest in changes nothing.
+    Rig same;
+    same.run(5000);
+    same.draw();
+    const auto first = same.pixels;
+    same.now -= FrameMs;
+    std::strcpy(same.model.status, "A NOTICE HE DOES NOT READ");
+    same.model.noticeVisible = true;
+    std::strcpy(same.model.lastSsid, "AN SSID HE DOES NOT READ");
+    same.model.lastRssi = -20;
+    same.model.lastChannel = 14;
+    same.frame();
+    same.draw();
+    assert(same.pixels == first);
+
+    // The same seed and the same inputs give the same life. Another seed gives another.
+    Rig a(21), b(21), c(22);
+    bool differs = false;
+    for (int i = 0; i < 60 * 25; ++i) {
+        if (i == 400) { a.discover(); b.discover(); c.discover(); }
+        if (i == 700) { a.sarge.poke(); b.sarge.poke(); c.sarge.poke(); }
+        a.frame(); b.frame(); c.frame();
+        if (i % 25 == 0) {
+            a.draw(); b.draw(); c.draw();
+            assert(a.pixels == b.pixels);
+            differs |= a.pixels != c.pixels;
+        }
+    }
+    assert(differs);
+}
+
+// Every routine runs to its end from a standing start, in either window, and leaves him usable.
+void checkRoutinesFinish() {
+    for (int wide = 0; wide < 2; ++wide) {
+        for (int gag = 1; gag < static_cast<int>(Gag::Count); ++gag) {
+            Rig rig(static_cast<uint32_t>(100 + gag));
+            rig.width = wide ? WideW : NarrowW;
+            rig.height = wide ? WideH : NarrowH;
+            rig.run(9000);
+            rig.sarge.perform(Gag::None);
+            rig.sarge.perform(static_cast<Gag>(gag));
+            assert(rig.sarge.gag() == static_cast<Gag>(gag));
+            assert(rig.until(40000, [&] { return rig.sarge.gag() != static_cast<Gag>(gag); }));
+            // Afterwards he is back in the window, at his usual size, unless he went to sleep.
+            assert(rig.until(60000, [&] { return rig.count(Classic.pig.body) > 1200; }));
+        }
+    }
+    // Every topic with lines can be said in both windows.
+    for (int wide = 0; wide < 2; ++wide) {
+        Rig rig;
+        rig.width = wide ? WideW : NarrowW;
+        rig.height = wide ? WideH : NarrowH;
+        rig.run(2000);
+        for (int topic = 0; topic < static_cast<int>(Topic::Count); ++topic) {
+            const bool tabled = topic == static_cast<int>(Topic::Clock) || topic == static_cast<int>(Topic::Milestone);
+            assert(rig.sarge.say(static_cast<Topic>(topic)) == !tabled);
+            if (tabled) continue;
+            assert(rig.sarge.speaking() && rig.sarge.topic() == static_cast<Topic>(topic));
+            rig.run(400);
+            assert(rig.count(Classic.paper) > 60); // A balloon is on screen.
+        }
+    }
+}
+
+// A long, rough life in both windows and both schemes at once. Nothing is ever drawn outside
+// the scene, and the two schemes always draw the same picture from the same palette entries.
+void checkLongRun() {
+    Rig dark(99, false), light(99, true);
+    uint32_t state = 12345;
+    const auto roll = [&](uint32_t n) {
+        state = state * 1664525u + 1013904223u;
+        return (state >> 8) % n;
+    };
+    const auto both = [&](auto&& act) { act(dark); act(light); };
+    constexpr Activity Activities[] = {Activity::Starting, Activity::Surveying, Activity::Paused, Activity::Exporting,
+                                       Activity::Synchronizing, Activity::Saving, Activity::RadioError, Activity::Retrying};
+    unsigned spoke = 0, drawn = 0;
+    std::set<int> gags, topics, country;
+    for (int frame = 0; frame < 16000; ++frame) {
+        const uint32_t event = roll(260);
+        const uint32_t pick = roll(1000);
+        both([&](Rig& rig) {
+            Model& m = rig.model;
+            switch (event) {
+                case 0: case 1: rig.discover(); m.lastChannel = static_cast<uint8_t>(pick % 180); m.lastRssi = static_cast<int8_t>(-20 - int(pick % 90)); break;
+                case 2: case 3: rig.sarge.poke(); break;
+                case 4: m.gpsFresh = pick % 3 != 0; m.speedKph = pick % 4 ? float(pick % 170) : 0.0f; break;
+                case 5: m.speedKph = 0; break;
+                case 6: m.activity = Activities[pick % 8]; m.scanning = m.activity == Activity::Surveying; m.uploadBusy = m.activity == Activity::Synchronizing; break;
+                case 7: rig.now += 4500 + pick * 300; break; // The screen slept.
+                case 8: rig.now -= 2000 + pick; break;       // The clock went backwards.
+                case 9: m.reducedMotion = pick % 4 == 0; break;
+                case 10: m.level = static_cast<uint8_t>(1 + pick % 100); break;
+                case 11: m.selectedCosmetic = static_cast<uint8_t>(pick % 10); break;
+                case 12: rig.sarge.perform(static_cast<Gag>(pick % static_cast<uint32_t>(Gag::Count))); break;
+                case 13: rig.sarge.say(static_cast<Topic>(pick % static_cast<uint32_t>(Topic::Count))); break;
+                case 14: m.batteryPercent = static_cast<int8_t>(int(pick % 120) - 10); break;
+                case 15: m.storageReady = pick % 3 != 0; m.ownerReady = pick % 7 != 0; m.radioReady = pick % 5 != 0; break;
+                case 16: m.journalCountsValid = pick % 4 != 0; m.networks24 = pick * 37; m.networks5 = pick % 50; break;
+                case 17: std::snprintf(m.time, sizeof(m.time), "%02u:%02u", unsigned(pick % 24), unsigned(pick % 60)); m.timeValid = pick % 9 != 0; break;
+                case 18: m.achievements ^= uint64_t{1} << (pick % 13); m.reincarnations = static_cast<uint16_t>(pick % 5); break;
+                case 19: m.satellites = static_cast<uint8_t>(pick % 30); m.fixSource = static_cast<FixSource>(pick % 4); break;
+                case 20: std::memset(m.title, 'W', sizeof(m.title) - 1); m.title[pick % sizeof(m.title)] = 0; break;
+                default: break;
+            }
+            const bool wide = (frame / 600) % 2;
+            rig.width = wide ? WideW : NarrowW;
+            rig.height = wide ? WideH : NarrowH;
+            rig.frame();
+        });
+        assert(dark.sarge.speaking() == light.sarge.speaking() && dark.sarge.gag() == light.sarge.gag());
+        assert(!std::strcmp(dark.sarge.speech(), light.sarge.speech()));
+        spoke += dark.sarge.speaking();
+        gags.insert(static_cast<int>(dark.sarge.gag()));
+        if (dark.sarge.speaking()) {
+            topics.insert(static_cast<int>(dark.sarge.topic()));
+            assert(checkBeats(dark.sarge.speech()) == 1);
+        }
+        country.insert(static_cast<int>(dark.sarge.biome()));
+        if (frame % 3) continue;
+        dark.draw();
+        light.draw();
+        ++drawn;
+        for (int y = 0; y < Rig::H; ++y) {
+            for (int x = 0; x < Rig::W; ++x) {
+                const uint16_t a = dark.pixels[static_cast<size_t>(y) * Rig::W + x];
+                const uint16_t b = light.pixels[static_cast<size_t>(y) * Rig::W + x];
+                if (!dark.inScene(x, y)) assert(a == Rig::Untouched && b == Rig::Untouched);
+                else if (a != Classic.background || b != Daylight.background) assert(sameSlot(a, b));
+            }
+        }
+    }
+    // The run really did exercise him.
+    assert(drawn > 5000 && spoke > 1000 && gags.size() >= 20 && topics.size() >= 30 && country.size() >= 3);
+}
+} // namespace
+
+int main() {
+    checkPool();
+    checkWrap();
+    checkSpriteMatchesDonorPath();
+    checkBootAndSpeech();
+    checkReactions();
+    checkTouch();
+    checkSleepAndTravel();
+    checkStillness();
+    checkRoutinesFinish();
+    checkLongRun();
+    std::cout << "Companion contracts: " << LineCount << " lines that fit, clipping, both schemes, reactions, rest, travel, stillness\n";
+}

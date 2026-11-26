@@ -4,6 +4,12 @@
 The reference compiles donor drawFrame/drawFilledPigLine and original frames,
 using an independent per-pixel glyph adapter with the donor font. It does not
 compile the port's copied function include as its reference. No donor writes.
+
+The donor checkout has to be at the pinned revision. To check against a newer
+checkout without touching it, extract the pinned files and pass that directory:
+  git -C DONOR archive REVISION src/piglet/avatar.cpp src/piglet/avatar.h \
+      src/ui/display.cpp LICENSE | tar -x -C PINNED
+and copy the font named in donor/provenance.json to the same relative path.
 """
 from pathlib import Path
 import hashlib,json,os,subprocess,sys,tempfile
@@ -20,6 +26,9 @@ def section(a,b): return s[s.index(a):s.index(b)]
 raw=section('static void drawFilledPigLine(', '// Grass animation state')+section('const char* AVATAR_NEUTRAL_R[]', 'void Avatar::init()')+section('void Avatar::drawFrame(', 'void Avatar::setGrassMoving(')
 assert raw==(component/'donor/porkchop_renderer.inc').read_text(), 'Copied source no longer byte-for-byte donor text'
 source=(component/'porkchop.cpp').read_text()
+# The companion's posed sprite needs the port's own adapter. The reference draws the donor path only.
+posed=(source.index('// --- posed sprite begin ---'),source.index('// --- posed sprite end ---'))
+source=source[:posed[0]]+source[posed[1]:]
 source=source.replace('namespace warhog::ui::porkchop','namespace warhog::ui::reference')
 start=source.index('class M5Canvas {')
 end=source.index('static constexpr int top_left',start)
@@ -84,5 +93,5 @@ with tempfile.TemporaryDirectory(prefix='warhog-porkchop-parity-') as tmp:
     (tmp/'reference.cpp').write_text(source)
     (tmp/'compare.cpp').write_text(comparison)
     exe=tmp/('parity.exe' if os.name=='nt' else 'parity')
-    subprocess.run(['g++','-std=c++17','-O1','-Wall','-Wextra','-Wpedantic','-Werror','-I'+str(component/'include'),'-I'+str(component),'-I'+str(tmp),str(component/'ui.cpp'),str(component/'porkchop.cpp'),str(tmp/'reference.cpp'),str(tmp/'compare.cpp'),'-o',str(exe)],check=True)
+    subprocess.run(['g++','-std=c++17','-O1','-Wall','-Wextra','-Wpedantic','-Werror','-I'+str(component/'include'),'-I'+str(root/'components/warhog_core/include'),'-I'+str(component),'-I'+str(tmp),str(component/'ui.cpp'),str(component/'sarge.cpp'),str(component/'sarge_scene.cpp'),str(component/'sarge_lines.cpp'),str(component/'porkchop.cpp'),str(tmp/'reference.cpp'),str(tmp/'compare.cpp'),'-o',str(exe)],check=True)
     subprocess.run([str(exe)],check=True)

@@ -25,6 +25,17 @@ constexpr Rect Left{8, ActionY, 148, 32}, Right{164, ActionY, 148, 32};
 constexpr Rect Record{8, ActionY, 96, 32}, Look{112, ActionY, 96, 32}, Rebirth{216, ActionY, 96, 32};
 constexpr Rect FooterLeft{8, 196, 148, 40}, FooterRight{164, 196, 148, 40};
 constexpr Rect RecordPager{212, 196, 100, 40};
+// The sergeant's windows. The frame is one pixel and the companion page adds a nameplate.
+constexpr Rect ReconWindow{168, 52, 144, 85}, HogWindow{8, 50, 304, 96};
+constexpr int Nameplate = 12;
+constexpr Rect sceneIn(Rect frame, int plate) {
+    return {frame.x + 1, frame.y + 1 + plate, frame.w - 2, frame.h - 2 - plate};
+}
+void sargeWindow(Canvas& c, Rect frame, int plate, const Sarge& sarge) {
+    const Rect scene = sceneIn(frame, plate);
+    c.drawRect(frame.x, frame.y, frame.w, frame.h, c.palette().edge);
+    sarge.draw(c, scene.x, scene.y, scene.w, scene.h);
+}
 bool working(const Model& m) {
     return m.commandPending || m.uploadBusy || m.activity == Activity::Exporting ||
            m.activity == Activity::Synchronizing || m.activity == Activity::Saving;
@@ -167,7 +178,7 @@ Caption surveyCaption(const Model& m) {
     if (m.ledgerFull) return state("CAPTURE CONTINUES / XP LEDGER FULL");
     return state("PASSIVE SURVEY / RECORDING TO SD");
 }
-void survey(Canvas& c, const Model& m, uint32_t now) {
+void survey(Canvas& c, const Model& m, const Sarge& sarge) {
     const auto& colors = c.palette();
     char line[64];
     const bool countsReady = m.journalCountsValid;
@@ -183,9 +194,7 @@ void survey(Canvas& c, const Model& m, uint32_t now) {
     c.text(15, 103, countsReady ? line : "--", colors.text, compactBands ? 1 : 2);
     number(line, sizeof(line), m.networks5);
     c.text(92, 103, countsReady ? line : "--", colors.text, compactBands ? 1 : 2);
-    const bool discovery = m.lastDiscoveryMs && static_cast<uint32_t>(now-m.lastDiscoveryMs) < 1300;
-    drawPig(c, 188, 69, now, discovery ? 2 : m.scanning ? 3 : 0, true, m.scanning,
-            countsReady ? m.selectedCosmetic : 0, m.reducedMotion);
+    sargeWindow(c, ReconWindow, 0, sarge);
     if (m.lastSeen) {
         c.text(8, 127, m.lastSaved ? "LAST RX / SAVED" : m.lastUnchanged ? "LAST RX / UNCHANGED" : "LAST RX / NOT SAVED", colors.secondary);
         boundedText(c, 8, 139, m.lastSsid, sizeof(m.lastSsid), 32, colors.text);
@@ -254,29 +263,28 @@ unsigned earnedCount(const Model& m) {
     for (const auto& award : Awards) if (m.achievements & award.flag) ++earned;
     return earned;
 }
-void avatar(Canvas& c, const Model& m, uint32_t now, bool sleeping, bool reacting, uint32_t age) {
+void avatar(Canvas& c, const Model& m, const Sarge& sarge) {
     const auto& colors = c.palette();
     char line[48];
-    const bool discovery = m.lastDiscoveryMs && static_cast<uint32_t>(now-m.lastDiscoveryMs) < 1300;
-    const float t = std::min<uint32_t>(age,400u)/400.0f;
-    const int hop = !m.reducedMotion && reacting ? int(4.0f*t*(1.0f-t)*8.0f) : 0;
-    drawPig(c, 30, 77-hop, now, sleeping ? 4 : reacting || discovery ? 2 : 1,
-            true, !sleeping && m.speedKph>2.0f, m.journalCountsValid ? m.selectedCosmetic : 0, m.reducedMotion);
-    c.fillRect(168, 52, 144, 92, colors.panel);
-    if (m.journalCountsValid) boundedText(c, 176, 60, m.title, sizeof(m.title), 21, colors.secondary);
-    else c.text(176, 60, "RANK UNAVAILABLE", colors.secondary);
-    c.text(176, 90, "LEVEL", colors.secondary);
-    std::snprintf(line, sizeof(line), "%u", unsigned(m.level));
-    c.text(212, 77, m.journalCountsValid ? line : "--", m.journalCountsValid ? colors.accent : colors.muted, 3);
+    sargeWindow(c, HogWindow, Nameplate, sarge);
+    // The nameplate carries his rank, level and progress to the next one.
+    const Rect plate{HogWindow.x + 1, HogWindow.y + 1, HogWindow.w - 2, Nameplate};
+    c.fillRect(plate.x, plate.y, plate.w, plate.h, colors.panel);
+    const int textY = plate.y + 2, right = plate.x + plate.w - 5;
+    if (m.journalCountsValid) boundedText(c, plate.x + 5, textY, m.title, sizeof(m.title), 23, colors.secondary);
+    else c.text(plate.x + 5, textY, "RANK UNAVAILABLE", colors.secondary);
     const unsigned percent = std::min<unsigned>(m.levelPercent, 100);
-    drawMeter(c, 175, 109, 130, percent, m.journalCountsValid);
-    c.text(176, 124, m.journalCountsValid && m.level >= 100 ? "MAX LEVEL" : "LEVEL PROGRESS", colors.secondary);
     std::snprintf(line, sizeof(line), "%u%%", percent);
-    textRight(c, 304, 124, m.journalCountsValid ? line : "--", colors.text);
-    const char* voice = sleeping ? "RESTING / TAP WARHOG TO WAKE" :
-        reacting ? "MORALE UP. SKILLS UNCHANGED." : "TAP WARHOG / MY RANK EXCEEDS MY ANTENNA.";
+    textRight(c, right, textY, m.journalCountsValid ? line : "--", colors.text);
+    drawMeter(c, right - 100, plate.y + 3, 70, percent, m.journalCountsValid);
+    std::snprintf(line, sizeof(line), "LV %u", unsigned(m.level));
+    textRight(c, right - 106, textY, m.journalCountsValid ? line : "LV --", m.journalCountsValid ? colors.accent : colors.muted);
+    const char* doing = m.reducedMotion ? "AT EASE / REDUCED MOTION"
+        : sarge.asleep() ? "RESTING / TAP WARHOG TO WAKE"
+        : sarge.traveling() ? "ON THE MOVE / KEEPING YOUR PACE"
+        : "ON WATCH / TAP WARHOG TO POKE HIM";
     caption(c, m, loading(m) ? loadCaption(m) : !m.storageReady ? storageFault(m) :
-                  working(m) ? state("WORKING / PLEASE WAIT") : state(voice));
+                  working(m) ? state("WORKING / PLEASE WAIT") : state(doing));
     std::snprintf(line, sizeof(line), "%u/%u EARNED", earnedCount(m), AwardCount);
     companionButton(c, Record, "RECORD", m.journalCountsValid ? line : "UNAVAILABLE", true);
     companionButton(c, Look, "RESTYLE", m.journalCountsValid ? Cosmetics[std::min<unsigned>(m.selectedCosmetic,7)] : "--",
@@ -528,17 +536,27 @@ bool actionAvailable(Action action, const Model& m) {
     }
 }
 
+uint8_t fontColumn(unsigned char glyph, int column) {
+    return column >= 0 && column < 5 ? font[glyph * 5 + column] : 0;
+}
+
 uint16_t Canvas::readPixel(int x, int y) const {
     if (!pixels_ || x < 0 || y < 0 || x >= width_ || y >= height_) return 0;
     return pixels_[y * width_ + x];
 }
+void Canvas::setClip(const Clip& clip) {
+    clip_ = {std::max(clip.x0, 0), std::max(clip.y0, 0), std::min(clip.x1, width_), std::min(clip.y1, height_)};
+}
+void Canvas::intersectClip(int x, int y, int w, int h) {
+    clip_ = {std::max(clip_.x0, x), std::max(clip_.y0, y), std::min(clip_.x1, x + w), std::min(clip_.y1, y + h)};
+}
 void Canvas::drawPixel(int x, int y, uint16_t color) {
-    if (pixels_ && x >= 0 && y >= 0 && x < width_ && y < height_) pixels_[y * width_ + x] = color;
+    if (pixels_ && x >= clip_.x0 && y >= clip_.y0 && x < clip_.x1 && y < clip_.y1) pixels_[y * width_ + x] = color;
 }
 void Canvas::fillRect(int x, int y, int w, int h, uint16_t color) {
     if (!pixels_ || w <= 0 || h <= 0) return;
-    const int x0 = std::max(x, 0), y0 = std::max(y, 0);
-    const int x1 = std::min(x + w, width_), y1 = std::min(y + h, height_);
+    const int x0 = std::max(x, clip_.x0), y0 = std::max(y, clip_.y0);
+    const int x1 = std::min(x + w, clip_.x1), y1 = std::min(y + h, clip_.y1);
     for (int py = y0; py < y1; ++py) for (int px = x0; px < x1; ++px) pixels_[py * width_ + px] = color;
 }
 void Canvas::drawRect(int x, int y, int w, int h, uint16_t color) {
@@ -572,21 +590,19 @@ void Canvas::text(int x, int y, const char* value, uint16_t color, int scale) {
 
 
 void Ui::render(Canvas& c, const Model& m, uint32_t now) {
-    lastRenderMs_=now;
-    if (!companionInitialized_) { companionInitialized_=true; companionActivityMs_=now; }
-    if (m.lastDiscoveryMs!=lastDiscoverySeen_ || m.speedKph>2.0f) {
-        companionActivityMs_=now; lastDiscoverySeen_=m.lastDiscoveryMs;
-    }
-    if (petActive_ && static_cast<uint32_t>(now-petStartedMs_)>=400u) petActive_=false;
-    const bool sleeping=static_cast<uint32_t>(now-companionActivityMs_)>=90000u;
     topRail(c,m);
     if (rebirthConfirmation_) { rebirth(c,m); return; }
     if (recordView_ == RecordView::List) { achievements(c,m,firstAwardOnPage(selectedAward_)); return; }
     if (recordView_ == RecordView::Award) { awardDetail(c,m,Awards[selectedAward_]); return; }
     chrome(c,m,page_);
+    // He only lives while one of his windows is on screen. Coming back counts as a visit.
+    if (page_ == Page::Survey || page_ == Page::Avatar) {
+        const Rect scene = page_ == Page::Survey ? sceneIn(ReconWindow, 0) : sceneIn(HogWindow, Nameplate);
+        sarge_.update(m, now, scene.w, scene.h);
+    }
     switch (page_) {
-        case Page::Survey: survey(c,m,now); break;
-        case Page::Avatar: avatar(c,m,now,sleeping,petActive_,static_cast<uint32_t>(now-petStartedMs_)); break;
+        case Page::Survey: survey(c,m,sarge_); break;
+        case Page::Avatar: avatar(c,m,sarge_); break;
         case Page::Journal: journal(c,m); break;
         case Page::Settings: settings(c,m); break;
     }
@@ -625,11 +641,11 @@ Action Ui::touch(int x, int y, const Model& m) {
         case Page::Survey:
             if (Spectrum.contains(x,y) && actionAvailable(Action::OpenSpectrum,m)) return Action::OpenSpectrum;
             if (Pause.contains(x,y) && actionAvailable(Action::PauseResume,m)) return Action::PauseResume;
+            if (ReconWindow.contains(x,y)) sarge_.poke();
             break;
         case Page::Avatar:
-            if (Rect{8,50,152,96}.contains(x,y)) {
-                petActive_=true; petStartedMs_=lastRenderMs_; companionActivityMs_=lastRenderMs_;
-            } else if (Record.contains(x,y)) {
+            if (HogWindow.contains(x,y)) sarge_.poke();
+            else if (Record.contains(x,y)) {
                 selectedAward_ = 0;
                 recordView_ = RecordView::List;
             }

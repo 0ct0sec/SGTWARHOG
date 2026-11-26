@@ -168,66 +168,124 @@ static void checkSyncControl() {
     check("SYNC TIME", Action::Sync);
 }
 
-static void checkPigThemes() {
-    struct PigRegion {
-        Page page;
-        int x, y, w, h;
-        // FNV-1a occupancy masks captured from the original Classic page render.
-        std::array<uint32_t,4> plainCapStarsAscended;
-        uint32_t inhaling;
-    };
-    constexpr PigRegion regions[] = {
-        {Page::Survey, 168,51,144,86, {0xC0575B1A,0x9970E686,0x7685A79D,0xEDD710E3}, 0xD8D7345A},
-        {Page::Avatar,   8,49,152,98, {0x82703F0D,0xCC93E159,0x0707DA22,0xF23B7E54}, 0x0EB36A0D},
-    };
+struct CompanionWindow {
+    Page page;
+    int x, y, w, h, plate;
+};
+// The frame of each window. The companion page adds a nameplate above the scene.
+constexpr CompanionWindow CompanionWindows[] = {{Page::Survey,168,52,144,85,0}, {Page::Avatar,8,50,304,96,12}};
+
+// Both pages frame the sergeant's window. With motion reduced he stands still in the middle
+// of it, drawn in the look's ink on the page background of either scheme.
+static void checkCompanionWindows() {
     // Body, rose, ice, gold, green and violet in the original RGB565 artwork.
     constexpr uint16_t original[] = {0xF92A,0xFC30,0x6E5F,0xFEA0,0x77EC,0xC39F};
     const auto& p = Daylight.pig;
     const uint16_t daylightInks[] = {p.body,p.rose,p.ice,p.gold,p.green,p.violet};
-    constexpr int shapeByLook[] = {0,0,0,0,1,0,2,3};
+    for (int ink=0; ink<6; ++ink) {
+        assert(daylightInks[ink]!=Black && daylightInks[ink]!=Pink);
+        assert(contrast(original[ink],Classic.background)>=4.5 && contrast(daylightInks[ink],Daylight.background)>=4.5);
+    }
+    // His balloon is dark lettering on a light sheet in both schemes.
+    assert(contrast(Classic.paperInk,Classic.paper)>=7.0 && contrast(Daylight.paperInk,Daylight.paper)>=7.0);
     constexpr int inkByLook[] = {0,1,2,3,0,0,0,0};
-    constexpr int hypeCycle[] = {0,1,3,4,2,5};
     Frame dark{}, light{};
     Canvas classic(dark.data()+1), daylight(light.data()+1);
     Ui ui;
     Model model;
     model.journalCountsValid=true;
-    for (const auto& region : regions) {
-        ui.setPage(region.page);
+    model.reducedMotion=true;
+    for (const auto& window : CompanionWindows) {
+        ui.setPage(window.page);
         daylight.setDaylight(true);
+        const int sx=window.x+1, sy=window.y+1+window.plate, sw=window.w-2, sh=window.h-2-window.plate;
+        std::array<int,8> painted{};
         for (uint8_t look=0; look<8; ++look) {
             model.selectedCosmetic=look;
-            const bool hype = look==5;
-            for (int phase=0; phase<(hype ? 6 : 1); ++phase) {
-                const uint32_t now = 200 + phase*360;
-                const int ink = hype ? hypeCycle[phase] : inkByLook[look];
-                ui.render(classic,model,now);
-                ui.render(daylight,model,now);
-                const auto lightBg = daylight.readPixel(region.x,region.y);
-                const auto darkBg = classic.readPixel(region.x,region.y);
-                assert(darkBg==Black && lightBg==Daylight.background);
-                assert(daylightInks[ink]!=Black && daylightInks[ink]!=Pink);
-                assert(contrast(original[ink],darkBg)>=4.5 && contrast(daylightInks[ink],lightBg)>=4.5);
-                uint32_t mask = 2166136261u;
-                for (int y=region.y; y<region.y+region.h; ++y) {
-                    for (int x=region.x; x<region.x+region.w; ++x) {
-                        const auto darkPixel = classic.readPixel(x,y);
-                        const bool painted = darkPixel!=darkBg;
-                        if (painted) assert(darkPixel==original[ink]);
-                        assert(daylight.readPixel(x,y)==(painted ? daylightInks[ink] : lightBg));
-                        mask = (mask ^ uint32_t(painted))*16777619u;
-                    }
-                }
-                // The outline, eyes, nostrils and accessory geometry all contribute to this mask.
-                // At 920–2000 ms the idle breath has lifted the HYPE frame by one pixel.
-                const auto expected = phase>=2 ? region.inhaling : region.plainCapStarsAscended[shapeByLook[look]];
-                assert(mask==expected);
+            ui.render(classic,model,200);
+            ui.render(daylight,model,200);
+            for (int x=window.x; x<window.x+window.w; ++x) {
+                for (int y : {window.y, window.y+window.h-1})
+                    assert(classic.readPixel(x,y)==Classic.edge && daylight.readPixel(x,y)==Daylight.edge);
             }
+            for (int y=window.y; y<window.y+window.h; ++y) {
+                for (int x : {window.x, window.x+window.w-1})
+                    assert(classic.readPixel(x,y)==Classic.edge && daylight.readPixel(x,y)==Daylight.edge);
+            }
+            const uint16_t ink=original[inkByLook[look]], lightInk=daylightInks[inkByLook[look]];
+            for (int y=sy; y<sy+sh; ++y) {
+                for (int x=sx; x<sx+sw; ++x) {
+                    const auto darkPixel=classic.readPixel(x,y), lightPixel=daylight.readPixel(x,y);
+                    // Both schemes paint the same pixels.
+                    assert((darkPixel==Classic.background)==(lightPixel==Daylight.background));
+                    assert((darkPixel==ink)==(lightPixel==lightInk));
+                    painted[look]+=darkPixel==ink;
+                }
+            }
+            // About 2,300 pixels of pig at two pixels to the block.
+            assert(painted[look]>1800 && painted[look]<4200);
         }
-        // Switch the same populated framebuffer back to Classic; every sprite pixel must repaint.
+        // Headwear adds to the plain pig: the fedora, the three stars, then the wings as well.
+        assert(painted[4]>painted[0] && painted[6]>painted[0] && painted[7]>painted[6]);
+        // HYPE holds its first ink while motion is reduced.
+        assert(painted[5]==painted[0]);
+        // Switch the same populated framebuffer back to Classic; every pixel must repaint.
         daylight.setDaylight(false);
         ui.render(daylight,model,200);
-        sameRegion(light,dark,region.x,region.y,region.w,region.h);
+        sameRegion(light,dark,window.x,window.y,window.w,window.h);
+    }
+    // The nameplate carries rank, level and progress.
+    model.level=42; model.levelPercent=63;
+    std::strcpy(model.title,"SIGNAL SGT");
+    ui.setPage(Page::Avatar);
+    ui.render(classic,model,200);
+    expectText(dark,14,53,150,"SIGNAL SGT",Classic.secondary,Classic.panel);
+    expectText(dark,170,53,30,"LV 42",Classic.accent,Classic.panel);
+    expectText(dark,288,53,18,"63%",Classic.text,Classic.panel);
+    assert(classic.readPixel(206,54)==Classic.edge && classic.readPixel(248,56)==Classic.accent);
+    assert(classic.readPixel(249,56)==Classic.panel && classic.readPixel(275,59)==Classic.edge);
+    std::memset(model.title,'W',sizeof(model.title)-1); model.title[sizeof(model.title)-1]=0;
+    model.level=100; model.levelPercent=100;
+    ui.render(classic,model,200);
+    expectText(dark,14,53,150,model.title,Classic.secondary,Classic.panel); // The longest rank clears the level.
+    expectText(dark,164,53,36,"LV 100",Classic.accent,Classic.panel);
+    expectText(dark,282,53,24,"100%",Classic.text,Classic.panel);
+}
+
+// Whatever he does, the rest of the page is untouched and a tap on his window is only a poke.
+static void checkCompanionStaysInWindow() {
+    Frame frame{};
+    frame.front()=frame.back()=0xBEEF;
+    Canvas canvas(frame.data()+1);
+    Model model;
+    model.ownerReady=model.radioReady=model.storageReady=model.journalCountsValid=model.scanning=true;
+    model.activity=Activity::Surveying;
+    for (const auto& window : CompanionWindows) {
+        Ui ui;
+        ui.setPage(window.page);
+        const int sx=window.x+1, sy=window.y+1+window.plate, sw=window.w-2, sh=window.h-2-window.plate;
+        ui.render(canvas,model,0);
+        const auto first=frame;
+        unsigned changed=0;
+        for (uint32_t now=40; now<45000; now+=40) {
+            if (now%5000==3000) {
+                assert(ui.touch(window.x+window.w/2,window.y+window.h/2,model)==Action::None);
+                const auto gag=ui.sarge().gag();
+                assert(gag==sarge::Gag::PokeHappy || gag==sarge::Gag::PokeStartled || gag==sarge::Gag::PokeAnnoyed ||
+                       gag==sarge::Gag::Hide);
+            }
+            const auto before=frame;
+            ui.render(canvas,model,now);
+            changed+=frame!=before;
+            for (int y=0; y<Height; ++y) {
+                for (int x=0; x<Width; ++x) {
+                    const bool scene=x>=sx && x<sx+sw && y>=sy && y<sy+sh;
+                    if (!scene) assert(frame[1+y*Width+x]==first[1+y*Width+x]);
+                }
+            }
+        }
+        assert(changed>500); // He is in motion more often than not.
+        assert(frame.front()==0xBEEF && frame.back()==0xBEEF);
     }
 }
 
@@ -317,7 +375,8 @@ int main() {
     checkSyncControl();
     checkGpsLinkFeedback();
     checkSpectrumCell();
-    checkPigThemes();
+    checkCompanionWindows();
+    checkCompanionStaysInWindow();
     Frame target{}; target.front()=target.back()=0xBEEF;
     Canvas c(target.data()+1);
     for (int x : {-80,-4,0,80,248,310,400}) for (int y : {-60,0,100,232,260})
@@ -517,7 +576,9 @@ int main() {
     ui.render(c,m,2100);
     expectText(target,15,68,136,"--",Classic.muted,Classic.panel,3);
     ui.setPage(Page::Avatar); ui.render(c,m,2100);
-    expectText(target,176,60,126,"RANK UNAVAILABLE",Classic.secondary,Classic.panel);
+    expectText(target,14,53,126,"RANK UNAVAILABLE",Classic.secondary,Classic.panel);
+    expectText(target,170,53,30,"LV --",Classic.muted,Classic.panel);
+    expectText(target,294,53,12,"--",Classic.text,Classic.panel);
     ui.touch(40,180,m); ui.render(c,m,2100);
     expectText(target,246,30,66,"UNAVAILABLE",Classic.secondary);
     ui.setPage(Page::Journal); ui.render(c,m,2100);
@@ -547,5 +608,6 @@ int main() {
     ui.setPage(Page::Journal); ui.render(c,m,2100);
     expectMessage(target,"JOURNAL WRITE FAILED",Classic);
     assert(ui.touch(-1,240,m)==Action::None);
-    std::cout << "UI contracts: operation admission, modal isolation, independent health, bounded rendering, reduced motion\n";
+    std::cout << "UI contracts: operation admission, modal isolation, independent health, bounded rendering, "
+                 "reduced motion, companion windows\n";
 }

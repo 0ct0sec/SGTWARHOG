@@ -12,14 +12,47 @@ class M5Canvas {
     Canvas& target;
     int dx, dy, size=3;
     uint16_t color;
+    // A posed sprite scales the authored pixels about a pivot: cell/3 overall, with the height
+    // and width factors in 1/256. Unposed, every call below draws exactly as the donor authored it.
+    bool posed=false;
+    int pivotX=0, pivotY=0, tall=768, wide=768;
+    // Nearest pixel, rounded the same way on both sides of the pivot so neighbours share an edge.
+    static int scaled(int value,int factor) {
+        const int n=2*value*factor+768, d=1536;
+        return n>=0 ? n/d : -((-n+d-1)/d);
+    }
+    int mapX(int x) const { return dx+scaled(x-pivotX,wide); }
+    int mapY(int y) const { return dy+scaled(y-pivotY,tall); }
+    void glyph(char ch,int x,int y) {
+        const auto code=static_cast<unsigned char>(ch);
+        for(int col=0;col<5;++col) {
+            const unsigned bits=fontColumn(code,col);
+            for(int row=0;row<8;++row) if(bits&(1u<<row)) fillRect(x+col*size,y+row*size,size,size,color);
+        }
+    }
 public:
     M5Canvas(Canvas& c,int x,int y):target(c),dx(x),dy(y),color(c.palette().pig.body) {}
+    // Places authored point (px,py) on screen pixel (x,y). stretch is the height in 1/256.
+    void pose(int x,int y,int px,int py,int cell,int stretch) {
+        posed=true; dx=x; dy=y; pivotX=px; pivotY=py;
+        tall=cell*stretch; wide=cell*(256+(256-stretch)*5/8);
+    }
     void setTextDatum(int) {}
     void setTextSize(int s) { size=s; }
     void setTextColor(uint16_t c) { color=c; }
-    void fillRect(int x,int y,int w,int h,uint16_t c) { target.fillRect(x+dx,y+dy,w,h,c); }
-    void drawChar(char ch,int x,int y) { char s[]={ch,0}; target.text(x+dx,y+dy,s,color,size); }
-    void drawString(const char* s,int x,int y) { target.text(x+dx,y+dy,s,color,size); }
+    void fillRect(int x,int y,int w,int h,uint16_t c) {
+        if(!posed) { target.fillRect(x+dx,y+dy,w,h,c); return; }
+        const int x0=mapX(x), y0=mapY(y);
+        target.fillRect(x0,y0,mapX(x+w)-x0,mapY(y+h)-y0,c);
+    }
+    void drawChar(char ch,int x,int y) {
+        if(posed) { glyph(ch,x,y); return; }
+        char s[]={ch,0}; target.text(x+dx,y+dy,s,color,size);
+    }
+    void drawString(const char* s,int x,int y) {
+        if(posed) { for(int i=0;s[i];++i) glyph(s[i],x+i*6*size,y); return; }
+        target.text(x+dx,y+dy,s,color,size);
+    }
 };
 static constexpr int top_left=0, PX=3;
 static uint32_t renderNow=0;
@@ -79,6 +112,19 @@ static const char** frameFor(uint8_t mood,bool right) {
     const char** l[]={AVATAR_NEUTRAL_L,AVATAR_HAPPY_L,AVATAR_EXCITED_L,AVATAR_HUNTING_L,AVATAR_SLEEPY_L,AVATAR_SAD_L,AVATAR_ANGRY_L};
     const unsigned index=mood<7?static_cast<unsigned>(mood):6u; return right?r[index]:l[index];
 }
+static uint16_t inkFor(const Palette& palette,uint8_t cosmetic,uint32_t hueMs) {
+    const auto& pig = palette.pig;
+    switch (cosmetic) {
+        case 1: return pig.rose;
+        case 2: return pig.ice;
+        case 3: return pig.gold;
+        case 5: {
+            const uint16_t hues[] = {pig.body, pig.rose, pig.gold, pig.green, pig.ice, pig.violet};
+            return hues[(hueMs / 360u) % 6u];
+        }
+        default: return pig.body;
+    }
+}
 static void prepare(const Palette& palette,uint32_t now,bool right,bool walking,bool reducedMotion,uint8_t cosmetic) {
     renderNow=reducedMotion?0:now;
     facingRight=right;
@@ -88,17 +134,17 @@ static void prepare(const Palette& palette,uint32_t now,bool right,bool walking,
     earTwitchActive=!reducedMotion&&(now%9700u)>=9620u;
     sniffFrame=static_cast<uint8_t>((renderNow/100u)%3u);
     background = palette.background;
-    const auto& pig = palette.pig;
-    switch (cosmetic) {
-        case 1: foreground = pig.rose; break;
-        case 2: foreground = pig.ice; break;
-        case 3: foreground = pig.gold; break;
-        case 5: {
-            const uint16_t hues[] = {pig.body, pig.rose, pig.gold, pig.green, pig.ice, pig.violet};
-            foreground = hues[(renderNow / 360u) % 6u];
-            break;
-        }
-        default: foreground = pig.body; break;
+    foreground = inkFor(palette,cosmetic,renderNow);
+}
+// Headwear and wings in the donor's coordinates. headY moves what sits on the head.
+static void accessories(M5Canvas& pen,uint8_t cosmetic,int headY,uint16_t ink) {
+    if(cosmetic==4) { pen.fillRect(27,37+headY,54,6,ink); pen.fillRect(36,25+headY,36,12,ink); }
+    if(cosmetic>=6) for(int i=0;i<3;++i) {
+        const int sx=30+i*24,sy=31-(i==1?6:0)+headY;
+        pen.fillRect(sx,sy-3,3,9,ink); pen.fillRect(sx-3,sy,9,3,ink);
+    }
+    if(cosmetic==7) for(int i=0;i<4;++i) {
+        pen.fillRect(-9-i*3,67-i*3,3,3,ink); pen.fillRect(114+i*3,67-i*3,3,3,ink);
     }
 }
 }
@@ -111,13 +157,7 @@ void drawPig(Canvas& c,int x,int y,uint32_t now,uint8_t mood,bool right,bool wal
     const bool blink=!reducedMotion&&mood!=4&&(now%5300u)>=5267u;
     const bool sniff=!reducedMotion&&walking&&(now%4000u)<600u;
     Avatar::drawFrame(target,frameFor(mood,right),3,blink,right,sniff);
-    const auto ink = c.palette().pig.body;
-    if(cosmetic==4) { c.fillRect(x+27,y-3,54,6,ink); c.fillRect(x+36,y-15,36,12,ink); }
-    if(cosmetic>=6) for(int i=0;i<3;++i) {
-        const int sx=x+30+i*24,sy=y-9-(i==1?6:0);
-        c.fillRect(sx,sy-3,3,9,ink); c.fillRect(sx-3,sy,9,3,ink);
-    }
-    if(cosmetic==7) { c.drawLine(x-9,y+30,x-18,y+18,ink); c.drawLine(x+114,y+30,x+123,y+18,ink); }
+    accessories(target,cosmetic,0,c.palette().pig.body);
 }
 void drawPorkchopGrass(Canvas& c,uint32_t now,bool walking,bool reducedMotion) {
     using namespace porkchop;
@@ -129,3 +169,51 @@ void drawPorkchopGrass(Canvas& c,uint32_t now,bool walking,bool reducedMotion) {
     GrassRenderer::drawGrassNative(target);
 }
 }
+// --- posed sprite begin ---
+namespace warhog::ui {
+// The companion's own poses. The filled lines come from the donor's drawFilledPigLine, placed
+// with its line height, ear drop and tail offset. The legs, stretch and motion are this firmware's.
+void drawPigSprite(Canvas& c,const PigSprite& s,uint32_t hueMs) {
+    using namespace porkchop;
+    constexpr int StartY=40, LineHeight=22, EarDrop=5, CharWidth=18, BellyY=StartY+3*LineHeight+2;
+    const auto& palette=c.palette();
+    const uint16_t fg=inkFor(palette,s.cosmetic,hueMs), bg=palette.background;
+    M5Canvas pen(c,0,0);
+    pen.pose(s.x,s.y,54,BellyY+s.legs,s.cell,s.stretch);
+    if(s.legs) {
+        // Two pairs under the belly. The outer leg of one pair swings with the inner leg of the other.
+        constexpr int LegX[4]={21,30,72,81};
+        for(int i=0;i<4;++i) {
+            const bool lead=i==1||i==2;
+            int shift=0, lift=0;
+            switch(s.gait) {
+                case 1: shift=lead?3:-3; lift=lead?3:0; break;
+                case 3: shift=lead?-3:3; lift=lead?0:3; break;
+                case 4: shift=i<2?-3:3; break;
+                case 5: lift=3; break;
+                default: break;
+            }
+            if(!s.faceRight) shift=-shift;
+            const int length=int(s.legs)-lift;
+            if(length>0) pen.fillRect(LegX[i]+shift,BellyY-1,3,length+1,fg);
+        }
+    }
+    char body[8]="(    )";
+    int bodyX=0;
+    if(s.tail&&s.faceRight) { std::snprintf(body,sizeof(body),"%c(    )",s.tail); bodyX=-CharWidth; }
+    else if(s.tail) std::snprintf(body,sizeof(body),"(    )%c",s.tail);
+    drawFilledPigLine(pen,body,bodyX,StartY+2*LineHeight,fg,bg,2);
+    const int headY=StartY+LineHeight+s.headDrop;
+    // A raised head would leave a slit above the body.
+    if(s.headDrop<0) pen.fillRect(12,headY+LineHeight,81,-s.headDrop,fg);
+    pen.setTextColor(fg);
+    pen.drawChar(s.ears[0],CharWidth,StartY+EarDrop+s.headDrop-s.earLift[0]);
+    pen.drawChar(s.ears[1],4*CharWidth,StartY+EarDrop+s.headDrop-s.earLift[1]);
+    char face[]="(    )";
+    if(s.faceRight) { face[s.eyeForward?2:1]=s.eye; face[3]=s.nose[0]; face[4]=s.nose[1]; }
+    else { face[1]=s.nose[0]; face[2]=s.nose[1]; face[s.eyeForward?3:4]=s.eye; }
+    drawFilledPigLine(pen,face,0,headY,fg,bg,1);
+    accessories(pen,s.cosmetic,s.headDrop-s.hatLift,palette.pig.body);
+}
+}
+// --- posed sprite end ---

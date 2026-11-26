@@ -6,7 +6,9 @@ The 18.40 mm thick [battery enclosure](docs/ENCLOSURE_COMPACT.md) places the 42 
 
 The gamepad enclosure adds a rounded control deck for the Adafruit Mini I²C Gamepad. Its removable bezel exposes the cable between the controller and the GPS board. [Gamepad print files and assembly guide](docs/ENCLOSURE_GAMEPAD.md)
 
-The default **Classic** interface keeps the M5PORKCHOP pig in its original **P1NK `0xF92A` on black**, with rose accents and pale text around it. **Daylight** draws the pig in deep berry on the page’s pale blue-gray background, with navy text and controls. Both schemes use the donor pixel font, expressions and walk cycle. The landscape 320×240 UI uses large page titles, a prominent saved-network total, metric cards, and four touch tabs. Notices and faults appear in a marked strip above the action buttons. Warhog supplies the signals-sergeant commentary. His rank exceeds his antenna. [Voice and UI contract](docs/UI_VOICE.md)
+The default **Classic** interface keeps the M5PORKCHOP pig in its original **P1NK `0xF92A` on black**, with rose accents and pale text around it. **Daylight** draws the pig in deep berry on the page’s pale blue-gray background, with navy text and controls. Both schemes use the donor pixel font and expressions. The landscape 320×240 UI uses large page titles, a prominent saved-network total, metric cards, and four touch tabs. Notices and faults appear in a marked strip above the action buttons.
+
+Sgt. Warhog lives in a window of his own on **RECON** and **WARHOG**. Scenery rolls past as he walks, he has enough weight to squash when he lands, and he comments on the survey in a comic balloon. His rank exceeds his antenna. [Voice and UI contract](docs/UI_VOICE.md)
 
 ## Daily use
 
@@ -22,7 +24,9 @@ By default the screen sleeps after **60 seconds** without touch. Surveying, GPS 
 
 Open **COMMS → Edit Settings → Display** to preview either scheme, adjust brightness in five-percentage-point steps, or choose when the screen sleeps. The choices are **30 sec**, **1 min**, **5 min**, and **Always on**. Choose **Back / Keep Edits → Save Changes** to apply the timeout immediately and keep the settings after reboot. Discarding the draft restores the saved display settings.
 
-The pig reacts to discoveries and movement, rests when quiet, and responds to a tap. These animation timers never limit scanning or rewards. There is no offline neglect penalty.
+The sergeant keeps himself busy in his window. He patrols, sniffs, peeks around the frame, wanders off toward the horizon, comes up to the glass and now and then falls over. A new network startles him, a level sends him spinning, and when the GPS reports movement he sets off at your pace through changing country. Left alone for four minutes he dozes off until the next network or tap. Tap his window to poke him. He tolerates about six.
+
+He talks in a balloon, a beat at a time, about what the survey is doing: a line or two a minute. The captions and notices still carry the facts. None of this limits scanning or rewards, there is no offline neglect penalty, and **Reduced motion** parks him in one still pose and keeps him quiet.
 
 **RECON → SPECTRUM** opens the raw-I/Q instrument. It takes exclusive control of the C5 radio in a second bootable image. Returning to Recon restores the survey's running or paused state and starts the GPS reader again. The instrument displays burst spectra in dBFS across a selectable slice of the 2.4 or 5 GHz band. Both images are included in the standard build. [Controls, measurement limits and feature plan](docs/SPECTRUM_ANALYSER.md)
 
@@ -47,7 +51,7 @@ For GPS, operating country and other hardware settings, copy [config/warhog.exam
 | `brightness` | Backlight drive from 5–100 percent, default 75. Adjustable on the Display screen. |
 | `daylight` | Set to `true` for the light display scheme. Defaults to `false` (Classic). |
 | `screen_timeout_seconds` | Seconds of inactivity before sleep. Set to 1–3600, or 0 for always on. Default 60. The Display screen shows a custom SD value until you select a preset. |
-| `reduced_motion` | Stops decorative animation |
+| `reduced_motion` | Parks the sergeant in one still pose: no routines, no scrolling scenery and no balloon |
 
 Credentials are plaintext on your removable SD card, including configuration recovery files. They are not printed to logs. The example has no credentials and the local config path is ignored by Git. HTTPS uses the ESP-IDF CA bundle with clock validation. Failed saves retain the editor draft and leave the active settings unchanged. Non-ASCII imported SSIDs retain their UTF-8 bytes for connection and sharing; the small panel font displays unsupported characters as `?`, and the keyboard enters printable ASCII.
 
@@ -102,11 +106,12 @@ cmake --build build-host -j4
 ctest --test-dir build-host --output-on-failure
 ./build-host/components/warhog_ui/warhog_ui_preview output/ui
 ./build-host/components/warhog_ui/spectrum_preview output/ui
+./build-host/components/warhog_ui/sarge_preview output/ui
 python3 tools/ui_preview.py output/ui
 python3 tools/verify_porkchop.py /path/to/m5porkchop
 ```
 
-Open `output/ui/index.html` to compare the same firmware screens, spectrum instrument, walking animation, seven expressions and eight cosmetic looks in Classic and Daylight. The screen previews use synthetic telemetry. [Renderer provenance](components/warhog_ui/PROVENANCE.md)
+Open `output/ui/index.html` to compare the same firmware screens, spectrum instrument, seven expressions and eight cosmetic looks in Classic and Daylight. The page starts with two animated reels of the sergeant in his windows, followed by frame-by-frame sheets of each routine and each kind of country. The previews use synthetic telemetry, and the routines in the reels and sheets were requested for the preview. `verify_porkchop.py` needs the donor checkout at the pinned revision. Its header says how to check against a newer checkout. [Renderer provenance](components/warhog_ui/PROVENANCE.md)
 
 ## Delivery boundary
 
