@@ -43,14 +43,24 @@ void expectCommand(const Pixels& pixels, const char* command, const Palette& pal
     }
 }
 
-void expectBannerSuffix(const Pixels& pixels, const Palette& palette) {
-    constexpr int x = 214, y = 46, width = 24, height = 40;
-    Pixels expected(width * height, palette.background);
-    Canvas suffix(expected.data(), width, height);
-    suffix.text(0, 78 - y, "OS", palette.accent);
-    for (int row = 0; row < height; ++row) {
-        const auto start = expected.begin() + row * width;
-        assert(std::equal(start, start + width, pixels.begin() + 1 + x + (y + row) * Width));
+void expectWordmark(const Pixels& pixels, const Palette& palette) {
+    constexpr int glyphWidth = 47, glyphHeight = 7;
+    Pixels glyphs(glyphWidth * glyphHeight, palette.background);
+    Canvas reference(glyphs.data(), glyphWidth, glyphHeight);
+    reference.text(0, 0, "urboar", palette.text);
+    reference.text(36, 0, "OS", palette.accent);
+    // Check each pixel in the header to the left of the independently rotating logo.
+    constexpr int left = 18, top = 52, width = 207, height = 34;
+    for (int y = 0; y < 108; ++y) {
+        for (int x = 0; x < 232; ++x) {
+            auto expected = palette.background;
+            if (x >= left && x < left + width && y >= top && y < top + height) {
+                const int col = ((x - left) * 2 + 1) * glyphWidth / (2 * width);
+                const int row = ((y - top) * 2 + 1) * glyphHeight / (2 * height);
+                expected = reference.readPixel(col, row);
+            }
+            assert(pixels[1 + y * Width + x] == expected);
+        }
     }
 }
 
@@ -159,8 +169,8 @@ void displayModes() {
         const auto wardrivePrompt = render(wardrive, Working, 0, true, daylight);
         const auto spectrumPrompt = render(spectrum, Working, 0, true, daylight);
         const auto& palette = daylight ? Daylight : Classic;
-        expectBannerSuffix(wardrivePrompt, palette);
-        expectBannerSuffix(spectrumPrompt, palette);
+        expectWordmark(wardrivePrompt, palette);
+        expectWordmark(spectrumPrompt, palette);
         expectBootLogo(wardrivePrompt, palette, 0, 0);
         expectBootLogo(spectrumPrompt, palette, 0, 0);
         expectCommand(wardrivePrompt, "urboarOS wardrive", palette);

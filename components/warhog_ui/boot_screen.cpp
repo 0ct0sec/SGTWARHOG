@@ -11,15 +11,29 @@ constexpr uint32_t ChewFrameMs = 128;
 constexpr uint32_t RevolutionMs = 10 * UrboarLogoFrameCount * ChewFrameMs;
 constexpr int Left = 16;
 constexpr int BarCells = 46;
-constexpr int SuffixColumn = 33;
 
-const char* const Banner[] = {
-    R"(            _)",
-    R"(           | |)",
-    R"( _  _  _ _ | |__  ___  __ _  _ _)",
-    R"(| || || '_|| '_ \/ _ \/ _` || '_|)",
-    R"( \_,_||_|  |_.__/\___/\__,_||_|)",
-};
+void drawWordmark(Canvas& canvas) {
+    constexpr char name[] = "urboarOS";
+    constexpr int length = sizeof(name) - 1;
+    constexpr int columns = length * 6 - 1; // No trailing character spacing.
+    // Map the native glyph grid to the previous banner's visible footprint.
+    constexpr auto xEdge = [](int column) { return 18 + (column * 207 + columns / 2) / columns; };
+    constexpr auto yEdge = [](int row) { return 52 + (row * 34 + 3) / 7; };
+    for (int i = 0; i < length; ++i) {
+        const auto color = i < 6 ? canvas.palette().text : canvas.palette().accent;
+        for (int col = 0; col < 5; ++col) {
+            const auto bits = fontColumn(name[i], col);
+            const int column = i * 6 + col;
+            const int x = xEdge(column);
+            for (int row = 0; row < 7; ++row) {
+                if (bits & (1u << row)) {
+                    const int y = yEdge(row);
+                    canvas.fillRect(x, y, xEdge(column + 1) - x, yEdge(row + 1) - y, color);
+                }
+            }
+        }
+    }
+}
 
 const char* mark(BootResult result) {
     switch (result) {
@@ -39,12 +53,7 @@ void BootScreen::render(Canvas& canvas, BootStatus status, uint32_t nowMs, bool 
     const auto motionMs = reducedMotion ? 0u : elapsed;
     const auto angle = uint16_t((motionMs % RevolutionMs) * 65536u / RevolutionMs);
     drawUrboarLogo(canvas, 272, 64, motionMs / ChewFrameMs, angle, ink.text);
-    int y = 46;
-    for (const char* row : Banner) {
-        canvas.text(Left, y, row, ink.text);
-        y += 8;
-    }
-    canvas.text(Left + SuffixColumn * 6, y - 8, "OS", ink.accent);
+    drawWordmark(canvas);
 
     const char* command = mode_ == BootMode::Wardrive ? "urboarOS wardrive" : "urboarOS spectrum";
     const auto length = std::strlen(command);
