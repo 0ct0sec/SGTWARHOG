@@ -10,7 +10,7 @@ namespace warhog::ui {
 namespace {
 constexpr int X = 37, LastX = X + spectrum::Columns - 1;
 constexpr int TraceTop = 51, TraceBottom = 108, WaterY = 114;
-constexpr int IsoX = 35, IsoWidth = 216, IsoY = 144;
+constexpr int IsoX = 35, IsoWidth = 216, IsoY = 144, IsoRows = 24;
 constexpr int SweepX = 179, ExitX = 247, ExitH = 36, FootY = 200;
 constexpr int SweepBottom = 139, HighBandX = 84, PauseX = 160, TraceButtonX = 240;
 constexpr int StatusY = 185, SetupStatusY = 38;
@@ -26,13 +26,45 @@ static_assert(IsoWidth + 1 <= spectrum::Columns);
 // Plot toolbar edges. Each label keeps the same clearance, so the widths follow the words.
 constexpr int Tool[] = {0, 70, 140, 222, Width};
 constexpr int ArmX = 271;
-constexpr auto waterfallRamp(const Palette& palette) {
-    std::array<uint16_t, 16> ramp{};
-    for (int i = 0; i < 16; ++i) ramp[i] = lerp565<15>(palette.panel, palette.accent, i);
+using HeatRamp = std::array<uint16_t, 16>;
+constexpr HeatRamp heatRamp(uint16_t floor, uint16_t cool, uint16_t warm, uint16_t hot) {
+    HeatRamp ramp{};
+    for (int i = 0; i <= 5; ++i) {
+        ramp[i] = lerp565<5>(floor, cool, i);
+        ramp[5 + i] = lerp565<5>(cool, warm, i);
+        ramp[10 + i] = lerp565<5>(warm, hot, i);
+    }
     return ramp;
 }
-constexpr auto ClassicRamp = waterfallRamp(Classic);
-constexpr auto DaylightRamp = waterfallRamp(Daylight);
+// Indigo through rose to amber on black. On the light panel, strong signals darken to wine.
+constexpr auto ClassicRamp = heatRamp(Classic.panel, 0x3A54, 0xCA4F, 0xFEEE);
+constexpr auto DaylightRamp = heatRamp(Daylight.panel, 0x95DA, 0xAB0F, 0x68E5);
+const HeatRamp& heatColors(const Canvas& c) {
+    return &c.palette() == &Daylight ? DaylightRamp : ClassicRamp;
+}
+// Paint horizontal spans in framebuffer order. A missing sweep column has its
+// ridge below the plot, so it cannot join the spans on either side of a gap.
+template<size_t N>
+void fillSpectrum(Canvas& c, const std::array<uint8_t, N>& ridge, int left, int top, int bottom) {
+    const auto& heat = heatColors(c);
+    const int highest = *std::min_element(ridge.begin(), ridge.end());
+    for (int y = bottom; y > highest; --y) {
+        const auto ink = heat[(bottom - y) * 15 / (bottom - top)];
+        for (size_t i = 0; i < N;) {
+            while (i < N && ridge[i] >= y) ++i;
+            const auto start = i;
+            while (i < N && ridge[i] < y) ++i;
+            if (i > start) c.fillRect(left + start, y, i - start, 1, ink);
+        }
+    }
+}
+void heatKey(Canvas& c, int y, int height) {
+    const auto& heat = heatColors(c);
+    for (int dy = 0; dy < height; ++dy)
+        c.fillRect(300, y + dy, 6, 1, heat[(height - 1 - dy) * 15 / (height - 1)]);
+    c.text(308, y, "HI", c.palette().secondary);
+    c.text(308, y + height - 8, "LO", c.palette().secondary);
+}
 template<size_t N>
 int cycle(int current, const int (&choices)[N]) {
     const auto it = std::find(std::begin(choices), std::end(choices), current);
@@ -76,7 +108,8 @@ void grid(Canvas& c, int bottom, int floorDb) {
         char tick[16];
         std::snprintf(tick, sizeof(tick), "%d", i * floorDb / 3);
         c.text(X - 3 - int(std::strlen(tick)) * 6, y - 3, tick, p.secondary);
-        c.drawLine(X, y, LastX, y, guide);
+        c.drawLine(X - 2, y, X, y, p.edge);
+        for (int x = X + 1; x <= LastX; x += 4) c.drawPixel(x, y, guide);
     }
     for (int i = 0; i <= 4; ++i) {
         const int x = X + i * (spectrum::Columns - 1) / 4;
@@ -168,6 +201,13 @@ int SpectrumUi::level(int db, int height) const {
 void SpectrumUi::drawTrace(Canvas& c) const {
     const auto& p = c.palette();
     constexpr int h = TraceBottom - TraceTop;
+    std::array<uint8_t, spectrum::Columns> ridge;
+    if (rows_) {
+        const auto& frame = row(markerAge_);
+        for (int i = 0; i < spectrum::Columns; ++i)
+            ridge[i] = TraceBottom - level(frame.dbfs[i], h);
+        fillSpectrum(c, ridge, X, TraceTop, TraceBottom);
+    }
     grid(c, TraceBottom, floorDb_);
     if (triggerDbfs_) {
         const int y = TraceBottom - level(triggerDbfs_, h);
@@ -175,17 +215,16 @@ void SpectrumUi::drawTrace(Canvas& c) const {
     }
     if (rows_) {
         const auto& frame = row(markerAge_);
-        const auto curve = [&](const int8_t* values, bool held) {
-            int previous = TraceBottom - level(values[0], h);
+        if (hold_) {
+            int previous = TraceBottom - level(maximum_[0], h);
             for (int i = 1; i < spectrum::Columns; ++i) {
-                const int y = TraceBottom - level(values[i], h);
-                if (held) holdSegment(c, X + i - 1, previous, X + i, y);
-                else c.drawLine(X + i - 1, previous, X + i, y, p.accent);
+                const int y = TraceBottom - level(maximum_[i], h);
+                holdSegment(c, X + i - 1, previous, X + i, y);
                 previous = y;
             }
-        };
-        if (hold_) curve(maximum_.data(), true);
-        curve(frame.dbfs, false);
+        }
+        for (int i = 1; i < spectrum::Columns; ++i)
+            c.drawLine(X + i - 1, ridge[i - 1], X + i, ridge[i], p.text);
         if (frame.hasPeak) {
             const int peak = peakColumn(frame.peakOffsetHz);
             for (unsigned i = 0; i < std::min(frame.peakCount, unsigned(spectrum::MaxPeaks)); ++i) {
@@ -200,7 +239,7 @@ void SpectrumUi::drawTrace(Canvas& c) const {
             }
         }
     }
-    const auto& heat = &p == &Daylight ? DaylightRamp : ClassicRamp;
+    const auto& heat = heatColors(c);
     for (int age = 0; age < rows_; ++age) {
         const auto& values = row(age).dbfs;
         for (int i = 0; i < spectrum::Columns; ++i)
@@ -208,8 +247,13 @@ void SpectrumUi::drawTrace(Canvas& c) const {
         if (gapBefore_[(next_ + Depth - 1 - age) % Depth])
             c.fillRect(X - 6, WaterY + age, 5, 1, p.text);
     }
-    for (int y = 0; y < Depth; ++y)
-        c.fillRect(300, WaterY + y, 6, 1, heat[15 - y * 15 / (Depth - 1)]);
+    if (rows_) c.text(6, WaterY, "NOW", p.secondary);
+    if (rows_ >= 16) {
+        char age[16];
+        std::snprintf(age, sizeof(age), "-%d", rows_ - 1);
+        c.text(6, WaterY + rows_ - 8, age, p.muted);
+    }
+    heatKey(c, WaterY, Depth);
     if (marker_ >= 0 && rows_) {
         for (int y = TraceTop; y < WaterY + Depth; y += 4)
             c.drawPixel(X + marker_, y, p.text);
@@ -225,32 +269,37 @@ void SpectrumUi::drawTrace(Canvas& c) const {
 
 void SpectrumUi::drawHistory(Canvas& c) const {
     const auto& p = c.palette();
-    constexpr int h = 40, traces = 24;
+    constexpr int h = 40;
     // Front to back. Clipping older ridges against nearer silhouettes keeps
     // crossing traces legible without allocating an auxiliary framebuffer.
     std::array<int16_t, Width> horizon;
     horizon.fill(Height);
     c.drawLine(IsoX, IsoY, IsoX + IsoWidth, IsoY, p.edge);
-    c.drawLine(IsoX, IsoY, IsoX + 2 * (traces - 1), IsoY - 2 * (traces - 1), p.edge);
-    c.drawLine(IsoX + IsoWidth, IsoY, IsoX + IsoWidth + 2 * (traces - 1),
-               IsoY - 2 * (traces - 1), p.edge);
-    for (int age = 0; age < std::min(rows_, traces); ++age) {
+    c.drawLine(IsoX, IsoY, IsoX + 2 * (IsoRows - 1), IsoY - 2 * (IsoRows - 1), p.edge);
+    c.drawLine(IsoX + IsoWidth, IsoY, IsoX + IsoWidth + 2 * (IsoRows - 1),
+               IsoY - 2 * (IsoRows - 1), p.edge);
+    for (int age = 0; age < std::min(rows_, IsoRows); ++age) {
         const auto& values = row(age).dbfs;
         const int base = IsoY - age * 2;
         if (gapBefore_[(next_ + Depth - 1 - age) % Depth])
             c.fillRect(IsoX + IsoWidth + age * 2 + 2, base, 5, 1, p.text);
-        int previous = base - level(values[0], h);
+        std::array<uint8_t, IsoWidth + 1> ridge;
         for (int dx = 0; dx <= IsoWidth; ++dx) {
             // Preserve a one-column spike when compressing onto the front edge.
             const int first = isoColumnStart(dx);
             const int past = isoColumnStart(dx + 1);
             const int db = *std::max_element(values + first, values + past);
-            const int y = base - level(db, h);
+            ridge[dx] = base - level(db, h);
+        }
+        if (age == 0) fillSpectrum(c, ridge, IsoX, IsoY - h, IsoY);
+        int previous = ridge.front();
+        for (int dx = 0; dx <= IsoWidth; ++dx) {
+            const int y = ridge[dx];
             const int x = IsoX + dx + age * 2;
             const int top = std::min(previous, y);
             const int bottom = std::min(std::max(previous, y), int(horizon[x]) - 1);
             if (top <= bottom)
-                c.drawLine(x, top, x, bottom, age == 0 ? p.accent : age % 4 == 0 ? p.secondary : p.edge);
+                c.drawLine(x, top, x, bottom, age == 0 ? p.text : age % 4 == 0 ? p.secondary : p.edge);
             horizon[x] = std::min(horizon[x], int16_t(y));
             previous = y;
         }
@@ -277,6 +326,7 @@ void SpectrumUi::drawHistory(Canvas& c) const {
     }
     c.text(theme::Margin, 51, "PAST", p.muted);
     c.text(theme::Margin, 136, "NOW", p.text);
+    heatKey(c, 62, Depth);
     axis(c, IsoX, IsoWidth, settings_.centerMHz, settings_.rateMHz);
 }
 
@@ -392,21 +442,22 @@ void SpectrumUi::drawSweep(Canvas& c) const {
     if (frozen()) theme::drawBadge(c, 308, 37, "PAUSED");
     else theme::drawMeter(c, 233, 40, 75, 100 * sweep_.dwellIndex() / sweep_.dwellCount(), true);
 
-    grid(c, SweepBottom, floorDb_);
-    // The strip shows measured coverage. Break the trace at unobserved columns.
-    c.fillRect(X, SweepBottom + 4, spectrum::Columns, 3, p.edge);
-    int previousY = 0;
+    constexpr uint8_t missing = SweepBottom + 1;
+    std::array<uint8_t, spectrum::Columns> ridge;
     for (int i = 0; i < spectrum::Columns; ++i) {
         const auto& col = sweep_.column(i);
-        if (!col.frequencyKHz) {
-            previousY = 0;
-            continue;
-        }
-        const int y = SweepBottom - level(col.dbfs, SweepBottom - TraceTop);
-        if (previousY) c.drawLine(X + i - 1, previousY, X + i, y, p.accent);
-        else c.drawPixel(X + i, y, p.accent);
+        ridge[i] = col.frequencyKHz ? SweepBottom - level(col.dbfs, SweepBottom - TraceTop) : missing;
+    }
+    fillSpectrum(c, ridge, X, TraceTop, SweepBottom);
+    grid(c, SweepBottom, floorDb_);
+    heatKey(c, TraceTop, SweepBottom - TraceTop + 1);
+    // The strip shows measured coverage. Break the trace at unobserved columns.
+    c.fillRect(X, SweepBottom + 4, spectrum::Columns, 3, p.edge);
+    for (int i = 0; i < spectrum::Columns; ++i) {
+        if (ridge[i] == missing) continue;
+        if (i && ridge[i - 1] != missing) c.drawLine(X + i - 1, ridge[i - 1], X + i, ridge[i], p.text);
+        else c.drawPixel(X + i, ridge[i], p.text);
         c.fillRect(X + i, SweepBottom + 4, 1, 3, p.secondary);
-        previousY = y;
     }
     std::snprintf(label, sizeof(label), "%d", sweep_.lowMHz());
     centered(c, X, 149, label, p.secondary);
@@ -452,15 +503,20 @@ void SpectrumUi::render(Canvas& c) const {
         return;
     }
     button(c, SweepX, 0, ExitX - SweepX, ExitH, "SWEEP");
-    theme::drawHeading(c, setup_ ? "RF SETUP" : iso_ ? "ISO HISTORY" : "SPECTRUM", 18);
     char label[48];
-    std::snprintf(label, sizeof(label), "%d MHz  %d MS/s  FFT %d",
-                  settings_.centerMHz, settings_.rateMHz, settings_.fftSize);
-    c.text(theme::Margin, 5, label, p.muted);
     if (setup_) {
+        std::snprintf(label, sizeof(label), "%d MHz  %d MS/s  FFT %d",
+                      settings_.centerMHz, settings_.rateMHz, settings_.fftSize);
+        c.text(theme::Margin, 5, label, p.muted);
+        theme::drawHeading(c, "RF SETUP", 18);
         drawSetup(c);
         return;
     }
+    std::snprintf(label, sizeof(label), "%s %d MS/s FFT %d", iso_ ? "ISO HISTORY" : "SPECTRUM",
+                  settings_.rateMHz, settings_.fftSize);
+    c.text(theme::Margin, 5, label, p.muted);
+    std::snprintf(label, sizeof(label), "%d MHz", settings_.centerMHz);
+    theme::drawHeading(c, label, 18);
     c.text(theme::Margin, 39, "dBFS", p.secondary);
     if (capture_ == Capture::Triggered) theme::drawBadge(c, 100, 37, "TRIGGERED");
     else if (frozen()) theme::drawBadge(c, 82, 37, "FROZEN");
@@ -472,7 +528,11 @@ void SpectrumUi::render(Canvas& c) const {
     if (triggerDbfs_) {
         std::snprintf(label, sizeof(label), "TRIG %d dBFS", triggerDbfs_);
         c.text(222, 39, label, p.secondary);
-    } else c.text(222, 39, iso_ ? "NEWEST IN FRONT" : "NEWEST AT TOP", p.muted);
+    } else {
+        const int capacity = iso_ ? IsoRows : Depth;
+        std::snprintf(label, sizeof(label), "%d/%d BURSTS", std::min(rows_, capacity), capacity);
+        c.text(222, 39, label, p.muted);
+    }
     if (iso_) drawHistory(c); else drawTrace(c);
     drawReadouts(c);
     const char* const tools[] = {"TUNE", iso_ ? "TRACE" : "ISO", frozen() ? "RESUME" : "FREEZE"};

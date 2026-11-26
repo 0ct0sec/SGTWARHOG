@@ -41,8 +41,9 @@ static void render(const fs::path& path, bool daylight) {
     auto makeIq = [&](auto addTones) {
         for (unsigned i = 0; i < iq.size(); ++i) {
             double real = noise(generator), imag = noise(generator);
-            auto addTone = [&](double bin, double amplitude) {
-                const double phase = tau * i * bin / iq.size();
+            auto addTone = [&](double bin, double amplitude, double sweepBins = 0.0) {
+                const double t = double(i) / iq.size();
+                const double phase = tau * t * (bin + 0.5 * sweepBins * t);
                 real += amplitude * std::cos(phase);
                 imag += amplitude * std::sin(phase);
             };
@@ -57,6 +58,8 @@ static void render(const fs::path& path, bool daylight) {
             addTone(-105.3, 84);
             addTone(-45 + burst * 2.75, 118 * overdrive);
             addTone(87.9, burst % 12 < 6 ? 155 : 12);
+            // A linear chirp gives the heat fill a broad shoulder beside the narrow carriers.
+            addTone(-205, 135, 80);
         });
         if (!fft.process(iq.data(), iq.size(), 20000000u, frame)) throw std::runtime_error("Invalid fixture");
         screen.ingest(frame);

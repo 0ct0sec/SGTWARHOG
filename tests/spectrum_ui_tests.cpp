@@ -2,8 +2,10 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <iostream>
 #include <set>
 
@@ -13,6 +15,9 @@ using ui::SpectrumUi;
 
 namespace {
 using Pixels = std::array<uint16_t, ui::Width * ui::Height + 2>;
+uint16_t pixelAt(const Pixels& pixels, int x, int y) {
+    return pixels[1 + y * ui::Width + x];
+}
 Pixels render(const SpectrumUi& screen, bool daylight = false) {
     Pixels pixels{};
     pixels.front() = pixels.back() = 0x1234;
@@ -106,24 +111,76 @@ void waterfallScale() {
         const auto pixels = render(s, daylight);
         const auto at = [&](int x, int y) { return pixels[1 + y * ui::Width + x]; };
         assert(at(37, 114) == p.panel);
-        assert(at(52, 114) == p.accent);
+        assert(at(52, 114) != p.panel && at(52, 114) != p.text);
         assert(at(37, 115) == p.background); // No older burst in this row.
-        // Each channel moves toward the accent, so a stronger signal can never
-        // reverse the ramp on the display. Every adjacent level is distinct.
+        // Relative luminance should stay ordered as the thermal ramp changes hue.
+        auto luminance = [](uint16_t rgb) {
+            auto linear = [](double channel) {
+                return channel <= 0.04045 ? channel / 12.92 : std::pow((channel + 0.055) / 1.055, 2.4);
+            };
+            return 0.2126 * linear((rgb >> 11) / 31.0) + 0.7152 * linear(((rgb >> 5) & 63) / 63.0) +
+                   0.0722 * linear((rgb & 31) / 31.0);
+        };
         for (int level = 1; level < 16; ++level) {
-            const auto previous = at(36 + level, 114);
-            const auto current = at(37 + level, 114);
-            assert(previous != current);
-            for (int channel : {0xf800, 0x07e0, 0x001f}) {
-                if (daylight) assert((current & channel) <= (previous & channel));
-                else assert((current & channel) >= (previous & channel));
-            }
+            const auto previous = luminance(at(36 + level, 114));
+            const auto current = luminance(at(37 + level, 114));
+            assert(daylight ? current < previous : current > previous);
         }
         for (int dy = 0; dy < 32; ++dy) {
-            const int level = 15 - dy * 15 / 31;
+            const int level = (31 - dy) * 15 / 31;
             assert(at(300, 114 + dy) == at(37 + level, 114));
         }
     }
+}
+void expectHeatRise(const Pixels& pixels, int x, std::initializer_list<int> heights,
+                    const std::array<uint16_t, 16>& ramp) {
+    auto previous = ramp.end();
+    for (int y : heights) {
+        const auto found = std::find(ramp.begin(), ramp.end(), pixelAt(pixels, x, y));
+        assert(found != ramp.end());
+        assert(previous == ramp.end() || found > previous);
+        previous = found;
+    }
+}
+void traceHeatFill() {
+    constexpr int x = 37 + 80;
+    SpectrumUi screen;
+    auto burst = signal(255, 12);
+    for (int level = 0; level < 16; ++level) burst.dbfs[level] = int8_t(-90 + level * 6);
+    std::fill_n(burst.dbfs + 75, 11, -12);
+    screen.ingest(burst);
+    for (bool daylight : {false, true}) {
+        const auto& p = daylight ? ui::Daylight : ui::Classic;
+        const auto pixels = render(screen, daylight);
+        // Read the 16 displayed waterfall colors in order of increasing dBFS.
+        std::array<uint16_t, 16> ramp{};
+        for (int level = 0; level < 16; ++level) ramp[level] = pixelAt(pixels, 37 + level, 114);
+        expectHeatRise(pixels, x, {103, 87, 74, 63}, ramp);
+        // A flat plateau makes the full live contour and its background unambiguous.
+        assert(pixelAt(pixels, x, 59) == p.text);
+        assert(pixelAt(pixels, x, 55) == pixelAt(pixels, x + 20, 55));
+        assert(pixelAt(pixels, x, 87) != pixelAt(pixels, x + 20, 87));
+
+        screen.touch(105, 226); // The same burst is the front ridge in ISO.
+        const auto iso = render(screen, daylight);
+        constexpr int isoX = 103;
+        expectHeatRise(iso, isoX, {139, 126, 116}, ramp);
+        assert(pixelAt(iso, isoX, 110) == p.text);
+        assert(pixelAt(iso, isoX, 105) == pixelAt(iso, isoX + 20, 105));
+        screen.touch(105, 226);
+    }
+
+    screen.touch(270, 226); // Keep the high plateau in max hold as the live level falls.
+    std::fill_n(burst.dbfs + 75, 11, -72);
+    screen.ingest(burst);
+    const auto live = render(screen);
+    assert(pixelAt(live, x, 74) == pixelAt(live, x + 20, 74));
+    screen.touch(195, 226);
+    screen.touch(x + 25, 115); // Inspect the earlier burst, clear of the sampled column.
+    const auto older = render(screen);
+    assert(pixelAt(older, x, 74) != pixelAt(older, x + 20, 74));
+    assert(pixelAt(older, x, 114) == pixelAt(live, x, 114));
+    assert(pixelAt(older, x, 115) == pixelAt(live, x, 115));
 }
 void controlsAndErrorRecovery() {
     SpectrumUi s;
@@ -458,6 +515,34 @@ void sweepPeakAtPlotEdge() {
     assert(s.touch(34, 46) == SpectrumAction::Reconfigure); // Outer tip of the peak chevron.
     assert(!s.sweeping() && s.settings().centerMHz == 2401);
 }
+void sweepHeatCoverage() {
+    SpectrumUi empty, sampled;
+    empty.touch(210, 15);
+    sampled.touch(210, 15);
+    spectrum::Sweep::Dwell dwell;
+    dwell.fill(0.1f); // Two measured regions at -10 dBFS with a gap between them.
+    sampled.finishSweepDwell(&dwell, 10);
+    sampled.finishSweepDwell(nullptr, 20);
+    sampled.finishSweepDwell(nullptr, 30);
+    sampled.finishSweepDwell(&dwell, 40);
+    assert(sampled.sweep().column(20).frequencyKHz && !sampled.sweep().column(40).frequencyKHz);
+    assert(sampled.sweep().column(60).frequencyKHz);
+    for (bool daylight : {false, true}) {
+        const auto blank = render(empty, daylight);
+        const auto view = render(sampled, daylight);
+        for (int col : {20, 60}) {
+            const int x = 37 + col;
+            assert(pixelAt(view, x, 82) != pixelAt(blank, x, 82));
+            assert(pixelAt(view, x, 120) != pixelAt(blank, x, 120));
+            assert(pixelAt(view, x, 82) != pixelAt(view, x, 120));
+        }
+        for (int col = 0; col < spectrum::Columns; ++col) {
+            if (sampled.sweep().column(col).frequencyKHz) continue;
+            for (int y = 64; y < 139; ++y)
+                assert(pixelAt(view, 37 + col, y) == pixelAt(blank, 37 + col, y));
+        }
+    }
+}
 void shownTimeFollowsVisiblePass() {
     SpectrumUi s;
     s.touch(210, 15);
@@ -515,6 +600,7 @@ void emptyAndHeldReadouts() {
 int main() {
     historyAndMarkers();
     waterfallScale();
+    traceHeatFill();
     controlsAndErrorRecovery();
     rankedPeaks();
     isoMarkerAndFrozenFault();
@@ -525,6 +611,7 @@ int main() {
     sweepPeakDrillDown(false);
     sweepPeakDrillDown(true);
     sweepPeakAtPlotEdge();
+    sweepHeatCoverage();
     shownTimeFollowsVisiblePass();
     emptyAndHeldReadouts();
     std::cout << "Spectrum UI controls, markers, capture history, trigger, sweep and peak drill-down passed\n";
