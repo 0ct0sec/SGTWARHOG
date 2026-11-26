@@ -41,15 +41,16 @@ void tones(Processor &dsp) {
             near(out.peakDbfs, -6.0206, tone == std::round(tone) ? 0.02 : 1.0);
             const int peakBin = static_cast<int>(std::round(tone)) + n / 2;
             near(out.dbfs[peakBin * Columns / n], out.peakDbfs, 0.51);
+            assert(out.binInColumn[peakBin * Columns / n] == peakBin % (n / Columns));
             assert(out.dbfs[(n - peakBin) * Columns / n] < -55);
         }
     }
 }
 
+template<unsigned n>
 void compareReferenceDft(Processor &dsp) {
     // Compare every displayed column against a double-precision direct DFT of
     // quantized broadband input, including the bins folded into each pixel.
-    constexpr unsigned n = 512;
     std::array<std::complex<double>, n> samples;
     std::array<uint32_t, n> words;
     uint32_t random = 0x45535043;
@@ -68,17 +69,46 @@ void compareReferenceDft(Processor &dsp) {
         samples[i] = (samples[i] - mean) * (0.5 - 0.5 * std::cos(Tau * i / n));
     Frame out{};
     assert(dsp.process(words.data(), n, Rate, out));
-    assert(out.hasPeak && out.peakCount == 0); // Seeded broadband noise has a maximum, no lines.
+    assert(out.hasPeak);
+    if (n == 512)
+        assert(out.peakCount == 0); // This seeded burst has a maximum, no lines.
+    std::array<double, n> binPower;
     for (int col = 0; col < Columns; ++col) {
-        double power = 0;
+        const unsigned first = col * (n / Columns);
         for (unsigned j = 0; j < n / Columns; ++j) {
             const int bin = (col - Columns / 2) * int(n / Columns) + int(j);
             std::complex<double> sum{};
             for (unsigned t = 0; t < n; ++t)
                 sum += samples[t] * std::polar(1.0, -Tau * bin * t / n);
-            power = std::max(power, std::norm(sum * (2.0 / (512.0 * n))));
+            binPower[first + j] = std::norm(sum * (2.0 / (512.0 * n)));
         }
-        near(out.dbfs[col], 10.0 * std::log10(power), 0.501);
+        const auto begin = binPower.begin() + first;
+        const auto strongest = std::max_element(begin, begin + n / Columns);
+        near(out.dbfs[col], 10.0 * std::log10(*strongest), 0.501);
+        assert(out.binInColumn[col] == strongest - begin);
+    }
+    std::sort(binPower.begin(), binPower.end());
+    near(out.medianDbfs, 10.0 * std::log10((binPower[n / 2 - 1] + binPower[n / 2]) / 2), .001);
+}
+
+void nyquistEdges(Processor &dsp) {
+    std::array<uint32_t, 1024> words;
+    for (unsigned n : {256u, 512u, 1024u}) {
+        const double half = n / 2.0;
+        for (double bin : {-half, -half + 0.25, half - 0.25, half - 1.0}) {
+            for (unsigned i = 0; i < n; ++i) {
+                const auto tone = std::polar(256.0, Tau * bin * i / n);
+                words[i] = pack(std::lround(tone.real()), std::lround(tone.imag()));
+            }
+            Frame out{};
+            assert(dsp.process(words.data(), n, Rate, out));
+            near(out.peakOffsetHz / out.binHz, bin, 0.025);
+            // A tone just below +Fs/2 peaks in native bin -Fs/2.
+            const unsigned shiftedBin = (std::lround(bin) + n / 2) % n;
+            const unsigned width = n / Columns;
+            assert(out.binInColumn[shiftedBin / width] == shiftedBin % width);
+            near(out.dbfs[shiftedBin / width], out.peakDbfs, 0.51);
+        }
     }
 }
 
@@ -128,10 +158,11 @@ void silenceClippingAndErrors(Processor &dsp) {
     Frame out{};
     for (uint32_t constant : {pack(0, 0), pack(23, -502), pack(-512, 511)}) {
         words.fill(constant);
-        assert(dsp.process(words.data(), 256, 40000000, out));
-        assert(!out.hasPeak && out.peakDbfs == FloorDbfs && out.peakOffsetHz == 0 &&
-               out.peakCount == 0);
+        assert(dsp.process(words.data(), words.size(), 40000000, out));
+        assert(!out.hasPeak && out.peakDbfs == FloorDbfs && out.peakOffsetHz == 0 && out.peakCount == 0);
+        assert(out.medianDbfs == FloorDbfs);
         assert(std::all_of(out.dbfs, out.dbfs + Columns, [](int db) { return db == FloorDbfs; }));
+        assert(std::all_of(out.binInColumn, out.binInColumn + Columns, [](int i) { return i == 0; }));
         assert(out.clipped == (constant == pack(-512, 511)));
     }
     for (uint32_t rail : {pack(-512, 0), pack(511, 0), pack(0, -512), pack(0, 511)}) {
@@ -148,6 +179,8 @@ void silenceClippingAndErrors(Processor &dsp) {
     for (unsigned n : {0u, 64u, 128u, 255u, 384u, 768u, 1023u, 1025u, 2048u})
         assert(!dsp.process(words.data(), n, Rate, out));
     assert(std::equal(sentinel.dbfs, sentinel.dbfs + Columns, out.dbfs));
+    assert(std::equal(sentinel.binInColumn, sentinel.binInColumn + Columns, out.binInColumn));
+    assert(out.medianDbfs == sentinel.medianDbfs);
     assert(out.gainIndex == sentinel.gainIndex && out.peakDbfs == sentinel.peakDbfs);
 }
 } // namespace
@@ -155,7 +188,10 @@ void silenceClippingAndErrors(Processor &dsp) {
 int main() {
     Processor dsp;
     tones(dsp);
-    compareReferenceDft(dsp);
+    compareReferenceDft<256>(dsp);
+    compareReferenceDft<512>(dsp);
+    compareReferenceDft<1024>(dsp);
+    nyquistEdges(dsp);
     peakCandidates(dsp);
     silenceClippingAndErrors(dsp);
 }

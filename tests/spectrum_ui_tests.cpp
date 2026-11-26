@@ -54,6 +54,7 @@ spectrum::Frame signal(int peak, int gain) {
     f.rbwHz = 1.5f * f.binHz;
     f.peakOffsetHz = (peak - 128) * 2 * f.binHz;
     f.peakDbfs = -8.7f;
+    f.medianDbfs = -100.0f;
     f.hasPeak = true;
     f.gainIndex = uint8_t(gain);
     return f;
@@ -72,7 +73,7 @@ void historyAndMarkers() {
         assert(row[bright] != row[bright + 1]);
     }
     screen.touch(37, 80);
-    expectLabel(render(screen), 6, 162, "M ~2402.020 MHz   -100 dBFS", p.text);
+    expectLabel(render(screen), 6, 162, "M 2402.000 MHz   -100 dBFS", p.text);
     screen.touch(290, 166);
     assert(render(screen) == first);
     screen.touch(195, 226);
@@ -206,11 +207,139 @@ void isoMarkerAndFrozenFault() {
     for (bool daylight : {false, true}) {
         const auto& p = daylight ? ui::Daylight : ui::Classic;
         const auto frame = render(s, daylight);
-        expectLabel(frame, 6, 162, "M ~2402.488 MHz   -9 dBFS", p.text, p.background);
+        expectLabel(frame, 6, 162, "M 2402.469 MHz   -9 dBFS", p.text, p.background);
         expectLabel(frame, 44, 39, "FROZEN", p.onAccent, p.accent);
         expectLabel(frame, 133, 39, "CLIP", p.onAccent, p.accent);
         expectMessage(frame, 185, "CAPTURE FAILED", p);
     }
+}
+void inspectFrozenWaterfall() {
+    SpectrumUi s;
+    for (int i = 0; i < 40; ++i) {
+        auto f = signal(100 + i, i);
+        f.binInColumn[100 + i] = 1;
+        if (i == 38) {
+            f.clipped = true;
+            f.medianDbfs = -93.7f;
+            s.markGap();
+        }
+        s.ingest(f);
+    }
+    s.touch(195, 226); // Freeze the ring after wraparound.
+    s.touch(37 + 138, 115); // Pick the spike one burst before the newest.
+    const auto& p = ui::Classic;
+    const auto earlier = render(s);
+    expectLabel(earlier, 6, 162, "M 2412.820 MHz   -9 dBFS", p.text);
+    expectLabel(earlier, 6, 175, "1 BURST AGO  MED -93.7 dBFS  +85 dB VS MED", p.secondary);
+    expectLabel(earlier, 6, 187, "AGC G38", p.muted);
+    expectLabel(earlier, 133, 39, "CLIP", p.onAccent, p.accent);
+    assert(earlier[1 + 31 + 115 * ui::Width] == p.pig.gold);
+    assert(earlier[1 + 294 + 115 * ui::Width] == p.text);
+    s.touch(195, 192); // Step back through the gap, counting observed bursts only.
+    auto older = render(s);
+    expectLabel(older, 6, 162, "M 2412.781 MHz   -100 dBFS", p.text);
+    expectLabel(older, 6, 175, "2 BURSTS AGO", p.secondary);
+    s.touch(275, 192);
+    assert(render(s) == earlier);
+    s.touch(37 + 138, 70); // A trace tap stays on the displayed burst.
+    assert(render(s) == earlier);
+    s.touch(37 + 108, 145);
+    s.touch(195, 192); // Already at the oldest retained burst.
+    expectLabel(render(s), 6, 175, "31 BURSTS AGO", p.secondary);
+    s.touch(275, 166); // AUTO PK restores the newest trace and metadata.
+    const auto newest = render(s);
+    expectLabel(newest, 6, 162, "PK 2412.859 MHz   -8.7 dBFS", p.text);
+    s.touch(37 + 138, 115);
+    s.touch(105, 226); // ISO shows its front ridge.
+    expectLabel(render(s), 6, 175, "LATEST", p.secondary);
+    s.touch(105, 226);
+    s.touch(37 + 138, 115);
+    s.touch(195, 226); // Live marker tracks this frequency on new bursts.
+    expectLabel(render(s), 6, 175, "LATEST", p.secondary);
+    s.ingest(signal(138, 77));
+    expectLabel(render(s), 6, 162, "M 2412.781 MHz   -9 dBFS", p.text);
+
+    SpectrumUi partial;
+    partial.ingest(signal(90, 14));
+    partial.touch(195, 226);
+    const auto untouched = render(partial);
+    partial.touch(37 + 80, 115); // Empty history rows have no measurements.
+    assert(render(partial) == untouched);
+}
+void peakAtPeriodicBoundary() {
+    SpectrumUi s;
+    auto f = signal(0, 15);
+    f.peakOffsetHz = 255.8f * f.binHz; // Interpolated left of shifted bin zero.
+    f.peakCount = 1;
+    f.peaks[0] = {f.peakOffsetHz, f.peakDbfs};
+    s.ingest(f);
+    const auto trace = render(s);
+    assert(trace[1 + 34 + 52 * ui::Width] == ui::Classic.text);
+}
+void singleShot() {
+    SpectrumUi s;
+    const auto& p = ui::Classic;
+    s.ingest(signal(100, 11)); // Already above threshold before arming.
+    s.touch(30, 220);
+    assert(s.touch(150, 220) == SpectrumAction::None && s.triggerDbfs() == -60);
+    s.touch(270, 220);
+    s.touch(270, 220); // Last column of MAX, beside ARM.
+    assert(!s.triggerArmed());
+    s.touch(271, 220);
+    assert(s.triggerArmed() && !s.frozen());
+    auto burst = signal(170, 22);
+    burst.hasPeak = false;
+    s.ingest(burst);
+    assert(s.triggerArmed());
+    s.setStatus("MISSED CAPTURE");
+    assert(s.triggerArmed());
+    burst.hasPeak = true;
+    burst.peakDbfs = -60.01f;
+    burst.dbfs[170] = -60;
+    s.ingest(burst); // The rounded column alone would fire too early.
+    assert(s.triggerArmed());
+    burst.peakDbfs = -60;
+    s.ingest(burst);
+    assert(s.frozen() && !s.triggerArmed());
+    const auto hit = render(s);
+    expectLabel(hit, 44, 39, "TRIGGERED", p.onAccent, p.accent);
+    expectLabel(hit, 6, 162, "PK 2415.281 MHz   -60.0 dBFS", p.text);
+    s.ingest(signal(80, 33));
+    assert(render(s) == hit);
+    s.touch(170, 115);
+    expectLabel(render(s), 6, 175, "1 BURST AGO", p.secondary);
+    s.touch(295, 220); // Rearm from history, retaining the gap after the hit.
+    assert(s.triggerArmed() && !s.frozen());
+    burst.peakDbfs = -61;
+    s.ingest(burst);
+    const auto resumed = render(s);
+    assert(resumed[1 + 31 + 114 * ui::Width] == p.pig.gold);
+    s.touch(295, 220); // Disarm without freezing.
+    assert(!s.triggerArmed() && !s.frozen());
+    s.ingest(signal(170, 22));
+    assert(!s.frozen());
+
+    s.touch(295, 220);
+    s.touch(180, 220); // Manual freeze cancels the pending trigger.
+    assert(s.frozen() && !s.triggerArmed());
+    s.touch(180, 220);
+    assert(!s.frozen() && !s.triggerArmed());
+    s.touch(295, 220);
+    s.touch(30, 220);
+    assert(s.touch(280, 70) == SpectrumAction::Reconfigure);
+    assert(!s.triggerArmed() && !s.frozen() && s.triggerDbfs() == -60);
+    s.setStatus("TUNE FAILED / CHANGE SETUP");
+    s.touch(270, 220);
+    s.touch(295, 220);
+    assert(!s.triggerArmed()); // No working acquisition on this tuning.
+    s.touch(30, 220);
+    for (int threshold : {-50, -40, -30, -20, -10, 0}) {
+        assert(s.touch(150, 220) == SpectrumAction::None);
+        assert(s.triggerDbfs() == threshold);
+    }
+    s.touch(270, 220);
+    s.touch(295, 220); // With threshold off, MAX HOLD covers this column again.
+    assert(!s.triggerArmed());
 }
 } // namespace
 int main() {
@@ -219,5 +348,8 @@ int main() {
     rankedPeaks();
     isoMarkerAndFrozenFault();
     toolbarEdges();
-    std::cout << "Spectrum UI controls, markers, capture history, freeze, hold and error recovery passed\n";
+    inspectFrozenWaterfall();
+    peakAtPeriodicBoundary();
+    singleShot();
+    std::cout << "Spectrum UI controls, markers, capture history, single shot, freeze and hold passed\n";
 }

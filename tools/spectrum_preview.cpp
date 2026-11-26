@@ -80,6 +80,18 @@ static void render(const fs::path& path, bool daylight) {
     ingest(31, 6.0);
     screen.touch(180, 220); // Freeze on the clipped burst.
     capture("spectrum-frozen.ppm");
+    screen.touch(160, 122); // Inspect a burst eight rows behind the newest.
+    capture("spectrum-history-marker.ppm");
+    screen.touch(32, 220);
+    for (int i = 0; i < 6; ++i) screen.touch(150, 220); // -10 dBFS.
+    screen.touch(270, 220);
+    screen.touch(295, 220); // Arm directly from the frozen trace.
+    ingest(32);
+    if (!screen.triggerArmed()) throw std::runtime_error("Expected a below-threshold burst");
+    capture("spectrum-armed.ppm");
+    ingest(33, 2.8);
+    if (!screen.frozen()) throw std::runtime_error("Expected a single-shot trigger");
+    capture("spectrum-triggered.ppm");
 }
 int main(int argc, char** argv) {
     if (argc != 2) { std::cerr << "Usage: spectrum_preview OUTPUT_DIR\n"; return 1; }

@@ -75,13 +75,19 @@ void Processor::fft(unsigned count) {
 
 void Processor::findPeaks(unsigned count, Frame &out) {
     out.peakCount = 0;
-    if (!out.hasPeak)
+    if (!out.hasPeak) {
+        out.medianDbfs = FloorDbfs;
         return;
+    }
 
     // Use the retired FFT imaginary workspace for the median and candidate list.
     std::copy_n(real_, count, imag_);
-    std::nth_element(imag_, imag_ + count / 2, imag_ + count);
-    const float threshold = std::max(1.0e-12f, 24.0f * imag_[count / 2]);
+    float *middle = imag_ + count / 2;
+    std::nth_element(imag_, middle, imag_ + count);
+    const float lower = *std::max_element(imag_, middle);
+    const float upper = *middle;
+    out.medianDbfs = dbfs(0.5f * (lower + upper));
+    const float threshold = std::max(1.0e-12f, 24.0f * upper);
     const unsigned mask = count - 1;
     for (unsigned k = 0; k < count; ++k) {
         const float p = real_[k];
@@ -159,8 +165,10 @@ bool Processor::process(const uint32_t *words, unsigned count, unsigned rateHz, 
     for (unsigned column = 0; column < Columns; ++column) {
         const unsigned width = count / Columns;
         const unsigned first = (column * width + count / 2) % count;
-        const float power = *std::max_element(real_ + first, real_ + first + width);
-        out.dbfs[column] = static_cast<int8_t>(std::lround(dbfs(power)));
+        const float *start = real_ + first;
+        const float *strongest = std::max_element(start, start + width);
+        out.dbfs[column] = static_cast<int8_t>(std::lround(dbfs(*strongest)));
+        out.binInColumn[column] = static_cast<uint8_t>(strongest - start);
     }
     const Peak strongest = measurePeak(real_, count, peak, out.binHz);
     out.peakDbfs = strongest.dbfs;

@@ -22,7 +22,9 @@ enum class SpectrumAction { None, Reconfigure, Exit };
 class SpectrumUi {
 public:
     const SpectrumSettings& settings() const { return settings_; }
-    bool frozen() const { return frozen_; }
+    bool frozen() const { return capture_ == Capture::Frozen || capture_ == Capture::Triggered; }
+    bool triggerArmed() const { return capture_ == Capture::Armed; }
+    int triggerDbfs() const { return triggerDbfs_; }
     void setGainMax(int value);
     void setStatus(const char* error);
     void markGap() { gapPending_ = rows_ != 0; }
@@ -32,19 +34,20 @@ public:
 
 private:
     static constexpr int Depth = 32;
-    using Row = std::array<int8_t, spectrum::Columns>;
     SpectrumSettings settings_;
-    spectrum::Frame latest_{};
-    std::array<Row, Depth> history_{};
+    std::array<spectrum::Frame, Depth> history_{};
     std::array<bool, Depth> gapBefore_{};
-    Row maximum_{};
-    int next_ = 0, rows_ = 0, marker_ = -1;
+    std::array<int8_t, spectrum::Columns> maximum_{};
+    int next_ = 0, rows_ = 0, marker_ = -1, markerAge_ = 0;
     int floorDb_ = -90, stepMHz_ = 5, gainMax_ = 0;
     int lastLowMHz_ = 2412, lastHighMHz_ = 5180;
-    bool setup_ = false, iso_ = false, frozen_ = false, hold_ = false, gapPending_ = false;
+    enum class Capture { Live, Frozen, Armed, Triggered };
+    Capture capture_ = Capture::Live;
+    int triggerDbfs_ = 0; // Off until the operator selects a negative threshold.
+    bool setup_ = false, iso_ = false, hold_ = false, gapPending_ = false;
     char error_[48]{};
 
-    const Row& row(int age) const;
+    const spectrum::Frame& row(int age) const;
     void resetCapture();
     void drawTrace(Canvas& canvas) const;
     void drawHistory(Canvas& canvas) const;

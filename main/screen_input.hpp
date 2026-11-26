@@ -43,6 +43,9 @@ public:
 
     int x() const { return startX_; }
     int y() const { return startY_; }
+    void cancelPendingTap() {
+        if (down_) cancelled_ = true;
+    }
 
 private:
     uint64_t lastActivityMs_, pressedMs_ = 0;

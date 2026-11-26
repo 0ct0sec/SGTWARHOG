@@ -103,18 +103,23 @@ extern "C" void app_main() {
                 configure = true;
             }
         }
-        if (!booting && input.idle(now, preferences.screenTimeoutSeconds)) {
+        const bool sleeping = !booting && input.idle(now, preferences.screenTimeoutSeconds);
+        if (sleeping) {
             if (!blanked) {
-                screen.markGap();
+                if (!screen.triggerArmed()) screen.markGap();
                 controlsVisible = false;
                 // SLPIN can fail after the backlight has already gone dark.
                 lit = false;
                 blanked = warhog_board_set_brightness(0) == ESP_OK;
             }
-            vTaskDelay(pdMS_TO_TICKS(20));
-            continue;
+            // An armed one-shot keeps sampling with the panel off.
+            if (!screen.triggerArmed()) {
+                vTaskDelay(pdMS_TO_TICKS(20));
+                continue;
+            }
+        } else {
+            blanked = false;
         }
-        blanked = false;
         const auto& settings = screen.settings();
         if (configure) {
             configure = false;
@@ -139,7 +144,14 @@ extern "C" void app_main() {
             if (count <= sizeof(instrument.samples) / sizeof(instrument.samples[0]) &&
                 c5_receiver_capture(instrument.samples, count) &&
                 instrument.processor.process(instrument.samples, count, settings.rateMHz * 1000000U, instrument.frame)) {
+                const bool armed = screen.triggerArmed();
                 screen.ingest(instrument.frame);
+                if (armed && screen.frozen()) {
+                    // A held DISARM or FREEZE contact now sits over ARM or RESUME.
+                    input.cancelPendingTap();
+                    ESP_LOGI("spectrum", "Single shot center=%d MHz threshold=%d dBFS peak=%.1f dBFS",
+                             settings.centerMHz, screen.triggerDbfs(), double(instrument.frame.peakDbfs));
+                }
                 if (booting) bootStatus = {"first frame captured", 100, ui::BootResult::Ready};
                 ++bursts;
                 nextCapture = now + 80;
@@ -160,7 +172,7 @@ extern "C" void app_main() {
             }
         }
         if (booting) drawBoot();
-        else {
+        else if (!sleeping) {
             screen.render(canvas);
             controlsVisible = present();
         }

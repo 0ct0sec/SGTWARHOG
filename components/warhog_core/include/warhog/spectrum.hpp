@@ -15,6 +15,10 @@ struct Peak {
 struct Frame {
     // Maximum FFT-bin level in each column, starting at -Fs/2. DC is column 128.
     int8_t dbfs[Columns];
+    // Index of that maximum within its column (0..3, lowest index wins ties).
+    uint8_t binInColumn[Columns];
+    // Median linear power of all native FFT bins, expressed in dBFS.
+    float medianDbfs;
     float peakDbfs, peakOffsetHz, binHz, rbwHz;
     bool clipped, hasPeak;
     uint8_t gainIndex; // Hardware gain index of the middle sample.

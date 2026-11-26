@@ -13,6 +13,7 @@ constexpr int TraceTop = 51, TraceBottom = 108, WaterY = 114;
 constexpr int IsoX = 35, IsoWidth = 216, IsoY = 144;
 constexpr int ExitX = 247, ExitH = 36, FootY = 200;
 constexpr int StatusY = 185, SetupStatusY = 38;
+constexpr int OlderX = 176, NewerX = 247;
 struct BandLimits { int minMHz, maxMHz; };
 constexpr BandLimits bandLimits(int centerMHz) {
     return centerMHz < 3000 ? BandLimits{2400, 2483} : BandLimits{5150, 5895};
@@ -22,6 +23,7 @@ constexpr int isoColumnStart(int dx) { return dx * spectrum::Columns / (IsoWidth
 static_assert(IsoWidth + 1 <= spectrum::Columns);
 // Plot toolbar edges. Each label keeps the same clearance, so the widths follow the words.
 constexpr int Tool[] = {0, 70, 140, 222, Width};
+constexpr int ArmX = 271;
 constexpr uint16_t Heat[] = {
     0x0001, 0x0844, 0x1088, 0x18CD, 0x1950, 0x2213, 0x1AB6, 0x1379,
     0x143B, 0x24FD, 0x563A, 0x8EB4, 0xC70B, 0xF72D, 0xFF52, 0xFFFC,
@@ -69,32 +71,39 @@ void SpectrumUi::setStatus(const char* error) {
 void SpectrumUi::resetCapture() {
     next_ = rows_ = 0;
     marker_ = -1;
-    frozen_ = false;
+    markerAge_ = 0;
+    capture_ = Capture::Live;
     gapPending_ = false;
 }
 void SpectrumUi::ingest(const spectrum::Frame& frame) {
-    if (frozen_) return;
-    latest_ = frame;
-    Row& newest = history_[next_];
+    if (frozen()) return;
+    history_[next_] = frame;
     gapBefore_[next_] = gapPending_;
     gapPending_ = false;
-    std::copy_n(frame.dbfs, spectrum::Columns, newest.begin());
     if (hold_) {
-        if (!rows_) maximum_ = newest;
+        if (!rows_) std::copy_n(frame.dbfs, spectrum::Columns, maximum_.begin());
         else for (int i = 0; i < spectrum::Columns; ++i)
-            maximum_[i] = std::max(maximum_[i], newest[i]);
+            maximum_[i] = std::max(maximum_[i], frame.dbfs[i]);
     }
     next_ = (next_ + 1) % Depth;
     rows_ = std::min(rows_ + 1, Depth);
     setStatus(nullptr);
+    if (triggerArmed() && frame.hasPeak && frame.peakDbfs >= triggerDbfs_) {
+        capture_ = Capture::Triggered;
+        marker_ = -1;
+        markerAge_ = 0;
+        markGap();
+    }
 }
-const SpectrumUi::Row& SpectrumUi::row(int age) const {
+const spectrum::Frame& SpectrumUi::row(int age) const {
     return history_[(next_ + Depth - 1 - age) % Depth];
 }
 int SpectrumUi::peakColumn(float offsetHz) const {
     const float offset = offsetHz / (float(settings_.rateMHz) * 1e6f);
-    const int fftBin = int(std::lround((0.5f + offset) * settings_.fftSize));
-    return std::clamp(fftBin / (settings_.fftSize / spectrum::Columns), 0, spectrum::Columns - 1);
+    // A peak just below +Fs/2 can belong to the first bin of the shifted FFT.
+    const int fftBin = std::clamp(int(std::lround((0.5f + offset) * settings_.fftSize)),
+                                  0, settings_.fftSize) % settings_.fftSize;
+    return fftBin / (settings_.fftSize / spectrum::Columns);
 }
 int SpectrumUi::level(int db, int height) const {
     return (std::clamp(db, floorDb_, 0) - floorDb_) * height / -floorDb_;
@@ -114,8 +123,12 @@ void SpectrumUi::drawTrace(Canvas& c) const {
         const int x = X + i * (spectrum::Columns - 1) / 4;
         for (int y = TraceTop; y < TraceBottom; y += 4) c.drawPixel(x, y, p.muted);
     }
+    if (triggerDbfs_) {
+        const int y = TraceBottom - level(triggerDbfs_, h);
+        for (int x = X; x < LastX; x += 6) c.drawLine(x, y, x + 2, y, p.pig.ice);
+    }
     if (rows_) {
-        const auto curve = [&](const Row& values, uint16_t ink) {
+        const auto curve = [&](const int8_t* values, uint16_t ink) {
             int previous = TraceBottom - level(values[0], h);
             for (int i = 1; i < spectrum::Columns; ++i) {
                 const int y = TraceBottom - level(values[i], h);
@@ -123,17 +136,18 @@ void SpectrumUi::drawTrace(Canvas& c) const {
                 previous = y;
             }
         };
-        if (hold_) curve(maximum_, p.pig.gold);
-        curve(row(0), p.accent);
-        if (latest_.hasPeak) {
-            const int peak = peakColumn(latest_.peakOffsetHz);
-            for (unsigned i = 0; i < std::min(latest_.peakCount, unsigned(spectrum::MaxPeaks)); ++i) {
-                const int other = peakColumn(latest_.peaks[i].offsetHz);
+        const auto& frame = row(markerAge_);
+        if (hold_) curve(maximum_.data(), p.pig.gold);
+        curve(frame.dbfs, p.accent);
+        if (frame.hasPeak) {
+            const int peak = peakColumn(frame.peakOffsetHz);
+            for (unsigned i = 0; i < std::min(frame.peakCount, unsigned(spectrum::MaxPeaks)); ++i) {
+                const int other = peakColumn(frame.peaks[i].offsetHz);
                 if (other == peak) {
-                    marker(c, X + peak, TraceBottom - level(row(0)[peak], h), p.text);
+                    marker(c, X + peak, TraceBottom - level(frame.dbfs[peak], h), p.text);
                     continue;
                 }
-                const int y = TraceBottom - level(row(0)[other], h) - 2;
+                const int y = TraceBottom - level(frame.dbfs[other], h) - 2;
                 c.drawLine(X + other, y - 4, X + other, y, p.pig.ice);
                 c.drawLine(X + other - 2, y - 4, X + other + 2, y - 4, p.pig.ice);
             }
@@ -141,7 +155,7 @@ void SpectrumUi::drawTrace(Canvas& c) const {
     }
     c.fillRect(X, WaterY, spectrum::Columns, Depth, Heat[0]);
     for (int age = 0; age < rows_; ++age) {
-        const auto& values = row(age);
+        const auto& values = row(age).dbfs;
         for (int i = 0; i < spectrum::Columns; ++i)
             c.drawPixel(X + i, WaterY + age, Heat[level(values[i], 15)]);
         if (gapBefore_[(next_ + Depth - 1 - age) % Depth])
@@ -152,7 +166,12 @@ void SpectrumUi::drawTrace(Canvas& c) const {
     if (marker_ >= 0 && rows_) {
         for (int y = TraceTop; y < WaterY + Depth; y += 4)
             c.drawPixel(X + marker_, y, p.text);
-        c.drawRect(X + marker_ - 2, TraceBottom - level(row(0)[marker_], h) - 2, 5, 5, p.text);
+        c.drawRect(X + marker_ - 2, TraceBottom - level(row(markerAge_).dbfs[marker_], h) - 2, 5, 5, p.text);
+        if (frozen()) {
+            const int selectedY = WaterY + markerAge_;
+            c.drawRect(X + marker_ - 2, selectedY - 2, 5, 5, p.text);
+            c.drawLine(LastX + 2, selectedY, LastX + 6, selectedY, p.text);
+        }
     }
     axis(c, X, spectrum::Columns - 1, settings_.centerMHz, settings_.rateMHz);
 }
@@ -169,7 +188,7 @@ void SpectrumUi::drawHistory(Canvas& c) const {
     c.drawLine(IsoX + IsoWidth, IsoY, IsoX + IsoWidth + 2 * (traces - 1),
                IsoY - 2 * (traces - 1), p.edge);
     for (int age = 0; age < std::min(rows_, traces); ++age) {
-        const auto& values = row(age);
+        const auto& values = row(age).dbfs;
         const int base = IsoY - age * 2;
         if (gapBefore_[(next_ + Depth - 1 - age) % Depth])
             c.fillRect(IsoX + IsoWidth + age * 2 + 2, base, 5, 1, p.pig.gold);
@@ -178,7 +197,7 @@ void SpectrumUi::drawHistory(Canvas& c) const {
             // Preserve a one-column spike when compressing onto the front edge.
             const int first = isoColumnStart(dx);
             const int past = isoColumnStart(dx + 1);
-            const int db = *std::max_element(values.begin() + first, values.begin() + past);
+            const int db = *std::max_element(values + first, values + past);
             const int y = base - level(db, h);
             const int x = IsoX + dx + age * 2;
             const int top = std::min(previous, y);
@@ -198,13 +217,14 @@ void SpectrumUi::drawHistory(Canvas& c) const {
                 c.drawLine(xFor(i - 1), IsoY - level(maximum_[i - 1], h),
                            xFor(i), IsoY - level(maximum_[i], h), p.pig.gold);
         }
-        if (latest_.hasPeak && latest_.peakCount) {
-            const int peak = peakColumn(latest_.peakOffsetHz);
-            if (peakColumn(latest_.peaks[0].offsetHz) == peak)
-                marker(c, xFor(peak), IsoY - level(row(0)[peak], h), p.text);
+        const auto& front = row(0);
+        if (front.hasPeak && front.peakCount) {
+            const int peak = peakColumn(front.peakOffsetHz);
+            if (peakColumn(front.peaks[0].offsetHz) == peak)
+                marker(c, xFor(peak), IsoY - level(front.dbfs[peak], h), p.text);
         }
         if (marker_ >= 0)
-            c.drawRect(xFor(marker_) - 2, IsoY - level(row(0)[marker_], h) - 2, 5, 5, p.text);
+            c.drawRect(xFor(marker_) - 2, IsoY - level(front.dbfs[marker_], h) - 2, 5, 5, p.text);
     }
     c.text(6, 51, "PAST", p.muted);
     c.text(6, 136, "NOW", p.text);
@@ -214,27 +234,35 @@ void SpectrumUi::drawHistory(Canvas& c) const {
 void SpectrumUi::drawReadouts(Canvas& c) const {
     char label[64];
     const auto& p = c.palette();
+    const auto& frame = row(markerAge_);
     if (!rows_) {
         c.text(6, 162, "WAITING FOR FIRST I/Q BURST", p.secondary);
     } else if (marker_ >= 0) {
-        // A display column is a max detector over one or more FFT bins.
+        // Read the bin that produced the displayed maximum in this burst.
         const int group = settings_.fftSize / spectrum::Columns;
-        const float midpoint = marker_ * group + (group - 1) * 0.5f;
+        const int bin = marker_ * group + frame.binInColumn[marker_];
         const double mhz = settings_.centerMHz +
-            double(settings_.rateMHz) * (midpoint / settings_.fftSize - 0.5);
-        std::snprintf(label, sizeof(label), "M ~%.3f MHz   %d dBFS", mhz, int(row(0)[marker_]));
+            settings_.rateMHz * (double(bin) / settings_.fftSize - 0.5);
+        std::snprintf(label, sizeof(label), "M %.3f MHz   %d dBFS", mhz, int(frame.dbfs[marker_]));
         c.text(6, 162, label, p.text);
-        // A tap anywhere in the readouts returns to the automatic peak.
+        // Return to the strongest peak of the newest burst.
         theme::drawButton(c, 258, 159, 54, 14, "AUTO PK", true, false, true);
-    } else if (latest_.hasPeak) {
+    } else if (frame.hasPeak) {
         std::snprintf(label, sizeof(label), "PK %.3f MHz   %.1f dBFS",
-                      settings_.centerMHz + latest_.peakOffsetHz * 1e-6, double(latest_.peakDbfs));
+                      settings_.centerMHz + frame.peakOffsetHz * 1e-6, double(frame.peakDbfs));
         c.text(6, 162, label, p.text);
     } else c.text(6, 162, "NO MEASURABLE PEAK", p.secondary);
 
-    if (rows_) {
-        std::snprintf(label, sizeof(label), "RBW %.1f kHz   BIN %.1f kHz", latest_.rbwHz / 1000.0,
-                      latest_.binHz / 1000.0);
+    if (marker_ >= 0 && rows_) {
+        char age[20] = "LATEST";
+        if (markerAge_)
+            std::snprintf(age, sizeof(age), "%d BURST%s AGO", markerAge_, markerAge_ == 1 ? "" : "S");
+        std::snprintf(label, sizeof(label), "%s  MED %.1f dBFS  %+.0f dB VS MED",
+                      age, double(frame.medianDbfs), double(frame.dbfs[marker_]) - frame.medianDbfs);
+        c.text(6, 175, label, p.secondary);
+    } else if (rows_) {
+        std::snprintf(label, sizeof(label), "RBW %.1f kHz   BIN %.1f kHz", frame.rbwHz / 1000.0,
+                      frame.binHz / 1000.0);
         c.text(6, 175, label, p.secondary);
         if (settings_.filterMHz)
             std::snprintf(label, sizeof(label), "IF ~%d MHz", settings_.filterMHz);
@@ -244,10 +272,18 @@ void SpectrumUi::drawReadouts(Canvas& c) const {
     if (error_[0]) theme::drawMessage(c, StatusY, error_);
     else {
         const char* mode = settings_.autoGain ? "AGC" : "FIX";
-        if (rows_) std::snprintf(label, sizeof(label), "%s G%u%s   %d dB/DIV   1 BURST/ROW",
-                                mode, unsigned(latest_.gainIndex), latest_.gainChanged ? " VAR" : "",
-                                -floorDb_ / 3);
-        else std::snprintf(label, sizeof(label), "%s   %d dB/DIV   1 BURST/ROW", mode, -floorDb_ / 3);
+        if (rows_) {
+            const bool browse = frozen() && !iso_ && marker_ >= 0;
+            std::snprintf(label, sizeof(label), "%s G%u%s   %d dB/DIV%s",
+                          mode, unsigned(frame.gainIndex), frame.gainChanged ? " VAR" : "",
+                          -floorDb_ / 3, browse ? "" : "   1 BURST/ROW");
+            if (browse) {
+                button(c, OlderX, StatusY - 1, NewerX - OlderX, FootY - StatusY + 1,
+                       "OLDER", false, markerAge_ + 1 < rows_);
+                button(c, NewerX, StatusY - 1, Width - NewerX, FootY - StatusY + 1,
+                       "NEWER", false, markerAge_ > 0);
+            }
+        } else std::snprintf(label, sizeof(label), "%s   %d dB/DIV   1 BURST/ROW", mode, -floorDb_ / 3);
         c.text(6, 187, label, p.muted);
     }
 }
@@ -283,8 +319,11 @@ void SpectrumUi::drawSetup(Canvas& c) const {
     button(c, 161, 162, 77, 35, "-", false, !settings_.autoGain && settings_.gainIndex > 0);
     button(c, 240, 162, 77, 35, "+", false, !settings_.autoGain && settings_.gainIndex < gainMax_);
     std::snprintf(label, sizeof(label), "%d dB/DIV", -floorDb_ / 3);
-    setting(c, 3, FootY, 155, 39, "SCALE", label);
-    button(c, 161, FootY, 156, 39, "BACK TO PLOT", true);
+    setting(c, 3, FootY, 102, 39, "SCALE", label);
+    if (triggerDbfs_) std::snprintf(label, sizeof(label), "%d dBFS", triggerDbfs_);
+    else std::snprintf(label, sizeof(label), "OFF");
+    setting(c, 107, FootY, 104, 39, "TRIGGER", label);
+    button(c, 213, FootY, 104, 39, "BACK TO PLOT", true);
 }
 
 void SpectrumUi::render(Canvas& c) const {
@@ -301,19 +340,28 @@ void SpectrumUi::render(Canvas& c) const {
         return;
     }
     c.text(6, 39, "dBFS", p.secondary);
-    // A stale plot and a clipped burst are tagged in inverse. Both keep their text position.
-    if (frozen_) theme::drawBadge(c, 82, 37, "FROZEN");
+    if (capture_ == Capture::Triggered) theme::drawBadge(c, 100, 37, "TRIGGERED");
+    else if (frozen()) theme::drawBadge(c, 82, 37, "FROZEN");
+    else if (triggerArmed()) theme::drawBadge(c, 76, 37, "ARMED");
     else c.text(44, 39, error_[0] ? "RX STATUS" : rows_ ? "LIVE BURSTS" : "ARMING",
                 error_[0] ? p.accent : p.secondary);
-    if (rows_ && latest_.clipped) theme::drawBadge(c, 159, 37, "CLIP");
+    if (rows_ && row(markerAge_).clipped) theme::drawBadge(c, 159, 37, "CLIP");
     if (hold_) c.text(174, 39, "MAX", p.pig.gold);
-    c.text(222, 39, iso_ ? "NEWEST IN FRONT" : "NEWEST AT TOP", p.muted);
+    if (triggerDbfs_) {
+        std::snprintf(label, sizeof(label), "TRIG %d dBFS", triggerDbfs_);
+        c.text(222, 39, label, p.secondary);
+    } else c.text(222, 39, iso_ ? "NEWEST IN FRONT" : "NEWEST AT TOP", p.muted);
     if (iso_) drawHistory(c); else drawTrace(c);
     drawReadouts(c);
-    const char* const tools[] = {"TUNE", iso_ ? "TRACE" : "ISO", frozen_ ? "RESUME" : "FREEZE", "MAX HOLD"};
-    const bool active[] = {false, false, frozen_, hold_};
-    for (int i = 0; i < 4; ++i)
+    const char* const tools[] = {"TUNE", iso_ ? "TRACE" : "ISO", frozen() ? "RESUME" : "FREEZE"};
+    const bool active[] = {false, false, frozen()};
+    for (int i = 0; i < 3; ++i)
         button(c, Tool[i], FootY, Tool[i + 1] - Tool[i], Height - FootY, tools[i], active[i]);
+    const int holdEnd = triggerDbfs_ ? ArmX : Width;
+    button(c, Tool[3], FootY, holdEnd - Tool[3], Height - FootY, triggerDbfs_ ? "MAX" : "MAX HOLD", hold_);
+    if (triggerDbfs_)
+        button(c, ArmX, FootY, Width - ArmX, Height - FootY, triggerArmed() ? "DISARM" : "ARM",
+               triggerArmed(), rows_ != 0);
 }
 
 SpectrumAction SpectrumUi::touch(int x, int y) {
@@ -323,29 +371,57 @@ SpectrumAction SpectrumUi::touch(int x, int y) {
         if (y >= FootY) {
             switch (int(std::upper_bound(std::begin(Tool), std::end(Tool), x) - std::begin(Tool)) - 1) {
             case 0: setup_ = true; break;
-            case 1: iso_ = !iso_; break;
-            case 2: frozen_ = !frozen_; if (frozen_) markGap(); break;
+            case 1: iso_ = !iso_; markerAge_ = 0; break;
+            case 2:
+                capture_ = frozen() ? Capture::Live : Capture::Frozen;
+                markerAge_ = 0;
+                if (frozen()) markGap();
+                break;
             case 3:
+                if (triggerDbfs_ && x >= ArmX) {
+                    if (!rows_) break; // Wait for the receiver to deliver its first valid burst.
+                    capture_ = triggerArmed() ? Capture::Live : Capture::Armed;
+                    markerAge_ = 0;
+                    marker_ = -1;
+                    break;
+                }
                 hold_ = !hold_;
-                if (hold_ && rows_) maximum_ = row(0);
+                if (hold_ && rows_) std::copy_n(row(0).dbfs, spectrum::Columns, maximum_.begin());
                 break;
             }
         } else if (rows_ && y >= TraceTop && y < 147) {
             if (iso_ && x >= IsoX && x <= IsoX + IsoWidth) {
-                const auto& values = row(0);
+                const auto& values = row(0).dbfs;
                 const int dx = x - IsoX;
-                const auto peak = std::max_element(values.begin() + isoColumnStart(dx),
-                                                   values.begin() + isoColumnStart(dx + 1));
-                marker_ = int(peak - values.begin());
+                const auto peak = std::max_element(values + isoColumnStart(dx),
+                                                   values + isoColumnStart(dx + 1));
+                marker_ = int(peak - values);
             }
-            if (!iso_ && x >= X && x <= LastX) marker_ = x - X;
-        } else if (y >= 159 && y < FootY) marker_ = -1;
+            if (!iso_ && x >= X && x <= LastX) {
+                if (frozen() && y >= WaterY) {
+                    const int age = y - WaterY;
+                    if (age >= rows_) return SpectrumAction::None;
+                    markerAge_ = age;
+                }
+                marker_ = x - X;
+            }
+        } else if (frozen() && !iso_ && marker_ >= 0 && !error_[0] &&
+                   y >= StatusY - 1 && x >= OlderX) {
+            markerAge_ = std::clamp(markerAge_ + (x < NewerX ? 1 : -1), 0, rows_ - 1);
+        } else if (y >= 159 && y < FootY) {
+            marker_ = -1;
+            markerAge_ = 0;
+        }
         return SpectrumAction::None;
     }
     if (y >= FootY) {
-        if (x < 160) {
+        if (x < 106) {
             constexpr int floors[] = {-90, -120, -60};
             floorDb_ = cycle(floorDb_, floors);
+        } else if (x < 212) {
+            constexpr int thresholds[] = {0, -60, -50, -40, -30, -20, -10};
+            triggerDbfs_ = cycle(triggerDbfs_, thresholds);
+            capture_ = frozen() ? Capture::Frozen : Capture::Live;
         } else setup_ = false;
         return SpectrumAction::None;
     }
@@ -379,7 +455,7 @@ SpectrumAction SpectrumUi::touch(int x, int y) {
     } else if (y >= 162 && y < 197) {
         if (x < 160) {
             if (settings_.autoGain && rows_)
-                settings_.gainIndex = std::min(int(latest_.gainIndex), gainMax_);
+                settings_.gainIndex = std::min(int(row(0).gainIndex), gainMax_);
             settings_.autoGain = !settings_.autoGain;
         } else {
             if (settings_.autoGain) return SpectrumAction::None;

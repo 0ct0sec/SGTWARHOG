@@ -30,6 +30,15 @@ int main() {
         assert(!sample(200, false, false, true));
         assert(!sample(220, true, true, true));
         assert(sample(240, true, false, true));
+
+        // The analyser can trigger during a press and replace the button under it.
+        assert(!sample(260, true, true, true));
+        handoff.cancelPendingTap();
+        assert(!sample(280, true, true, true));
+        assert(!sample(300, true, false, true));
+        handoff.cancelPendingTap(); // No active contact to cancel.
+        assert(!sample(320, true, true, true));
+        assert(sample(340, true, false, true));
     }
     ScreenInput input(boot);
     auto touch = [&](uint64_t elapsed, bool valid, bool down, bool lit, int x = 10, int y = 20) {
