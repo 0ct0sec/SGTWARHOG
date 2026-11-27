@@ -520,32 +520,73 @@ static void batteryCalibrationPage() {
     assert(!BatteryPage::hitHeader(Header::Spectrum, 179, 22)); // Sweep
     assert(BatteryPage::hitHeader(Header::Sweep, 246, 30));
     assert(!BatteryPage::hitHeader(Header::Sweep, 247, 30)); // Recon
-    BatteryPage page;
-    BatteryDetails info;
-    info.log = BatteryLogState::Recording;
-    page.open();
-    assert(!page.touch(220, 214, info)); // No candidate
     for (bool daylight : {false, true}) {
+        BatteryPage page;
+        BatteryDetails info;
+        page.open();
+        assert(!page.touch(220, 214, info)); // No candidate.
         Frame image{};
         image.front() = image.back() = 0xBEEF;
         Canvas c(image.data() + 1);
         c.setDaylight(daylight);
-        page.render(c, info, false);
-        expectText(image, 8, 70, 15 * 6, "RECORDING TO SD", c.palette().text, c.palette().background);
+        const auto& p = c.palette();
+        const warhog_battery_status_t battery{3900, 65, WARHOG_BATTERY_TREND_FALLING, 90};
+        auto expectRowValue = [&](int y, const char* value) {
+            Frame expected{};
+            Canvas row(expected.data() + 1);
+            row.clear(p.panel);
+            theme::drawLabel(row, 15, y, value, p.text);
+            sameRegion(image, expected, 8, y, 304, 14);
+            assert(theme::labelWidth(value) <= 312 - 15);
+        };
+        page.render(c, info, false, battery, false);
+        expectRowValue(143, "--");
+        info.log = BatteryLogState::NoCard;
+        page.render(c, info, false, battery, false);
+        expectRowValue(67, "SD NOT MOUNTED");
+        expectRowValue(143, "--");
+        info.log = BatteryLogState::Recording;
+        info.recordingId = 99999999;
+        info.profileSeconds = 48 * 3600;
+        page.render(c, info, false, battery, false);
+        expectText(image, 8, 5, 114, "WARDRIVE / BATTERY", p.secondary, p.panel);
+        expectText(image, 182, 5, 33, "~65%", p.muted, p.panel);
+        expectText(image, 215, 5, 36, "3.90V", p.text, p.panel);
+        expectText(image, 251, 5, 61, "~90m LEFT", p.secondary, p.panel);
+        expectRowValue(67, "RECORDING TO SD / 99999999");
+        expectRowValue(105, "48h 00m RUN / PACK CURVE SAVED");
+        expectRowValue(143, "NONE TO REVIEW");
+        page.render(c, info, true, WARHOG_BATTERY_UNKNOWN, true);
+        expectText(image, 8, 5, 114, "SPECTRUM / BATTERY", p.secondary, p.panel);
+        expectText(image, 215, 5, 36, "-- V", p.text, p.panel);
+        expectText(image, 251, 5, 61, "USB HOST", p.secondary, p.panel);
+        info.candidateId = 4;
+        info.candidateSeconds = 9000;
+        assert(!page.touch(220, 214, info)); // Review doesn't apply a profile.
+        page.render(c, info, false, battery, false);
+        expectRowValue(67, "00000004  /  2h 30m");
+        expectText(image, 15, 164, 294, "Replaces the saved profile for this mode.", p.secondary, p.background);
+        assert(!page.touch(60, 214, info) && page.active()); // Cancel returns to details.
+        assert(!page.touch(220, 214, info));
+        info.candidateId = 5;
+        info.candidateSeconds = 3600;
+        page.render(c, info, false, battery, false);
+        expectHeading(image, "RUN UNAVAILABLE", daylight);
+        expectRowValue(67, "00000004");
+        const Frame unavailable = image;
+        assert(!page.touch(220, 214, info)); // The disabled button cannot apply or dismiss the review.
+        page.render(c, info, false, battery, false);
+        assert(image == unavailable);
+        assert(!page.touch(60, 214, info) && page.active());
+        assert(!page.touch(220, 214, info));
+        page.render(c, info, false, battery, false);
+        expectRowValue(67, "00000005  /  1h 00m");
+        assert(page.touch(220, 214, info) == 5);
+        info.save = BatterySave::Pending;
+        assert(!page.touch(220, 214, info));
+        assert(!page.touch(60, 214, info) && !page.active());
         assert(image.front() == 0xBEEF && image.back() == 0xBEEF);
     }
-    info.candidateId = 4;
-    info.candidateSeconds = 9000;
-    assert(!page.touch(220, 214, info)); // Review doesn't apply a profile.
-    assert(!page.touch(60, 214, info) && page.active()); // Cancel returns to details.
-    assert(!page.touch(220, 214, info));
-    info.candidateId = 5;
-    assert(!page.touch(220, 214, info)); // Cannot confirm a replacement run sight unseen.
-    assert(!page.touch(220, 214, info));
-    assert(page.touch(220, 214, info) == 5);
-    info.save = BatterySave::Pending;
-    assert(!page.touch(220, 214, info));
-    assert(!page.touch(60, 214, info) && !page.active());
 }
 
 int main() {

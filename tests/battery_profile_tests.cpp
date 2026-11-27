@@ -95,6 +95,22 @@ void rejection(const BatteryProfile &good)
     assert(!overflow.add(0, 4100));
 }
 
+void briefLoadSag()
+{
+    // The same three low readings can fall inside a minute or across its boundary.
+    for (unsigned start = 2710; start <= 2760; start += 10) {
+        BatteryProfileBuilder builder;
+        for (unsigned t = 0; t <= 6000; t += 10) {
+            int mv = trace(t);
+            if (t >= start && t < start + 30) mv -= 120;
+            assert(builder.add(t, static_cast<uint16_t>(mv)));
+        }
+        BatteryProfile p;
+        assert(builder.finish(p) && p.durationSeconds == 6000);
+        assert(p.remainingMinutes(3790) >= 54 && p.remainingMinutes(3790) <= 56);
+    }
+}
+
 void malformedProfiles(const BatteryProfile &good)
 {
     BatteryProfile p;
@@ -141,6 +157,7 @@ int main()
 {
     const BatteryProfile p = trained(false);
     trained(true);
+    briefLoadSag();
     rejection(p);
     malformedProfiles(p);
     measuredCutoffs();

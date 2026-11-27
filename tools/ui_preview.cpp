@@ -1,4 +1,5 @@
 #include "warhog/ui.hpp"
+#include "warhog/battery_page.hpp"
 #include "warhog/boot_screen.hpp"
 #include "warhog/urboar_logo.hpp"
 #include "warhog/settings.hpp"
@@ -100,6 +101,22 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     m.level = 42;
     m.levelPercent = 63;
     m.battery = {3900, 65, WARHOG_BATTERY_TREND_FALLING, 90};
+    BatteryPage batteryPage;
+    batteryPage.open();
+    BatteryDetails batteryLog;
+    batteryLog.log = BatteryLogState::Recording;
+    batteryLog.recordingId = 12;
+    batteryLog.profileSeconds = 10800;
+    batteryLog.usingProfile = true;
+    batteryPage.render(c, batteryLog, false, m.battery, false);
+    ppm(dir / "battery-log.ppm", data.data(), Width, Height);
+    batteryLog.log = BatteryLogState::Host;
+    batteryLog.candidateId = 11;
+    batteryLog.candidateSeconds = 9000;
+    batteryLog.usingProfile = false;
+    batteryPage.touch(235, 215, batteryLog);
+    batteryPage.render(c, batteryLog, true, {3850, 55, WARHOG_BATTERY_TREND_STEADY, -1}, true);
+    ppm(dir / "battery-review.ppm", data.data(), Width, Height);
     m.networks24 = 1284;
     m.networks5 = 637;
     m.geotagged = 1830;

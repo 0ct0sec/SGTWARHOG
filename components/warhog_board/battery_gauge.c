@@ -7,7 +7,8 @@ enum {
     stale_ms = 30000,
     history_size = 11,  /* Ten elapsed minutes at one history point per minute. */
     step_mv = 40,       /* About four ADC counts, a step in load or supply. */
-    reversal_mv = 10
+    reversal_mv = 10,
+    units_per_mv = 16
 };
 
 typedef struct {
@@ -17,7 +18,8 @@ typedef struct {
 
 static struct {
     uint64_t last_ms;
-    uint16_t filtered_mv, median_mv, recent_mv[2];
+    int32_t filtered_units;
+    uint16_t median_mv, recent_mv[2];
     uint8_t percent;
     warhog_battery_trend_t direction;
     uint16_t extreme_mv;
@@ -67,10 +69,16 @@ static uint16_t median3(uint16_t a, uint16_t b, uint16_t c)
     return c < b ? c : b;
 }
 
+static uint16_t filtered_mv(void)
+{
+    return (uint16_t)((gauge.filtered_units + units_per_mv / 2) / units_per_mv);
+}
+
 static void filter_voltage(uint16_t mv, uint64_t now_ms)
 {
-    if (!gauge.filtered_mv) {
-        gauge.filtered_mv = gauge.median_mv = mv;
+    if (!gauge.filtered_units) {
+        gauge.filtered_units = mv * units_per_mv;
+        gauge.median_mv = mv;
         gauge.recent_mv[0] = gauge.recent_mv[1] = mv;
         gauge.percent = rounded_percent(mv);
     } else {
@@ -80,14 +88,16 @@ static void filter_voltage(uint16_t mv, uint64_t now_ms)
         if (median >= gauge.median_mv + step_mv || gauge.median_mv >= median + step_mv)
             warhog_board_reset_battery_trend();
         gauge.median_mv = median;
-        /* Time-weighted smoothing with a 20-second time constant. The caller
-         * has already discarded old readings after a 30-second gap. */
-        const unsigned elapsed = (unsigned)(now_ms - gauge.last_ms);
-        const unsigned divisor = 20000 + elapsed;
-        gauge.filtered_mv = (20000U * gauge.filtered_mv + elapsed * median + divisor / 2) / divisor;
+        /* Keep fractional millivolts across polls so a stable input converges
+         * to the same reading from either direction. Across the valid BAT range
+         * and gaps shorter than 30 seconds, the product fits in signed 32 bits. */
+        const int32_t elapsed = (int32_t)(now_ms - gauge.last_ms);
+        const int32_t difference = median * units_per_mv - gauge.filtered_units;
+        gauge.filtered_units += difference * elapsed / (20000 + elapsed);
         /* Require another half an ADC count to cross a 5% display boundary. */
-        const uint8_t lower = rounded_percent(gauge.filtered_mv - 5);
-        const uint8_t upper = rounded_percent(gauge.filtered_mv + 5);
+        const uint16_t filtered = filtered_mv();
+        const uint8_t lower = rounded_percent(filtered - 5);
+        const uint8_t upper = rounded_percent(filtered + 5);
         if (gauge.percent < lower) gauge.percent = lower;
         if (gauge.percent > upper) gauge.percent = upper;
     }
@@ -97,7 +107,7 @@ static void filter_voltage(uint16_t mv, uint64_t now_ms)
 static void observe_trend(uint64_t now_ms, warhog_battery_status_t *status)
 {
     voltage_point_t *history = gauge.history;
-    const int mv = gauge.filtered_mv;
+    const int mv = filtered_mv();
     /* A sustained reversal starts a new window, even between minute marks. */
     if (gauge.direction == WARHOG_BATTERY_TREND_FALLING) {
         if (mv < gauge.extreme_mv) gauge.extreme_mv = (uint16_t)mv;
@@ -174,8 +184,8 @@ bool warhog_board_sample_battery(uint64_t now_ms, warhog_battery_status_t *statu
         filter_voltage(mv, now_ms);
         observe_trend(now_ms, status);
     }
-    if (gauge.filtered_mv) {
-        status->millivolts = gauge.filtered_mv;
+    if (gauge.filtered_units) {
+        status->millivolts = filtered_mv();
         status->percent = (int8_t)gauge.percent;
     }
     return result == ESP_OK;

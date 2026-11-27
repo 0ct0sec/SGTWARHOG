@@ -7,13 +7,19 @@ namespace {
 constexpr int ButtonsY = 194, ButtonHeight = 41;
 
 void duration(char* out, size_t size, uint32_t seconds) {
-    const unsigned minutes = (seconds + 30) / 60;
+    const unsigned minutes = seconds / 60 + (seconds % 60 >= 30);
     std::snprintf(out, size, "%uh %02um", minutes / 60, minutes % 60);
+}
+void detailRow(Canvas& c, int y, const char* title, const char* value) {
+    const auto& p = c.palette();
+    c.fillRect(8, y, 304, 34, p.panel);
+    c.text(15, y + 3, title, p.secondary);
+    theme::drawLabel(c, 15, y + 15, value, p.text);
 }
 const char* logLabel(BatteryLogState state) {
     switch (state) {
     case BatteryLogState::Starting: return "CHECKING CARD";
-    case BatteryLogState::NoCard: return "NO SD CARD";
+    case BatteryLogState::NoCard: return "SD NOT MOUNTED";
     case BatteryLogState::Error: return "SD UNAVAILABLE";
     case BatteryLogState::Host: return "PAUSED / USB HOST";
     case BatteryLogState::Recording: return "RECORDING TO SD";
@@ -30,66 +36,82 @@ bool BatteryPage::hitHeader(Header header, int x, int y) {
     return x >= left && x < right && y >= 15 && y < 36;
 }
 
+bool BatteryPage::canReview(const BatteryDetails& info) const {
+    return info.candidateId && (!reviewId_ || reviewId_ == info.candidateId) &&
+           info.save != BatterySave::Pending;
+}
+
 uint32_t BatteryPage::touch(int x, int y, const BatteryDetails& info) {
     if (!open_ || y < ButtonsY || y >= ButtonsY + ButtonHeight) return 0;
     if (x >= 8 && x < 156) {
         if (reviewId_) reviewId_ = 0;
         else open_ = false;
-    } else if (x >= 164 && x < 312 && info.save != BatterySave::Pending) {
+    } else if (x >= 164 && x < 312 && canReview(info)) {
         if (reviewId_) {
             const uint32_t selected = reviewId_;
             reviewId_ = 0;
-            if (selected == info.candidateId) return selected;
+            return selected;
         } else reviewId_ = info.candidateId;
     }
     return 0;
 }
 
-void BatteryPage::render(Canvas& c, const BatteryDetails& info, bool spectrum) const {
+void BatteryPage::render(Canvas& c, const BatteryDetails& info, bool spectrum,
+                         const warhog_battery_status_t& battery, bool usbHost) const {
     const auto& p = c.palette();
     c.clear();
+    c.fillRect(0, 0, Width, 17, p.panel);
     c.text(8, 5, spectrum ? "SPECTRUM / BATTERY" : "WARDRIVE / BATTERY", p.secondary);
-    c.fillRect(8, 16, 304, 1, p.edge);
-    theme::drawHeading(c, reviewId_ ? "USE THIS RUN?" : "BATTERY LOG");
+    theme::drawBattery(c, battery, usbHost, 160, 5, false);
+    const bool stale = reviewId_ && reviewId_ != info.candidateId;
+    theme::drawHeading(c, stale ? "RUN UNAVAILABLE" : reviewId_ ? "USE THIS RUN?" : "BATTERY LOG");
     char label[48], elapsed[18];
-    if (reviewId_) {
+    if (stale) {
+        std::snprintf(label, sizeof(label), "%08u", unsigned(reviewId_));
+        detailRow(c, 52, "SELECTED RUN", label);
+        c.text(15, 106, "This run is no longer available.", p.text);
+        c.text(15, 124, "Go back to check the current log.", p.text);
+    } else if (reviewId_) {
         duration(elapsed, sizeof(elapsed), info.candidateSeconds);
-        std::snprintf(label, sizeof(label), "RUN %08u  /  %s", unsigned(reviewId_), elapsed);
-        c.text(8, 61, label, p.accent);
-        c.text(8, 87, "Use this run if the pack started full,", p.text);
-        c.text(8, 102, "all power cables stayed unplugged, and", p.text);
-        c.text(8, 117, "the unit shut down on battery.", p.text);
-        c.text(8, 154, "This sets the runtime curve for this mode.", p.secondary);
+        std::snprintf(label, sizeof(label), "%08u  /  %s", unsigned(reviewId_), elapsed);
+        detailRow(c, 52, "SELECTED RUN", label);
+        c.text(15, 101, "Use this run if the pack started full,", p.text);
+        c.text(15, 116, "all power cables stayed unplugged, and", p.text);
+        c.text(15, 131, "the unit shut down on battery.", p.text);
+        c.text(15, 164, info.profileSeconds ? "Replaces the saved profile for this mode."
+                                            : "Sets the runtime profile for this mode.", p.secondary);
     } else {
-        c.text(8, 56, "VOLTAGE LOG", p.secondary);
         const char* log = logLabel(info.log);
         if (info.recordingId && info.log == BatteryLogState::Recording) {
             std::snprintf(label, sizeof(label), "%s / %08u", log, unsigned(info.recordingId));
             log = label;
         }
-        c.text(8, 70, log, p.text);
-        c.text(8, 94, "RUNTIME PROFILE", p.secondary);
+        detailRow(c, 52, "VOLTAGE LOG", log);
         if (info.profileSeconds) {
             duration(elapsed, sizeof(elapsed), info.profileSeconds);
             std::snprintf(label, sizeof(label), "%s RUN / %s", elapsed,
                           info.usingProfile ? "PACK ETA IN USE" : "PACK CURVE SAVED");
-            c.text(8, 108, label, p.text);
-        } else c.text(8, 108, "GENERIC ESTIMATE", p.text);
-        c.text(8, 132, "LAST QUALIFYING RUN", p.secondary);
+            detailRow(c, 90, "RUNTIME PROFILE", label);
+        } else detailRow(c, 90, "RUNTIME PROFILE", "GENERIC ESTIMATE");
         if (info.candidateId) {
             duration(elapsed, sizeof(elapsed), info.candidateSeconds);
             std::snprintf(label, sizeof(label), "%08u  /  %s", unsigned(info.candidateId), elapsed);
-            c.text(8, 146, label, p.text);
-        } else c.text(8, 146, "NONE TO REVIEW", p.text);
+            detailRow(c, 128, "RUN TO REVIEW", label);
+        } else {
+            const bool unavailable = info.log == BatteryLogState::Starting ||
+                                     info.log == BatteryLogState::NoCard || info.log == BatteryLogState::Error;
+            detailRow(c, 128, "RUN TO REVIEW", unavailable ? "--" : "NONE TO REVIEW");
+        }
         const char* message = info.save == BatterySave::Pending ? "SAVING PROFILE" :
                               info.save == BatterySave::Saved ? "PACK PROFILE SAVED" :
                               info.save == BatterySave::Failed ? "COULD NOT APPLY / CHECK SD AND RUN" :
+                              info.log == BatteryLogState::NoCard ? "Check the card, then restart to record." :
                               "CSV FILES  /battery/";
-        c.text(8, 172, message, p.secondary);
+        if (info.save != BatterySave::None) theme::drawMessage(c, 172, message);
+        else c.text(8, 174, message, p.secondary);
     }
-    theme::drawButton(c, 8, ButtonsY, 148, ButtonHeight, reviewId_ ? "CANCEL" : "BACK", true, false);
-    const bool canUse = info.candidateId && (!reviewId_ || reviewId_ == info.candidateId) &&
-                        info.save != BatterySave::Pending;
+    theme::drawButton(c, 8, ButtonsY, 148, ButtonHeight, reviewId_ && !stale ? "CANCEL" : "BACK", true, false);
+    const bool canUse = canReview(info);
     theme::drawButton(c, 164, ButtonsY, 148, ButtonHeight, reviewId_ ? "USE RUN" : "REVIEW RUN", canUse, canUse);
 }
 } // namespace warhog::ui

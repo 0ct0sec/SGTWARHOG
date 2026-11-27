@@ -36,7 +36,7 @@ class BatteryProfileBuilder {
     // Ten upper knots, plus a 20 mV grid to resolve the unknown cutoff knee.
     uint32_t aboveTime_[48]{};
     uint32_t windowSeconds_ = 0, windowMvSeconds_ = 0;
-    uint16_t lowestMinuteMv_ = 0;
+    uint16_t windowPeakMv_ = 0, lowestSustainedMv_ = 0;
     unsigned raisedMinutes_ = 0;
 };
 

@@ -84,8 +84,11 @@ bool BatteryMonitor::poll(uint64_t nowMs) {
     const bool updated = replies_ && xQueueReceive(replies_, &reply, 0) == pdTRUE;
     if (updated) {
         profile_ = reply.profile;
+        // Sample replies can predate a queued confirmation or a failed
+        // enqueue. Only the corresponding confirmation can replace its state.
+        if (reply.serial != confirmSerial_) reply.details.save = details.save;
+        if (dropped_) reply.details.log = ui::BatteryLogState::Error;
         details = reply.details;
-        if (reply.serial != confirmSerial_) details.save = ui::BatterySave::Pending;
         applyEstimate();
     }
     // SOF packets identify a USB data host. A wall charger has no such signal.
@@ -118,9 +121,8 @@ bool BatteryMonitor::poll(uint64_t nowMs) {
 void BatteryMonitor::confirm(uint32_t candidateId) {
     Request request{Command::Confirm};
     request.id = candidateId;
-    request.serial = confirmSerial_ + 1;
+    request.serial = ++confirmSerial_;
     if (requests_ && xQueueSend(requests_, &request, 0) == pdTRUE) {
-        confirmSerial_ = request.serial;
         details.save = ui::BatterySave::Pending;
     } else details.save = ui::BatterySave::Failed;
 }

@@ -153,8 +153,8 @@ extern "C" void app_main() {
     int64_t observedFrom = 0;
     while (true) {
         const int64_t now = esp_timer_get_time() / 1000;
-        bool repaint = battery.poll(now);
-        if (repaint)
+        const bool batteryUpdated = battery.poll(now);
+        if (batteryUpdated)
             screen.setBattery(battery.status, battery.usbHost);
         warhog_touch_t contact{};
         const bool valid = firstPlotShown && warhog_board_touch_read(&contact) == ESP_OK;
@@ -196,14 +196,14 @@ extern "C" void app_main() {
             blanked = false;
         }
         const auto& settings = screen.settings();
-        bool acquiringSweep = false, panoramaChanged = false;
+        bool acquiringSweep = false, panoramaChanged = false, traceUpdated = false;
         if (screen.sweeping()) {
             // A tap is delivered on release. Keep the pressed panorama stable
             // so its selected bin belongs to the trace the operator touched.
             acquiringSweep = receiverReady && !screen.frozen() && (batteryPage.active() || !(valid && contact.pressed));
             if (acquiringSweep) panoramaChanged = sweepRx.step(instrument);
         } else if (configure) {
-            repaint = true;
+            traceUpdated = true;
             configure = false;
             tuned = c5_receiver_tune(settings.centerMHz, settings.rateMHz,
                                      settings.autoGain ? -1 : settings.gainIndex, settings.filterMHz);
@@ -222,14 +222,14 @@ extern "C" void app_main() {
                 screen.setStatus("TUNE FAILED / CHANGE SETUP");
             }
         } else if (tuned && !screen.frozen() && now >= nextCapture) {
-            repaint = true;
+            traceUpdated = true;
             const auto count = static_cast<unsigned>(settings.fftSize);
             if (instrument.capture(count, settings.rateMHz)) {
                 const bool armed = screen.triggerArmed();
                 screen.ingest(instrument.frame);
                 if (armed && screen.frozen()) {
                     // A held DISARM or FREEZE contact now sits over ARM or RESUME.
-                    input.cancelPendingTap();
+                    if (!batteryPage.active()) input.cancelPendingTap();
                     ESP_LOGI("spectrum", "Single shot center=%d MHz threshold=%d dBFS peak=%.1f dBFS",
                              settings.centerMHz, screen.triggerDbfs(), double(instrument.frame.peakDbfs));
                 }
@@ -258,8 +258,9 @@ extern "C" void app_main() {
         // Publish every visible first-pass update and bank swap before polling touch again.
         // While a later pass fills the hidden bank, only the progress readout needs refreshing.
         const bool sweepProgress = acquiringSweep && now >= nextSweepPaintMs;
-        if (!booting && !sleeping && (repaint || panoramaChanged || tapped || !controlsVisible || sweepProgress)) {
-            if (batteryPage.active()) batteryPage.render(canvas, battery.details, true);
+        const bool instrumentUpdated = !batteryPage.active() && (traceUpdated || panoramaChanged || sweepProgress);
+        if (!booting && !sleeping && (batteryUpdated || instrumentUpdated || tapped || !controlsVisible)) {
+            if (batteryPage.active()) batteryPage.render(canvas, battery.details, true, battery.status, battery.usbHost);
             else screen.render(canvas);
             controlsVisible = present();
             if (screen.sweeping()) nextSweepPaintMs = esp_timer_get_time() / 1000 + 100;

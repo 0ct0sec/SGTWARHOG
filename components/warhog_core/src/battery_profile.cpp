@@ -105,12 +105,16 @@ bool BatteryProfileBuilder::add(uint32_t elapsedSeconds, uint16_t mv)
         }
         windowSeconds_ += delta;
         windowMvSeconds_ += delta * (lastMv_ + mv);
+        // The highest sample bounds the voltage sustained for this whole window.
+        // A short sag spanning two windows cannot lower either one's baseline.
+        windowPeakMv_ = std::max({windowPeakMv_, lastMv_, mv});
         if (windowSeconds_ >= 60) {
             const uint16_t mean = static_cast<uint16_t>(windowMvSeconds_ / (2 * windowSeconds_));
-            if (!lowestMinuteMv_ || mean < lowestMinuteMv_) lowestMinuteMv_ = mean;
-            if (mean >= lowestMinuteMv_ + 30) ++raisedMinutes_;
+            if (!lowestSustainedMv_ || windowPeakMv_ < lowestSustainedMv_) lowestSustainedMv_ = windowPeakMv_;
+            if (mean >= lowestSustainedMv_ + 30) ++raisedMinutes_;
             else raisedMinutes_ = 0;
             windowSeconds_ = windowMvSeconds_ = 0;
+            windowPeakMv_ = 0;
             if (raisedMinutes_ >= 2) {
                 rejected_ = true;
                 return false;
@@ -137,7 +141,7 @@ bool BatteryProfileBuilder::finish(BatteryProfile &out) const
     profile.durationSeconds = lastSec_ - firstSec_;
     // Isolated valid points or repeated large gaps cannot establish coverage.
     if (profile.endMv > BatteryProfile::MaxEndMv || profile.durationSeconds > (samples_ - 1) * 20 ||
-        lastMv_ > profile.endMv + 30 || (lowestMinuteMv_ && profile.endMv > lowestMinuteMv_ + 15))
+        lastMv_ > profile.endMv + 30 || (lowestSustainedMv_ && profile.endMv > lowestSustainedMv_ + 15))
         return false;
     for (unsigned i = 0; i < BatteryProfile::KnotCount; ++i)
         profile.crossingSeconds[i] = (aboveTime_[profileBand(i, profile.endMv)] + weightScale) /

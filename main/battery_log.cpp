@@ -101,17 +101,22 @@ bool partialSample(const char* line, size_t size) {
 }
 // Repair a torn sample before replay, including logs that started half full.
 // Preserve unknown damage and partial interruption markers as ineligible.
-bool recoverTail(int fd, bool& eligible) {
+bool recoverTail(int fd, bool writable, bool& eligible) {
     const off_t size = lseek(fd, 0, SEEK_END);
     if (size < 0) return false;
     char tail[64];
     const size_t count = size_t(std::min(size, off_t(sizeof(tail))));
     if (lseek(fd, -off_t(count), SEEK_END) < 0 || read(fd, tail, count) != ssize_t(count)) return false;
-    if (count && tail[count - 1] != '\n') {
+    constexpr size_t markerSize = sizeof(Interrupted) - 1;
+    if (count >= markerSize && !memcmp(tail + count - markerSize, Interrupted, markerSize)) {
+        // A normal mode exit or USB handoff can end a many-hour CSV. The
+        // durable marker rules it out without replaying the discharge.
+        eligible = false;
+    } else if (count && tail[count - 1] != '\n') {
         size_t start = count;
         while (start && tail[start - 1] != '\n') --start;
         eligible = start && partialSample(tail + start, count - start);
-        if (eligible && (ftruncate(fd, size - off_t(count - start)) || fsync(fd))) return false;
+        if (eligible && writable && (ftruncate(fd, size - off_t(count - start)) || fsync(fd))) return false;
     }
     return lseek(fd, 0, SEEK_SET) == 0;
 }
@@ -156,18 +161,24 @@ bool BatteryLog::saveSlot(bool accepted, Snapshot& previous, uint32_t id, const 
     previous = {profile, id, slot};
     return true;
 }
-bool BatteryLog::recover(uint32_t id) {
-    const int fd = open(csvPath(id).c_str(), O_RDWR);
+bool BatteryLog::recover(uint32_t id, const std::string& path) {
+    int fd = open(path.c_str(), O_RDWR);
+    const bool writable = fd >= 0;
+    if (!writable && (errno == EACCES || errno == EROFS)) fd = open(path.c_str(), O_RDONLY);
     if (fd < 0) return false;
     bool eligible = true;
-    if (!recoverTail(fd, eligible)) { close(fd); return false; }
+    if (!recoverTail(fd, writable, eligible)) { close(fd); return false; }
+    if (!eligible) return close(fd) == 0;
     FILE* file = fdopen(fd, "rb");
     if (!file) { close(fd); return false; }
     char line[64];
     BatteryProfileBuilder builder;
-    eligible = eligible && fgets(line, sizeof(line), file) && strcmp(line, Header) == 0;
+    eligible = fgets(line, sizeof(line), file) && strcmp(line, Header) == 0;
     while (eligible) {
         if (!fgets(line, sizeof(line), file)) break;
+        // A read-only archive retains its torn row. The tail check above
+        // already established that it is a prefix of a sample record.
+        if (!writable && feof(file) && partialSample(line, strlen(line))) break;
         uint32_t seconds;
         uint16_t mv;
         eligible = parseSample(line, seconds, mv) && builder.add(seconds, mv);
@@ -184,31 +195,45 @@ bool BatteryLog::initialize() {
     DIR* dir = opendir(directory_.c_str());
     if (!dir) return false;
     uint32_t latestCsv = 0;
+    std::string latestName;
     errno = 0;
-    while (const auto* entry = readdir(dir))
-        latestCsv = std::max(latestCsv, sessionId(entry->d_name, mode_));
+    while (const auto* entry = readdir(dir)) {
+        if (entry->d_type == DT_DIR) continue;
+        const auto id = sessionId(entry->d_name, mode_);
+        if (id > latestCsv) {
+            latestCsv = id;
+            latestName = entry->d_name;
+        }
+    }
     const bool listed = errno == 0;
     if (closedir(dir) || !listed) return false;
     candidate_ = candidate;
     accepted_ = accepted;
     const auto saved = std::max(candidate_.id, accepted_.id);
-    if (latestCsv > saved && !recover(latestCsv)) return false;
+    if (latestCsv > saved && !recover(latestCsv, directory_ + "/" + latestName)) return false;
     newestId_ = std::max(latestCsv, saved);
     initialized_ = true;
     return true;
 }
-bool BatteryLog::start(uint64_t nowMs) {
+bool BatteryLog::start(uint64_t nowMs, uint16_t mv) {
     while (newestId_ < MaxId) {
         const auto id = newestId_ + 1;
-        const int fd = open(csvPath(id).c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
-        if (fd < 0 && errno != EEXIST) return false;
+        const auto path = csvPath(id);
+        const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+        if (fd < 0 && errno != EEXIST) {
+            // FatFs returns EACCES for a same-name directory or read-only
+            // file. Advance only when that path actually exists.
+            struct stat existing;
+            if (errno != EACCES || stat(path.c_str(), &existing) != 0) return false;
+        }
         newestId_ = id;
         if (fd < 0) continue;
         activeId_ = id;
         startMs_ = lastMs_ = nowMs;
-        if (writeAndSync(fd, Header, sizeof(Header) - 1)) return true;
-        interrupted_ = true;
-        return false;
+        char firstRow[64];
+        const int n = snprintf(firstRow, sizeof(firstRow), "%ssample,0,%u\n", Header, unsigned(mv));
+        interrupted_ = !writeAndSync(fd, firstRow, size_t(n));
+        return !interrupted_;
     }
     return false;
 }
@@ -230,8 +255,8 @@ bool BatteryLog::sample(uint64_t nowMs, uint16_t freshMv, bool usbHost) {
     }
     if (usbHost || freshMv == 0) return ready_ = true;
     // Re-delivery of an already committed poll must not duplicate a timestamp.
-    if (activeId_ && (nowMs - startMs_) / 1000 == (lastMs_ - startMs_) / 1000) return ready_ = true;
-    if (!activeId_ && !start(nowMs)) return ready_ = false;
+    if (!activeId_) return ready_ = start(nowMs, freshMv);
+    if ((nowMs - startMs_) / 1000 == (lastMs_ - startMs_) / 1000) return ready_ = true;
     char row[48];
     const auto seconds = (nowMs - startMs_) / 1000;
     const int n = snprintf(row, sizeof(row), "sample,%llu,%u\n",

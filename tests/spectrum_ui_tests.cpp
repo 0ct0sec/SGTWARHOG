@@ -411,6 +411,14 @@ void inspectFrozenWaterfall() {
 
     SpectrumUi partial;
     partial.ingest(signal(90, 14));
+    const auto live = render(partial);
+    for (int y : {109, 113, 115, 145, 146}) {
+        partial.touch(37 + 80, y); // Gutter, empty history, or frequency ruler.
+        assert(render(partial) == live);
+    }
+    partial.touch(37 + 80, 114);
+    expectMeasurement(render(partial), "MARK", "2408.250", "-100", p);
+    partial.touch(275, 166);
     partial.touch(195, 226);
     const auto untouched = render(partial);
     partial.touch(37 + 80, 115); // Empty history rows have no measurements.

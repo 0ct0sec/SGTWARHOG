@@ -449,6 +449,22 @@ static void battery_gauge_contracts(void) {
     assert(s.trend == WARHOG_BATTERY_TREND_FALLING && s.minutes_remaining == -1);
 }
 
+static void battery_filter_settles(void) {
+    reset_fake();
+    fake_battery_result = ESP_OK;
+    const unsigned start_mv[] = {3760, 3880};
+    for (unsigned i = 0; i < 2; ++i) {
+        warhog_board_reset_battery();
+        gauge_sample(0, start_mv[i]);
+        warhog_battery_status_t s;
+        for (unsigned ms = 10000; ms <= 300000; ms += 10000)
+            s = gauge_sample(ms, 3821);
+        uint16_t measured;
+        assert(warhog_board_read_battery_mv(&measured) == ESP_OK);
+        assert(s.millivolts == measured);
+    }
+}
+
 int main(void) {
     onboard_probe_contracts();
     display_power_contracts();
@@ -458,6 +474,7 @@ int main(void) {
     ddc_contracts();
     battery_contracts();
     battery_gauge_contracts();
+    battery_filter_settles();
     puts("Board transport, display power and battery contracts passed");
     return 0;
 }

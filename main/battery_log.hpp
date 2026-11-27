@@ -39,7 +39,7 @@ private:
     bool loadSlots(bool accepted, Snapshot& best);
     bool saveSlot(bool accepted, Snapshot& previous, uint32_t id, const BatteryProfile& profile);
     bool initialize();
-    bool recover(uint32_t id);
-    bool start(uint64_t nowMs);
+    bool recover(uint32_t id, const std::string& path);
+    bool start(uint64_t nowMs, uint16_t mv);
 };
 } // namespace warhog

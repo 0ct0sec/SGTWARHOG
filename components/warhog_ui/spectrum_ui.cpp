@@ -644,8 +644,8 @@ SpectrumAction SpectrumUi::touch(int x, int y) {
                 if (hold_ && rows_) std::copy_n(row(0).dbfs, spectrum::Columns, maximum_.begin());
                 break;
             }
-        } else if (rows_ && y >= TraceTop && y < 147) {
-            if (iso_ && x >= IsoX && x <= IsoX + IsoWidth) {
+        } else if (rows_ && y >= TraceTop && y < WaterY + Depth) {
+            if (iso_ && y <= IsoY && x >= IsoX && x <= IsoX + IsoWidth) {
                 const auto& values = row(0).dbfs;
                 const int dx = x - IsoX;
                 const auto peak = std::max_element(values + isoColumnStart(dx),
@@ -653,11 +653,11 @@ SpectrumAction SpectrumUi::touch(int x, int y) {
                 marker_ = int(peak - values);
             }
             if (!iso_ && x >= X && x <= LastX) {
-                if (frozen() && y >= WaterY) {
+                if (y >= WaterY) {
                     const int age = y - WaterY;
                     if (age >= rows_) return SpectrumAction::None;
-                    markerAge_ = age;
-                }
+                    if (frozen()) markerAge_ = age;
+                } else if (y > TraceBottom) return SpectrumAction::None;
                 marker_ = x - X;
             }
         } else if (rows_ && frozen() && !iso_ && marker_ >= 0 && !error_[0] &&

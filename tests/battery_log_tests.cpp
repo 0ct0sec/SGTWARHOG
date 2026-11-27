@@ -110,6 +110,29 @@ void slotsAndUniqueFiles(const fs::path& dir) {
     assert(fourth.sample(0, 0, Host) && fourth.profile().durationSeconds == 1200 && fourth.candidateId() == 3);
     assert(fourth.confirm(3) && fourth.profile().durationSeconds == 1500);
 }
+void firstSampleAndDirectoryScan(const fs::path& dir) {
+    fs::create_directories(dir / "wardrive-99999999.csv");
+    BatteryLog log(dir.c_str(), BatteryMode::Wardrive);
+    const unsigned before = syncCalls;
+    assert(log.sample(0, 4170, NoHost) && log.recordingId() == 1);
+    assert(syncCalls == before + 1); // Header and first reading share one durable write.
+    fullRun(log, 1200, 0);
+    const fs::path archived = dir / "WARDRIVE-00000001.CSV";
+    fs::rename(dir / "wardrive-00000001.csv", archived);
+    append(archived, "sample,1210,34");
+    fs::permissions(archived, fs::perms::owner_read, fs::perm_options::replace);
+    BatteryLog boot(dir.c_str(), BatteryMode::Wardrive);
+    assert(boot.sample(50, 3900, Host) && boot.candidateId() == 1);
+
+    fs::create_directory(dir / "wardrive-00000002.csv");
+    failSync = true;
+    assert(!boot.sample(100, 3900, NoHost) && !boot.recording());
+    failSync = false;
+    assert(boot.sample(10100, 3890, NoHost) && boot.recordingId() == 4);
+    assert(fs::is_directory(dir / "wardrive-00000002.csv"));
+    assert(contents(dir / "wardrive-00000003.csv").find("interrupted,,\n") != std::string::npos);
+    assert(contents(dir / "wardrive-00000004.csv") == "event,elapsed_s,terminal_mv\nsample,0,3890\n");
+}
 } // namespace
 extern "C" int __real_fsync(int);
 extern "C" int __wrap_fsync(int fd) {
@@ -124,6 +147,7 @@ int main() {
     interruption(root / "interrupt");
     damagedRuns(root);
     slotsAndUniqueFiles(root / "slots");
+    firstSampleAndDirectoryScan(root / "first-sample");
     fs::remove_all(root);
     std::puts("Battery sessions, cutoff recovery, interruption, confirmation and profile slots passed");
 }

@@ -361,6 +361,9 @@ void uiTask(void *) {
             reducedMotion = savedConfig.reducedMotion;
         }
         while (true) {
+            // Journal replay can outlast several sample intervals on a well-used card.
+            const auto now = nowMs();
+            battery.poll(now);
             ui::BootStatus state;
             {
                 Lock l(modelMutex);
@@ -373,7 +376,7 @@ void uiTask(void *) {
                     state.result = ui::BootResult::Limited;
                 }
             }
-            boot.render(canvas, state, uint32_t(nowMs()), reducedMotion);
+            boot.render(canvas, state, uint32_t(now), reducedMotion);
             if (present(brightness) && boot.presented(uint32_t(nowMs()))) {
                 handoffLine = state.line;
                 break;
@@ -388,7 +391,7 @@ void uiTask(void *) {
     TickType_t wake = xTaskGetTickCount();
     while (true) {
         const auto now = nowMs();
-        battery.poll(now);
+        const bool batteryUpdated = battery.poll(now);
         warhog_touch_t touch{};
         const bool valid = !handoffLine && warhog_board_touch_read(&touch) == ESP_OK;
         const bool tapped = input.sample(now, valid, touch.pressed, touch.x, touch.y, controlsVisible);
@@ -417,6 +420,13 @@ void uiTask(void *) {
             continue;
         }
         blanked = false;
+        // The battery page has no animation or survey readouts. Keep polling input
+        // and power while its displayed frame is current.
+        if (batteryPage.active() && controlsVisible && !tapped && !batteryUpdated &&
+            appliedBrightness == brightness && &canvas.palette() == (daylight ? &ui::Daylight : &ui::Classic)) {
+            vTaskDelayUntil(&wake, pdMS_TO_TICKS(40));
+            continue;
+        }
         ui::Model snapshot;
         {
             Lock l(modelMutex);
@@ -504,7 +514,7 @@ void uiTask(void *) {
         }
         if (batteryPage.active()) {
             canvas.setDaylight(daylight);
-            batteryPage.render(canvas, battery.details, false);
+            batteryPage.render(canvas, battery.details, false, battery.status, battery.usbHost);
         } else if (editor.active()) {
             brightness = editor.draft().brightness;
             editor.render(canvas);
