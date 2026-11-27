@@ -144,7 +144,9 @@ extern "C" void app_main() {
     bool configure = receiverReady, tuned = false;
     SweepAcquisition sweepRx;
     bool controlsVisible = false, blanked = false;
-    BatteryMonitor battery;
+    static BatteryMonitor battery;
+    battery.start(BatteryMode::Spectrum);
+    ui::BatteryPage batteryPage;
     int64_t nextCapture = 0;
     int64_t nextSweepPaintMs = 0;
     unsigned bursts = 0, misses = 0;
@@ -157,10 +159,19 @@ extern "C" void app_main() {
         warhog_touch_t contact{};
         const bool valid = firstPlotShown && warhog_board_touch_read(&contact) == ESP_OK;
         const bool tapped = input.sample(now, valid, contact.pressed, contact.x, contact.y, controlsVisible);
-        if (tapped) {
+        const auto batteryHeader = screen.sweeping() ? ui::BatteryPage::Header::Sweep : ui::BatteryPage::Header::Spectrum;
+        if (tapped && batteryPage.active()) {
+            const uint32_t run = batteryPage.touch(input.x(), input.y(), battery.details);
+            if (run) battery.confirm(run);
+        } else if (tapped && ui::BatteryPage::hitHeader(batteryHeader, input.x(), input.y())) {
+            batteryPage.open();
+        } else if (tapped) {
             const auto action = screen.touch(input.x(), input.y());
             if (action == ui::SpectrumAction::Exit) {
-                if (returnArmed || armReturnToRecon()) esp_restart();
+                if (returnArmed || armReturnToRecon()) {
+                    battery.beforeRestart();
+                    esp_restart();
+                }
                 screen.setStatus("RECON BOOT FAILED");
             } else if (action == ui::SpectrumAction::Reconfigure && receiverReady) {
                 sweepRx = {};
@@ -189,7 +200,7 @@ extern "C" void app_main() {
         if (screen.sweeping()) {
             // A tap is delivered on release. Keep the pressed panorama stable
             // so its selected bin belongs to the trace the operator touched.
-            acquiringSweep = receiverReady && !screen.frozen() && !(valid && contact.pressed);
+            acquiringSweep = receiverReady && !screen.frozen() && (batteryPage.active() || !(valid && contact.pressed));
             if (acquiringSweep) panoramaChanged = sweepRx.step(instrument);
         } else if (configure) {
             repaint = true;
@@ -248,7 +259,8 @@ extern "C" void app_main() {
         // While a later pass fills the hidden bank, only the progress readout needs refreshing.
         const bool sweepProgress = acquiringSweep && now >= nextSweepPaintMs;
         if (!booting && !sleeping && (repaint || panoramaChanged || tapped || !controlsVisible || sweepProgress)) {
-            screen.render(canvas);
+            if (batteryPage.active()) batteryPage.render(canvas, battery.details, true);
+            else screen.render(canvas);
             controlsVisible = present();
             if (screen.sweeping()) nextSweepPaintMs = esp_timer_get_time() / 1000 + 100;
             if (controlsVisible && !firstPlotShown) {

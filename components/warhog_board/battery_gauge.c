@@ -156,15 +156,20 @@ static void observe_trend(uint64_t now_ms, warhog_battery_status_t *status)
     status->minutes_remaining = (int16_t)((to_empty_ms + 5 * minute_ms / 2) / (5 * minute_ms) * 5);
 }
 
-void warhog_board_sample_battery(uint64_t now_ms, warhog_battery_status_t *status)
+void warhog_board_reset_battery(void)
 {
-    if (!status) return;
+    memset(&gauge, 0, sizeof(gauge));
+}
+
+bool warhog_board_sample_battery(uint64_t now_ms, warhog_battery_status_t *status)
+{
+    if (!status) return false;
     *status = (warhog_battery_status_t)WARHOG_BATTERY_UNKNOWN;
     uint16_t mv;
     esp_err_t result = warhog_board_read_battery_mv(&mv);
     if (now_ms < gauge.last_ms || now_ms - gauge.last_ms >= stale_ms ||
         result == ESP_ERR_INVALID_RESPONSE)
-        memset(&gauge, 0, sizeof(gauge));
+        warhog_board_reset_battery();
     if (result == ESP_OK) {
         filter_voltage(mv, now_ms);
         observe_trend(now_ms, status);
@@ -173,4 +178,5 @@ void warhog_board_sample_battery(uint64_t now_ms, warhog_battery_status_t *statu
         status->millivolts = gauge.filtered_mv;
         status->percent = (int8_t)gauge.percent;
     }
+    return result == ESP_OK;
 }

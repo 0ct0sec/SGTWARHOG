@@ -43,8 +43,11 @@ esp_err_t warhog_board_read_battery_mv(uint16_t *millivolts);
  * time, including while the screen is asleep. A momentary bus error retains
  * the last voltage/level for less than 30 seconds and withdraws the forecast.
  * Reset trend history after a known power-source change. */
-void warhog_board_sample_battery(uint64_t now_ms, warhog_battery_status_t *status);
+/* False means this poll produced no fresh voltage, even if the display still
+ * has a recent level. Only successful polls belong in a discharge log. */
+bool warhog_board_sample_battery(uint64_t now_ms, warhog_battery_status_t *status);
 void warhog_board_reset_battery_trend(void);
+void warhog_board_reset_battery(void);
 
 /* Present a complete landscape, native-endian RGB565 frame. Synchronous: the
  * source pixels may be reused on return. This function serializes callers. */

@@ -1,39 +1,49 @@
 #pragma once
 
-#include "warhog_board.h"
-#include "driver/usb_serial_jtag.h"
-#include "esp_log.h"
+#include "battery_log.hpp"
+#include "warhog/battery_page.hpp"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
 
 namespace warhog {
-// Each image has one display task. Keep sampling on the same cadence with the
-// panel awake or asleep so the estimate includes the whole session.
-struct BatteryMonitor {
+// The UI owns the gauge. The worker owns every SD handle; its last published
+// profile is small enough to copy through a one-element FreeRTOS mailbox.
+class BatteryMonitor {
+public:
     warhog_battery_status_t status = WARHOG_BATTERY_UNKNOWN;
+    ui::BatteryDetails details;
     bool usbHost = false;
 
-    bool poll(uint64_t nowMs) {
-        if (nowMs < nextSampleMs_)
-            return false;
-        nextSampleMs_ = nowMs + 10000;
-        // SOF packets positively identify a USB data host. A charger or
-        // power bank can supply power without appearing here.
-        const bool connected = usb_serial_jtag_is_connected();
-        if (connected != usbHost)
-            warhog_board_reset_battery_trend();
-        usbHost = connected;
-        warhog_board_sample_battery(nowMs, &status);
-        if (usbHost)
-            status.minutes_remaining = -1;
-        if (nowMs >= nextLogMs_) {
-            ESP_LOGI("battery", "terminal_mv=%u estimate_pct=%d usb_host=%d minutes_remaining=%d",
-                     unsigned(status.millivolts), int(status.percent), int(usbHost), int(status.minutes_remaining));
-            nextLogMs_ = nowMs + 60000;
-        }
-        return true;
-    }
+    void start(BatteryMode mode);
+    bool poll(uint64_t nowMs);
+    void confirm(uint32_t candidateId);
+    void beforeRestart();
 
 private:
-    uint64_t nextSampleMs_ = 0;
-    uint64_t nextLogMs_ = 0;
+    enum class Command { Sample, Confirm, Stop };
+    struct Request {
+        Command command;
+        uint64_t ms = 0;
+        uint32_t id = 0, serial = 0;
+        uint16_t mv = 0;
+        bool host = false, gap = false;
+    };
+    struct Reply {
+        BatteryProfile profile{};
+        ui::BatteryDetails details;
+        uint32_t serial = 0;
+    };
+    void run();
+    void applyEstimate();
+
+    BatteryMode mode_ = BatteryMode::Wardrive;
+    QueueHandle_t requests_ = nullptr, replies_ = nullptr;
+    SemaphoreHandle_t stopped_ = nullptr;
+    BatteryProfile profile_{};
+    uint64_t nextSampleMs_ = 0, nextLogMs_ = 0;
+    uint32_t confirmSerial_ = 0;
+    int16_t genericMinutes_ = -1;
+    bool haveFresh_ = false, dropped_ = false;
 };
 } // namespace warhog

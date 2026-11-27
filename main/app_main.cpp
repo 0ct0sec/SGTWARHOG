@@ -33,6 +33,7 @@ SemaphoreHandle_t modelMutex, gpsMutex, configMutex;
 QueueHandle_t commands;
 TaskHandle_t uiTaskHandle, surveyTaskHandle; // Written once by app_main for the health report.
 ui::Model model;
+BatteryMonitor battery;
 ui::BootStatus bootStatus{"checking GPS link", 0}; // Protected by modelMutex.
 Config config;
 // Boot-only hardware settings remain immutable for the GPS reader.
@@ -383,7 +384,7 @@ void uiTask(void *) {
     ScreenInput input(nowMs());
     bool controlsVisible = false;
     bool blanked = false;
-    BatteryMonitor battery;
+    ui::BatteryPage batteryPage;
     TickType_t wake = xTaskGetTickCount();
     while (true) {
         const auto now = nowMs();
@@ -451,7 +452,13 @@ void uiTask(void *) {
         }
         snapshot.wifiConnected = networkConnected();
         if (tapped) {
-            if (editor.active()) {
+            if (batteryPage.active()) {
+                const uint32_t run = batteryPage.touch(input.x(), input.y(), battery.details);
+                if (run) battery.confirm(run);
+            } else if (!editor.active() && ui::BatteryPage::hitHeader(ui::BatteryPage::Header::Wardrive,
+                                                                       input.x(), input.y())) {
+                batteryPage.open();
+            } else if (editor.active()) {
                 const auto result = editor.touch(input.x(), input.y());
                 Lock l(configMutex);
                 editorOpen = editor.active();
@@ -495,7 +502,10 @@ void uiTask(void *) {
             Lock l(modelMutex);
             snapshot.commandPending = model.commandPending;
         }
-        if (editor.active()) {
+        if (batteryPage.active()) {
+            canvas.setDaylight(daylight);
+            batteryPage.render(canvas, battery.details, false);
+        } else if (editor.active()) {
             brightness = editor.draft().brightness;
             editor.render(canvas);
         } else {
@@ -668,8 +678,10 @@ void surveyTask(void *) {
                 status("CANNOT SAVE SURVEY PAUSE");
                 break;
             }
-            if (analyser && esp_ota_set_boot_partition(analyser) == ESP_OK)
+            if (analyser && esp_ota_set_boot_partition(analyser) == ESP_OK) {
+                battery.beforeRestart();
                 esp_restart();
+            }
             if (paused)
                 consumeSpectrumPause();
             status("ANALYSER IMAGE UNAVAILABLE");
@@ -933,6 +945,7 @@ extern "C" void app_main() {
         ESP_LOGE(Tag, "Board initialization failed");
         return;
     }
+    battery.start(BatteryMode::Wardrive);
     std::string configError;
     if (!loadConfig(config, "/sdcard/warhog.json", configError)) {
         status(configError.c_str());

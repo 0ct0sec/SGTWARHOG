@@ -494,7 +494,7 @@ void theme::drawBattery(Canvas& c, const warhog_battery_status_t& battery, bool 
     const char* detail = usbHost ? "USB HOST" : "";
     char remaining[16];
     if (battery.millivolts) {
-        if (!usbHost && battery.trend == WARHOG_BATTERY_TREND_FALLING && battery.minutes_remaining >= 0) {
+        if (!usbHost && battery.trend != WARHOG_BATTERY_TREND_RISING && battery.minutes_remaining >= 0) {
             const int minutes = battery.minutes_remaining;
             if (minutes < 100) std::snprintf(remaining, sizeof(remaining), "~%dm LEFT", minutes);
             else if (minutes < 600) std::snprintf(remaining, sizeof(remaining), "~%dh%02d LEFT", minutes / 60, minutes % 60);

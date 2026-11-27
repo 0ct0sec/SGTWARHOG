@@ -325,7 +325,8 @@ static warhog_battery_status_t gauge_sample(unsigned now_ms, unsigned mv) {
     for (unsigned i = 0; i < 8; ++i)
         fake_battery_adc[i] = counts / 8 + (i < counts % 8);
     warhog_battery_status_t status;
-    warhog_board_sample_battery(now_ms, &status);
+    const bool fresh = warhog_board_sample_battery(now_ms, &status);
+    assert(fresh == (fake_battery_result == ESP_OK && mv >= 2500 && mv <= 4350));
     return status;
 }
 

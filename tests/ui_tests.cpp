@@ -1,4 +1,5 @@
 #include "warhog/ui.hpp"
+#include "warhog/battery_page.hpp"
 #include "../components/warhog_ui/ui_theme.hpp"
 #include <algorithm>
 #include <array>
@@ -512,7 +513,43 @@ static void checkServiceRecord() {
     }
 }
 
+static void batteryCalibrationPage() {
+    using Header = BatteryPage::Header;
+    assert(BatteryPage::hitHeader(Header::Wardrive, 82, 0));
+    assert(!BatteryPage::hitHeader(Header::Wardrive, 234, 5)); // UTC
+    assert(!BatteryPage::hitHeader(Header::Spectrum, 179, 22)); // Sweep
+    assert(BatteryPage::hitHeader(Header::Sweep, 246, 30));
+    assert(!BatteryPage::hitHeader(Header::Sweep, 247, 30)); // Recon
+    BatteryPage page;
+    BatteryDetails info;
+    info.log = BatteryLogState::Recording;
+    page.open();
+    assert(!page.touch(220, 214, info)); // No candidate
+    for (bool daylight : {false, true}) {
+        Frame image{};
+        image.front() = image.back() = 0xBEEF;
+        Canvas c(image.data() + 1);
+        c.setDaylight(daylight);
+        page.render(c, info, false);
+        expectText(image, 8, 70, 15 * 6, "RECORDING TO SD", c.palette().text, c.palette().background);
+        assert(image.front() == 0xBEEF && image.back() == 0xBEEF);
+    }
+    info.candidateId = 4;
+    info.candidateSeconds = 9000;
+    assert(!page.touch(220, 214, info)); // Review doesn't apply a profile.
+    assert(!page.touch(60, 214, info) && page.active()); // Cancel returns to details.
+    assert(!page.touch(220, 214, info));
+    info.candidateId = 5;
+    assert(!page.touch(220, 214, info)); // Cannot confirm a replacement run sight unseen.
+    assert(!page.touch(220, 214, info));
+    assert(page.touch(220, 214, info) == 5);
+    info.save = BatterySave::Pending;
+    assert(!page.touch(220, 214, info));
+    assert(!page.touch(60, 214, info) && !page.active());
+}
+
 int main() {
+    batteryCalibrationPage();
     checkServiceRecord();
     checkPalettes();
     checkSyncControl();
@@ -554,6 +591,7 @@ int main() {
         checkBattery({3789, 50, WARHOG_BATTERY_TREND_RISING, -1}, false, "~50%", 7, "3.79V", "V RISING");
         checkBattery({3780, 50, WARHOG_BATTERY_TREND_FALLING, -1}, false, "~50%", 7, "3.78V", "V FALLING");
         checkBattery({3780, 50, WARHOG_BATTERY_TREND_FALLING, 45}, false, "~50%", 7, "3.78V", "~45m LEFT");
+        checkBattery({3780, 50, WARHOG_BATTERY_TREND_STEADY, 47}, false, "~50%", 7, "3.78V", "~47m LEFT");
         checkBattery({4199, 100, WARHOG_BATTERY_TREND_FALLING, 135}, false, "~100%", 13, "4.20V", "~2h15 LEFT");
         checkBattery({4199, 100, WARHOG_BATTERY_TREND_FALLING, 135}, true, "~100%", 13, "4.20V", "USB V DOWN");
         checkBattery({4201, 101, WARHOG_BATTERY_TREND_RISING, -1}, true, "--", 0, "4.20V", "USB V UP");
