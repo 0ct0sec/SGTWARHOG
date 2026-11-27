@@ -1,4 +1,5 @@
 #include "warhog/spectrum_ui.hpp"
+#include "../components/warhog_ui/ui_theme.hpp"
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -39,6 +40,26 @@ void expectLabel(const Pixels& pixels, int x, int y, const char* label, uint16_t
         }
     }
 }
+void expectMeasurement(const Pixels& pixels, const char* source, const char* frequency,
+                       const char* level, const ui::Palette& p) {
+    expectLabel(pixels, 9, 164, source, p.accent, p.panel);
+    auto expectNumber = [&](int x, const char* value, const char* unit) {
+        std::array<uint16_t, ui::Width * 14> number{};
+        ui::Canvas expected(number.data(), ui::Width, 14);
+        expected.clear(p.panel);
+        ui::theme::drawLabel(expected, 0, 0, value, p.text);
+        const int width = ui::theme::labelWidth(value);
+        for (int y = 0; y < 14; ++y)
+            for (int dx = 0; dx < width; ++dx)
+                assert(pixelAt(pixels, x + dx, 160 + y) == expected.readPixel(dx, y));
+        expectLabel(pixels, x + width + 3, 166, unit, p.secondary, p.panel);
+    };
+    expectNumber(39, frequency, "MHz");
+    expectNumber(163, level, "dBFS");
+}
+void expectEmpty(const Pixels& pixels, const char* message, const ui::Palette& p) {
+    expectLabel(pixels, 8, 163, message, p.secondary, p.panel);
+}
 // Receiver status uses the shared message strip: panel, accent bar, then text ink.
 void expectMessage(const Pixels& pixels, int y, const char* text, const ui::Palette& p = ui::Classic) {
     Pixels expected{};
@@ -68,10 +89,10 @@ spectrum::Frame signal(int peak, int gain) {
 void historyAndMarkers() {
     SpectrumUi screen;
     const auto& p = ui::Classic;
-    expectLabel(render(screen), 8, 162, "WAITING FOR FIRST I/Q BURST", p.secondary);
+    expectEmpty(render(screen), "WAITING FOR FIRST I/Q BURST", p);
     for (int i = 0; i < 72; ++i) screen.ingest(signal(i, 21));
     auto first = render(screen);
-    expectLabel(first, 8, 162, "PK 2407.547 MHz   -8.7 dBFS", p.text);
+    expectMeasurement(first, "PEAK", "2407.547", "-8.7", p);
     // One row per newest-to-oldest burst, even after two complete ring wraps.
     for (int age = 0; age < 32; ++age) {
         const int bright = 37 + 71 - age;
@@ -79,7 +100,7 @@ void historyAndMarkers() {
         assert(row[bright] != row[bright + 1]);
     }
     screen.touch(37, 80);
-    expectLabel(render(screen), 8, 162, "M 2402.000 MHz   -100 dBFS", p.text);
+    expectMeasurement(render(screen), "MARK", "2402.000", "-100", p);
     screen.touch(290, 166);
     assert(render(screen) == first);
     screen.touch(195, 226);
@@ -194,6 +215,10 @@ void controlsAndErrorRecovery() {
     assert(s.settings().centerMHz == 2417);
     for (int i = 0; i < 32; ++i) s.touch(280, 70);
     assert(s.settings().centerMHz == 2483 && s.touch(280, 70) == SpectrumAction::None);
+    const auto upperLimit = render(s);
+    assert(pixelAt(upperLimit, 211, 74) == ui::Classic.accent);
+    expectLabel(upperLimit, 80, 73, "2400", ui::Classic.secondary, ui::Classic.panel);
+    expectLabel(upperLimit, 217, 73, "2483", ui::Classic.secondary, ui::Classic.panel);
     s.touch(30, 104);
     assert(s.settings().centerMHz == 5180);
     for (int i = 0; i < 48; ++i) s.touch(33, 70);
@@ -207,6 +232,9 @@ void controlsAndErrorRecovery() {
         const auto tuned = render(s, daylight);
         assert(tuned[1 + 9 + 60 * ui::Width] == p.background);
         assert(tuned[1 + 254 + 60 * ui::Width] == p.panel);
+        assert(pixelAt(tuned, 109, 74) == p.accent);
+        expectLabel(tuned, 80, 73, "5150", p.secondary, p.panel);
+        expectLabel(tuned, 217, 73, "5895", p.secondary, p.panel);
     }
     std::set<int> rates, fftSizes, filters;
     for (int i = 0; i < 6; ++i) {
@@ -234,7 +262,7 @@ void controlsAndErrorRecovery() {
     expectMessage(render(s), 38, "INIT FAILED");
     s.touch(280, 220);
     const auto changed = render(s);
-    expectLabel(changed, 8, 162, "NO BURSTS CAPTURED", ui::Classic.secondary);
+    expectEmpty(changed, "NO BURSTS CAPTURED", ui::Classic);
     expectMessage(changed, 185, "INIT FAILED");
 }
 // The plot toolbar sizes each button to its label. Drawing and touch share the edges.
@@ -242,8 +270,6 @@ void toolbarEdges() {
     SpectrumUi s;
     const auto plot = render(s);
     const auto& p = ui::Classic;
-    // Unselected tools share a continuous panel, including at their touch boundaries.
-    for (int x = 0; x < ui::Width; ++x) assert(plot[1 + x + 205 * ui::Width] == p.panel);
     s.touch(69, 239); // the last column of TUNE opens the setup page
     assert(render(s) != plot);
     s.touch(300, 220);
@@ -256,10 +282,17 @@ void toolbarEdges() {
     assert(s.frozen());
     s.touch(221, 239);
     assert(!s.frozen() && render(s) == plot);
-    s.touch(222, 200); // max hold gains a top rule before any burst arrives
+    s.touch(222, 200); // The selected surface appears even before the first burst.
     const auto held = render(s);
-    for (int x = 0; x < ui::Width; ++x)
-        assert(held[1 + x + 201 * ui::Width] == (x >= 228 && x < 314 ? p.accent : p.panel));
+    int changed = 0, accent = 0;
+    for (int y = 200; y < ui::Height; ++y)
+        for (int x = 0; x < ui::Width; ++x) {
+            if (pixelAt(plot, x, y) == pixelAt(held, x, y)) continue;
+            assert(x >= 222);
+            ++changed;
+            if (pixelAt(held, x, y) == p.accent) ++accent;
+        }
+    assert(changed > 0 && accent > 0);
     s.touch(319, 239);
     assert(render(s) == plot);
 }
@@ -290,7 +323,7 @@ void isoMarkerAndFrozenFault() {
     for (bool daylight : {false, true}) {
         const auto& p = daylight ? ui::Daylight : ui::Classic;
         const auto frame = render(s, daylight);
-        expectLabel(frame, 8, 162, "M 2402.469 MHz   -9 dBFS", p.text, p.background);
+        expectMeasurement(frame, "MARK", "2402.469", "-9", p);
         expectLabel(frame, 44, 39, "FROZEN", p.onAccent, p.accent);
         expectLabel(frame, 133, 39, "CLIP", p.onAccent, p.accent);
         expectMessage(frame, 185, "CAPTURE FAILED", p);
@@ -312,8 +345,8 @@ void inspectFrozenWaterfall() {
     s.touch(37 + 138, 115); // Pick the spike one burst before the newest.
     const auto& p = ui::Classic;
     const auto earlier = render(s);
-    expectLabel(earlier, 8, 162, "M 2412.820 MHz   -9 dBFS", p.text);
-    expectLabel(earlier, 8, 175, "1 BURST AGO  MED -93.7 dBFS  +85 dB VS MED", p.secondary);
+    expectMeasurement(earlier, "MARK", "2412.820", "-9", p);
+    expectLabel(earlier, 8, 177, "1 BURST AGO  MED -93.7 dBFS  +85 dB VS MED", p.secondary);
     expectLabel(earlier, 8, 187, "AGC G38", p.muted);
     expectLabel(earlier, 133, 39, "CLIP", p.onAccent, p.accent);
     assert(earlier[1 + 31 + 115 * ui::Width] == p.text);
@@ -329,27 +362,27 @@ void inspectFrozenWaterfall() {
     s.setStatus(nullptr);
     s.touch(195, 192); // Step back through the gap, counting observed bursts only.
     auto older = render(s);
-    expectLabel(older, 8, 162, "M 2412.781 MHz   -100 dBFS", p.text);
-    expectLabel(older, 8, 175, "2 BURSTS AGO", p.secondary);
+    expectMeasurement(older, "MARK", "2412.781", "-100", p);
+    expectLabel(older, 8, 177, "2 BURSTS AGO", p.secondary);
     s.touch(275, 192);
     assert(render(s) == earlier);
     s.touch(37 + 138, 70); // A trace tap stays on the displayed burst.
     assert(render(s) == earlier);
     s.touch(37 + 108, 145);
     s.touch(195, 192); // Already at the oldest retained burst.
-    expectLabel(render(s), 8, 175, "31 BURSTS AGO", p.secondary);
+    expectLabel(render(s), 8, 177, "31 BURSTS AGO", p.secondary);
     s.touch(275, 166); // AUTO PK restores the newest trace and metadata.
     const auto newest = render(s);
-    expectLabel(newest, 8, 162, "PK 2412.859 MHz   -8.7 dBFS", p.text);
+    expectMeasurement(newest, "PEAK", "2412.859", "-8.7", p);
     s.touch(37 + 138, 115);
     s.touch(105, 226); // ISO shows its front ridge.
-    expectLabel(render(s), 8, 175, "LATEST", p.secondary);
+    expectLabel(render(s), 8, 177, "LATEST", p.secondary);
     s.touch(105, 226);
     s.touch(37 + 138, 115);
     s.touch(195, 226); // Live marker tracks this frequency on new bursts.
-    expectLabel(render(s), 8, 175, "LATEST", p.secondary);
+    expectLabel(render(s), 8, 177, "LATEST", p.secondary);
     s.ingest(signal(138, 77));
-    expectLabel(render(s), 8, 162, "M 2412.781 MHz   -9 dBFS", p.text);
+    expectMeasurement(render(s), "MARK", "2412.781", "-9", p);
 
     SpectrumUi partial;
     partial.ingest(signal(90, 14));
@@ -395,11 +428,11 @@ void singleShot() {
     assert(s.frozen() && !s.triggerArmed());
     const auto hit = render(s);
     expectLabel(hit, 44, 39, "TRIGGERED", p.onAccent, p.accent);
-    expectLabel(hit, 8, 162, "PK 2415.281 MHz   -60.0 dBFS", p.text);
+    expectMeasurement(hit, "PEAK", "2415.281", "-60.0", p);
     s.ingest(signal(80, 33));
     assert(render(s) == hit);
     s.touch(170, 115);
-    expectLabel(render(s), 8, 175, "1 BURST AGO", p.secondary);
+    expectLabel(render(s), 8, 177, "1 BURST AGO", p.secondary);
     s.touch(295, 220); // Rearm from history, retaining the gap after the hit.
     assert(s.triggerArmed() && !s.frozen());
     burst.peakDbfs = -61;
@@ -479,9 +512,9 @@ void sweepPeakDrillDown(bool highBand) {
         const auto view = render(s, daylight);
         assert(view[1 + 37 + peak + 144 * ui::Width] == p.secondary); // Measured strip.
         assert(view[1 + 292 + 144 * ui::Width] == p.edge);
-        char label[64];
-        std::snprintf(label, sizeof(label), "PK %d.250 MHz   -9 dBFS", center + 1);
-        expectLabel(view, 8, 162, label, p.text, p.background);
+        char frequency[16];
+        std::snprintf(frequency, sizeof(frequency), "%d.250", center + 1);
+        expectMeasurement(view, "PEAK", frequency, "-9", p);
     }
     assert(s.touch(37 + peak + 1, 88) == SpectrumAction::Reconfigure);
     assert(!s.sweeping() && !s.frozen() && !s.triggerArmed());
@@ -490,14 +523,14 @@ void sweepPeakDrillDown(bool highBand) {
     assert(settings.rateMHz == 4 && settings.fftSize == 1024 && settings.filterMHz == 11);
     assert(!settings.autoGain && settings.gainIndex == 1 && s.triggerDbfs() == -60);
     s.setStatus(nullptr); // Tuned but still awaiting its first burst.
-    expectLabel(render(s), 8, 162, "WAITING FOR FIRST I/Q BURST", ui::Classic.secondary);
+    expectEmpty(render(s), "WAITING FOR FIRST I/Q BURST", ui::Classic);
     s.touch(185, 220);
     s.touch(195, 192); // No history controls or rows yet. Keep the selected live marker.
     s.touch(185, 220);
     s.ingest(signal(208, 1)); // Marker at +1.25 MHz in the narrow detail span.
-    char marked[64];
-    std::snprintf(marked, sizeof(marked), "M %d.250 MHz   -9 dBFS", center + 1);
-    expectLabel(render(s), 8, 162, marked, ui::Classic.text);
+    char frequency[16];
+    std::snprintf(frequency, sizeof(frequency), "%d.250", center + 1);
+    expectMeasurement(render(s), "MARK", frequency, "-9", ui::Classic);
 
     assert(s.touch(210, 15) == SpectrumAction::Reconfigure);
     assert(s.sweep().passes() == 0 && s.sweep().dwellIndex() == 0);
@@ -549,19 +582,19 @@ void shownTimeFollowsVisiblePass() {
     s.touch(120, 220);
     spectrum::Sweep::Dwell dwell{};
     s.finishSweepDwell(&dwell, 30);
-    expectLabel(render(s), 8, 175, "SHOWN PASS 1   1/124 DWELLS   0.03 s", ui::Classic.secondary);
+    expectLabel(render(s), 8, 177, "SHOWN PASS 1   1/124 DWELLS   0.03 s", ui::Classic.secondary);
     for (int i = 2; i <= 124; ++i) s.finishSweepDwell(&dwell, i * 30);
     s.finishSweepDwell(&dwell, 60);
-    expectLabel(render(s), 8, 175, "SHOWN PASS 1   124/124 DWELLS   3.72 s", ui::Classic.secondary);
+    expectLabel(render(s), 8, 177, "SHOWN PASS 1   124/124 DWELLS   3.72 s", ui::Classic.secondary);
     for (int i = 2; i <= 124; ++i) s.finishSweepDwell(&dwell, i * 60);
-    expectLabel(render(s), 8, 175, "SHOWN PASS 2   124/124 DWELLS   7.44 s", ui::Classic.secondary);
+    expectLabel(render(s), 8, 177, "SHOWN PASS 2   124/124 DWELLS   7.44 s", ui::Classic.secondary);
 }
 void emptyAndHeldReadouts() {
     for (bool daylight : {false, true}) {
         const auto& p = daylight ? ui::Daylight : ui::Classic;
         SpectrumUi s;
         s.touch(185, 220);
-        expectLabel(render(s, daylight), 8, 162, "RESUME TO CAPTURE A BURST", p.secondary, p.background);
+        expectEmpty(render(s, daylight), "RESUME TO CAPTURE A BURST", p);
         s.touch(185, 220);
         s.ingest(signal(160, 12));
         s.setStatus("MISSED CAPTURE / RETRYING");
@@ -575,21 +608,21 @@ void emptyAndHeldReadouts() {
         for (bool high : {false, true}) {
             if (high) s.touch(120, 220);
             auto sweep = render(s, daylight);
-            expectLabel(sweep, 8, 162, "WAITING FOR FIRST DWELL", p.secondary, p.background);
+            expectEmpty(sweep, "WAITING FOR FIRST DWELL", p);
             expectLabel(sweep, 135, 149, high ? "5522.5 MHz" : "2441.5 MHz", p.text, p.background);
             s.touch(200, 220);
             sweep = render(s, daylight);
-            expectLabel(sweep, 8, 162, "NO DWELLS CAPTURED", p.secondary, p.background);
+            expectEmpty(sweep, "NO DWELLS CAPTURED", p);
             expectLabel(sweep, 8, 187, "RESUME TO COLLECT DWELLS", p.muted, p.background);
             s.touch(200, 220);
             s.finishSweepDwell(nullptr, 40);
             sweep = render(s, daylight);
-            expectLabel(sweep, 8, 162, "NO DWELLS CAPTURED", p.secondary, p.background);
+            expectEmpty(sweep, "NO DWELLS CAPTURED", p);
             expectMessage(sweep, 185, "MISSED DWELL", p);
             spectrum::Sweep::Dwell silence{};
             s.finishSweepDwell(&silence, 80);
             sweep = render(s, daylight);
-            expectLabel(sweep, 8, 162, "NO MEASURABLE PEAK", p.secondary, p.background);
+            expectEmpty(sweep, "NO MEASURABLE PEAK", p);
             for (int y = 187; y < 195; ++y)
                 for (int x = 8; x < 312; ++x)
                     assert(sweep[1 + x + y * ui::Width] == p.background);

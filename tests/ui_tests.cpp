@@ -21,6 +21,14 @@ static void expectText(const Frame& actual, int x, int y, int width, const char*
     canvas.text(x,y,text,foreground,scale);
     sameRegion(actual,expected,x,y,width,8*scale);
 }
+static void expectHeading(const Frame& actual, const char* title, bool daylight) {
+    Frame expected{};
+    Canvas canvas(expected.data()+1);
+    canvas.setDaylight(daylight);
+    canvas.clear();
+    theme::drawHeading(canvas, title);
+    sameRegion(actual, expected, 8, 24, 195, 20);
+}
 // The caption row and its two rows of clearance above and below, y=149-160.
 static void expectCaption(const Frame& actual, const char* text, const Palette& p) {
     Frame expected{};
@@ -69,15 +77,14 @@ static void checkPalettes() {
             ui.setPage(page);
             ui.render(canvas,model,0);
             assert(canvas.readPixel(0,48) == p.background);
-            expectText(frame,8,5,60,"SGT.WARHOG",p.muted,p.background);
+            expectText(frame,16,5,60,"SGT.WARHOG",p.text,p.panel);
             for (int tab = 0; tab < 4; ++tab) {
-                assert(canvas.readPixel(tab * 80 + 40, 209) == p.panel);
-                assert(canvas.readPixel(tab * 80 + 40, 205) == (tab == int(page) ? p.accent : p.panel));
+                assert(canvas.readPixel(tab * 80 + 40, 210) == (tab == int(page) ? p.accent : p.panel));
             }
         }
         ui.setPage(Page::Survey);
         ui.render(canvas,model,0);
-        expectText(frame,8,139,180,"NO NETWORK RECEIVED YET",p.text,p.background);
+        expectText(frame,14,139,180,"NO NETWORK RECEIVED YET",p.text,p.panel);
     }
 }
 
@@ -98,14 +105,14 @@ static void checkGpsLinkFeedback() {
         ui.render(canvas,model,0);
         Frame expected{};
         Canvas row(expected.data()+1);
-        row.fillRect(122,122,190,16,Classic.panel);
-        int x = 122;
+        row.fillRect(98,123,200,16,Classic.background);
+        int x = 98;
         for (const char* p = label; *p; ++p) {
             const char glyph[] = {*p,0};
-            row.text(x,122,glyph,Classic.text,2);
+            row.text(x,123,glyph,Classic.text,2);
             x += *p == ' ' ? 5 : 11;
         }
-        sameRegion(frame,expected,122,122,190,16);
+        sameRegion(frame,expected,98,123,200,16);
         expectMessage(frame,"CONFIG FILE INVALID",Classic);
     };
     expectGps(GpsLink::Starting,"STARTING");
@@ -120,7 +127,7 @@ static void checkGpsLinkFeedback() {
     std::strcpy(model.uploadStatus,"TIME SYNC AND UPLOAD USE WI-FI");
     ui.render(canvas,model,0);
     expectCaption(frame,"TIME SYNC AND UPLOAD USE WI-FI",Classic);
-    // Daylight's accent and text inks are both navy. The strip still sets a fault apart.
+    // The message strip also distinguishes faults on the light background.
     canvas.setDaylight(true);
     std::strcpy(model.configError,"CONFIG FILE INVALID");
     ui.render(canvas,model,0);
@@ -142,10 +149,50 @@ static void checkReviewReminder() {
             model.storageReady=ready; model.receiptCountsValid=known; model.reviewFiles=count;
             ui.render(canvas,model,0);
             reference.clear();
-            if (ready && known && count) theme::drawBadge(reference,312,97,"REVIEW / CHECK WIGLE HISTORY");
-            sameRegion(frame,expected,120,97,192,11);
+            if (ready && known && count) theme::drawBadge(reference,312,135,"CHECK WIGLE HISTORY");
+            sameRegion(frame,expected,166,135,146,11);
             if (ready) expectCaption(frame,model.uploadStatus,canvas.palette());
         }
+    }
+}
+
+static void checkBandShare() {
+    Frame frame{};
+    Canvas canvas(frame.data()+1);
+    Ui ui;
+    Model m;
+    m.journalCountsValid = true;
+    m.reducedMotion = true;
+    for (bool daylight : {false,true}) {
+        canvas.setDaylight(daylight);
+        const auto& p = canvas.palette();
+        const auto check = [&](uint32_t low, uint32_t high, int split) {
+            m.networks24 = low;
+            m.networks5 = high;
+            ui.render(canvas,m,0);
+            for (int i=0; i<144; ++i) {
+                assert(canvas.readPixel(14+i,92) == (i<split ? p.accent : p.secondary));
+                const bool hollowEdge = i == split || i == 143;
+                assert(canvas.readPixel(14+i,93) == (i<split ? p.accent : hollowEdge ? p.secondary : p.panel));
+            }
+        };
+        check(3,1,108);
+        check(0,1,0);
+        check(1,0,144);
+        check(1,UINT32_MAX,1);
+        check(UINT32_MAX,1,143);
+        check(UINT32_MAX,UINT32_MAX,72);
+        expectText(frame,14,67,120,"8589934590",p.text,p.panel,2);
+        expectText(frame,14,108,60,"4294967295",p.text,p.panel);
+        expectText(frame,88,108,60,"4294967295",p.text,p.panel);
+        m.journalCountsValid = false;
+        ui.render(canvas,m,0);
+        assert(canvas.readPixel(14,92)==p.panel && canvas.readPixel(14,93)==p.edge);
+        m.journalCountsValid = true;
+        m.networks24 = m.networks5 = 0;
+        ui.render(canvas,m,0);
+        expectText(frame,14,67,84,"0",p.text,p.panel,3);
+        assert(canvas.readPixel(14,92)==p.panel && canvas.readPixel(14,93)==p.edge);
     }
 }
 
@@ -161,8 +208,11 @@ static void checkSpectrumCell() {
     assert(canvas.readPixel(133,180)==Classic.edge); // divider beside a plain readout
     // With the instrument installed the readout becomes an outlined control with a chevron.
     m.spectrumInstalled=true;
+    m.scanChannel=m.channelIndex=m.channelCount=255;
     ui.render(canvas,m,0);
     expectText(frame,140,169,72,"SPECTRUM",Classic.text,Classic.panel);
+    expectText(frame,140,183,78,"CH255 255/255",Classic.text,Classic.panel);
+    assert(canvas.readPixel(223,183)==Classic.edge && canvas.readPixel(224,183)==Classic.background);
     assert(canvas.readPixel(133,180)==Classic.panel && canvas.readPixel(134,180)==Classic.edge);
     assert(canvas.readPixel(213,168)==Classic.accent && canvas.readPixel(217,172)==Classic.accent);
     assert(canvas.readPixel(213,176)==Classic.accent);
@@ -201,7 +251,7 @@ struct CompanionWindow {
     Page page;
     int x, y, w, h, plate;
 };
-// The frame of each window. The companion page adds a nameplate above the scene.
+// The frame of each window. The companion page adds a nameplate below the scene.
 constexpr CompanionWindow CompanionWindows[] = {{Page::Survey,168,52,144,85,0}, {Page::Avatar,8,50,304,96,12}};
 
 // Both pages frame the sergeant's window. With motion reduced he stands still in the middle
@@ -237,7 +287,7 @@ static void checkCompanionWindows() {
     for (const auto& window : CompanionWindows) {
         ui.setPage(window.page);
         daylight.setDaylight(true);
-        const int sx=window.x+1, sy=window.y+1+window.plate, sw=window.w-2, sh=window.h-2-window.plate;
+        const int sx=window.x+1, sy=window.y+1, sw=window.w-2, sh=window.h-2-window.plate;
         std::array<int,8> painted{};
         for (uint8_t look=0; look<8; ++look) {
             model.selectedCosmetic=look;
@@ -280,17 +330,17 @@ static void checkCompanionWindows() {
     std::strcpy(model.title,"SIGNAL SGT");
     ui.setPage(Page::Avatar);
     ui.render(classic,model,200);
-    expectText(dark,14,53,150,"SIGNAL SGT",Classic.secondary,Classic.panel);
-    expectText(dark,170,53,30,"LV 42",Classic.accent,Classic.panel);
-    expectText(dark,288,53,18,"63%",Classic.text,Classic.panel);
-    assert(classic.readPixel(206,54)==Classic.edge && classic.readPixel(248,56)==Classic.accent);
-    assert(classic.readPixel(249,56)==Classic.panel && classic.readPixel(275,59)==Classic.edge);
+    expectText(dark,14,135,150,"SIGNAL SGT",Classic.text,Classic.panel);
+    expectText(dark,170,135,30,"LV 42",Classic.accent,Classic.panel);
+    expectText(dark,288,135,18,"63%",Classic.text,Classic.panel);
+    assert(classic.readPixel(206,136)==Classic.edge && classic.readPixel(248,138)==Classic.accent);
+    assert(classic.readPixel(249,138)==Classic.panel && classic.readPixel(275,141)==Classic.edge);
     std::memset(model.title,'W',sizeof(model.title)-1); model.title[sizeof(model.title)-1]=0;
     model.level=100; model.levelPercent=100;
     ui.render(classic,model,200);
-    expectText(dark,14,53,150,model.title,Classic.secondary,Classic.panel); // The longest rank clears the level.
-    expectText(dark,164,53,36,"LV 100",Classic.accent,Classic.panel);
-    expectText(dark,282,53,24,"100%",Classic.text,Classic.panel);
+    expectText(dark,14,135,150,model.title,Classic.text,Classic.panel); // The longest rank clears the level.
+    expectText(dark,164,135,36,"LV 100",Classic.accent,Classic.panel);
+    expectText(dark,282,135,24,"100%",Classic.text,Classic.panel);
 }
 
 // A new restyle recolors the frame and the world inside it. The page around the frame,
@@ -324,7 +374,7 @@ static void checkRestyleStaysInTheFrame() {
         assert(inside > 100);
         assert(canvas.readPixel(window.x, window.y) == windowShade(Classic, Classic.pig.gold, WindowFrame));
         if (window.plate)
-            expectText(frame, 14, 53, 150, "SIGNAL SGT", Classic.secondary, Classic.panel);
+            expectText(frame, 14, 135, 150, "SIGNAL SGT", Classic.text, Classic.panel);
     }
     Ui ui;
     ui.setPage(Page::Survey);
@@ -356,7 +406,7 @@ static void checkCompanionStaysInWindow() {
     for (const auto& window : CompanionWindows) {
         Ui ui;
         ui.setPage(window.page);
-        const int sx=window.x+1, sy=window.y+1+window.plate, sw=window.w-2, sh=window.h-2-window.plate;
+        const int sx=window.x+1, sy=window.y+1, sw=window.w-2, sh=window.h-2-window.plate;
         ui.render(canvas,model,0);
         const auto first=frame;
         unsigned changed=0;
@@ -426,14 +476,14 @@ static void checkServiceRecord() {
             const int y = 50 + int(slot/2)*36 + (slot%2 ? 32 : 0);
             assert(ui.touch(x,y,m)==Action::None);
             ui.render(canvas,m,0);
-            expectText(frame,8,26,200,names[i],p.text,p.background,2);
+            expectHeading(frame,names[i],daylight);
             expectText(frame,276,30,36,"LOCKED",p.secondary,p.background);
             // A hollow square is locked and a filled one earned, whatever ink the scheme gives them.
             assert(canvas.readPixel(267,31)==p.secondary && canvas.readPixel(269,33)==p.background);
             if (i==8) {
-                expectText(frame,18,95,286,"Log a network with a",p.text,p.panel,2);
-                expectText(frame,18,119,286,"usable fused fix and",p.text,p.panel,2);
-                expectText(frame,18,143,286,"valid UTC.",p.text,p.panel,2);
+                expectText(frame,18,95,286,"Log a network with a",p.text,p.background,2);
+                expectText(frame,18,119,286,"usable fused fix and",p.text,p.background,2);
+                expectText(frame,18,143,286,"valid UTC.",p.text,p.background,2);
             }
             m.achievements = uint64_t{1} << i;
             assert(ui.touch(160,210,m)==Action::None); // footer gutter keeps this detail open
@@ -447,14 +497,14 @@ static void checkServiceRecord() {
             m.journalCountsValid = true;
             assert(ui.touch(80,215,m)==Action::None);
             ui.render(canvas,m,0);
-            expectText(frame,8,26,180,"SERVICE RECORD",p.text,p.background,2);
+            expectHeading(frame,"SERVICE RECORD",daylight);
             expectText(frame,166,212,36,i<8 ? "1 OF 2" : "2 OF 2",p.secondary,p.background);
         }
         assert(ui.touch(40,59,m)==Action::None);
         assert(ui.touch(235,215,m)==Action::None);
         assert(ui.page()==Page::Avatar);
         ui.render(canvas,m,0);
-        expectText(frame,8,26,150,"WARHOG",p.text,p.background,2);
+        expectHeading(frame,"WARHOG",daylight);
         m.achievements = 0;
         assert(ui.touch(40,177,m)==Action::None);
         ui.render(canvas,m,0);
@@ -468,6 +518,7 @@ int main() {
     checkSyncControl();
     checkGpsLinkFeedback();
     checkReviewReminder();
+    checkBandShare();
     checkSpectrumCell();
     checkCompanionWindows();
     checkRestyleStaysInTheFrame();
@@ -487,10 +538,10 @@ int main() {
         auto checkBattery = [&](int8_t percent, const char* label, int filled) {
             m.batteryPercent=percent;
             ui.render(c,m,0);
-            expectText(target,152,5,36,label,Classic.muted,Classic.background);
+            expectText(target,152,5,36,label,Classic.muted,Classic.panel);
             for (int x=0; x<14; ++x)
-                assert(c.readPixel(130+x,8)==(x<filled ? Classic.muted : Classic.background));
-            expectText(target,234,5,78,"23:59 GPS UTC",Classic.muted,Classic.background);
+                assert(c.readPixel(130+x,8)==(x<filled ? Classic.muted : Classic.panel));
+            expectText(target,234,5,78,"23:59 GPS UTC",Classic.muted,Classic.panel);
         };
         checkBattery(-1,"--",0);
         checkBattery(0,"~0%",0);
@@ -610,7 +661,7 @@ int main() {
     m.lastSeen=m.lastSaved=true;
     std::strcpy(m.lastSsid,"SHORT"); ui.render(c,m,2100); const auto shortSsid=target;
     std::strcpy(m.lastSsid,"ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"); ui.render(c,m,2100);
-    expectText(target,8,139,192,m.lastSsid,Classic.text);
+    expectText(target,14,139,192,m.lastSsid,Classic.text,Classic.panel);
     sameRegion(target,shortSsid,212,139,108,8);
     sameRegion(target,shortSsid,0,151,320,89);
     m.noticeVisible=true; m.status[0]=0; ui.render(c,m,2100); const auto blank=target;
@@ -669,31 +720,31 @@ int main() {
     // A running radio and a partial replay do not establish survey or career totals.
     m.journalCountsValid=false; m.storageReady=false; m.level=42; m.achievements=7;
     ui.render(c,m,2100);
-    expectText(target,15,68,136,"--",Classic.muted,Classic.panel,3);
+    expectText(target,14,67,136,"--",Classic.muted,Classic.panel,3);
     ui.setPage(Page::Avatar); ui.render(c,m,2100);
-    expectText(target,14,53,126,"RANK UNAVAILABLE",Classic.secondary,Classic.panel);
-    expectText(target,170,53,30,"LV --",Classic.muted,Classic.panel);
-    expectText(target,294,53,12,"--",Classic.text,Classic.panel);
+    expectText(target,14,135,126,"RANK UNAVAILABLE",Classic.secondary,Classic.panel);
+    expectText(target,170,135,30,"LV --",Classic.muted,Classic.panel);
+    expectText(target,294,135,12,"--",Classic.text,Classic.panel);
     ui.touch(40,180,m); ui.render(c,m,2100);
     expectText(target,246,30,66,"UNAVAILABLE",Classic.secondary);
     ui.setPage(Page::Journal); ui.render(c,m,2100);
-    expectText(target,14,68,136,"--",Classic.secondary,Classic.panel,3);
+    expectText(target,15,68,136,"--",Classic.secondary,Classic.panel,3);
     m.journalCountsValid=true; m.observations=42; ui.render(c,m,2100);
-    expectText(target,14,68,136,"42",Classic.text,Classic.panel,3);
+    expectText(target,15,68,136,"42",Classic.text,Classic.panel,3);
 
     // Unavailable receipt inventory is distinct from an honest zero.
     ui.setPage(Page::Journal); m.receiptCountsValid=false;
     ui.render(c,m,2100); const auto unknown=target;
-    for (int x : {14,91,168,245})
-        expectText(target,x,126,61,"--",Classic.secondary,Classic.panel,2);
+    for (int y : {68,85,102,119})
+        expectText(target,284,y,24,"--",Classic.secondary,Classic.background,2);
     m.receiptCountsValid=true; ui.render(c,m,2100); assert(target!=unknown);
     m.observations=m.geotagged=m.queuedFiles=UINT32_MAX;
     m.processingFiles=4000000001u; m.reviewFiles=4000000002u; m.uploadedFiles=4000000003u;
     ui.render(c,m,2100); assert(target.front()==0xBEEF && target.back()==0xBEEF);
-    expectText(target,14,133,61,"4294967295",Classic.text,Classic.panel);
-    expectText(target,91,133,61,"4000000001",Classic.text,Classic.panel);
-    expectText(target,168,133,61,"4000000002",Classic.text,Classic.panel);
-    expectText(target,245,133,61,"4000000003",Classic.text,Classic.panel);
+    expectText(target,248,72,60,"4294967295",Classic.text,Classic.background);
+    expectText(target,248,89,60,"4000000001",Classic.text,Classic.background);
+    expectText(target,248,106,60,"4000000002",Classic.text,Classic.background);
+    expectText(target,248,123,60,"4000000003",Classic.text,Classic.background);
     ui.setPage(Page::Avatar); ui.render(c,m,1000);
     assert(ui.touch(80,100,m)==Action::None); // visual-only companionship
     ui.render(c,m,1400);

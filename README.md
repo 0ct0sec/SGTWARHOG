@@ -6,7 +6,7 @@ The 18.40 mm thick [battery enclosure](docs/ENCLOSURE_COMPACT.md) places the 42 
 
 The gamepad enclosure adds a rounded control deck for the Adafruit Mini I²C Gamepad. Its removable bezel exposes the cable between the controller and the GPS board. [Gamepad print files and assembly guide](docs/ENCLOSURE_GAMEPAD.md)
 
-The default **Classic** interface keeps the M5PORKCHOP pig in its original **P1NK `0xF92A` on black**, with rose accents and pale text around it. **Daylight** draws the pig in deep berry on the page’s pale blue-gray background, with navy text and controls. Both schemes use the donor pixel font and expressions. The landscape 320×240 UI uses large page titles, a prominent saved-network total, metric cards, and four touch tabs. Notices and faults appear in a marked strip above the action buttons.
+The default **Classic** interface keeps the M5PORKCHOP pig in its original **P1NK `0xF92A` on black**, with coral controls and dark teal panels. **Daylight** uses deep teal on ivory, with the pig in berry ink. Both schemes use the donor pixel font and expressions. On the 320×240 display, the filled tab shows the current page. RECON puts the saved total, the split between bands, and the latest reception beside the companion. Faults and notices appear above the action buttons.
 
 Sgt. Warhog lives in a window of his own on **RECON** and **WARHOG**. A fan spins inside the board, a windmill turns in the meadow, a cable car crosses town and a pumpjack works the wastes. He leaves split hoofprints as he waddles past and comments on the survey in a comic balloon. His rank exceeds his antenna. [Voice and UI contract](docs/UI_VOICE.md)
 

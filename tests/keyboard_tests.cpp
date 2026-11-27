@@ -56,7 +56,8 @@ int main() {
     tap(keyboard, 37, 40);
     assert(keyboard.value() == "112");
     const auto keys = frame(keyboard);
-    assert(keys[1 + 40 * 320 + 6] != warhog::ui::Black);
+    assert(keys[1 + 40 * 320 + 6] == warhog::ui::Black);
+    assert(keys[1 + 40 * 320 + 9] == warhog::ui::Classic.edge);
     assert(keys[1 + 40 * 320 + 34] == warhog::ui::Black);
     assert(keys[1 + 77 * 320 + 6] == warhog::ui::Black);
     tap(keyboard, 57, 200);
@@ -149,12 +150,12 @@ int main() {
         field.start("SSID", "", 1);
         auto pixel = [](const Frame& image, int x, int y) { return image[1 + y * 320 + x]; };
         const auto empty = frame(field, daylight);
-        assert(pixel(empty, 10, 76) == palette.edge && pixel(empty, 6, 40) == palette.panel);
-        assert(pixel(empty, 62, 200) == palette.background);
+        assert(pixel(empty, 10, 76) == palette.edge && pixel(empty, 11, 45) == palette.panel);
+        assert(pixel(empty, 64, 200) == palette.background);
         tap(field, 6, 40);
         const auto filled = frame(field, daylight);
-        assert(pixel(filled, 6, 76) == palette.edge && pixel(filled, 10, 76) == palette.background);
-        assert(pixel(filled, 62, 200) == palette.edge && pixel(filled, 113, 200) == palette.background);
+        assert(pixel(filled, 10, 76) == palette.edge && pixel(filled, 14, 76) == palette.background);
+        assert(pixel(filled, 64, 200) == palette.edge && pixel(filled, 115, 200) == palette.background);
         tap(field, 57, 200);
         assert(frame(field, daylight) == empty);
     }

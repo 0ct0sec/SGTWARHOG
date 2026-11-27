@@ -124,7 +124,8 @@ static void assertQr(const SettingsEditor& editor, const WifiProfile& profile) {
         for (int x = 56; x < 264; ++x)
             assert(actual[1 + y * Width + x] == expected[1 + y * Width + x]);
     const char* disclosure = profile.password.empty() ? "OPEN NETWORK / TAP TO CLOSE" : "SHARES PASSWORD / TAP TO CLOSE";
-    canvas.text((Width - int(std::strlen(disclosure)) * 6) / 2, 228, disclosure);
+    canvas.fillRect(0,225,Width,15,canvas.palette().panel);
+    canvas.text((Width - int(std::strlen(disclosure)) * 6) / 2, 229, disclosure);
     const int footer = 1 + 224 * Width;
     assert(std::equal(actual.begin() + footer, actual.end() - 1, expected.begin() + footer));
 }

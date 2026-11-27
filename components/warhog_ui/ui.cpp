@@ -29,7 +29,7 @@ constexpr Rect RecordPager{212, 196, 100, 40};
 constexpr Rect ReconWindow{168, 52, 144, 85}, HogWindow{8, 50, 304, 96};
 constexpr int Nameplate = 12;
 constexpr Rect sceneIn(Rect frame, int plate) {
-    return {frame.x + 1, frame.y + 1 + plate, frame.w - 2, frame.h - 2 - plate};
+    return {frame.x + 1, frame.y + 1, frame.w - 2, frame.h - 2 - plate};
 }
 void sargeWindow(Canvas& c, Rect frame, int plate, const Sarge& sarge) {
     const Rect scene = sceneIn(frame, plate);
@@ -61,20 +61,6 @@ void boundedText(Canvas& c, int x, int y, const char* s, size_t capacity,
 int largeAdvance(char ch) { return ch == ' ' ? 5 : 11; }
 void button(Canvas& c, Rect r, const char* label, bool enabled = true, bool primary = false) {
     theme::drawButton(c, r.x, r.y, r.w, r.h, label, enabled, primary);
-}
-void buttonSurface(Canvas& c, Rect r, bool enabled, bool primary) {
-    const auto& colors = c.palette();
-    c.fillRect(r.x, r.y, r.w, r.h, !enabled ? colors.background : primary ? colors.accent : colors.panel);
-    if (!enabled) {
-        // Broken edges remain distinguishable from an enabled button in grayscale.
-        for (int dx = 0; dx < r.w; dx += 8) {
-            const int dash = std::min(4, r.w - dx);
-            c.fillRect(r.x + dx, r.y, dash, 1, colors.edge);
-            c.fillRect(r.x + dx, r.y + r.h - 1, dash, 1, colors.edge);
-        }
-    } else if (!primary) {
-        c.drawRect(r.x, r.y, r.w, r.h, colors.edge);
-    }
 }
 void companionButton(Canvas& c, Rect r, const char* label, const char* detail, bool enabled) {
     drawStackedButton(c, r.x, r.y, r.w, r.h, label, detail, enabled, false, false);
@@ -118,7 +104,9 @@ void number(char* out, size_t size, uint64_t n) {
 void topRail(Canvas& c, const Model& m) {
     const auto& colors = c.palette();
     c.clear();
-    c.text(8, 5, "SGT.WARHOG", colors.muted);
+    c.fillRect(0, 0, Width, 17, colors.panel);
+    c.fillRect(8, 4, 3, 9, colors.accent);
+    c.text(16, 5, "SGT.WARHOG", colors.text);
     c.drawRect(128, 4, 18, 9, colors.muted);
     c.fillRect(146, 6, 2, 5, colors.muted);
     char level[8] = "--";
@@ -139,10 +127,17 @@ void chrome(Canvas& c, const Model& m, Page page) {
     if (page == Page::Avatar) {
         char tour[20] = "TOUR --";
         if (m.journalCountsValid)
-            std::snprintf(tour, sizeof(tour), "TOUR %u", unsigned(m.reincarnations) + 1);
+            std::snprintf(tour, sizeof(tour), "TOUR %u%s", unsigned(m.reincarnations) + 1,
+                          m.reincarnations == UINT16_MAX ? "+" : "");
         textRight(c, 312, 30, tour, colors.secondary);
     } else {
-        textRight(c, 312, 30, activityLabel(m), colors.secondary);
+        const char* activity = activityLabel(m);
+        const int x = 312 - 6 * static_cast<int>(std::strlen(activity));
+        // A live survey lights the indicator. Stopped and pending states keep an open outline.
+        if (m.activity == Activity::Surveying && m.scanning && !working(m))
+            c.fillRect(x - 10, 31, 5, 5, colors.accent);
+        else c.drawRect(x - 10, 31, 5, 5, colors.secondary);
+        c.text(x, 30, activity, colors.secondary);
     }
     for (int i=0; i<4; ++i) {
         drawRailItem(c, i * 80, NavY, 80, Tabs[i], static_cast<int>(page) == i);
@@ -191,27 +186,39 @@ void survey(Canvas& c, const Model& m, const Sarge& sarge) {
     const auto& colors = c.palette();
     char line[64];
     const bool countsReady = m.journalCountsValid;
-    c.fillRect(8, 52, 156, 69, colors.panel);
-    c.text(15, 56, "NETWORKS ON FILE", colors.secondary);
-    number(line, sizeof(line), uint64_t(m.networks24) + m.networks5);
-    c.text(15, 68, countsReady ? line : "--", countsReady ? colors.text : colors.muted,
+    c.fillRect(8, 52, 156, 73, colors.panel);
+    c.text(14, 56, "NETWORKS ON FILE", colors.secondary);
+    const uint64_t total = uint64_t(m.networks24) + m.networks5;
+    number(line, sizeof(line), total);
+    c.text(14, 67, countsReady ? line : "--", countsReady ? colors.text : colors.muted,
            countsReady && std::strlen(line) > 7 ? 2 : 3);
-    c.text(15, 93, "2.4 GHz", colors.secondary);
-    c.text(92, 93, "5 GHz", colors.secondary);
+    // Band share of saved networks. A solid and a hollow run match the legend below.
+    constexpr int trackX = 14, trackY = 92, trackW = 144;
+    if (countsReady && total) {
+        const int rounded = static_cast<int>((trackW * uint64_t(m.networks24) + total / 2) / total);
+        const int low = std::clamp(rounded, m.networks24 ? 1 : 0, m.networks5 ? trackW - 1 : trackW);
+        if (low) c.fillRect(trackX, trackY, low, 3, colors.accent);
+        if (low < trackW) c.drawRect(trackX + low, trackY, trackW - low, 3, colors.secondary);
+    } else c.fillRect(trackX, trackY + 1, trackW, 1, colors.edge);
+    c.fillRect(14, 100, 4, 4, colors.accent);
+    c.text(21, 98, "2.4 GHz", colors.secondary);
+    c.drawRect(88, 100, 4, 4, colors.secondary);
+    c.text(95, 98, "5 GHz", colors.secondary);
     const bool compactBands = countsReady && std::max(m.networks24,m.networks5) >= 100000;
     number(line, sizeof(line), m.networks24);
-    c.text(15, 103, countsReady ? line : "--", colors.text, compactBands ? 1 : 2);
+    c.text(14, 108, countsReady ? line : "--", colors.text, compactBands ? 1 : 2);
     number(line, sizeof(line), m.networks5);
-    c.text(92, 103, countsReady ? line : "--", colors.text, compactBands ? 1 : 2);
+    c.text(88, 108, countsReady ? line : "--", colors.text, compactBands ? 1 : 2);
     sargeWindow(c, ReconWindow, 0, sarge);
+    c.fillRect(8, 137, 304, 11, colors.panel);
     if (m.lastSeen) {
         c.text(8, 127, m.lastSaved ? "LAST RX / SAVED" : m.lastUnchanged ? "LAST RX / UNCHANGED" : "LAST RX / NOT SAVED", colors.secondary);
-        boundedText(c, 8, 139, m.lastSsid, sizeof(m.lastSsid), 32, colors.text);
+        boundedText(c, 14, 139, m.lastSsid, sizeof(m.lastSsid), 32, colors.text);
         std::snprintf(line, sizeof(line), "CH %u  %d dBm", unsigned(m.lastChannel), int(m.lastRssi));
-        textRight(c, 312, 139, line, colors.secondary);
+        textRight(c, 306, 139, line, colors.secondary);
     } else {
         c.text(8, 127, "LAST RX", colors.secondary);
-        c.text(8, 139, "NO NETWORK RECEIVED YET");
+        c.text(14, 139, "NO NETWORK RECEIVED YET");
     }
     caption(c, m, surveyCaption(m));
     c.fillRect(8, ActionY, 216, 32, colors.panel);
@@ -219,7 +226,7 @@ void survey(Canvas& c, const Model& m, const Sarge& sarge) {
     if (m.spectrumInstalled) {
         // The channel readout is also the way into the instrument. Its outline divides the panel.
         const bool open = actionAvailable(Action::OpenSpectrum,m);
-        buttonSurface(c, Spectrum, open, false);
+        drawControlSurface(c, Spectrum.x, Spectrum.y, Spectrum.w, Spectrum.h, open, false);
         c.text(140, 169, "SPECTRUM", open ? colors.text : colors.muted);
         if (open) drawChevron(c, 213, 168, colors.accent);
     } else {
@@ -235,7 +242,7 @@ void survey(Canvas& c, const Model& m, const Sarge& sarge) {
         boundedText(c, 14, 183, line, sizeof(line), 19, colors.text);
     } else c.text(14, 183, gpsLinkLabel(m.gpsLink));
     if (m.activity == Activity::Surveying && m.scanning && m.scanChannel && m.channelCount) {
-        std::snprintf(line, sizeof(line), "CH%u (%u/%u)", unsigned(m.scanChannel), unsigned(m.channelIndex), unsigned(m.channelCount));
+        std::snprintf(line, sizeof(line), "CH%u %u/%u", unsigned(m.scanChannel), unsigned(m.channelIndex), unsigned(m.channelCount));
         c.text(140, 183, line);
     } else c.text(140, 183, "--");
     button(c, Pause, m.activity == Activity::Paused ? "RESUME" : "PAUSE",
@@ -277,10 +284,10 @@ void avatar(Canvas& c, const Model& m, const Sarge& sarge) {
     char line[48];
     sargeWindow(c, HogWindow, Nameplate, sarge);
     // The nameplate carries his rank, level and progress to the next one.
-    const Rect plate{HogWindow.x + 1, HogWindow.y + 1, HogWindow.w - 2, Nameplate};
+    const Rect plate{HogWindow.x + 1, HogWindow.y + HogWindow.h - 1 - Nameplate, HogWindow.w - 2, Nameplate};
     c.fillRect(plate.x, plate.y, plate.w, plate.h, colors.panel);
     const int textY = plate.y + 2, right = plate.x + plate.w - 5;
-    if (m.journalCountsValid) boundedText(c, plate.x + 5, textY, m.title, sizeof(m.title), 23, colors.secondary);
+    if (m.journalCountsValid) boundedText(c, plate.x + 5, textY, m.title, sizeof(m.title), 23, colors.text);
     else c.text(plate.x + 5, textY, "RANK UNAVAILABLE", colors.secondary);
     const unsigned percent = std::min<unsigned>(m.levelPercent, 100);
     std::snprintf(line, sizeof(line), "%u%%", percent);
@@ -301,15 +308,25 @@ void avatar(Canvas& c, const Model& m, const Sarge& sarge) {
     const char* rebirthDetail = !m.storageReady ? "SD REQUIRED" : m.level < 100 ? "AT LEVEL 100" : "NEXT TOUR";
     companionButton(c, Rebirth, "REBIRTH", rebirthDetail, actionAvailable(Action::Reincarnate,m));
 }
-void metric(Canvas& c, Rect tile, const char* title, uint32_t value, int maxScale, bool valid) {
+void journalTotal(Canvas& c, int y, const char* title, uint32_t value, bool valid) {
     const auto& colors = c.palette();
-    c.fillRect(tile.x, tile.y, tile.w, tile.h, colors.panel);
-    c.text(tile.x+6, tile.y+4, title, colors.secondary);
+    c.text(15, y, title, colors.secondary);
     char digits[16];
     number(digits, sizeof(digits), value);
     const char* label = valid ? digits : "--";
-    const int scale = std::min(maxScale, (tile.w-12) / (6*static_cast<int>(std::strlen(label))));
-    c.text(tile.x+6, tile.y+tile.h-4-7*scale, label, valid ? colors.text : colors.secondary, scale);
+    const int scale = std::strlen(label) > 7 ? 2 : 3;
+    c.text(15, y + 12, label, valid ? colors.text : colors.secondary, scale);
+}
+void receipt(Canvas& c, int y, const char* title, uint32_t value, bool valid) {
+    const auto& colors = c.palette();
+    c.text(172, y + 4, title, colors.secondary);
+    char digits[16];
+    number(digits, sizeof(digits), value);
+    const char* label = valid ? digits : "--";
+    const int length = static_cast<int>(std::strlen(label));
+    const int scale = length > 5 ? 1 : 2;
+    c.text(308 - length * 6 * scale, y + (scale == 1 ? 4 : 0),
+           label, valid ? colors.text : colors.secondary, scale);
 }
 struct SyncControl {
     Action action;
@@ -321,15 +338,18 @@ SyncControl syncControl(const Model& m) {
 }
 void journal(Canvas& c, const Model& m) {
     const auto& colors = c.palette();
-    metric(c,{8,52,148,41},"OBSERVATIONS",m.observations,3,m.journalCountsValid);
-    metric(c,{164,52,148,41},"MAPPED NETWORKS",m.geotagged,3,m.journalCountsValid);
-    c.text(8,99,"UPLOAD FILES",colors.secondary);
+    c.fillRect(8, 52, 151, 94, colors.panel);
+    journalTotal(c, 56, "OBSERVATIONS", m.observations, m.journalCountsValid);
+    c.fillRect(15, 97, 137, 1, colors.edge);
+    journalTotal(c, 103, "MAPPED NETWORKS", m.geotagged, m.journalCountsValid);
+    c.fillRect(166, 52, 146, 13, colors.panel);
+    c.text(172, 55, "UPLOAD FILES", colors.secondary);
+    receipt(c, 68, "READY", m.queuedFiles, m.receiptCountsValid);
+    receipt(c, 85, "PROCESSING", m.processingFiles, m.receiptCountsValid);
+    receipt(c, 102, "REVIEW", m.reviewFiles, m.receiptCountsValid);
+    receipt(c, 119, "PROCESSED", m.uploadedFiles, m.receiptCountsValid);
     if (m.storageReady && m.receiptCountsValid && m.reviewFiles)
-        drawBadge(c,312,97,"REVIEW / CHECK WIGLE HISTORY");
-    metric(c,{8,110,77,34},"READY",m.queuedFiles,2,m.receiptCountsValid);
-    metric(c,{85,110,77,34},"PROCESSING",m.processingFiles,2,m.receiptCountsValid);
-    metric(c,{162,110,77,34},"REVIEW",m.reviewFiles,2,m.receiptCountsValid);
-    metric(c,{239,110,73,34},"PROCESSED",m.uploadedFiles,2,m.receiptCountsValid);
+        drawBadge(c,312,135,"CHECK WIGLE HISTORY");
     caption(c,m,loading(m) ? loadCaption(m) : !m.storageReady ? storageFault(m) :
                 Caption{m.uploadStatus,sizeof(m.uploadStatus),false});
     button(c,Left,"EXPORT CSV",actionAvailable(Action::Export,m));
@@ -346,27 +366,28 @@ constexpr uint16_t KeyIcon[] = {
 constexpr uint16_t PinIcon[] = {
     0x1F8,0x30C,0x606,0x666,0x666,0x606,0x30C,0x198,0x0F0,0x060,0x060,0x000
 };
-void commsRow(Canvas& c, int y, const char* title, const char* value, const uint16_t (&icon)[12]) {
+void commsRow(Canvas& c, int y, const char* title, const char* value, const uint16_t (&icon)[12], bool ready) {
     const auto& colors = c.palette();
+    c.fillRect(8, y, 79, 29, colors.panel);
     for (int row=0; row<12; ++row) {
         for (int col=0; col<12; ++col) {
-            if (icon[row] & (0x800u >> col)) c.drawPixel(16+col,y+9+row,colors.secondary);
+            if (icon[row] & (0x800u >> col)) c.drawPixel(14+col, y+9+row, ready ? colors.accent : colors.muted);
         }
     }
-    c.text(38,y+12,title,colors.secondary);
-    drawLabel(c,122,y+8,value,colors.text);
+    c.text(32, y+11, title, colors.secondary);
+    drawLabel(c, 98, y+7, value, colors.text);
+    c.fillRect(96, y+28, 216, 1, colors.edge);
 }
 void settings(Canvas& c, const Model& m) {
-    c.fillRect(8,52,304,92,c.palette().panel);
-    commsRow(c,52,"WI-FI",m.wifiConnected ? "CONNECTED" : m.wifiConfigured ? "SAVED / OFFLINE" : "NO PROFILE",WifiIcon);
-    commsRow(c,83,"WIGLE",m.wigleConfigured ? "KEY SAVED" : "NO API KEY",KeyIcon);
+    commsRow(c,52,"WI-FI",m.wifiConnected ? "CONNECTED" : m.wifiConfigured ? "SAVED / OFFLINE" : "NO PROFILE",WifiIcon,m.wifiConnected);
+    commsRow(c,84,"WIGLE",m.wigleConfigured ? "KEY SAVED" : "NO API KEY",KeyIcon,m.wigleConfigured);
     char fix[24];
     const char* gps = gpsLinkLabel(m.gpsLink);
     if (m.gpsLink == GpsLink::Ready && m.gpsFresh) {
         std::snprintf(fix,sizeof(fix),"%s / %u SAT",fixLabel(m),unsigned(m.satellites));
         gps = fix;
     }
-    commsRow(c,114,"GPS",gps,PinIcon);
+    commsRow(c,116,"GPS",gps,PinIcon,m.gpsLink == GpsLink::Ready && m.gpsFresh);
     caption(c,m,m.configError[0] ? Caption{m.configError,sizeof(m.configError),true}
                                  : Caption{m.uploadStatus,sizeof(m.uploadStatus),false});
     const auto sync = syncControl(m);
@@ -404,10 +425,11 @@ void achievements(Canvas& c, const Model& m, unsigned firstAward) {
         const auto& award = Awards[firstAward+slot];
         const auto row = awardRow(slot);
         const int x = row.x, y = row.y;
-        c.fillRect(x,y,row.w,row.h,colors.panel);
-        drawLabel(c,x+4,y+3,award.name,colors.text);
-        drawAwardStatus(c,x+4,y+22,awardStatus(m,award,colors));
-        drawChevron(c,x+136,y+20,colors.accent);
+        const auto status = awardStatus(m,award,colors);
+        c.fillRect(x, y, row.w, 18, colors.panel);
+        drawLabel(c, x+4, y+2, award.name, colors.text);
+        drawAwardStatus(c, x+4, y+22, status);
+        drawChevron(c, x+136, y+20, colors.accent);
     }
     button(c,FooterLeft,"TO WARHOG");
     c.text(166,212,firstAward ? "2 OF 2" : "1 OF 2",colors.secondary);
@@ -419,8 +441,9 @@ void awardDetail(Canvas& c, const Model& m, const Award& award) {
     const auto status = awardStatus(m,award,colors);
     const int statusWidth = int(std::strlen(status.label))*6 + (status.mark == AwardMark::None ? 0 : AwardMarkAdvance);
     drawAwardStatus(c,312-statusWidth,30,status);
-    c.fillRect(8,54,304,128,colors.panel);
-    c.text(18,68,"HOW TO EARN",colors.secondary);
+    c.fillRect(8,54,304,23,colors.panel);
+    c.text(17,62,"HOW TO EARN",colors.secondary);
+    c.fillRect(8,86,2,88,colors.edge);
     int y = 95;
     for (const char* line : award.requirement) {
         if (!line) break;
@@ -433,18 +456,26 @@ void awardDetail(Canvas& c, const Model& m, const Award& award) {
 void rebirth(Canvas& c, const Model& m) {
     const auto& colors = c.palette();
     theme::drawHeading(c,"RE-ENLIST?");
-    c.fillRect(8,52,304,122,colors.panel);
-    c.text(20,66,"NEXT TOUR",colors.secondary);
-    c.text(20,84,"RETURN TO LEVEL 1",colors.text,2);
-    c.text(20,117,"NETWORKS AND ACHIEVEMENTS STAY.",colors.secondary);
-    c.text(20,133,"UNLOCKED LOOKS STAY AVAILABLE.",colors.secondary);
+    c.fillRect(8,52,304,55,colors.panel);
+    char tour[24] = "NEXT TOUR";
+    if (m.journalCountsValid)
+        std::snprintf(tour, sizeof(tour), "NEXT TOUR / %u%s", unsigned(m.reincarnations) + 2,
+                      m.reincarnations == UINT16_MAX ? "+" : "");
+    c.text(17,60,tour,colors.secondary);
+    drawLabel(c,17,79,"RETURN TO LEVEL 1",colors.text);
+    c.text(8,119,"CARRIED INTO THE NEXT TOUR",colors.secondary);
+    c.text(8,138,"NETWORKS AND ACHIEVEMENTS",colors.text);
+    c.text(8,153,"UNLOCKED LOOKS",colors.text);
     button(c,FooterLeft,"CANCEL",true,true);
     button(c,FooterRight,"REINCARNATE",actionAvailable(Action::Reincarnate,m));
 }
 } // namespace
 
 void theme::drawHeading(Canvas& c, const char* title, int y) {
-    c.text(Margin, y, title, c.palette().text, 2);
+    const auto& p = c.palette();
+    c.fillRect(Margin, y, 3, 14, p.accent);
+    c.fillRect(Margin + 3, y, 3, 2, p.accent);
+    drawLabel(c, Margin + 10, y, title, p.text);
 }
 
 int theme::labelWidth(const char* label) {
@@ -486,10 +517,39 @@ void theme::drawText(Canvas& c, int x, int y, std::string_view value, int maxCha
     c.text(x, y, line, ink);
 }
 
+void theme::drawControlSurface(Canvas& c, int x, int y, int w, int h, bool enabled, bool primary) {
+    const auto& p = c.palette();
+    if (w < 7 || h < 7) return;
+    if (!enabled) {
+        c.fillRect(x, y, w, h, p.background);
+        for (int dx = 3; dx < w - 3; dx += 8) {
+            const int dash = std::min(4, w - 3 - dx);
+            c.fillRect(x + dx, y, dash, 1, p.edge);
+            c.fillRect(x + dx, y + h - 1, dash, 1, p.edge);
+        }
+        return;
+    }
+    // Opposite clipped corners distinguish a control from a rectangular readout.
+    const auto face = primary ? p.accent : p.panel;
+    c.fillRect(x, y + 3, w, h - 6, face);
+    for (int dy = 0; dy < 3; ++dy) {
+        const int cut = 3 - dy;
+        c.fillRect(x + cut, y + dy, w - cut, 1, face);
+        c.fillRect(x, y + h - 1 - dy, w - cut, 1, face);
+    }
+    if (primary) return;
+    const int right = x + w - 1, bottom = y + h - 1;
+    c.fillRect(x + 3, y, w - 3, 1, p.edge);
+    c.fillRect(x, bottom, w - 3, 1, p.edge);
+    c.fillRect(x, y + 3, 1, h - 3, p.edge);
+    c.fillRect(right, y, 1, h - 3, p.edge);
+    c.drawLine(x, y + 3, x + 3, y, p.edge);
+    c.drawLine(right - 3, bottom, right, bottom - 3, p.edge);
+}
 void theme::drawButton(Canvas& c, int x, int y, int w, int h, const char* label,
                        bool enabled, bool primary, bool compact) {
     const auto& colors = c.palette();
-    buttonSurface(c,{x,y,w,h},enabled,primary);
+    drawControlSurface(c, x, y, w, h, enabled, primary);
     const uint16_t ink = !enabled ? colors.muted : primary ? colors.onAccent : colors.text;
     const int width = labelWidth(label);
     // A large label keeps five pixels clear of each side. A wider one uses the small font.
@@ -502,13 +562,12 @@ void theme::drawButton(Canvas& c, int x, int y, int w, int h, const char* label,
 void theme::drawRailItem(Canvas& c, int x, int y, int w, const char* label, bool active, bool enabled) {
     const auto& p = c.palette();
     const int h = Height - y;
-    if (enabled) {
-        c.fillRect(x, y, w, h, p.panel);
-        if (active) c.fillRect(x + 6, y, w - 12, 3, p.accent);
-    } else {
-        buttonSurface(c, {x, y, w, h}, false, false);
-    }
-    const uint16_t ink = active && enabled ? p.accent : p.muted;
+    c.fillRect(x, y, w, h, p.panel);
+    c.fillRect(x, y, w, 1, p.edge);
+    if (x) c.fillRect(x, y + 10, 1, h - 20, p.edge);
+    if (active || !enabled)
+        drawControlSurface(c, x + 3, y + 4, w - 6, h - 8, enabled, true);
+    const uint16_t ink = !enabled ? p.muted : active ? p.onAccent : p.secondary;
     const int width = labelWidth(label);
     if (width <= w - 8) drawLabel(c, x + (w - width)/2, y + (h - 14)/2 + 1, label, ink);
     else c.text(x + (w - int(std::strlen(label))*6)/2, y + (h - 8)/2 + 1, label, ink);
@@ -516,7 +575,7 @@ void theme::drawRailItem(Canvas& c, int x, int y, int w, const char* label, bool
 void theme::drawStackedButton(Canvas& c, int x, int y, int w, int h, const char* large,
                               const char* small, bool enabled, bool primary, bool captionFirst) {
     const auto& colors = c.palette();
-    buttonSurface(c,{x,y,w,h},enabled,primary);
+    drawControlSurface(c, x, y, w, h, enabled, primary);
     const uint16_t strong = !enabled ? colors.muted : primary ? colors.onAccent : colors.text;
     const uint16_t quiet = !enabled ? colors.muted : primary ? colors.onAccent : colors.secondary;
     // Fourteen rows of large glyphs, a four-row gap and eight rows of small text.

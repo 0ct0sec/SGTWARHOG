@@ -36,9 +36,9 @@ constexpr HeatRamp heatRamp(uint16_t floor, uint16_t cool, uint16_t warm, uint16
     }
     return ramp;
 }
-// Indigo through rose to amber on black. On the light panel, strong signals darken to wine.
-constexpr auto ClassicRamp = heatRamp(Classic.panel, 0x3A54, 0xCA4F, 0xFEEE);
-constexpr auto DaylightRamp = heatRamp(Daylight.panel, 0x95DA, 0xAB0F, 0x68E5);
+// Cool shadows, coral shoulders and a pale hot end. Daylight reverses lightness.
+constexpr auto ClassicRamp = heatRamp(Classic.panel, 0x2392, 0xEBEF, 0xFF72);
+constexpr auto DaylightRamp = heatRamp(Daylight.panel, 0x7D37, 0xA2F0, 0x5847);
 const HeatRamp& heatColors(const Canvas& c) {
     return &c.palette() == &Daylight ? DaylightRamp : ClassicRamp;
 }
@@ -74,6 +74,17 @@ void button(Canvas& c, int x, int y, int w, int h, const char* label,
             bool selected = false, bool enabled = true) {
     theme::drawButton(c, x + 1, y + 1, w - 2, h - 2, label, enabled, selected);
 }
+void headerButton(Canvas& c, int x, int width, const char* label, bool back) {
+    const auto& p = c.palette();
+    theme::drawControlSurface(c, x + 2, 4, width - 5, ExitH - 9, true, false);
+    const int labelWidth = int(std::strlen(label)) * 6;
+    const int left = x + (width - labelWidth - 11) / 2;
+    if (back) {
+        c.drawLine(left + 4, 13, left, 17, p.secondary);
+        c.drawLine(left, 17, left + 4, 21, p.secondary);
+    } else theme::drawChevron(c, left + labelWidth + 5, 13, p.secondary);
+    c.text(left + (back ? 11 : 0), 14, label, p.text);
+}
 // A setting that cycles on each tap: its name above the current value.
 void setting(Canvas& c, int x, int y, int w, int h, const char* name, const char* value) {
     theme::drawStackedButton(c, x + 1, y + 1, w - 2, h - 2, value, name, true, false, true);
@@ -81,15 +92,44 @@ void setting(Canvas& c, int x, int y, int w, int h, const char* name, const char
 void centered(Canvas& c, int x, int y, const char* label, uint16_t color) {
     c.text(x - int(std::strlen(label)) * 3, y, label, color);
 }
+void frequencyRuler(Canvas& c, int x, int width) {
+    const auto& p = c.palette();
+    c.fillRect(x, 146, width + 1, 1, p.edge);
+    for (int division = 0; division <= 8; ++division) {
+        const int tick = x + division * width / 8;
+        c.fillRect(tick, 146, 1, division % 4 == 0 ? 3 : 2, p.secondary);
+    }
+}
 void axis(Canvas& c, int x, int width, int center, int rate) {
     char value[12];
     const auto& p = c.palette();
+    frequencyRuler(c, x, width);
     std::snprintf(value, sizeof(value), "%d", center - rate / 2);
     centered(c, x, 149, value, p.secondary);
     std::snprintf(value, sizeof(value), "%d MHz", center);
     centered(c, x + width / 2, 149, value, p.text);
     std::snprintf(value, sizeof(value), "%d", center + rate / 2);
     centered(c, x + width, 149, value, p.secondary);
+}
+// A measurement takes one line of instrument space. The large numeric fields
+// stay at fixed columns as the peak moves or a manual marker replaces it.
+void readoutSurface(Canvas& c) {
+    c.fillRect(4, 158, Width - 8, 18, c.palette().panel);
+}
+void measurement(Canvas& c, const char* source, double mhz, double dbfs, bool rounded) {
+    const auto& p = c.palette();
+    char frequency[16], level[16];
+    std::snprintf(frequency, sizeof(frequency), "%.3f", mhz);
+    std::snprintf(level, sizeof(level), rounded ? "%.0f" : "%.1f", dbfs);
+    c.text(9, 164, source, p.accent);
+    theme::drawLabel(c, 39, 160, frequency, p.text);
+    c.text(39 + theme::labelWidth(frequency) + 3, 166, "MHz", p.secondary);
+    c.fillRect(154, 161, 1, 12, p.edge);
+    theme::drawLabel(c, 163, 160, level, p.text);
+    c.text(163 + theme::labelWidth(level) + 3, 166, "dBFS", p.secondary);
+}
+void emptyMeasurement(Canvas& c, const char* label) {
+    c.text(theme::Margin, 163, label, c.palette().secondary);
 }
 void marker(Canvas& c, int x, int y, uint16_t ink) {
     c.drawLine(x - 3, y - 5, x, y - 2, ink);
@@ -102,7 +142,8 @@ void holdSegment(Canvas& c, int x0, int y0, int x1, int y1) {
 }
 void grid(Canvas& c, int bottom, int floorDb) {
     const auto& p = c.palette();
-    const uint16_t guide = lerp565(p.background, p.edge, 4);
+    const uint16_t guide = lerp565(p.background, p.edge, 5);
+    c.drawRect(X - 1, TraceTop - 1, spectrum::Columns + 2, bottom - TraceTop + 3, p.edge);
     for (int i = 0; i <= 3; ++i) {
         const int y = TraceTop + i * (bottom - TraceTop) / 3;
         char tick[16];
@@ -113,7 +154,7 @@ void grid(Canvas& c, int bottom, int floorDb) {
     }
     for (int i = 0; i <= 4; ++i) {
         const int x = X + i * (spectrum::Columns - 1) / 4;
-        for (int y = TraceTop; y < bottom; y += 4) c.drawPixel(x, y, guide);
+        for (int y = TraceTop; y < bottom; y += (i == 2 ? 2 : 4)) c.drawPixel(x, y, guide);
     }
 }
 } // namespace
@@ -201,6 +242,7 @@ int SpectrumUi::level(int db, int height) const {
 void SpectrumUi::drawTrace(Canvas& c) const {
     const auto& p = c.palette();
     constexpr int h = TraceBottom - TraceTop;
+    c.fillRect(X, TraceTop, spectrum::Columns, h + 1, lerp565(p.background, p.panel, 4));
     std::array<uint8_t, spectrum::Columns> ridge;
     if (rows_) {
         const auto& frame = row(markerAge_);
@@ -278,6 +320,10 @@ void SpectrumUi::drawHistory(Canvas& c) const {
     c.drawLine(IsoX, IsoY, IsoX + 2 * (IsoRows - 1), IsoY - 2 * (IsoRows - 1), p.edge);
     c.drawLine(IsoX + IsoWidth, IsoY, IsoX + IsoWidth + 2 * (IsoRows - 1),
                IsoY - 2 * (IsoRows - 1), p.edge);
+    for (int age = 0; age < std::min(rows_, IsoRows); age += 4) {
+        const int x = IsoX + IsoWidth + age * 2;
+        c.fillRect(x + 1, IsoY - age * 2, 3, 1, p.secondary);
+    }
     for (int age = 0; age < std::min(rows_, IsoRows); ++age) {
         const auto& values = row(age).dbfs;
         const int base = IsoY - age * 2;
@@ -292,6 +338,8 @@ void SpectrumUi::drawHistory(Canvas& c) const {
             ridge[dx] = base - level(db, h);
         }
         if (age == 0) fillSpectrum(c, ridge, IsoX, IsoY - h, IsoY);
+        const auto ridgeInk = age == 0 ? p.text : age % 4 == 0 ? p.secondary
+            : lerp565<IsoRows - 1>(p.muted, p.edge, age);
         int previous = ridge.front();
         for (int dx = 0; dx <= IsoWidth; ++dx) {
             const int y = ridge[dx];
@@ -299,7 +347,7 @@ void SpectrumUi::drawHistory(Canvas& c) const {
             const int top = std::min(previous, y);
             const int bottom = std::min(std::max(previous, y), int(horizon[x]) - 1);
             if (top <= bottom)
-                c.drawLine(x, top, x, bottom, age == 0 ? p.text : age % 4 == 0 ? p.secondary : p.edge);
+                c.drawLine(x, top, x, bottom, ridgeInk);
             horizon[x] = std::min(horizon[x], int16_t(y));
             previous = y;
         }
@@ -334,26 +382,24 @@ void SpectrumUi::drawReadouts(Canvas& c) const {
     char label[64];
     const auto& p = c.palette();
     const auto& frame = row(markerAge_);
+    readoutSurface(c);
     if (!rows_) {
         const char* empty = "WAITING FOR FIRST I/Q BURST";
         if (error_[0]) empty = "NO BURSTS CAPTURED";
         else if (frozen()) empty = "RESUME TO CAPTURE A BURST";
-        c.text(theme::Margin, 162, empty, p.secondary);
+        emptyMeasurement(c, empty);
     } else if (marker_ >= 0) {
         // Read the bin that produced the displayed maximum in this burst.
         const int group = settings_.fftSize / spectrum::Columns;
         const int bin = marker_ * group + frame.binInColumn[marker_];
         const double mhz = settings_.centerMHz +
             settings_.rateMHz * (double(bin) / settings_.fftSize - 0.5);
-        std::snprintf(label, sizeof(label), "M %.3f MHz   %d dBFS", mhz, int(frame.dbfs[marker_]));
-        c.text(theme::Margin, 162, label, p.text);
+        measurement(c, "MARK", mhz, frame.dbfs[marker_], true);
         // Return to the strongest peak of the newest burst.
         theme::drawButton(c, AutoPeakX, AutoPeakY, AutoPeakWidth, AutoPeakHeight, "AUTO PK", true, false, true);
     } else if (frame.hasPeak) {
-        std::snprintf(label, sizeof(label), "PK %.3f MHz   %.1f dBFS",
-                      settings_.centerMHz + frame.peakOffsetHz * 1e-6, double(frame.peakDbfs));
-        c.text(theme::Margin, 162, label, p.text);
-    } else c.text(theme::Margin, 162, "NO MEASURABLE PEAK", p.secondary);
+        measurement(c, "PEAK", settings_.centerMHz + frame.peakOffsetHz * 1e-6, frame.peakDbfs, false);
+    } else emptyMeasurement(c, "NO MEASURABLE PEAK");
 
     if (marker_ >= 0 && rows_) {
         char age[20] = "LATEST";
@@ -361,15 +407,15 @@ void SpectrumUi::drawReadouts(Canvas& c) const {
             std::snprintf(age, sizeof(age), "%d BURST%s AGO", markerAge_, markerAge_ == 1 ? "" : "S");
         std::snprintf(label, sizeof(label), "%s  MED %.1f dBFS  %+.0f dB VS MED",
                       age, double(frame.medianDbfs), double(frame.dbfs[marker_]) - frame.medianDbfs);
-        c.text(theme::Margin, 175, label, p.secondary);
+        c.text(theme::Margin, 177, label, p.secondary);
     } else if (rows_) {
         std::snprintf(label, sizeof(label), "RBW %.1f kHz   BIN %.1f kHz", frame.rbwHz / 1000.0,
                       frame.binHz / 1000.0);
-        c.text(theme::Margin, 175, label, p.secondary);
+        c.text(theme::Margin, 177, label, p.secondary);
         if (settings_.filterMHz)
             std::snprintf(label, sizeof(label), "IF ~%d MHz", settings_.filterMHz);
         else std::snprintf(label, sizeof(label), "IF AUTO");
-        c.text(232, 175, label, p.secondary);
+        c.text(232, 177, label, p.secondary);
     }
     if (error_[0]) theme::drawMessage(c, StatusY, error_);
     else {
@@ -378,14 +424,15 @@ void SpectrumUi::drawReadouts(Canvas& c) const {
             const bool browse = frozen() && !iso_ && marker_ >= 0;
             std::snprintf(label, sizeof(label), "%s G%u%s   %d dB/DIV%s",
                           mode, unsigned(frame.gainIndex), frame.gainChanged ? " VAR" : "",
-                          -floorDb_ / 3, browse ? "" : "   1 BURST/ROW");
+                          -floorDb_ / 3, browse ? "" : iso_ ? "   1 BURST/RIDGE" : "   1 BURST/ROW");
             if (browse) {
                 button(c, OlderX, StatusY - 1, NewerX - OlderX, FootY - StatusY + 1,
                        "OLDER", false, markerAge_ + 1 < rows_);
                 button(c, NewerX, StatusY - 1, Width - NewerX, FootY - StatusY + 1,
                        "NEWER", false, markerAge_ > 0);
             }
-        } else std::snprintf(label, sizeof(label), "%s   %d dB/DIV   1 BURST/ROW", mode, -floorDb_ / 3);
+        } else std::snprintf(label, sizeof(label), "%s   %d dB/DIV   1 BURST/%s", mode,
+                             -floorDb_ / 3, iso_ ? "RIDGE" : "ROW");
         c.text(theme::Margin, 187, label, p.muted);
     }
 }
@@ -394,15 +441,20 @@ void SpectrumUi::drawSetup(Canvas& c) const {
     const auto& p = c.palette();
     char label[32];
     if (error_[0]) theme::drawMessage(c, SetupStatusY, error_);
-    else {
-        c.text(theme::Margin, 40, "CENTRE FREQUENCY", p.secondary);
-        std::snprintf(label, sizeof(label), "%.1f us/BURST", double(settings_.fftSize) / settings_.rateMHz);
-        c.text(216, 40, label, p.muted);
-    }
+    else c.text(theme::Margin, 40, "CENTRE FREQUENCY", p.secondary);
     const auto band = bandLimits(settings_.centerMHz);
     button(c, 3, 51, 69, 34, "-", false, settings_.centerMHz > band.minMHz);
+    c.fillRect(76, 52, 168, 32, p.panel);
     std::snprintf(label, sizeof(label), "%d MHz", settings_.centerMHz);
-    c.text((Width - int(std::strlen(label)) * 12) / 2, 60, label, p.text, 2);
+    theme::drawLabel(c, (Width - theme::labelWidth(label)) / 2, 54, label, p.text);
+    std::snprintf(label, sizeof(label), "%d", band.minMHz);
+    c.text(80, 73, label, p.secondary);
+    std::snprintf(label, sizeof(label), "%d", band.maxMHz);
+    c.text(217, 73, label, p.secondary);
+    constexpr int trackLeft = 109, trackSpan = 102;
+    c.fillRect(trackLeft, 76, trackSpan + 1, 1, p.edge);
+    const int position = (settings_.centerMHz - band.minMHz) * trackSpan / (band.maxMHz - band.minMHz);
+    c.fillRect(trackLeft + position - 1, 73, 3, 7, p.accent);
     button(c, 248, 51, 69, 34, "+", false, settings_.centerMHz < band.maxMHz);
     setting(c, 3, 88, 155, 35, "BAND", settings_.centerMHz < 3000 ? "2.4 GHz" : "5 GHz");
     std::snprintf(label, sizeof(label), "%d MHz", stepMHz_);
@@ -444,6 +496,8 @@ void SpectrumUi::drawSweep(Canvas& c) const {
 
     constexpr uint8_t missing = SweepBottom + 1;
     std::array<uint8_t, spectrum::Columns> ridge;
+    c.fillRect(X, TraceTop, spectrum::Columns, SweepBottom - TraceTop + 1,
+               lerp565(p.background, p.panel, 4));
     for (int i = 0; i < spectrum::Columns; ++i) {
         const auto& col = sweep_.column(i);
         ridge[i] = col.frequencyKHz ? SweepBottom - level(col.dbfs, SweepBottom - TraceTop) : missing;
@@ -459,6 +513,7 @@ void SpectrumUi::drawSweep(Canvas& c) const {
         else c.drawPixel(X + i, ridge[i], p.text);
         c.fillRect(X + i, SweepBottom + 4, 1, 3, p.secondary);
     }
+    frequencyRuler(c, X, spectrum::Columns - 1);
     std::snprintf(label, sizeof(label), "%d", sweep_.lowMHz());
     centered(c, X, 149, label, p.secondary);
     std::snprintf(label, sizeof(label), "%.1f MHz", (sweep_.lowMHz() + sweep_.highMHz()) * 0.5);
@@ -469,22 +524,22 @@ void SpectrumUi::drawSweep(Canvas& c) const {
     const bool markedPeak = strongest >= 0 && sweep_.peakNear(strongest) == strongest;
     const int attempted = sweep_.passes() ? sweep_.dwellCount() : sweep_.dwellIndex();
     const int measured = attempted - sweep_.missedDwells();
+    readoutSurface(c);
     if (markedPeak) {
         const auto& peak = sweep_.column(strongest);
         marker(c, X + strongest, SweepBottom - level(peak.dbfs, SweepBottom - TraceTop), p.text);
-        std::snprintf(label, sizeof(label), "PK %.3f MHz   %d dBFS", peak.frequencyKHz / 1000.0, int(peak.dbfs));
-        c.text(theme::Margin, 162, label, p.text);
+        measurement(c, "PEAK", peak.frequencyKHz / 1000.0, peak.dbfs, true);
     } else {
         const char* empty = "NO MEASURABLE PEAK";
         if (!measured) {
             if (!attempted && !frozen() && !error_[0]) empty = "WAITING FOR FIRST DWELL";
             else empty = "NO DWELLS CAPTURED";
         }
-        c.text(theme::Margin, 162, empty, p.secondary);
+        emptyMeasurement(c, empty);
     }
     std::snprintf(label, sizeof(label), "SHOWN PASS %u   %d/%d DWELLS   %.2f s",
                   std::max(1u, sweep_.passes()), measured, sweep_.dwellCount(), shownSweepMs_ / 1000.0);
-    c.text(theme::Margin, 175, label, p.secondary);
+    c.text(theme::Margin, 177, label, p.secondary);
     if (error_[0]) theme::drawMessage(c, StatusY, error_);
     else if (markedPeak) c.text(theme::Margin, 187, "TAP A PEAK TO OPEN ITS TRACE", p.muted);
     else if (frozen() && !measured) c.text(theme::Margin, 187, "RESUME TO COLLECT DWELLS", p.muted);
@@ -497,16 +552,18 @@ void SpectrumUi::drawSweep(Canvas& c) const {
 void SpectrumUi::render(Canvas& c) const {
     const auto& p = c.palette();
     c.clear();
-    button(c, ExitX, 0, Width - ExitX, ExitH, "RECON");
+    c.fillRect(0, 0, Width, ExitH, p.panel);
+    c.fillRect(0, ExitH - 1, Width, 1, p.edge);
+    headerButton(c, ExitX, Width - ExitX, "RECON", true);
     if (sweeping_) {
         drawSweep(c);
         return;
     }
-    button(c, SweepX, 0, ExitX - SweepX, ExitH, "SWEEP");
+    headerButton(c, SweepX, ExitX - SweepX, "SWEEP", false);
     char label[48];
     if (setup_) {
-        std::snprintf(label, sizeof(label), "%d MHz  %d MS/s  FFT %d",
-                      settings_.centerMHz, settings_.rateMHz, settings_.fftSize);
+        std::snprintf(label, sizeof(label), "C5 I/Q   %.1f us/BURST",
+                      double(settings_.fftSize) / settings_.rateMHz);
         c.text(theme::Margin, 5, label, p.muted);
         theme::drawHeading(c, "RF SETUP", 18);
         drawSetup(c);

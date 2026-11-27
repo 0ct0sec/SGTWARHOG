@@ -50,10 +50,10 @@ void expectWordmark(const Pixels& pixels, const Palette& palette) {
     Canvas reference(glyphs.data(), glyphWidth, glyphHeight);
     reference.text(0, 0, "urboar", palette.text);
     reference.text(36, 0, "OS", palette.accent);
-    // Check each pixel in the header to the left of the independently rotating logo.
-    constexpr int left = 16, top = 52, scale = 5, advance = 28;
-    for (int y = 0; y < 108; ++y) {
-        for (int x = 0; x < 238; ++x) {
+    // Check the native wordmark beside the independently rotating logo tile.
+    constexpr int left = 91, top = 43, scale = 5, advance = 28;
+    for (int y = 22; y < 98; ++y) {
+        for (int x = 84; x < Width; ++x) {
             auto expected = palette.background;
             if (x >= left && y >= top && y < top + glyphHeight * scale) {
                 const int glyph = (x - left) / advance;
@@ -67,11 +67,11 @@ void expectWordmark(const Pixels& pixels, const Palette& palette) {
 }
 
 void expectBootLogo(const Pixels& pixels, const Palette& palette, unsigned frame, uint16_t angle) {
-    constexpr int left = 238, top = 16, width = Width - left, height = 92;
-    Pixels expected(width * height, palette.background);
+    constexpr int left = 10, top = 24, width = 72, height = 72;
+    Pixels expected(width * height, palette.accent);
     Canvas reference(expected.data(), width, height);
-    drawUrboarLogo(reference, 274 - left, 64 - top, frame, angle, palette.text);
-    assert(std::count(expected.begin(), expected.end(), palette.text) > 0);
+    drawUrboarLogo(reference, 46 - left, 60 - top, frame, angle, palette.onAccent);
+    assert(std::count(expected.begin(), expected.end(), palette.onAccent) > 0);
     for (int row = 0; row < height; ++row) {
         const auto start = expected.begin() + row * width;
         assert(std::equal(start, start + width, pixels.begin() + 1 + left + (top + row) * Width));
@@ -190,26 +190,32 @@ void changedTerminalGetsItsOwnHold() {
 
 void milestoneFeedback() {
     struct Sample { unsigned progress; const char* percent; int filled; };
-    constexpr Sample samples[] = {{0, "0%", 0}, {1, "1%", 2}, {65, "65%", 144},
-                                  {100, "100%", 222}, {UINT32_MAX, "100%", 222}};
+    constexpr Sample samples[] = {{0, "0%", 0}, {1, "1%", 2}, {65, "65%", 185},
+                                  {100, "100%", 286}, {UINT32_MAX, "100%", 286}};
     for (bool daylight : {false, true}) {
         const auto& palette = daylight ? Daylight : Classic;
         BootScreen screen(BootMode::Spectrum);
         for (const auto& sample : samples) {
             const auto pixels = render(screen, {"first frame captured", sample.progress}, 0, true, daylight);
-            expectLargeText(pixels, 304 - 12 * int(std::strlen(sample.percent)), 198,
-                            sample.percent, palette.secondary, palette.panel);
-            for (int x = 1; x < 223; ++x) {
-                const bool gap = x % 56 == 0 || x % 56 == 55;
+            expectLargeText(pixels, 304 - 12 * int(std::strlen(sample.percent)), 155,
+                            sample.percent, palette.text, palette.panel);
+            for (int x = 1; x < 287; ++x) {
+                const bool gap = x % 72 == 0 || x % 72 == 71;
                 const auto ink = x <= sample.filled && !gap ? palette.accent : palette.panel;
-                assert(pixels[1 + Width * 204 + 16 + x] == ink);
+                assert(pixels[1 + Width * 213 + 16 + x] == ink);
             }
         }
-        // The result tag takes the place of the number, even on a partial failure.
+        // A partial failure shows the result and retains the real percentage.
         const auto failed = render(screen, {"receiver init failed", 25, BootResult::Failed},
                                    0, true, daylight);
-        assert(failed[1 + Width * 195 + 303] == palette.accent);
-        assert(std::find(failed.begin(), failed.end(), palette.onAccent) != failed.end());
+        expectLargeText(failed, 268, 155, "25%", palette.text, palette.panel);
+        Pixels tag(29 * 11, palette.accent);
+        Canvas reference(tag.data(), 29, 11);
+        reference.text(3, 2, "FAIL", palette.onAccent);
+        for (int y = 0; y < 11; ++y) {
+            const auto start = tag.begin() + y * 29;
+            assert(std::equal(start, start + 29, failed.begin() + 1 + (157 + y) * Width + 16));
+        }
     }
 }
 
@@ -223,8 +229,8 @@ void displayModes() {
         expectWordmark(spectrumPrompt, palette);
         expectBootLogo(wardrivePrompt, palette, 0, 0);
         expectBootLogo(spectrumPrompt, palette, 0, 0);
-        expectLargeText(wardrivePrompt, 40, 110, "urboarOS wardrive", palette.text, palette.background);
-        expectLargeText(spectrumPrompt, 40, 110, "urboarOS spectrum", palette.text, palette.background);
+        expectLargeText(wardrivePrompt, 40, 119, "urboarOS wardrive", palette.text, palette.panel);
+        expectLargeText(spectrumPrompt, 40, 119, "urboarOS spectrum", palette.text, palette.panel);
         assert(wardrivePrompt != spectrumPrompt);
         assert(!wardrive.presented(0));
         assert(!spectrum.presented(0));
@@ -234,16 +240,16 @@ void displayModes() {
 
         BootScreen animated(BootMode::Spectrum);
         const auto firstFrame = render(animated, Working, 0, false, daylight);
-        expectLargeText(firstFrame, 40, 110, "urboarOS", palette.text, palette.background);
+        expectLargeText(firstFrame, 40, 119, "urboarOS", palette.text, palette.panel);
         const auto earlyFault = render(animated, {"tune failed", 50, BootResult::Failed}, 0, false, daylight);
-        expectLargeText(earlyFault, 40, 110, "urboarOS spectrum", palette.text, palette.background);
+        expectLargeText(earlyFault, 40, 119, "urboarOS spectrum", palette.text, palette.panel);
         render(animated, Working, 0, false, daylight);
         assert(!animated.presented(0));
         assert(firstFrame != spectrumPrompt);
         expectBootLogo(render(animated, Working, 800, false, daylight), palette, 1, 8192);
         const auto typed = render(animated, Working, 3000, false, daylight);
         assert(firstFrame != typed);
-        expectLargeText(typed, 40, 110, "urboarOS spectrum", palette.text, palette.background);
+        expectLargeText(typed, 40, 119, "urboarOS spectrum", palette.text, palette.panel);
         // A slow startup still reports the real stage after typing has stopped.
         const BootStatus moreProgress{Working.line, 90, BootResult::Working};
         assert(spectrumPrompt != render(spectrum, moreProgress, 4321, true, daylight));

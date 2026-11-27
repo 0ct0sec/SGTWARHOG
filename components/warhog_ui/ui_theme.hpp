@@ -3,8 +3,7 @@
 #include <string_view>
 
 // Shared chrome for the survey pages, settings editor, keyboard and instrument.
-// A state that matters is never carried by accent ink alone: Daylight's accent
-// and text inks are both navy, so each of these marks also has its own shape.
+// Selection, focus and availability have distinct silhouettes in either scheme.
 namespace warhog::ui::theme {
 constexpr int MessageHeight = 12;
 
@@ -18,9 +17,11 @@ void drawLabel(Canvas& c, int x, int y, const char* label, uint16_t ink);
 char nextPanelGlyph(std::string_view text, size_t& at);
 // Fit the text to maxChars display cells, with a trailing ".." on truncation.
 void drawText(Canvas& c, int x, int y, std::string_view text, int maxChars, uint16_t ink);
+// Primary controls have a solid face; secondary controls have an outline.
+void drawControlSurface(Canvas& c, int x, int y, int w, int h, bool enabled, bool primary);
 void drawButton(Canvas& c, int x, int y, int w, int h, const char* label,
                 bool enabled, bool primary, bool compact = false);
-// A cell in the bottom rail. A solid top rule marks the current page or active setting.
+// A cell in the bottom rail. An inset inverse tab marks the current page or active setting.
 void drawRailItem(Canvas& c, int x, int y, int w, const char* label, bool active = false,
                   bool enabled = true);
 // A large line and a small line in one control. captionFirst puts the small

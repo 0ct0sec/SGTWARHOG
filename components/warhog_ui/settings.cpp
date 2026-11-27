@@ -41,33 +41,43 @@ void chevron(Canvas& c, int x, int y) {
 void switchRow(Canvas& c, int x, int y, int w, int h, const char* label, bool on, bool enabled = true) {
     const auto& colors = c.palette();
     const int markX = x + w - 46, markY = y + (h - 14) / 2;
-    c.fillRect(x, y, w, h, colors.panel);
+    drawControlSurface(c,x,y,w,h,enabled,false);
     c.text(x + 8, y + (h - 8) / 2, label, enabled ? colors.text : colors.muted);
-    const uint16_t ink = !enabled ? colors.muted : on ? colors.accent : colors.secondary;
-    c.drawRect(markX, markY, 38, 14, enabled && on ? colors.accent : colors.edge);
+    const uint16_t ink = !enabled ? colors.muted : on ? colors.onAccent : colors.secondary;
+    if (enabled && on) c.fillRect(markX, markY, 38, 14, colors.accent);
+    else c.drawRect(markX, markY, 38, 14, colors.edge);
     c.fillRect(markX + (on ? 28 : 3), markY + 3, 7, 8, ink);
     c.text(markX + (on ? 5 : 15), markY + 3, on ? "ON" : "OFF", ink);
 }
-void card(Canvas& c, int x, int y, const char* label, const char* value, bool enabled) {
+void card(Canvas& c, int x, int y, const char* label, const char* value, bool wifi, bool enabled) {
     const auto& colors = c.palette();
-    c.fillRect(x, y, 148, HomeCardHeight, colors.panel);
-    c.text(x + 8, y + 6, label, colors.secondary);
+    drawControlSurface(c,x,y,148,HomeCardHeight,enabled,false);
+    const auto mark = enabled ? colors.accent : colors.muted;
+    if (wifi) {
+        for (int bar = 0; bar < 3; ++bar)
+            c.fillRect(x + 8 + bar * 4, y + 11 - bar * 3, 3, 3 + bar * 3, mark);
+    } else {
+        c.drawRect(x + 8, y + 6, 6, 6, mark);
+        c.fillRect(x + 14, y + 8, 7, 2, mark);
+        c.fillRect(x + 19, y + 10, 2, 3, mark);
+    }
+    c.text(x + 26, y + 6, label, colors.secondary);
     c.text(x + 8, y + 20, value, enabled ? colors.text : colors.muted, 2);
     if (enabled) chevron(c, x + 135, y + 16);
 }
 void displayOption(Canvas& c, int x, int y, int w, const char* label, bool selected, int scale) {
     const auto& colors = c.palette();
     const int markX = x + (scale == 2 ? 10 : 4), markY = y + (DisplayControlHeight - 11) / 2;
-    c.fillRect(x, y, w, DisplayControlHeight, colors.panel);
-    c.drawRect(x, y, w, DisplayControlHeight, selected ? colors.accent : colors.edge);
-    c.drawRect(markX, markY, 11, 11, selected ? colors.accent : colors.edge);
-    if (selected) c.fillRect(markX + 3, markY + 3, 5, 5, colors.accent);
-    c.text(markX + (scale == 2 ? 20 : 14), y + (DisplayControlHeight - 8 * scale) / 2, label, colors.text, scale);
+    drawControlSurface(c,x,y,w,DisplayControlHeight,true,selected);
+    const auto ink = selected ? colors.onAccent : colors.text;
+    c.drawRect(markX, markY, 11, 11, selected ? ink : colors.edge);
+    if (selected) c.fillRect(markX + 3, markY + 3, 5, 5, ink);
+    c.text(markX + (scale == 2 ? 20 : 14), y + (DisplayControlHeight - 8 * scale) / 2, label, ink, scale);
 }
 // An empty field says what it holds or what a tap does, in muted ink.
 void field(Canvas& c, int y, const char* label, const std::string& value, const char* empty) {
     const auto& colors = c.palette();
-    c.fillRect(8, y, 304, FieldHeight, colors.panel);
+    drawControlSurface(c,8,y,304,FieldHeight,true,false);
     c.text(16, y + 5, label, colors.secondary);
     if (value.empty()) c.text(16, y + 18, empty, colors.muted);
     else drawText(c, 16, y + 18, value, 46, colors.text);
@@ -274,11 +284,14 @@ void SettingsEditor::render(Canvas& c) const {
     if (keyboard_.active()) { keyboard_.render(c); return; }
     c.clear();
     if (screen_ == Screen::Qr) {
-        text(c,8,4,"JOIN: " + qrSsid_,50);
+        c.fillRect(0,0,Width,15,colors.panel);
+        c.text(8,4,"JOIN",colors.secondary);
+        text(c,39,4,qrSsid_,45);
         qr_.draw(c,56,16,208);
         const char* caption = draft_.wifiNetworks[index_].password.empty()
             ? "OPEN NETWORK / TAP TO CLOSE" : "SHARES PASSWORD / TAP TO CLOSE";
-        c.text((Width - int(std::strlen(caption))*6)/2,228,caption);
+        c.fillRect(0,225,Width,15,colors.panel);
+        c.text((Width - int(std::strlen(caption))*6)/2,229,caption);
         return;
     }
     const char* title = "LOCAL SETTINGS";
@@ -288,7 +301,11 @@ void SettingsEditor::render(Canvas& c) const {
     if (screen_ == Screen::Wigle) title = "WIGLE ACCOUNT";
     if (screen_ == Screen::Delete) title = "FORGET NETWORK?";
     if (screen_ == Screen::Discard) title = "DISCARD CHANGES?";
-    c.text(8,5,"SGT.WARHOG / COMMS",colors.muted);
+    const bool profilePage = screen_ == Screen::WifiEdit || screen_ == Screen::Delete;
+    const char* path = screen_ == Screen::Home ? "SGT.WARHOG / COMMS" :
+                       profilePage ? "LOCAL SETTINGS / WI-FI PROFILES" : "COMMS / LOCAL SETTINGS";
+    c.text(8,5,path,colors.secondary);
+    c.fillRect(8,16,304,1,colors.edge);
     const bool changed = dirty() || ((screen_ == Screen::WifiEdit || screen_ == Screen::Delete) && profileChanged());
     if (changed) drawBadge(c,312,3,"UNSAVED");
     theme::drawHeading(c, title);
@@ -296,15 +313,15 @@ void SettingsEditor::render(Canvas& c) const {
     switch (screen_) {
     case Screen::Home: {
         char label[24]; snprintf(label,sizeof(label),"%zu / %zu",draft_.wifiNetworks.size(),Config::MaxWifiNetworks);
-        card(c,8,ContentY,"WI-FI PROFILES",label,!saving_);
+        card(c,8,ContentY,"WI-FI PROFILES",label,true,!saving_);
         const char* account = "SET UP";
         if (draft_.credentials()) account = "READY";
         else if (!draft_.apiName.empty()) account = "ADD TOKEN";
         else if (!draft_.apiToken.empty()) account = "ADD NAME";
-        card(c,164,ContentY,"WIGLE ACCOUNT",account,!saving_);
+        card(c,164,ContentY,"WIGLE ACCOUNT",account,false,!saving_);
         switchRow(c,8,HomeSwitchY,148,HomeCardHeight,"AUTO SYNC",draft_.autoSync,!saving_);
         switchRow(c,164,HomeSwitchY,148,HomeCardHeight,"REDUCED MOTION",draft_.reducedMotion,!saving_);
-        c.fillRect(8,DisplayRowY,304,DisplayRowHeight,colors.panel);
+        drawControlSurface(c,8,DisplayRowY,304,DisplayRowHeight,!saving_,false);
         c.text(16,DisplayRowY+12,"DISPLAY",saving_ ? colors.muted : colors.text);
         std::snprintf(label,sizeof(label),"%s / %u%%",draft_.daylight ? "DAYLIGHT" : "CLASSIC",
                       unsigned(draft_.brightness));
@@ -348,10 +365,10 @@ void SettingsEditor::render(Canvas& c) const {
         }
         for (size_t i=0;i<draft_.wifiNetworks.size();++i) {
             const int y = profileY(i);
-            c.fillRect(8,y,236,ProfileHeight,colors.panel);
+            drawControlSurface(c,8,y,236,ProfileHeight,true,false);
             const auto& profile = draft_.wifiNetworks[i];
             const bool selected = i == draft_.activeWifi;
-            if (selected) c.fillRect(8,y,3,ProfileHeight,colors.accent);
+            if (selected) c.fillRect(11,y+3,2,ProfileHeight-6,colors.accent);
             text(c,17,y+2,profile.ssid,34);
             const char* access = profile.password.empty() ? "OPEN" : "PASSWORD";
             char detail[48];
@@ -376,7 +393,7 @@ void SettingsEditor::render(Canvas& c) const {
             c.text(174,SwitchY+10,"SYNC NETWORK");
         } else switchRow(c,164,SwitchY,148,SwitchHeight,"USE FOR SYNC",selectProfile_);
         if (index_ < draft_.wifiNetworks.size()) {
-            c.fillRect(8,ForgetY,304,ForgetHeight,colors.panel);
+            drawControlSurface(c,8,ForgetY,304,ForgetHeight,true,false);
             c.text(16,ForgetY+8,"FORGET THIS NETWORK");
             chevron(c,298,ForgetY+7);
         } else if (notice_.empty()) c.text(8,ForgetY+8,"SAVE CHANGES IN LOCAL SETTINGS TO APPLY.",colors.secondary);

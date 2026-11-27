@@ -45,8 +45,8 @@ from a generator seeded at boot, not from the donor's global event scheduler.
 Accessory placement is this firmware's too, and the ASCENDED wings are drawn
 as blocks so that they hold together at every size. In the
 Classic scheme the default pig uses the exact Porkchop P1NK foreground
-`0xF92A` on black `0x0000`. Daylight uses deep berry ink on the page’s pale
-blue-gray background, which also shows through the eyes and snout. Unlocked
+`0xF92A` on black `0x0000`. Daylight uses deep berry ink on the page’s warm
+ivory background, which also shows through the eyes and snout. Unlocked
 cosmetics keep their shapes and have corresponding inks for each scheme.
 
 The four navigation pages adapt Porkchop's monochrome pixel font, inverse

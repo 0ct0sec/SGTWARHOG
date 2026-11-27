@@ -20,7 +20,7 @@ void drawWordmark(Canvas& canvas) {
     constexpr int scale = 5, advance = 5 * scale + 3;
     for (int i = 0; name[i]; ++i) {
         const char glyph[] = {name[i], 0};
-        canvas.text(Left + i * advance, 52, glyph, i < 6 ? canvas.palette().text : canvas.palette().accent, scale);
+        canvas.text(91 + i * advance, 43, glyph, i < 6 ? canvas.palette().text : canvas.palette().accent, scale);
     }
 }
 
@@ -41,7 +41,8 @@ void BootScreen::render(Canvas& canvas, BootStatus status, uint32_t nowMs, bool 
     const auto elapsed = visible_ ? nowMs - firstVisibleMs_ : 0u;
     const auto motionMs = reducedMotion ? 0u : elapsed;
     const auto angle = uint16_t((motionMs % RevolutionMs) * 65536u / RevolutionMs);
-    drawUrboarLogo(canvas, 274, 64, motionMs / ChewFrameMs, angle, ink.text);
+    theme::drawControlSurface(canvas, 8, 22, 76, 76, true, true);
+    drawUrboarLogo(canvas, 46, 60, motionMs / ChewFrameMs, angle, ink.onAccent);
     drawWordmark(canvas);
 
     const char* command = mode_ == BootMode::Wardrive ? "urboarOS wardrive" : "urboarOS spectrum";
@@ -52,39 +53,37 @@ void BootScreen::render(Canvas& canvas, BootStatus status, uint32_t nowMs, bool 
         std::min<size_t>(length, sizeof("urboarOS ") - 1 + elapsed / TypeIntervalMs);
     char prefix[sizeof("urboarOS spectrum")]{};
     std::memcpy(prefix, command, typed);
-    canvas.text(Left, 110, "$", ink.accent, 2);
-    canvas.text(Left + 24, 110, prefix, ink.text, 2);
+    canvas.fillRect(8, 109, Width - 16, 35, ink.panel);
+    canvas.fillRect(8, 109, 3, 35, ink.accent);
+    canvas.text(Left + 2, 119, "$", ink.accent, 2);
+    canvas.text(Left + 24, 119, prefix, ink.text, 2);
     if (typed < length)
-        canvas.fillRect(Left + 24 + int(typed)*12, 111, 10, 12, ink.accent);
+        canvas.fillRect(Left + 24 + int(typed)*12, 120, 10, 12, ink.accent);
 
-    // Give the current operation its own full-width line on the LCD.
-    constexpr int panelTop = 148;
-    canvas.fillRect(0, panelTop, Width, Height - panelTop, ink.panel);
-    canvas.fillRect(0, panelTop, Width, 1, ink.edge);
+    // Even a partial failure retains both its actual progress and its result.
+    canvas.fillRect(8, 149, Width - 16, 79, ink.panel);
+    const unsigned progress = std::min(status.progress, 100u);
+    char percent[sizeof("100%")];
+    const int digits = std::snprintf(percent, sizeof(percent), "%u%%", progress);
+    canvas.text(Right - digits * 12, 155, percent, ink.text, 2);
+    if (const char* label = terminalLabel(status.result)) {
+        theme::drawBadge(canvas, Left + int(std::strlen(label)) * 6 + 5, 157, label);
+    } else {
+        canvas.text(Left, 159, "STARTUP", ink.secondary);
+    }
     constexpr int lineWidth = Right - Left;
     const char* line = status.line ? status.line : "";
     if (theme::labelWidth(line) <= lineWidth)
-        theme::drawLabel(canvas, Left, 166, line, ink.text);
+        theme::drawLabel(canvas, Left, 182, line, ink.text);
     else
-        theme::drawText(canvas, Left, 169, line, lineWidth / 6, ink.text);
+        theme::drawText(canvas, Left, 185, line, lineWidth / 6, ink.text);
 
     // A gap at each quarter keeps the scale readable on both palettes.
     // Within a quarter even a one-percent journal update moves the fill.
-    const unsigned progress = std::min(status.progress, 100u);
-    constexpr int railWidth = 224;
-    constexpr int railY = 202;
-    theme::drawMeter(canvas, Left, railY, railWidth, progress, true);
+    constexpr int railY = 211;
+    theme::drawMeter(canvas, Left, railY, lineWidth, progress, true);
     for (int quarter = 1; quarter < 4; ++quarter)
-        canvas.fillRect(Left + quarter * railWidth / 4 - 1, railY, 2, 6, ink.panel);
-    if (const char* label = terminalLabel(status.result)) {
-        const int width = theme::labelWidth(label) + 8;
-        canvas.fillRect(Right - width, railY - 7, width, 20, ink.accent);
-        theme::drawLabel(canvas, Right - width + 4, railY - 4, label, ink.onAccent);
-    } else {
-        char percent[sizeof("100%")];
-        const int digits = std::snprintf(percent, sizeof(percent), "%u%%", progress);
-        canvas.text(Right - digits * 12, railY - 4, percent, ink.secondary, 2);
-    }
+        canvas.fillRect(Left + quarter * lineWidth / 4 - 1, railY, 2, 6, ink.panel);
     renderedResult_ = status.result;
     if (status.result != BootResult::Working)
         std::snprintf(renderedLine_.data(), renderedLine_.size(), "%s", line);
