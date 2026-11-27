@@ -20,7 +20,7 @@ foreach(header IN ITEMS esp_err.h driver/gpio.h driver/i2c_master.h driver/spi_m
     file(MAKE_DIRECTORY "${header_dir}")
     file(WRITE "${board_fake_dir}/${header}" "#include \"board_fake.h\"\n")
 endforeach()
-add_executable(board_transport_tests board_transport_tests.c)
+add_executable(board_transport_tests board_transport_tests.c ../components/warhog_board/battery_gauge.c)
 target_include_directories(board_transport_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
     "${board_fake_dir}" ../components/warhog_board/include)
 target_compile_options(board_transport_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)

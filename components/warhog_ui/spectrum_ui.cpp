@@ -555,6 +555,7 @@ void SpectrumUi::render(Canvas& c) const {
     c.fillRect(0, 0, Width, ExitH, p.panel);
     c.fillRect(0, ExitH - 1, Width, 1, p.edge);
     headerButton(c, ExitX, Width - ExitX, "RECON", true);
+    theme::drawBattery(c, battery_, usbHost_, sweeping_ ? 174 : 108, 16, true);
     if (sweeping_) {
         drawSweep(c);
         return;

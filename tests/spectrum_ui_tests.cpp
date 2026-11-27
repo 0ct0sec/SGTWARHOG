@@ -57,6 +57,31 @@ void expectMeasurement(const Pixels& pixels, const char* source, const char* fre
     expectNumber(39, frequency, "MHz");
     expectNumber(163, level, "dBFS");
 }
+void batteryHeader() {
+    for (bool daylight : {false, true}) {
+        const auto& p = daylight ? ui::Daylight : ui::Classic;
+        SpectrumUi s;
+        expectLabel(render(s, daylight), 108, 16, "--", p.muted, p.panel);
+        s.setBattery({4200, 100, WARHOG_BATTERY_TREND_FALLING, 135}, false);
+        auto check = [&](int x, const char* detail) {
+            const auto frame = render(s, daylight);
+            expectLabel(frame, x, 16, "~100%", p.muted, p.panel);
+            expectLabel(frame, x + 33, 16, "4.20V", p.text, p.panel);
+            expectLabel(frame, x, 25, detail, p.secondary, p.panel);
+        };
+        check(108, "~2h15 LEFT");       // Trace
+        s.touch(105, 226);             // ISO
+        check(108, "~2h15 LEFT");
+        s.touch(32, 220);              // Setup
+        check(108, "~2h15 LEFT");
+        s.touch(210, 15);              // 2.4 GHz sweep, the longest title
+        check(174, "~2h15 LEFT");
+        s.touch(120, 220);             // 5 GHz sweep
+        s.setBattery({4200, 100, WARHOG_BATTERY_TREND_STEADY, -1}, true);
+        check(174, "USB V FLAT");
+        assert(s.touch(270, 15) == SpectrumAction::Exit);
+    }
+}
 void expectEmpty(const Pixels& pixels, const char* message, const ui::Palette& p) {
     expectLabel(pixels, 8, 163, message, p.secondary, p.panel);
 }
@@ -631,6 +656,7 @@ void emptyAndHeldReadouts() {
 }
 } // namespace
 int main() {
+    batteryHeader();
     historyAndMarkers();
     waterfallScale();
     traceHeatFill();

@@ -1,4 +1,5 @@
 #include "analyser_boot.hpp"
+#include "battery_monitor.hpp"
 #include "c5_receiver.h"
 #include "screen_input.hpp"
 #include "warhog/boot_screen.hpp"
@@ -143,12 +144,16 @@ extern "C" void app_main() {
     bool configure = receiverReady, tuned = false;
     SweepAcquisition sweepRx;
     bool controlsVisible = false, blanked = false;
+    BatteryMonitor battery;
     int64_t nextCapture = 0;
     int64_t nextSweepPaintMs = 0;
     unsigned bursts = 0, misses = 0;
     int64_t observedFrom = 0;
     while (true) {
         const int64_t now = esp_timer_get_time() / 1000;
+        bool repaint = battery.poll(now);
+        if (repaint)
+            screen.setBattery(battery.status, battery.usbHost);
         warhog_touch_t contact{};
         const bool valid = firstPlotShown && warhog_board_touch_read(&contact) == ESP_OK;
         const bool tapped = input.sample(now, valid, contact.pressed, contact.x, contact.y, controlsVisible);
@@ -187,6 +192,7 @@ extern "C" void app_main() {
             acquiringSweep = receiverReady && !screen.frozen() && !(valid && contact.pressed);
             if (acquiringSweep) panoramaChanged = sweepRx.step(instrument);
         } else if (configure) {
+            repaint = true;
             configure = false;
             tuned = c5_receiver_tune(settings.centerMHz, settings.rateMHz,
                                      settings.autoGain ? -1 : settings.gainIndex, settings.filterMHz);
@@ -205,6 +211,7 @@ extern "C" void app_main() {
                 screen.setStatus("TUNE FAILED / CHANGE SETUP");
             }
         } else if (tuned && !screen.frozen() && now >= nextCapture) {
+            repaint = true;
             const auto count = static_cast<unsigned>(settings.fftSize);
             if (instrument.capture(count, settings.rateMHz)) {
                 const bool armed = screen.triggerArmed();
@@ -239,8 +246,8 @@ extern "C" void app_main() {
         if (booting) drawBoot();
         // Publish every visible first-pass update and bank swap before polling touch again.
         // While a later pass fills the hidden bank, only the progress readout needs refreshing.
-        if (!booting && !sleeping && (!screen.sweeping() || panoramaChanged || tapped ||
-                                      !controlsVisible || now >= nextSweepPaintMs)) {
+        const bool sweepProgress = acquiringSweep && now >= nextSweepPaintMs;
+        if (!booting && !sleeping && (repaint || panoramaChanged || tapped || !controlsVisible || sweepProgress)) {
             screen.render(canvas);
             controlsVisible = present();
             if (screen.sweeping()) nextSweepPaintMs = esp_timer_get_time() / 1000 + 100;

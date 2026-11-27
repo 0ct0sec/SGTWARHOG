@@ -1,4 +1,5 @@
 #pragma once
+#include "warhog_battery.h"
 #include "warhog/palette.hpp"
 #include "warhog/sarge.hpp"
 #include <cstdint>
@@ -98,7 +99,8 @@ struct Model {
     uint8_t level = 1;
     uint8_t levelPercent = 0;
     uint8_t selectedCosmetic = 0;
-    int8_t batteryPercent = -1; // Voltage-based estimate, 0..100. -1 means unavailable.
+    warhog_battery_status_t battery = WARHOG_BATTERY_UNKNOWN;
+    bool usbHost = false;
     uint16_t reincarnations = 0;
     uint32_t unlockedCosmetics = 1;
     uint64_t achievements = 0;

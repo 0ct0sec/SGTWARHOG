@@ -355,7 +355,7 @@ void Sarge::fillFacts(const Model& model) {
     facts_.channel = model.lastChannel;
     facts_.scanChannel = model.scanChannel;
     facts_.rssi = static_cast<uint8_t>(model.lastRssi < 0 ? -static_cast<int>(model.lastRssi) : 0);
-    facts_.battery = model.batteryPercent;
+    facts_.battery = model.battery.percent;
     std::snprintf(rank_, sizeof(rank_), "%.*s", static_cast<int>(sizeof(model.title) - 1), model.title);
     std::snprintf(time_, sizeof(time_), "%.*s", static_cast<int>(sizeof(model.time) - 1), model.time);
     facts_.rank = rank_;
@@ -389,7 +389,7 @@ void Sarge::observe(const Model& model, bool quietly) {
         ? static_cast<int16_t>(((model.time[0] - '0') * 10 + model.time[1] - '0') * 60 +
                                (model.time[3] - '0') * 10 + model.time[4] - '0')
         : static_cast<int16_t>(-1);
-    const int battery = model.batteryPercent;
+    const int battery = model.battery.percent;
     // 1 critical, 2 low, 3 recovering, 4 comfortable. 0 is no reading.
     now.batteryBand = battery < 0 || battery > 100 ? 0 : battery <= 7 ? 1 : battery <= 20 ? 2 : battery >= 35 ? 4 : 3;
     const float kph = model.speedKph;

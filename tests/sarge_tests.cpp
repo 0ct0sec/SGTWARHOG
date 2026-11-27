@@ -28,7 +28,7 @@ Model surveying() {
     m.networks5 = 637;
     m.lastChannel = 6;
     m.lastRssi = -62;
-    m.batteryPercent = 65;
+    m.battery.percent = 65;
     std::strcpy(m.time, "14:32");
     std::strcpy(m.title, "SIGNAL SGT");
     return m;
@@ -454,7 +454,7 @@ void checkReactions() {
         rig.silence();
         rig.model.scanChannel = 0;
         rig.model.satellites = 0;
-        rig.model.batteryPercent = -1;
+        rig.model.battery.percent = -1;
         rig.frame();
         for (int attempt = 0; attempt < 300; ++attempt) {
             for (Topic topic : {Topic::Scan, Topic::GpsBack, Topic::LowBattery, Topic::Move, Topic::Fast}) {
@@ -514,19 +514,19 @@ void checkReactions() {
         rig.run(200);
         std::strcpy(rig.model.time, "13:37");
         assert(rig.hears(Topic::Clock, 21000) && std::strstr(rig.sarge.speech(), "13:37"));
-        rig.model.batteryPercent = 18;
+        rig.model.battery.percent = 18;
         assert(rig.hears(Topic::LowBattery, 600)); // Cuts in on the remark about the time.
         rig.silence();
         // Hovering around a threshold is not news.
         for (int percent : {21, 19, 22, 20, 24}) {
-            rig.model.batteryPercent = static_cast<int8_t>(percent);
+            rig.model.battery.percent = static_cast<int8_t>(percent);
             assert(!rig.hears(Topic::LowBattery, 400));
         }
         rig.silence();
-        rig.model.batteryPercent = 5;
+        rig.model.battery.percent = 5;
         assert(rig.hears(Topic::CriticalBattery, 600));
         rig.silence();
-        rig.model.batteryPercent = 60;
+        rig.model.battery.percent = 60;
         assert(rig.hears(Topic::PowerBack, 600));
         rig.silence();
         rig.model.storageReady = false;
@@ -970,7 +970,7 @@ void checkLongRun() {
                 case 11: m.selectedCosmetic = static_cast<uint8_t>(pick % 10); break;
                 case 12: rig.sarge.perform(static_cast<Gag>(pick % static_cast<uint32_t>(Gag::Count))); break;
                 case 13: rig.sarge.say(static_cast<Topic>(pick % static_cast<uint32_t>(Topic::Count))); break;
-                case 14: m.batteryPercent = static_cast<int8_t>(int(pick % 120) - 10); break;
+                case 14: m.battery.percent = static_cast<int8_t>(int(pick % 120) - 10); break;
                 case 15: m.storageReady = pick % 3 != 0; m.ownerReady = pick % 7 != 0; m.radioReady = pick % 5 != 0; break;
                 case 16: m.journalCountsValid = pick % 4 != 0; m.networks24 = pick * 37; m.networks5 = pick % 50; break;
                 case 17: std::snprintf(m.time, sizeof(m.time), "%02u:%02u", unsigned(pick % 24), unsigned(pick % 60)); m.timeValid = pick % 9 != 0; break;

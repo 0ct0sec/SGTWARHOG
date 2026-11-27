@@ -99,7 +99,7 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     m.satellites = 14;
     m.level = 42;
     m.levelPercent = 63;
-    m.batteryPercent = 65;
+    m.battery = {3900, 65, WARHOG_BATTERY_TREND_FALLING, 90};
     m.networks24 = 1284;
     m.networks5 = 637;
     m.geotagged = 1830;

@@ -107,15 +107,7 @@ void topRail(Canvas& c, const Model& m) {
     c.fillRect(0, 0, Width, 17, colors.panel);
     c.fillRect(8, 4, 3, 9, colors.accent);
     c.text(16, 5, "SGT.WARHOG", colors.text);
-    c.drawRect(128, 4, 18, 9, colors.muted);
-    c.fillRect(146, 6, 2, 5, colors.muted);
-    char level[8] = "--";
-    const int percent = m.batteryPercent;
-    if (percent >= 0 && percent <= 100) {
-        c.fillRect(130, 6, (14 * percent + 50) / 100, 5, colors.muted);
-        std::snprintf(level, sizeof(level), "~%d%%", percent);
-    }
-    c.text(152, 5, level, colors.muted);
+    theme::drawBattery(c, m.battery, m.usbHost, 82, 5, false);
     char clock[32];
     const char* source = !m.timeValid ? "UTC" : m.timeFromGps ? "GPS UTC" : "NTP UTC";
     std::snprintf(clock, sizeof(clock), "%.5s %s", m.timeValid ? m.time : "--:--", source);
@@ -476,6 +468,48 @@ void theme::drawHeading(Canvas& c, const char* title, int y) {
     c.fillRect(Margin, y, 3, 14, p.accent);
     c.fillRect(Margin + 3, y, 3, 2, p.accent);
     drawLabel(c, Margin + 10, y, title, p.text);
+}
+
+void theme::drawBattery(Canvas& c, const warhog_battery_status_t& battery, bool usbHost,
+                        int x, int y, bool stacked) {
+    const auto& p = c.palette();
+    const bool levelValid = battery.percent >= 0 && battery.percent <= 100;
+    if (!stacked) {
+        c.drawRect(x, y - 1, 17, 9, p.muted);
+        c.fillRect(x + 17, y + 1, 2, 5, p.muted);
+        if (levelValid) c.fillRect(x + 2, y + 1, (13 * battery.percent + 50) / 100, 5, p.muted);
+        x += 22;
+    }
+    char level[8] = "--";
+    if (levelValid) std::snprintf(level, sizeof(level), "~%d%%", int(battery.percent));
+    c.text(x, y, level, p.muted);
+
+    char voltage[8] = "-- V";
+    if (battery.millivolts) {
+        const unsigned centivolts = (unsigned(battery.millivolts) + 5) / 10;
+        std::snprintf(voltage, sizeof(voltage), "%u.%02uV", centivolts / 100, centivolts % 100);
+    }
+    c.text(x + 33, y, voltage, p.text);
+
+    const char* detail = usbHost ? "USB HOST" : "";
+    char remaining[16];
+    if (battery.millivolts) {
+        if (!usbHost && battery.trend == WARHOG_BATTERY_TREND_FALLING && battery.minutes_remaining >= 0) {
+            const int minutes = battery.minutes_remaining;
+            if (minutes < 100) std::snprintf(remaining, sizeof(remaining), "~%dm LEFT", minutes);
+            else if (minutes < 600) std::snprintf(remaining, sizeof(remaining), "~%dh%02d LEFT", minutes / 60, minutes % 60);
+            else std::snprintf(remaining, sizeof(remaining), "~%dh LEFT", minutes / 60);
+            detail = remaining;
+        } else {
+            switch (battery.trend) {
+                case WARHOG_BATTERY_TREND_RISING: detail = usbHost ? "USB V UP" : "V RISING"; break;
+                case WARHOG_BATTERY_TREND_FALLING: detail = usbHost ? "USB V DOWN" : "V FALLING"; break;
+                case WARHOG_BATTERY_TREND_STEADY: detail = usbHost ? "USB V FLAT" : "V STEADY"; break;
+                default: if (!usbHost) detail = "SAMPLING"; break;
+            }
+        }
+    }
+    c.text(stacked ? x : x + 69, stacked ? y + 9 : y, detail, p.secondary);
 }
 
 int theme::labelWidth(const char* label) {

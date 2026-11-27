@@ -18,7 +18,7 @@ Sgt. Warhog lives in a window of his own on **RECON** and **WARHOG**. A fan spin
 4. New networks feed progression. A location fix is optional for discovery; WiGLE CSV requires fresh usable coordinates and valid UTC. GPS and NTP provide UTC time.
 5. Tap **AAR LOG → Export CSV** to write eligible observations to `/warhog`. The result shows how many CSVs were saved, when existing files are current, or when the journal has no eligible rows. **Sync WiGLE** sends ready files over saved Wi-Fi. Survey resumes after synchronization.
 
-The battery icon beside UTC shows the estimated charge in 5% steps. A reading of `--` means the battery voltage is unavailable. USB charging and radio activity can shift the estimate. [Battery sensing](docs/HARDWARE.md#battery-level).
+Wardrive and Spectrum show battery-terminal voltage and an estimated charge level in the top bar. A sustained decline can also give a rough time remaining at the recent rate of use. Sampling continues while the screen sleeps. `USB` identifies an active USB data connection, and the onboard charge LED shows charger status. Measuring watts into or out of the cell requires a current sensor. [Battery sensing](docs/HARDWARE.md#battery-level).
 
 By default the screen sleeps after **60 seconds** without touch. Surveying, GPS and SD logging continue. Tap anywhere to wake at the configured brightness. That first tap only wakes the screen, so you can tap over a button or an open keyboard without activating it.
 

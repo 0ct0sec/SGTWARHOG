@@ -1,5 +1,6 @@
 #include "network.hpp"
 #include "analyser_boot.hpp"
+#include "battery_monitor.hpp"
 #include "screen_input.hpp"
 #include "storage.hpp"
 #include "warhog/boot_screen.hpp"
@@ -382,11 +383,11 @@ void uiTask(void *) {
     ScreenInput input(nowMs());
     bool controlsVisible = false;
     bool blanked = false;
-    int8_t batteryPercent = -1;
-    uint64_t nextBatteryMs = 0;
+    BatteryMonitor battery;
     TickType_t wake = xTaskGetTickCount();
     while (true) {
         const auto now = nowMs();
+        battery.poll(now);
         warhog_touch_t touch{};
         const bool valid = !handoffLine && warhog_board_touch_read(&touch) == ESP_OK;
         const bool tapped = input.sample(now, valid, touch.pressed, touch.x, touch.y, controlsVisible);
@@ -415,12 +416,6 @@ void uiTask(void *) {
             continue;
         }
         blanked = false;
-        if (controlsVisible && now >= nextBatteryMs) {
-            uint16_t millivolts;
-            uint8_t percent;
-            batteryPercent = warhog_board_read_battery(&millivolts, &percent) == ESP_OK ? percent : -1;
-            nextBatteryMs = now + 10000;
-        }
         ui::Model snapshot;
         {
             Lock l(modelMutex);
@@ -428,7 +423,8 @@ void uiTask(void *) {
                 model.noticeVisible = false;
             snapshot = model;
         }
-        snapshot.batteryPercent = batteryPercent;
+        snapshot.battery = battery.status;
+        snapshot.usbHost = battery.usbHost;
         snapshot.reducedMotion = reducedMotion;
         {
             Lock l(gpsMutex);

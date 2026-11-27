@@ -9,6 +9,10 @@ constexpr int MessageHeight = 12;
 
 constexpr int Margin = 8;
 void drawHeading(Canvas& c, const char* title, int y = 26);
+// The survey rail uses one row with a gauge. The instrument fits the same
+// readings on two rows beside its frequency or setup title.
+void drawBattery(Canvas& c, const warhog_battery_status_t& battery, bool usbHost,
+                 int x, int y, bool stacked);
 // Double-size glyphs with a one-pixel letter gap and narrow spaces.
 int labelWidth(const char* label);
 void drawLabel(Canvas& c, int x, int y, const char* label, uint16_t ink);

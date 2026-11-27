@@ -319,6 +319,135 @@ static void battery_contracts(void) {
     assert(mv == 123 && percent == 12 && fake_lock_calls == fake_unlock_calls + 1);
 }
 
+/* Split fractional ADC counts over the same eight conversions as the board. */
+static warhog_battery_status_t gauge_sample(unsigned now_ms, unsigned mv) {
+    unsigned counts = (mv * 1023U * 8 + 4950) / 9900;
+    for (unsigned i = 0; i < 8; ++i)
+        fake_battery_adc[i] = counts / 8 + (i < counts % 8);
+    warhog_battery_status_t status;
+    warhog_board_sample_battery(now_ms, &status);
+    return status;
+}
+
+static void battery_gauge_contracts(void) {
+    reset_fake();
+    fake_battery_result = ESP_OK;
+    unsigned now = 0;
+    warhog_battery_status_t s = gauge_sample(now, 3821);
+    assert(s.percent == 50 && s.minutes_remaining == -1 && s.trend == WARHOG_BATTERY_TREND_UNKNOWN);
+    now += 10000;
+    s = gauge_sample(now, 3570); /* Isolated, electrically plausible radio sag. */
+    assert(s.percent == 50 && s.millivolts >= 3820);
+    for (unsigned i = 0; i < 65; ++i) {
+        now += 10000;
+        s = gauge_sample(now, (i % 2) ? 3811 : 3820);
+        assert(s.percent == 50 && s.minutes_remaining == -1);
+    }
+    assert(s.trend == WARHOG_BATTERY_TREND_STEADY);
+
+    now += 60000;
+    for (unsigned i = 0; i <= 60; ++i) {
+        s = gauge_sample(now, 4075 - i);
+        if (i < 60) assert(s.minutes_remaining == -1);
+        now += 10000;
+    }
+    assert(s.trend == WARHOG_BATTERY_TREND_FALLING);
+    assert(s.minutes_remaining >= 85 && s.minutes_remaining <= 125 && s.minutes_remaining % 5 == 0);
+
+    fake_battery_result = ESP_ERR_TIMEOUT;
+    warhog_battery_status_t lost = gauge_sample(now, 4015);
+    assert(lost.millivolts == s.millivolts && lost.percent == s.percent);
+    assert(lost.minutes_remaining == -1 && lost.trend == WARHOG_BATTERY_TREND_UNKNOWN);
+    lost = gauge_sample(now + 20000, 4015);
+    assert(lost.millivolts == 0 && lost.percent == -1 && lost.minutes_remaining == -1);
+
+    fake_battery_result = ESP_OK;
+    now += 30000;
+    for (unsigned i = 0; i <= 65; ++i) {
+        s = gauge_sample(now, 4000 + i);
+        now += 10000;
+    }
+    assert(s.trend == WARHOG_BATTERY_TREND_RISING && s.minutes_remaining == -1);
+    warhog_board_reset_battery_trend();
+    s = gauge_sample(now, 4065);
+    assert(s.percent > 0 && s.trend == WARHOG_BATTERY_TREND_UNKNOWN && s.minutes_remaining == -1);
+
+    /* An abrupt sustained load change restarts the window. */
+    now += 60000;
+    for (unsigned i = 0; i <= 60; ++i) {
+        s = gauge_sample(now, 4060 - i);
+        now += 10000;
+    }
+    assert(s.minutes_remaining > 0);
+    gauge_sample(now, 4080);
+    now += 10000;
+    s = gauge_sample(now, 4080);
+    assert(s.trend == WARHOG_BATTERY_TREND_UNKNOWN && s.minutes_remaining == -1);
+    now += 10000;
+    s = gauge_sample(now, 2400); /* Physically implausible reading is suppressed immediately. */
+    assert(s.millivolts == 0 && s.percent == -1);
+
+    /* An orderly discharge followed by a slow recovery invalidates even
+     * though none of the individual samples trips the load-step threshold. */
+    now += 10000;
+    for (unsigned i = 0; i <= 60; ++i) {
+        s = gauge_sample(now, 4050 - i);
+        now += 10000;
+    }
+    assert(s.minutes_remaining > 0);
+    /* One radio burst under load must not spoil an established forecast. */
+    int previous_minutes = s.minutes_remaining;
+    uint16_t previous_mv = s.millivolts;
+    s = gauge_sample(now, 3720);
+    now += 10000;
+    assert(s.trend == WARHOG_BATTERY_TREND_FALLING && s.minutes_remaining > 0);
+    assert(s.millivolts + 2 >= previous_mv && abs(s.minutes_remaining - previous_minutes) <= 5);
+    s = gauge_sample(now, 3989);
+    now += 10000;
+    assert(s.trend == WARHOG_BATTERY_TREND_FALLING && s.minutes_remaining > 0);
+    for (unsigned i = 1; i <= 12; ++i) {
+        s = gauge_sample(now, 3990 + 2 * i);
+        now += 10000;
+    }
+    assert(s.minutes_remaining == -1 && s.trend == WARHOG_BATTERY_TREND_UNKNOWN);
+
+    /* A falling voltage alone cannot qualify an inconsistent depletion rate. */
+    now += 60000;
+    for (unsigned i = 0; i <= 60; ++i) {
+        unsigned drop = i < 30 ? i / 3 : 10 + (i - 30) * 2;
+        s = gauge_sample(now, 4060 - drop);
+        now += 10000;
+    }
+    assert(s.trend == WARHOG_BATTERY_TREND_FALLING && s.minutes_remaining == -1);
+
+    /* A static before/after offset must never be extrapolated into runtime. */
+    now += 60000;
+    for (unsigned i = 0; i <= 180; ++i) {
+        s = gauge_sample(now, i < 64 ? 4080 : 4000);
+        assert(s.minutes_remaining == -1);
+        now += 10000;
+    }
+    assert(s.trend == WARHOG_BATTERY_TREND_STEADY);
+    now += 60000;
+    for (unsigned i = 0; i <= 60; ++i) {
+        s = gauge_sample(now, 4050 - i);
+        now += 10000;
+    }
+    assert(s.minutes_remaining > 0);
+    for (unsigned i = 0; i < 24; ++i) {
+        s = gauge_sample(now, 3990);
+        now += 10000;
+    }
+    assert(s.minutes_remaining == -1);
+
+    now += 60000;
+    for (unsigned i = 0; i <= 65; ++i) {
+        s = gauge_sample(now, 3680 - i);
+        now += 10000;
+    }
+    assert(s.trend == WARHOG_BATTERY_TREND_FALLING && s.minutes_remaining == -1);
+}
+
 int main(void) {
     onboard_probe_contracts();
     display_power_contracts();
@@ -327,6 +456,7 @@ int main(void) {
     uart_contracts();
     ddc_contracts();
     battery_contracts();
+    battery_gauge_contracts();
     puts("Board transport, display power and battery contracts passed");
     return 0;
 }

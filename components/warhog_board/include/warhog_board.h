@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
+#include "warhog_battery.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -36,6 +37,14 @@ esp_err_t warhog_board_init(void);
  * on success. Percent is a voltage-based estimate for a 4.2 V LiPo, in 5%
  * steps. The ADC provides neither presence nor charger status. */
 esp_err_t warhog_board_read_battery(uint16_t *millivolts, uint8_t *percent);
+esp_err_t warhog_board_read_battery_mv(uint16_t *millivolts);
+
+/* The display task owns both calls. Sample every 10 seconds using monotonic
+ * time, including while the screen is asleep. A momentary bus error retains
+ * the last voltage/level for less than 30 seconds and withdraws the forecast.
+ * Reset trend history after a known power-source change. */
+void warhog_board_sample_battery(uint64_t now_ms, warhog_battery_status_t *status);
+void warhog_board_reset_battery_trend(void);
 
 /* Present a complete landscape, native-endian RGB565 frame. Synchronous: the
  * source pixels may be reused on return. This function serializes callers. */

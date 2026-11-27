@@ -535,19 +535,28 @@ int main() {
     std::strcpy(m.time,"23:59");
     for (Page page : {Page::Survey, Page::Avatar, Page::Journal, Page::Settings}) {
         ui.setPage(page);
-        auto checkBattery = [&](int8_t percent, const char* label, int filled) {
-            m.batteryPercent=percent;
+        auto checkBattery = [&](warhog_battery_status_t battery, bool usbHost, const char* level,
+                                int filled, const char* voltage, const char* detail) {
+            m.battery = battery;
+            m.usbHost = usbHost;
             ui.render(c,m,0);
-            expectText(target,152,5,36,label,Classic.muted,Classic.panel);
-            for (int x=0; x<14; ++x)
-                assert(c.readPixel(130+x,8)==(x<filled ? Classic.muted : Classic.panel));
+            expectText(target,104,5,33,level,Classic.muted,Classic.panel);
+            expectText(target,137,5,36,voltage,Classic.text,Classic.panel);
+            expectText(target,173,5,61,detail,Classic.secondary,Classic.panel);
+            for (int x=0; x<13; ++x)
+                assert(c.readPixel(84+x,8)==(x<filled ? Classic.muted : Classic.panel));
             expectText(target,234,5,78,"23:59 GPS UTC",Classic.muted,Classic.panel);
         };
-        checkBattery(-1,"--",0);
-        checkBattery(0,"~0%",0);
-        checkBattery(50,"~50%",7);
-        checkBattery(100,"~100%",14);
-        checkBattery(101,"--",0);
+        checkBattery(WARHOG_BATTERY_UNKNOWN, false, "--", 0, "-- V", "");
+        checkBattery(WARHOG_BATTERY_UNKNOWN, true, "--", 0, "-- V", "USB HOST");
+        checkBattery({3355, 0, WARHOG_BATTERY_TREND_UNKNOWN, -1}, false, "~0%", 0, "3.36V", "SAMPLING");
+        checkBattery({3784, 50, WARHOG_BATTERY_TREND_STEADY, -1}, false, "~50%", 7, "3.78V", "V STEADY");
+        checkBattery({3789, 50, WARHOG_BATTERY_TREND_RISING, -1}, false, "~50%", 7, "3.79V", "V RISING");
+        checkBattery({3780, 50, WARHOG_BATTERY_TREND_FALLING, -1}, false, "~50%", 7, "3.78V", "V FALLING");
+        checkBattery({3780, 50, WARHOG_BATTERY_TREND_FALLING, 45}, false, "~50%", 7, "3.78V", "~45m LEFT");
+        checkBattery({4199, 100, WARHOG_BATTERY_TREND_FALLING, 135}, false, "~100%", 13, "4.20V", "~2h15 LEFT");
+        checkBattery({4199, 100, WARHOG_BATTERY_TREND_FALLING, 135}, true, "~100%", 13, "4.20V", "USB V DOWN");
+        checkBattery({4201, 101, WARHOG_BATTERY_TREND_RISING, -1}, true, "--", 0, "4.20V", "USB V UP");
     }
     m=Model{};
     ui.setPage(Page::Survey);

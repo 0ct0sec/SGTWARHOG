@@ -29,6 +29,10 @@ public:
     bool triggerArmed() const { return capture_ == Capture::Armed; }
     int triggerDbfs() const { return triggerDbfs_; }
     void setGainMax(int value);
+    void setBattery(const warhog_battery_status_t& battery, bool usbHost) {
+        battery_ = battery;
+        usbHost_ = usbHost;
+    }
     void setStatus(const char* error);
     void markGap() { gapPending_ = rows_ != 0; }
     void ingest(const spectrum::Frame& frame);
@@ -38,6 +42,8 @@ public:
 private:
     static constexpr int Depth = 32;
     SpectrumSettings settings_;
+    warhog_battery_status_t battery_ = WARHOG_BATTERY_UNKNOWN;
+    bool usbHost_ = false;
     spectrum::Sweep sweep_;
     uint64_t shownSweepMs_ = 0;
     std::array<spectrum::Frame, Depth> history_{};

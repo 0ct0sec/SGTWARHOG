@@ -61,27 +61,9 @@ static esp_err_t ch32_write(uint8_t reg, uint8_t value)
     return i2c_master_transmit(ch32_dev, command, sizeof(command), I2C_TIMEOUT_MS);
 }
 
-static uint8_t battery_percent(uint16_t millivolts)
+esp_err_t warhog_board_read_battery_mv(uint16_t *millivolts)
 {
-    /* Resting LiPo example from Analog Devices AN4189, table 1, at 10% intervals.
-     * The loaded terminal voltage can differ. Report only the nearest 5%. */
-    static const uint16_t curve[] = {3306, 3687, 3741, 3775, 3793, 3821,
-                                    3884, 3945, 4008, 4086, 4177};
-    if (millivolts <= curve[0]) return 0;
-    for (unsigned i = 1; i < sizeof(curve) / sizeof(curve[0]); ++i) {
-        if (millivolts <= curve[i]) {
-            unsigned span = curve[i] - curve[i - 1];
-            unsigned offset = millivolts - curve[i - 1];
-            unsigned five_percent_steps = (2 * offset + span / 2) / span;
-            return (uint8_t)((i - 1) * 10 + five_percent_steps * 5);
-        }
-    }
-    return 100;
-}
-
-esp_err_t warhog_board_read_battery(uint16_t *millivolts, uint8_t *percent)
-{
-    if (!millivolts || !percent) return ESP_ERR_INVALID_ARG;
+    if (!millivolts) return ESP_ERR_INVALID_ARG;
     if (init_status != ESP_OK) return ESP_ERR_INVALID_STATE;
     if (xSemaphoreTake(i2c_mutex, pdMS_TO_TICKS(I2C_TIMEOUT_MS)) != pdTRUE) return ESP_ERR_TIMEOUT;
 
@@ -106,7 +88,6 @@ esp_err_t warhog_board_read_battery(uint16_t *millivolts, uint8_t *percent)
     xSemaphoreGive(i2c_mutex);
     if (result == ESP_OK) {
         *millivolts = (uint16_t)((sum * full_scale_mv + samples * full_scale / 2) / (samples * full_scale));
-        *percent = battery_percent(*millivolts);
     }
     return result;
 }
