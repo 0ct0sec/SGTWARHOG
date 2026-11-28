@@ -844,7 +844,8 @@ void checkStarClearsHeadwear() {
 }
 
 // A mark that pops up over his head starts above his headwear. The question mark that opens the
-// tail chase is fourteen pixels tall, and the six-pixel run found here is its top row.
+// tail chase is fourteen pixels tall, and the six-pixel run found here is its top row. In a fedora
+// or a crown it also starts ahead of the brim or the outer point, so nothing he wears is under it.
 void checkMarksClearHeadwear() {
     for (const uint8_t look : {0, 4, 6, 7}) {
         int marks = 0, closest = 99;
