@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <set>
@@ -704,6 +705,44 @@ void checkOperator() {
     }
 }
 
+// A routine that throws, hears or sends something ahead of his snout needs room for it. In the
+// narrow window he turns to the side that has it. With room already, he stays as he stands.
+void checkEffectsInView() {
+    constexpr int Unseen = 9999;
+    // Where his body is drawn: pixels right of the window's centre.
+    const auto offset = [](Rig& rig) {
+        rig.draw();
+        long sum = 0, ink = 0;
+        for (int y = Rig::Margin; y < Rig::Margin + rig.height; ++y)
+            for (int x = Rig::Margin; x < Rig::Margin + rig.width; ++x)
+                if (rig.canvas.readPixel(x, y) == Classic.pig.body) { sum += x; ++ink; }
+        return ink > 1200 ? static_cast<int>(sum / ink) - (Rig::Margin + rig.width / 2) : Unseen;
+    };
+    int turned = 0, kept = 0;
+    for (const Gag gag : {Gag::Sniff, Gag::Dig, Gag::Listen, Gag::Transmit}) {
+        for (uint32_t seed = 1; seed <= 12; ++seed) {
+            for (int wide = 0; wide < 2; ++wide) {
+                Rig rig(seed);
+                rig.width = wide ? WideW : NarrowW;
+                rig.height = wide ? WideH : NarrowH;
+                rig.run(9000 + 1400 * seed);
+                rig.silence();
+                rig.sarge.perform(Gag::None);
+                const int at = offset(rig);
+                if (at == Unseen || rig.sarge.speaking()) continue;
+                const bool was = rig.sarge.facingRight();
+                rig.sarge.perform(gag);
+                rig.frame();
+                const bool right = rig.sarge.facingRight();
+                if (!wide && at <= -10) { assert(right); turned += !was; }
+                else if (!wide && at >= 10) { assert(!right); turned += was; }
+                else if (wide && std::abs(at) < 60) { assert(right == was); ++kept; }
+            }
+        }
+    }
+    assert(turned >= 8 && kept >= 8);
+}
+
 void checkTouch() {
     Rig rig;
     rig.quietMoment();
@@ -1161,6 +1200,7 @@ int main() {
     checkReactions();
     checkDelivery();
     checkOperator();
+    checkEffectsInView();
     checkTouch();
     checkSleepAndTravel();
     checkJumpOnlyHooves();

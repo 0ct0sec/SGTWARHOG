@@ -78,12 +78,14 @@ constexpr uint32_t TickMs = 16, GapMs = 4000, DrowsyAfterMs = 240000, QuietAfter
 constexpr float PigWidth = 74.0f; // In his usual plane, tucked tail included.
 constexpr int StepBlocks = 6;     // The body travels this far over one planted foot.
 constexpr float SeatedCompression = 0.12f;
+// Room in front of him that dirt, a find or a wavefront needs to stay inside the window.
+constexpr float EffectReach = 76.0f;
 constexpr int ScriptTopic = -1, BiomeTopic = -2;
 enum : int {
     Dust, Bang, Heart, Note, Stars, Zed, Waves, Dots, Curse, Achoo, Sweat, Streak, Spinner, Query,
     Dirt, Gem, Hear, Meteor
 };
-enum : int { Flip, Right, Left, Center, TowardSide, Either, Inward };
+enum : int { Flip, Right, Left, Center, TowardSide, Either, Inward, Open };
 enum : int { Nearer, RightEdge, LeftEdge, AnyEdge };
 enum : int { Working = 1, Angry = 6 };
 constexpr int about(Topic topic) { return static_cast<int>(topic); }
@@ -97,7 +99,8 @@ constexpr Step StrollScript[] = {
     {Op::Face, Either}, {Op::Roam}, {Op::Walk, 34, 74, 30}, {Op::Chance, 45, 2}, {Op::Sniff, 950},
     {Op::Wait, 1000}, {Op::End}};
 constexpr Step SniffScript[] = {
-    {Op::Sniff, 1300}, {Op::Emit, Waves}, {Op::Wait, 1350}, {Op::Say, about(Topic::Sniff), 6}, {Op::End}};
+    {Op::Face, Open}, {Op::Sniff, 1300}, {Op::Emit, Waves}, {Op::Wait, 1350},
+    {Op::Say, about(Topic::Sniff), 6}, {Op::End}};
 constexpr Step LookScript[] = {
     {Op::Eye, 'O'}, {Op::Face, Flip}, {Op::Chance, 40, 1}, {Op::Emit, Query}, {Op::Wait, 520, 500},
     {Op::Face, Flip}, {Op::Wait, 320, 400}, {Op::Reset}, {Op::End}};
@@ -189,8 +192,8 @@ constexpr Step WakeStartledScript[] = {
 constexpr Step PaperworkScript[] = {
     {Op::Feel, Working}, {Op::Emit, Spinner}, {Op::Wait, 1500, 400}, {Op::Reset}, {Op::End}};
 constexpr Step TransmitScript[] = {
-    {Op::Ears, '|', '|'}, {Op::Emit, Waves}, {Op::Wait, 800}, {Op::Emit, Waves}, {Op::Wait, 800, 300},
-    {Op::Reset}, {Op::End}};
+    {Op::Face, Open}, {Op::Ears, '|', '|'}, {Op::Emit, Waves}, {Op::Wait, 800}, {Op::Emit, Waves},
+    {Op::Wait, 800, 300}, {Op::Reset}, {Op::End}};
 constexpr Step SulkScript[] = {
     {Op::Legs, 0}, {Op::Wait, 3500, 2500}, {Op::Face, Flip}, {Op::Wait, 2000, 1500}, {Op::Legs, 1},
     {Op::End}};
@@ -201,12 +204,12 @@ constexpr Step SaluteScript[] = {
     {Op::End}};
 // He notices his tail, goes after it and gets nowhere twice.
 constexpr Step TailChaseScript[] = {
-    {Op::Eye, 'O'}, {Op::Emit, Query}, {Op::Wait, 420, 200}, {Op::Tap, 2400}, {Op::Spin, 8}, {Op::Wait, 900},
-    {Op::Wait, 260}, {Op::Spin, 6}, {Op::Wait, 680}, {Op::Eye, '@'}, {Op::Emit, Stars}, {Op::Jitter, 420, 1},
+    {Op::Eye, 'O'}, {Op::Emit, Query}, {Op::Wait, 420, 200}, {Op::Tap, 2400}, {Op::Spin, 8},
+    {Op::Wait, 1160}, {Op::Spin, 6}, {Op::Wait, 680}, {Op::Eye, '@'}, {Op::Emit, Stars}, {Op::Jitter, 420, 1},
     {Op::Wait, 950, 300}, {Op::Reset}, {Op::Say, about(Topic::TailChase), 45}, {Op::End}};
-// Snout in the ground, dirt over his shoulder, and something comes up.
+// Snout in the ground, dirt flying ahead of it, and something comes up.
 constexpr Step DigScript[] = {
-    {Op::Face, Either}, {Op::Sniff, 2300}, {Op::Wait, 500}, {Op::Head, 3}, {Op::Pose, -7},
+    {Op::Face, Open}, {Op::Sniff, 2300}, {Op::Wait, 500}, {Op::Head, 3}, {Op::Pose, -7},
     {Op::Jitter, 1700, 1}, {Op::Emit, Dirt},
     {Op::Wait, 420}, {Op::Emit, Dirt}, {Op::Wait, 420}, {Op::Emit, Dirt}, {Op::Wait, 420}, {Op::Emit, Dirt},
     {Op::Wait, 520}, {Op::Head, 0}, {Op::Pose, 0}, {Op::Eye, '^'}, {Op::Ears, '!', '!'}, {Op::Emit, Gem},
@@ -221,7 +224,7 @@ constexpr Step GlitchScript[] = {
     {Op::Wait, 620, 300}, {Op::Reset}, {Op::Say, about(Topic::Glitch), 50}, {Op::End}};
 // Ears cupped one way and then the other while the scan goes round.
 constexpr Step ListenScript[] = {
-    {Op::Ears, '(', '('}, {Op::Eye, '='}, {Op::Emit, Hear}, {Op::Wait, 620}, {Op::Ears, '|', '|'},
+    {Op::Face, Open}, {Op::Ears, '(', '('}, {Op::Eye, '='}, {Op::Emit, Hear}, {Op::Wait, 620}, {Op::Ears, '|', '|'},
     {Op::Wait, 160}, {Op::Ears, ')', ')'}, {Op::Wait, 620}, {Op::Ears, '|', '|'}, {Op::Wait, 160},
     {Op::Ears, '(', ')'}, {Op::Emit, Hear}, {Op::Wait, 700, 300}, {Op::Reset},
     {Op::Say, about(Topic::Scan), 14}, {Op::End}};
@@ -728,6 +731,10 @@ void Sarge::runScript(uint32_t stepMs) {
                     case TowardSide: faceRight_ = side_ > 0; break;
                     case Inward: faceRight_ = side_ < 0; break;
                     case Either: faceRight_ = chance(50); break;
+                    // Short of room in front, he turns to the side of the window that has it.
+                    case Open:
+                        if (float(viewWidth_) * 0.5f - facing * x_ < EffectReach) faceRight_ = x_ < 0;
+                        break;
                     default: faceRight_ = !faceRight_; break;
                 }
                 break;
