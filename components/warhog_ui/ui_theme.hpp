@@ -28,9 +28,16 @@ void drawText(Canvas& c, int x, int y, std::string_view text, int maxChars, uint
 void drawControlSurface(Canvas& c, int x, int y, int w, int h, bool enabled, bool primary);
 void drawButton(Canvas& c, int x, int y, int w, int h, const char* label,
                 bool enabled, bool primary, bool compact = false);
-// A cell in the bottom rail. An inset inverse tab marks the current page or active setting.
-void drawRailItem(Canvas& c, int x, int y, int w, const char* label, bool active = false,
-                  bool enabled = true);
+// A cell in the bottom rail, from its x to the next cell's. An inset inverse tab marks the
+// current page or an active setting, and a cell that is not enabled gets a broken outline.
+struct RailItem {
+    int x;
+    const char* label;
+    bool active = false, enabled = true;
+};
+// The whole bottom rail from y down. A cell with a tab stands alone: the dividers on
+// either side of it are left out.
+void drawRail(Canvas& c, int y, const RailItem* items, int count);
 // A large line and a small line in one control. captionFirst puts the small
 // line on top, as a caption for the value beneath it.
 void drawStackedButton(Canvas& c, int x, int y, int w, int h, const char* large,

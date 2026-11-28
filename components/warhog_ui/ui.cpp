@@ -132,13 +132,9 @@ void chrome(Canvas& c, const Model& m, Page page) {
         else c.drawRect(x - 10, 31, 5, 5, colors.secondary);
         c.text(x, 30, activity, colors.secondary);
     }
-    for (int i=0; i<4; ++i) {
-        drawRailItem(c, i * 80, NavY, 80, Tabs[i], static_cast<int>(page) == i);
-    }
-    // The current tab stands alone. The dividers on either side of it are left out.
-    const int current = static_cast<int>(page);
-    for (int edge : {current, current + 1})
-        if (edge > 0 && edge < 4) c.fillRect(edge * 80, NavY + 10, 1, Height - NavY - 20, colors.panel);
+    RailItem tabs[4];
+    for (int i=0; i<4; ++i) tabs[i] = {i * 80, Tabs[i], static_cast<int>(page) == i};
+    drawRail(c, NavY, tabs, 4);
 }
 // What a page says about itself when no timed notice is showing.
 struct Caption {
@@ -611,22 +607,28 @@ void theme::drawButton(Canvas& c, int x, int y, int w, int h, const char* label,
     }
     c.text(x + (w - int(std::strlen(label))*6)/2, y + (h - 8)/2, label, ink);
 }
-void theme::drawRailItem(Canvas& c, int x, int y, int w, const char* label, bool active, bool enabled) {
+void theme::drawRail(Canvas& c, int y, const RailItem* items, int count) {
     const auto& p = c.palette();
     const int h = Height - y;
-    c.fillRect(x, y, w, h, p.panel);
-    c.fillRect(x, y, w, 1, p.edge);
-    if (x) c.fillRect(x, y + 10, 1, h - 20, p.edge);
-    const int width = labelWidth(label);
-    const bool large = width <= w - 8;
-    const int drawn = large ? width : int(std::strlen(label))*6;
-    // The tab is inset three pixels, less where its label needs three clear pixels each side.
-    const int inset = std::clamp((w - drawn)/2 - 3, 1, 3);
-    if (active || !enabled)
-        drawControlSurface(c, x + inset, y + 4, w - 2*inset, h - 8, enabled, true);
-    const uint16_t ink = !enabled ? p.muted : active ? p.onAccent : p.secondary;
-    if (large) drawLabel(c, x + (w - width)/2, y + (h - 14)/2 + 1, label, ink);
-    else c.text(x + (w - drawn)/2, y + (h - 8)/2 + 1, label, ink);
+    const auto tabbed = [&](int i) { return i >= 0 && i < count && (items[i].active || !items[i].enabled); };
+    for (int i = 0; i < count; ++i) {
+        const RailItem& item = items[i];
+        const int x = item.x, w = (i + 1 < count ? items[i + 1].x : Width) - x;
+        c.fillRect(x, y, w, h, p.panel);
+        c.fillRect(x, y, w, 1, p.edge);
+        // A divider separates two plain cells. A tab on either side stands alone.
+        if (x && !tabbed(i) && !tabbed(i - 1)) c.fillRect(x, y + 10, 1, h - 20, p.edge);
+        const int width = labelWidth(item.label);
+        const bool large = width <= w - 8;
+        const int drawn = large ? width : int(std::strlen(item.label))*6;
+        // The tab is inset three pixels, less where its label needs three clear pixels each side.
+        const int inset = std::clamp((w - drawn)/2 - 3, 1, 3);
+        if (tabbed(i))
+            drawControlSurface(c, x + inset, y + 4, w - 2*inset, h - 8, item.enabled, true);
+        const uint16_t ink = !item.enabled ? p.muted : item.active ? p.onAccent : p.secondary;
+        if (large) drawLabel(c, x + (w - width)/2, y + (h - 14)/2 + 1, item.label, ink);
+        else c.text(x + (w - drawn)/2, y + (h - 8)/2 + 1, item.label, ink);
+    }
 }
 void theme::drawStackedButton(Canvas& c, int x, int y, int w, int h, const char* large,
                               const char* small, bool enabled, bool primary, bool captionFirst) {

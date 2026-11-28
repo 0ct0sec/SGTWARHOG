@@ -305,6 +305,11 @@ void toolbarEdges() {
     assert(render(s) == plot);
     s.touch(140, 200);
     assert(s.frozen());
+    // A tab stands alone, as on the survey rail: no divider on either side of it.
+    const auto stopped = render(s);
+    for (int x : {70, 140, 222}) assert(pixelAt(plot, x, 220) == p.edge);
+    assert(pixelAt(stopped, 70, 220) == p.edge);
+    assert(pixelAt(stopped, 140, 220) == p.panel && pixelAt(stopped, 222, 220) == p.panel);
     s.touch(221, 239);
     assert(!s.frozen() && render(s) == plot);
     s.touch(222, 200); // The selected surface appears even before the first burst.
@@ -536,6 +541,10 @@ void sweepPeakDrillDown(bool highBand) {
     if (highBand) assert(s.touch(120, 220) == SpectrumAction::Reconfigure);
     assert(s.sweep().lowMHz() == (highBand ? 5150 : 2400));
     assert(s.touch(highBand ? 120 : 40, 220) == SpectrumAction::None); // Current band.
+    // The selected band has no divider beside its tab. Two plain cells keep theirs.
+    const auto rail = render(s);
+    assert(pixelAt(rail, 84, 220) == ui::Classic.panel && pixelAt(rail, 240, 220) == ui::Classic.edge);
+    assert(pixelAt(rail, 160, 220) == (highBand ? ui::Classic.panel : ui::Classic.edge));
     assert(s.touch(100, 80) == SpectrumAction::None); // Waiting for the first dwell.
     assert(s.touch(280, 20) == SpectrumAction::Exit);
     const int center = s.sweep().centerMHz();

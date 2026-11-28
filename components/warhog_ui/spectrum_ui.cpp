@@ -559,10 +559,11 @@ void SpectrumUi::drawSweep(Canvas& c) const {
     if (error_[0]) theme::drawMessage(c, StatusY, error_);
     else if (markedPeak) c.text(theme::Margin, 187, "TAP A PEAK TO OPEN ITS TRACE", p.muted);
     else if (frozen() && !measured) c.text(theme::Margin, 187, "RESUME TO COLLECT DWELLS", p.muted);
-    theme::drawRailItem(c, 0, FootY, HighBandX, "2.4 GHz", sweep_.lowMHz() < 3000);
-    theme::drawRailItem(c, HighBandX, FootY, PauseX - HighBandX, "5 GHz", sweep_.lowMHz() >= 3000);
-    theme::drawRailItem(c, PauseX, FootY, TraceButtonX - PauseX, frozen() ? "RESUME" : "PAUSE", frozen());
-    theme::drawRailItem(c, TraceButtonX, FootY, Width - TraceButtonX, "TRACE");
+    const bool high = sweep_.lowMHz() >= 3000;
+    const theme::RailItem rail[] = {{0, "2.4 GHz", !high}, {HighBandX, "5 GHz", high},
+                                    {PauseX, frozen() ? "RESUME" : "PAUSE", frozen()},
+                                    {TraceButtonX, "TRACE"}};
+    theme::drawRail(c, FootY, rail, 4);
 }
 
 void SpectrumUi::render(Canvas& c) const {
@@ -609,15 +610,12 @@ void SpectrumUi::render(Canvas& c) const {
     }
     if (iso_) drawHistory(c); else drawTrace(c);
     drawReadouts(c);
-    const char* const tools[] = {"TUNE", iso_ ? "TRACE" : "ISO", frozen() ? "RESUME" : "FREEZE"};
-    const bool active[] = {false, false, frozen()};
-    for (int i = 0; i < 3; ++i)
-        theme::drawRailItem(c, Tool[i], FootY, Tool[i + 1] - Tool[i], tools[i], active[i]);
-    const int holdEnd = triggerDbfs_ ? ArmX : Width;
-    theme::drawRailItem(c, Tool[3], FootY, holdEnd - Tool[3], triggerDbfs_ ? "MAX" : "MAX HOLD", hold_);
-    if (triggerDbfs_)
-        theme::drawRailItem(c, ArmX, FootY, Width - ArmX, triggerArmed() ? "DISARM" : "ARM",
-                            triggerArmed(), rows_ != 0);
+    // A trigger level adds the arming control and shortens the hold label to make room.
+    const theme::RailItem rail[] = {{Tool[0], "TUNE"}, {Tool[1], iso_ ? "TRACE" : "ISO"},
+                                    {Tool[2], frozen() ? "RESUME" : "FREEZE", frozen()},
+                                    {Tool[3], triggerDbfs_ ? "MAX" : "MAX HOLD", hold_},
+                                    {ArmX, triggerArmed() ? "DISARM" : "ARM", triggerArmed(), rows_ != 0}};
+    theme::drawRail(c, FootY, rail, triggerDbfs_ ? 5 : 4);
 }
 
 SpectrumAction SpectrumUi::touch(int x, int y) {
