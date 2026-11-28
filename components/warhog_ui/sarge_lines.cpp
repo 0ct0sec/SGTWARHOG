@@ -477,7 +477,7 @@ const Line Lines[] = {
     {Topic::SchemeClassic, Say, "CLASSIC SCHEME.|BLACK BACKGROUND.|MY NATURAL HABITAT."},
     {Topic::SchemeClassic, Say, "LIGHTS OUT.|I GLOW.|IT'S MOST OF MY JOB."},
     {Topic::SchemeClassic, Say, "DARK MODE.|LIKE THE OTHER MODE,|BUT SMUG."},
-    {Topic::WideWindow, Say, "WIDESCREEN.|NO EXTRA PIG.|MORE LETTERBOX."},
+    {Topic::WideWindow, Say, "WIDESCREEN.|THE PIG DIDN'T SCALE.|MORE LETTERBOX."},
     {Topic::WideWindow, Say, "THE BIG WINDOW.|ROOM TO PACE.|I PACE PROFESSIONALLY."},
     {Topic::WideWindow, Say, "PANORAMIC.|ROOM FOR A SECOND PIG.|DON'T GET IDEAS."},
     {Topic::NarrowWindow, Say, "BACK IN THE SMALL WINDOW.|COZY.|THAT'S REALTOR FOR CRAMPED."},
