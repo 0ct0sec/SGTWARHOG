@@ -1386,6 +1386,45 @@ void checkSceneryGrid() {
     }
 }
 
+// A cloud is solid. Where one drifts across the moon or a star, nothing of them shows through its
+// outline. The two clouds keep to different rows of the sky, so in any row everything from the
+// first pixel of cloud ink to the last is cloud or background. The moon is the only thing up
+// there three blocks wide, and the sweep has to carry a cloud over it for this to mean anything.
+void checkCloudsAreSolid() {
+    constexpr int W = WideW + 4, H = NarrowH + 4;
+    std::array<uint16_t, W * H> pixels{};
+    Canvas canvas(pixels.data(), W, H);
+    const uint16_t cloud = windowShade(Classic, Classic.pig.body, WindowCloud);
+    const uint16_t spark = windowShade(Classic, Classic.pig.body, WindowSpark);
+    const std::array<uint8_t, 5> biomes{};
+    for (int width : {NarrowW, WideW}) {
+        int most = 0, least = W;
+        // A cloud moves one pixel for every 16 the camera does, so this takes each across the window.
+        for (int camera = 0; camera < 16 * (width + 60); camera += 16) {
+            const SceneView scene{canvas, 1, 3, width, NarrowH, 3 + NarrowH - GroundHeight, camera, 0,
+                                  biomes.data(), 0, true, Classic.pig.body};
+            const Clipped clip(canvas, scene.x, scene.y, scene.width, scene.height);
+            canvas.clear();
+            drawSky(scene);
+            int moon = 0;
+            for (int y = scene.y; y < scene.y + scene.height; ++y) {
+                int first = -1, last = -1;
+                for (int x = scene.x, run = 0; x < scene.x + width; ++x) {
+                    const uint16_t ink = canvas.readPixel(x, y);
+                    if (ink == cloud) { if (first < 0) first = x; last = x; }
+                    run = ink == spark ? run + 1 : 0;
+                    if (run >= 3 * SceneCell) ++moon;
+                }
+                for (int x = first; first >= 0 && x <= last; ++x)
+                    assert(canvas.readPixel(x, y) == cloud || canvas.readPixel(x, y) == Classic.background);
+            }
+            most = std::max(most, moon);
+            least = std::min(least, moon);
+        }
+        assert(most > 0 && least < most);
+    }
+}
+
 // A long, rough life in both windows and both schemes at once. Nothing is ever drawn outside
 // the scene, and the two schemes always draw the same picture from the same palette entries.
 void checkLongRun() {
@@ -1465,6 +1504,7 @@ int main() {
     checkSpriteMatchesDonorPath();
     checkTailsJoinBody();
     checkSceneryGrid();
+    checkCloudsAreSolid();
     checkHoofTipPixels();
     checkBootAndSpeech();
     checkReactions();

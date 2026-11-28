@@ -319,17 +319,17 @@ constexpr Art RibBones = art<10>(
     " #  #   # "
     " #  #  #  "
     "  ######  ");
-// Sky.
+// Sky. A cloud is solid: it hides the stars and the part of the moon it passes in front of.
 constexpr Art CloudA = art<16>(
     "     ####       "
-    "   ##    ##     "
-    "  #        ###  "
-    " #            # "
+    "   ##....##     "
+    "  #........###  "
+    " #............# "
     "  ############  ");
 constexpr Art CloudB = art<10>(
     "   ###    "
-    "  #   ##  "
-    " #      # "
+    "  #...##  "
+    " #......# "
     "  ######  ");
 constexpr Art Moon = art<5>(" *** " "**   " "**   " "**   " " *** ");
 
