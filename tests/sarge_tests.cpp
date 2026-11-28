@@ -773,6 +773,65 @@ void checkEffectsInView() {
     assert(turned >= 8 && kept >= 8);
 }
 
+// The shooting star passes over whatever he wears on his head. A fedora and a crown stand well
+// above his ears, and he raises his head to look. The star is the spark ink that was not in the
+// sky before it appeared, in a run longer than a twinkling speck. The asterisk is fourteen pixels
+// tall with a six-pixel row either side of its middle, and two more rows hang below the lower one.
+// Its middle row and the streak behind it are ten pixels long.
+void checkStarClearsHeadwear() {
+    const uint16_t body = Classic.pig.body, spark = windowShade(Classic, body, WindowSpark);
+    for (const uint8_t look : {0, 4, 6, 7}) {
+        // Rows from the asterisk's six-pixel rows, and from the ten-pixel ones, down to his own ink.
+        int flights = 0, star = 99, streak = 99;
+        for (uint32_t seed = 1; seed <= 8; ++seed) {
+            for (int wide = 0; wide < 2; ++wide) {
+                Rig rig(seed);
+                rig.model.selectedCosmetic = look;
+                rig.width = wide ? WideW : NarrowW;
+                rig.height = wide ? WideH : NarrowH;
+                rig.run(9000 + 1400 * seed);
+                rig.silence();
+                rig.sarge.perform(Gag::None);
+                rig.sarge.perform(Gag::Stargaze);
+                rig.frame();
+                rig.draw();
+                const auto sky = rig.pixels;
+                bool flew = false;
+                // A balloon is drawn in his ink too, so the watch ends when he speaks.
+                while (rig.sarge.gag() == Gag::Stargaze) {
+                    rig.frame();
+                    if (rig.sarge.speaking()) break;
+                    rig.draw();
+                    const auto fresh = [&](int x, int y) {
+                        const size_t at = static_cast<size_t>(y) * Rig::W + x;
+                        return rig.pixels[at] == spark && sky[at] != spark;
+                    };
+                    const int right = Rig::Margin + rig.width, floor = Rig::Margin + rig.height;
+                    for (int y = Rig::Margin; y < floor; ++y) {
+                        for (int x = Rig::Margin, run = 0; x <= right; ++x) {
+                            if (x < right && fresh(x, y)) { ++run; continue; }
+                            const int length = run;
+                            run = 0;
+                            if (length < 6) continue;
+                            flew = true;
+                            int& closest = length == 6 ? star : streak;
+                            for (int column = x - length; column < x; ++column)
+                                for (int below = y + 1; below < floor; ++below)
+                                    if (rig.canvas.readPixel(column, below) == body) {
+                                        closest = std::min(closest, below - y);
+                                        break;
+                                    }
+                        }
+                    }
+                }
+                flights += flew;
+            }
+        }
+        // Two clear rows under the asterisk's lowest point, and under the streak.
+        assert(flights >= 12 && star >= 7 && streak >= 3);
+    }
+}
+
 void checkTouch() {
     Rig rig;
     rig.quietMoment();
@@ -1231,6 +1290,7 @@ int main() {
     checkDelivery();
     checkOperator();
     checkEffectsInView();
+    checkStarClearsHeadwear();
     checkTouch();
     checkSleepAndTravel();
     checkJumpOnlyHooves();

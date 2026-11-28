@@ -9,7 +9,8 @@ constexpr int SegmentLength = 2400; // World pixels that share one biome.
 constexpr int8_t FeetBelowHorizon[7] = {0, 1, 4, 9, 18, 30, 44};
 
 // MoteSpin holds still above his head and turns through | / - \ like a terminal spinner.
-// MoteGlide keeps the velocity it was given, which is how a shooting star crosses the sky.
+// MoteGlide keeps its speed across, starts level and falls away faster and faster, which is
+// how a shooting star crosses the sky.
 enum MoteKind : uint8_t { MoteRise, MotePop, MoteBurst, MoteStreak, MoteSpin, MoteGlide };
 enum MoteInk : uint8_t { InkMuted, InkText, InkGold, InkAccent, InkIce, InkPig };
 

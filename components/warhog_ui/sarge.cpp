@@ -80,6 +80,10 @@ constexpr int StepBlocks = 6;     // The body travels this far over one planted 
 constexpr float SeatedCompression = 0.12f;
 // Room in front of him that dirt, a find or a wavefront needs to stay inside the window.
 constexpr float EffectReach = 76.0f;
+// How quickly a gliding mote's fall gathers, in pixels a second cubed. A shooting star stays
+// almost level for its first half second, which carries it over his head, and has dropped
+// about 21 pixels when it burns out 950 ms after it appeared.
+constexpr float GlideSteepen = 146.0f;
 // A new network this strong is in his face, and one this weak he has to strain for.
 constexpr int NearDbm = -40, FaintDbm = -88;
 constexpr int ScriptTopic = -1, BiomeTopic = -2;
@@ -1174,11 +1178,12 @@ void Sarge::emit(int kind) {
                         static_cast<uint16_t>(520 + i * 110), faceRight_ ? "(" : ")", InkIce, MoteStreak);
             break;
         case Meteor: {
-            // From just behind him, over his head while it is still clear of his ears, and down
-            // toward the horizon ahead. It burns out inside the window he is facing across.
+            // From just behind him, level along the top of the window while it passes over his head
+            // and whatever he wears on it, then down toward the horizon ahead. It burns out inside
+            // the window he is facing across.
             const float sky = float(viewHeight_ - GroundHeight);
-            addMote(x_ - facing * float(viewWidth_) * 0.12f, sky - 16.0f, facing * float(viewWidth_) * 0.58f,
-                    -sky * 0.30f, 950, faceRight_ ? "-*" : "*-", InkGold, MoteGlide);
+            addMote(x_ - facing * float(viewWidth_) * 0.12f, sky - 15.0f, facing * float(viewWidth_) * 0.58f,
+                    0, 950, faceRight_ ? "-*" : "*-", InkGold, MoteGlide);
             break;
         }
         default: break;
@@ -1206,6 +1211,7 @@ void Sarge::moveMotes(uint32_t stepMs) {
                 break;
             case MoteSpin: mote.glyph[0] = "|/-\\"[(mote.ageMs / 110u) % 4u]; break;
             case MoteGlide:
+                mote.vy -= GlideSteepen * float(mote.ageMs) * 0.001f * dt;
                 mote.x += mote.vx * dt;
                 mote.y += mote.vy * dt;
                 break;
