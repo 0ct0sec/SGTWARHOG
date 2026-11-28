@@ -716,7 +716,8 @@ void Sarge::drawMotes(const SceneGrid& grid, int centerX) const {
 
 // Sizes the balloon to the beat, sets it above the head and points its tail at him.
 void Sarge::drawBalloon(Canvas& canvas, int x, int y, int width, int height, const PigSprite& pig) const {
-    if (!speaking_ || !beatLength_) return;
+    // Between two beats the balloon is down while he draws breath.
+    if (!speaking_ || !beatLength_ || breathMs_) return;
     const auto& p = canvas.palette();
     Wrap block;
     int scale = 1;

@@ -57,7 +57,8 @@ enum class Op : uint8_t {
     Chance,   // a percent chance to continue. Otherwise skip the next b steps
     NoBlink,
     Drop,     // start above the window
-    Feel      // mood a for b ms, or until Reset when b is 0
+    Feel,     // mood a for b ms, or until Reset when b is 0
+    Brow      // the ear over his eye: character a when he faces right, b when he faces left
 };
 struct Step {
     Op op;
@@ -78,14 +79,20 @@ constexpr float PigWidth = 74.0f; // In his usual plane, tucked tail included.
 constexpr int StepBlocks = 6;     // The body travels this far over one planted foot.
 constexpr float SeatedCompression = 0.12f;
 constexpr int ScriptTopic = -1, BiomeTopic = -2;
-enum : int { Dust, Bang, Heart, Note, Stars, Zed, Waves, Dots, Curse, Achoo, Sweat, Streak, Spinner, Query };
+enum : int {
+    Dust, Bang, Heart, Note, Stars, Zed, Waves, Dots, Curse, Achoo, Sweat, Streak, Spinner, Query,
+    Dirt, Gem, Hear, Meteor
+};
 enum : int { Flip, Right, Left, Center, TowardSide, Either, Inward };
 enum : int { Nearer, RightEdge, LeftEdge, AnyEdge };
 enum : int { Working = 1, Angry = 6 };
 constexpr int about(Topic topic) { return static_cast<int>(topic); }
 
+// He lands, and some of the time comes to attention before he reports.
 constexpr Step EnterScript[] = {
-    {Op::Follow, 0}, {Op::Drop}, {Op::Land}, {Op::Wait, 350, 250}, {Op::Say, ScriptTopic, 99}, {Op::End}};
+    {Op::Follow, 0}, {Op::Drop}, {Op::Land}, {Op::Wait, 350, 250}, {Op::Chance, 40, 4}, {Op::NoBlink, 1},
+    {Op::Pose, 9}, {Op::Ears, '|', '|'}, {Op::Brow, '/', '\\'}, {Op::Say, ScriptTopic, 99}, {Op::Wait, 800},
+    {Op::Reset}, {Op::End}};
 constexpr Step StrollScript[] = {
     {Op::Face, Either}, {Op::Roam}, {Op::Walk, 34, 74, 30}, {Op::Chance, 45, 2}, {Op::Sniff, 950},
     {Op::Wait, 1000}, {Op::End}};
@@ -187,6 +194,55 @@ constexpr Step TransmitScript[] = {
 constexpr Step SulkScript[] = {
     {Op::Legs, 0}, {Op::Wait, 3500, 2500}, {Op::Face, Flip}, {Op::Wait, 2000, 1500}, {Op::Legs, 1},
     {Op::End}};
+// Attention. He has no arms, so an ear does it.
+constexpr Step SaluteScript[] = {
+    {Op::NoBlink, 1}, {Op::Pose, 9}, {Op::Ears, '|', '|'}, {Op::Wait, 280}, {Op::Brow, '/', '\\'},
+    {Op::Wait, 950, 350}, {Op::Say, about(Topic::Salute), 40}, {Op::Wait, 650}, {Op::Reset}, {Op::Squash, -8},
+    {Op::End}};
+// He notices his tail, goes after it and gets nowhere twice.
+constexpr Step TailChaseScript[] = {
+    {Op::Eye, 'O'}, {Op::Emit, Query}, {Op::Wait, 420, 200}, {Op::Tap, 2400}, {Op::Spin, 8}, {Op::Wait, 900},
+    {Op::Wait, 260}, {Op::Spin, 6}, {Op::Wait, 680}, {Op::Eye, '@'}, {Op::Emit, Stars}, {Op::Jitter, 420, 1},
+    {Op::Wait, 950, 300}, {Op::Reset}, {Op::Say, about(Topic::TailChase), 45}, {Op::End}};
+// Snout in the ground, dirt over his shoulder, and something comes up.
+constexpr Step DigScript[] = {
+    {Op::Face, Either}, {Op::Sniff, 2300}, {Op::Wait, 500}, {Op::Head, 3}, {Op::Pose, -7},
+    {Op::Jitter, 1700, 1}, {Op::Emit, Dirt},
+    {Op::Wait, 420}, {Op::Emit, Dirt}, {Op::Wait, 420}, {Op::Emit, Dirt}, {Op::Wait, 420}, {Op::Emit, Dirt},
+    {Op::Wait, 520}, {Op::Head, 0}, {Op::Pose, 0}, {Op::Eye, '^'}, {Op::Ears, '!', '!'}, {Op::Emit, Gem},
+    {Op::Hop, 104}, {Op::Land},
+    {Op::Wait, 520, 300}, {Op::Reset}, {Op::Say, about(Topic::Dig), 45}, {Op::End}};
+// A few frames of the wrong characters. He is firmware and it shows.
+constexpr Step GlitchScript[] = {
+    {Op::NoBlink, 1}, {Op::Jitter, 560, 2}, {Op::Ears, '#', '%'}, {Op::Eye, '&'}, {Op::Nose, '?', '!'},
+    {Op::Wait, 140}, {Op::Ears, '%', '$'}, {Op::Eye, '#'}, {Op::Nose, '/', '/'}, {Op::Wait, 140},
+    {Op::Ears, '&', '#'}, {Op::Eye, '%'}, {Op::Nose, '!', '?'}, {Op::Wait, 140}, {Op::Ears, '$', '&'},
+    {Op::Eye, '?'}, {Op::Nose, '0', '1'}, {Op::Wait, 140}, {Op::Reset}, {Op::NoBlink, 1}, {Op::Eye, 'O'},
+    {Op::Wait, 620, 300}, {Op::Reset}, {Op::Say, about(Topic::Glitch), 50}, {Op::End}};
+// Ears cupped one way and then the other while the scan goes round.
+constexpr Step ListenScript[] = {
+    {Op::Ears, '(', '('}, {Op::Eye, '='}, {Op::Emit, Hear}, {Op::Wait, 620}, {Op::Ears, '|', '|'},
+    {Op::Wait, 160}, {Op::Ears, ')', ')'}, {Op::Wait, 620}, {Op::Ears, '|', '|'}, {Op::Wait, 160},
+    {Op::Ears, '(', ')'}, {Op::Emit, Hear}, {Op::Wait, 700, 300}, {Op::Reset},
+    {Op::Say, about(Topic::Scan), 14}, {Op::End}};
+// Physical training: three squats and a sit-down.
+constexpr Step DrillScript[] = {
+    {Op::Ears, '|', '|'}, {Op::Pose, -13}, {Op::Wait, 300}, {Op::Pose, 11}, {Op::Wait, 300}, {Op::Pose, -13},
+    {Op::Wait, 300}, {Op::Pose, 11}, {Op::Wait, 300}, {Op::Pose, -13}, {Op::Wait, 340}, {Op::Pose, 7},
+    {Op::Wait, 380}, {Op::Pose, 0}, {Op::Ears, 'v', 'v'}, {Op::Eye, '-'}, {Op::Emit, Sweat}, {Op::Legs, 0},
+    {Op::Wait, 1000, 400}, {Op::Legs, 1}, {Op::Reset}, {Op::Say, about(Topic::Drill), 45}, {Op::End}};
+// He looks up in time to see something cross the sky.
+constexpr Step StargazeScript[] = {
+    {Op::Face, Either}, {Op::NoBlink, 1}, {Op::Head, -2}, {Op::Eye, 'O'}, {Op::Wait, 520, 400},
+    {Op::Emit, Meteor}, {Op::Wait, 300}, {Op::Eye, '*'}, {Op::Ears, '^', '^'}, {Op::Wait, 1300, 400},
+    {Op::Reset}, {Op::Say, about(Topic::Star), 50}, {Op::End}};
+// A signal close enough to make him jump back, and one so faint he has to lean in for it.
+constexpr Step AlertNearScript[] = {
+    {Op::Ears, '!', '!'}, {Op::Eye, 'O'}, {Op::Emit, Bang}, {Op::Kick, -62}, {Op::Hop, 150}, {Op::Land},
+    {Op::Jitter, 240, 1}, {Op::Wait, 560}, {Op::Reset}, {Op::End}};
+constexpr Step AlertFaintScript[] = {
+    {Op::Ears, '?', '?'}, {Op::Brow, '(', ')'}, {Op::Eye, '-'}, {Op::Lean, 1}, {Op::Head, 1}, {Op::Emit, Query},
+    {Op::Wait, 950, 300}, {Op::Reset}, {Op::End}};
 
 const Step* scriptFor(Gag gag) {
     switch (gag) {
@@ -218,6 +274,15 @@ const Step* scriptFor(Gag gag) {
         case Gag::Paperwork: return PaperworkScript;
         case Gag::Transmit: return TransmitScript;
         case Gag::Sulk: return SulkScript;
+        case Gag::Salute: return SaluteScript;
+        case Gag::TailChase: return TailChaseScript;
+        case Gag::Dig: return DigScript;
+        case Gag::Glitch: return GlitchScript;
+        case Gag::Listen: return ListenScript;
+        case Gag::Drill: return DrillScript;
+        case Gag::Stargaze: return StargazeScript;
+        case Gag::AlertNear: return AlertNearScript;
+        case Gag::AlertFaint: return AlertFaintScript;
         default: return nullptr;
     }
 }
@@ -255,7 +320,11 @@ void Sarge::update(const Model& model, uint32_t nowMs, int sceneWidth, int scene
     uint32_t elapsed = first ? 0 : nowMs - nowMs_;
     // The page was hidden, the screen slept or the clock went backwards.
     const bool gap = elapsed > GapMs;
-    if (viewWidth_ && sceneWidth != viewWidth_) {
+    // The operator moved him to his other window, or changed the scheme he is drawn in.
+    const int resized = viewWidth_ && sceneWidth != viewWidth_ ? sceneWidth - viewWidth_ : 0;
+    const bool rescheme = !first && daylight_ != daylightSeen_;
+    daylightSeen_ = daylight_;
+    if (resized) {
         x_ = x_ * float(sceneWidth) / float(viewWidth_);
         home_ = home_ * float(sceneWidth) / float(viewWidth_);
     }
@@ -295,6 +364,15 @@ void Sarge::update(const Model& model, uint32_t nowMs, int sceneWidth, int scene
             if (away && chance(55)) { scriptTopic_ = Topic::Return; start(Gag::Enter); runScript(0); }
             else idleMs_ = static_cast<uint32_t>(random(600, 2000));
         }
+    }
+    if (rescheme && !asleep_) {
+        // The scheme is changed on another page, so this is usually his first frame back.
+        const Topic topic = daylight_ ? Topic::SchemeDaylight : Topic::SchemeClassic;
+        if (gag_ == Gag::Enter) scriptTopic_ = topic;
+        else request(topic, 2, 8000);
+    } else if (resized && !gap && !asleep_ && sinceWindowLine_ > 120000 && chance(40)) {
+        sinceWindowLine_ = 0;
+        request(resized > 0 ? Topic::WideWindow : Topic::NarrowWindow, 1, 5000);
     }
     while (elapsed) {
         const uint32_t step = std::min(elapsed, TickMs);
@@ -356,6 +434,7 @@ void Sarge::fillFacts(const Model& model) {
     facts_.scanChannel = model.scanChannel;
     facts_.rssi = static_cast<uint8_t>(model.lastRssi < 0 ? -static_cast<int>(model.lastRssi) : 0);
     facts_.battery = model.battery.percent;
+    facts_.analyser = model.spectrumInstalled;
     std::snprintf(rank_, sizeof(rank_), "%.*s", static_cast<int>(sizeof(model.title) - 1), model.title);
     std::snprintf(time_, sizeof(time_), "%.*s", static_cast<int>(sizeof(model.time) - 1), model.time);
     facts_.rank = rank_;
@@ -373,6 +452,7 @@ void Sarge::observe(const Model& model, bool quietly) {
     now.countsValid = model.journalCountsValid;
     now.ledgerFull = model.ledgerFull;
     now.timeValid = model.timeValid;
+    now.usbHost = model.usbHost;
     now.level = model.level;
     now.cosmetic = model.selectedCosmetic;
     now.tour = model.reincarnations;
@@ -439,8 +519,11 @@ void Sarge::observe(const Model& model, bool quietly) {
         burst_ = burstMs_ < 20000 ? static_cast<uint8_t>(std::min(burst_ + 1, 50)) : 1;
         if (burst_ == 1) burstMs_ = 0;
         if (asleep_) { scriptTopic_ = Topic::Wake; start(Gag::WakeStartled); }
-        else if (sinceAlert_ > 3500 && interruptible(gag_) && !traveling_) { sinceAlert_ = 0; start(Gag::Alert); }
-        else emit(Bang);
+        else if (sinceAlert_ > 3500 && interruptible(gag_) && !traveling_) {
+            // How loud it was decides how he takes it.
+            sinceAlert_ = 0;
+            start(model.lastRssi >= -40 ? Gag::AlertNear : model.lastRssi <= -88 ? Gag::AlertFaint : Gag::Alert);
+        } else emit(Bang);
         Topic topic = Topic::Found;
         const uint8_t channel = model.lastChannel;
         if (career && before.networks == 0) topic = Topic::FoundFirst;
@@ -468,14 +551,16 @@ void Sarge::observe(const Model& model, bool quietly) {
             }
         }
     }
-    bool cheer = false;
+    bool cheer = false, promoted = false;
     if (career && now.level > before.level) {
         cheer = true;
-        request(now.rank != before.rank ? Topic::NewRank : Topic::LevelUp, 3);
+        promoted = now.rank != before.rank;
+        request(promoted ? Topic::NewRank : Topic::LevelUp, 3);
     }
-    if (career && (now.achievements & ~before.achievements)) { cheer = true; request(Topic::Award, 3); }
-    if (career && now.tour > before.tour) { cheer = true; request(Topic::Rebirth, 3); }
-    if (cheer) { stir(); start(Gag::Cheer); }
+    if (career && (now.achievements & ~before.achievements)) { cheer = true; promoted = false; request(Topic::Award, 3); }
+    if (career && now.tour > before.tour) { cheer = true; promoted = false; request(Topic::Rebirth, 3); }
+    // A level is cheered. A new rank on its own is received at attention.
+    if (cheer) { stir(); start(promoted ? Gag::Salute : Gag::Cheer); }
     if (career && now.cosmetic != before.cosmetic && now.cosmetic < 8)
         request(static_cast<Topic>(static_cast<int>(Topic::LookClassic) + now.cosmetic), 2);
 
@@ -487,6 +572,10 @@ void Sarge::observe(const Model& model, bool quietly) {
         request(Topic::DeadReckoning, 1, 8000);
     deadReckoning_ = model.gpsFresh && model.fixSource == FixSource::DeadReckoning;
     if (now.timeValid && !before.timeValid && chance(60)) request(Topic::ClockSet, 1, 8000);
+    if (now.usbHost && !before.usbHost && sinceUsbLine_ > 60000 && chance(70)) {
+        sinceUsbLine_ = 0;
+        request(Topic::Usb, 1, 8000);
+    }
     if (now.minuteOfDay >= 0 && before.minuteOfDay >= 0 && now.minuteOfDay != before.minuteOfDay) {
         for (size_t i = 0; i < ClockLineCount; ++i) {
             if (ClockLines[i].hour * 60 + ClockLines[i].minute == now.minuteOfDay) {
@@ -532,21 +621,29 @@ Sarge::Mood Sarge::mood() const {
     if (moodHeld_ || moodMs_) return moodOver_;
     if (asleep_) return Mood::Sleepy;
     if (fault_) return Mood::Sad;
-    if (still_) return scanning_ ? Mood::Working : Mood::Content;
+    // On the last of the battery he droops, whatever else he is doing.
+    const bool weary = seen_.batteryBand == 1;
+    if (still_) return weary ? Mood::Weary : scanning_ ? Mood::Working : Mood::Content;
     if (sinceFind_ < 1300) return Mood::Excited;
     if (sincePoke_ < 2500) return Mood::Happy;
+    if (weary) return Mood::Weary;
     if (traveling_) return Mood::Happy;
     if (drowsyMs_ + 15000 > DrowsyAfterMs) return Mood::Sleepy;
     if (scanning_ && (std::fabs(vx_) > 4.0f || sniffMs_)) return Mood::Working;
     return Mood::Content;
 }
 
-void Sarge::poke() {
+void Sarge::poke(int sceneX) {
     if (still_ || !started_ || parked_) return;
     pokes_ = sincePoke_ < 9000 ? static_cast<uint8_t>(std::min(pokes_ + 1, 20)) : 1;
     sincePoke_ = 0;
     stir();
     if (gag_ == Gag::Hide || gag_ == Gag::Enter) return;
+    // A tap beside him gets his attention from that side.
+    if (sceneX >= 0 && viewWidth_ && !traveling_ && depthGoal_ == 2) {
+        const float tap = float(sceneX) - float(viewWidth_) * 0.5f;
+        if (std::fabs(tap - x_) > PigWidth * 0.5f) faceRight_ = tap > x_;
+    }
     if (asleep_) { scriptTopic_ = Topic::PokeAsleep; start(Gag::WakeStartled); return; }
     if (pokes_ >= 7) { pokes_ = 0; wishCount_ = 0; start(Gag::Hide); return; }
     if (pokes_ >= 4) { start(Gag::PokeAnnoyed); request(Topic::PokeMany, 3, 3000); return; }
@@ -731,6 +828,7 @@ void Sarge::runScript(uint32_t stepMs) {
                 moodHeld_ = step.b == 0;
                 moodMs_ = static_cast<uint32_t>(step.b);
                 break;
+            case Op::Brow: earsOver_[faceRight_ ? 0 : 1] = static_cast<char>(faceRight_ ? step.a : step.b); break;
         }
         waiting_ = false;
         ++pc_;
@@ -766,21 +864,24 @@ void Sarge::direct(uint32_t stepMs) {
     if (fault_) { start(chance(60) ? Gag::Sulk : Gag::Look); return; }
     if (drowsyMs_ > DrowsyAfterMs && !loading_) { start(Gag::Doze); return; }
     if (!bigInMs_ && !loading_) {
-        static constexpr Gag Big[] = {Gag::Peek, Gag::Wrap, Gag::CloseUp, Gag::Far, Gag::Trip, Gag::Moonwalk};
+        static constexpr Gag Big[] = {Gag::Peek, Gag::Wrap, Gag::CloseUp, Gag::Far, Gag::Trip, Gag::Moonwalk,
+                                      Gag::TailChase, Gag::Dig, Gag::Glitch, Gag::Drill, Gag::Stargaze};
         bigInMs_ = static_cast<uint32_t>(random(30000, 70000));
-        start(Big[random(0, 5)]);
+        start(Big[random(0, static_cast<int>(std::size(Big)) - 1)]);
         return;
     }
     const int roll = random(0, 99);
-    if (roll < 42) start(Gag::Stroll);
-    else if (roll < 54) start(Gag::Sniff);
-    else if (roll < 68) start(Gag::Look);
-    else if (roll < 76) start(Gag::Lurk);
-    else if (roll < 81) start(Gag::Hop);
-    else if (roll < 85) start(Gag::Yawn);
-    else if (roll < 89) start(Gag::Shake);
-    else if (roll < 92) start(Gag::Sneeze);
-    else if (roll < 95) start(Gag::Stare);
+    if (roll < 40) start(Gag::Stroll);
+    else if (roll < 51) start(Gag::Sniff);
+    else if (roll < 63) start(Gag::Look);
+    else if (roll < 70) start(Gag::Lurk);
+    else if (roll < 75) start(scanning_ ? Gag::Listen : Gag::Look);
+    else if (roll < 80) start(Gag::Hop);
+    else if (roll < 84) start(Gag::Yawn);
+    else if (roll < 88) start(Gag::Shake);
+    else if (roll < 91) start(Gag::Sneeze);
+    else if (roll < 94) start(Gag::Stare);
+    else if (roll < 95) start(Gag::Salute);
     else idleMs_ = static_cast<uint32_t>(random(1500, 4000));
 }
 
@@ -796,7 +897,7 @@ void Sarge::tick(uint32_t stepMs) {
         print.leftMs = print.leftMs > stepMs ? static_cast<uint16_t>(print.leftMs - stepMs) : 0;
     countUp(sincePoke_, stepMs); countUp(sinceFind_, stepMs); countUp(sinceAlert_, stepMs);
     countUp(sinceFoundLine_, stepMs); countUp(sinceMoveLine_, stepMs); countUp(sinceGpsLine_, stepMs);
-    countUp(burstMs_, stepMs);
+    countUp(burstMs_, stepMs); countUp(sinceUsbLine_, stepMs); countUp(sinceWindowLine_, stepMs);
     if (spins_) {
         spinMs_ += stepMs;
         if (spinMs_ >= 110) { spinMs_ = 0; faceRight_ = !faceRight_; --spins_; }
@@ -1048,6 +1149,26 @@ void Sarge::emit(int kind) {
             addMote(x_ + facing * 44.0f * scale, feet + float(random(8, 40)) * scale, -facing * 170.0f, 0,
                     420, "-", InkMuted, MoteStreak);
             break;
+        case Dirt:
+            // Thrown up and ahead of the snout, clear of his own outline.
+            for (int i = 0; i < 3; ++i)
+                addMote(snout + facing * 7.0f, feet + 4.0f, facing * float(random(18, 64)), float(random(64, 118)),
+                        480, i & 1 ? "," : ".", InkText, MoteBurst);
+            break;
+        case Gem: addMote(snout + facing * 9.0f, feet + 12.0f * scale, 0, 82.0f, 1400, "\x04", InkGold, MotePop); break;
+        case Hear:
+            // Wavefronts arriving at ear height, which is the only direction they travel for him.
+            for (int i = 0; i < 3; ++i)
+                addMote(snout + facing * float(30 - i * 8), top - 4.0f, -facing * 30.0f, 0,
+                        static_cast<uint16_t>(520 + i * 110), faceRight_ ? "(" : ")", InkIce, MoteStreak);
+            break;
+        case Meteor: {
+            // High in the sky, from behind him to ahead of him and down toward the horizon.
+            const float sky = float(viewHeight_ - GroundHeight);
+            addMote(x_ - facing * float(viewWidth_) * 0.30f, sky - 18.0f, facing * float(viewWidth_) * 0.62f,
+                    -sky * 0.36f, 950, faceRight_ ? "-*" : "*-", InkGold, MoteGlide);
+            break;
+        }
         default: break;
     }
 }
@@ -1072,6 +1193,10 @@ void Sarge::moveMotes(uint32_t stepMs) {
                 mote.x += mote.vx * dt;
                 break;
             case MoteSpin: mote.glyph[0] = "|/-\\"[(mote.ageMs / 110u) % 4u]; break;
+            case MoteGlide:
+                mote.x += mote.vx * dt;
+                mote.y += mote.vy * dt;
+                break;
             default: mote.x += mote.vx * dt; break;
         }
     }
@@ -1110,6 +1235,7 @@ void Sarge::hush() {
     speaking_ = false;
     beat_[0] = 0;
     beatLength_ = shown_ = 0;
+    breathMs_ = 0;
     linePriority_ = 0;
     mouthRestMs_ = static_cast<uint32_t>(random(2500, 5500));
     if (seated_) {
@@ -1117,7 +1243,7 @@ void Sarge::hush() {
         if (!asleep_ && !script_) standing_ = true;
     }
 }
-bool Sarge::nextBeat() {
+bool Sarge::nextBeat(bool first) {
     if (!line_[lineAt_]) return false;
     size_t end = lineAt_;
     while (line_[end] && line_[end] != '|') ++end;
@@ -1127,11 +1253,19 @@ bool Sarge::nextBeat() {
     beatLength_ = static_cast<uint16_t>(length);
     shown_ = 0;
     beatMs_ = 0;
+    // He takes a breath between beats, and a longer one before the last. A dream just drifts on.
+    breathMs_ = 0;
+    if (!first) {
+        const bool punchline = !line_[end];
+        breathMs_ = voice_ == Voice::Think ? 320u : punchline ? 420u : 170u;
+        // The deadpan: one slow blink before the punchline.
+        if (punchline && !asleep_ && !noBlink_) { blinkMs_ = 190; blinkInMs_ = std::max<uint32_t>(blinkInMs_, 900); }
+    }
     // Long enough to read, and no longer.
     holdMs_ = std::clamp<uint32_t>(static_cast<uint32_t>(650 + 46 * length), 1100, 3400);
     lineAt_ = static_cast<uint16_t>(line_[end] ? end + 1 : end);
     speaking_ = true;
-    if (voice_ != Voice::Think) squashV_ += 0.45f;
+    if (voice_ != Voice::Think && first) squashV_ += 0.45f;
     // He sits to make room for a tall balloon: three rows, or two at double size.
     Wrap block;
     bool tall;
@@ -1147,6 +1281,7 @@ bool Sarge::known(const char* pattern) const {
         const bool unknown = (*at == 'h' && !facts_.scanChannel) || (*at == 'c' && !facts_.channel) ||
                              (*at == 's' && !facts_.satellites) || (*at == 'b' && facts_.battery < 0) ||
                              ((*at == 'k' || *at == 'm') && !facts_.kph) || (*at == 'p' && !rank_[0]) ||
+                             (*at == 'a' && !facts_.analyser) ||
                              (*at == 't' && (time_[0] < '0' || time_[0] > '9'));
         if (unknown) return false;
     }
@@ -1171,7 +1306,7 @@ bool Sarge::sayText(const char* pattern, Topic topic, Voice voice) {
     topic_ = topic;
     voice_ = voice;
     speaking_ = false;
-    return nextBeat();
+    return nextBeat(true);
 }
 bool Sarge::say(Topic topic, bool allowRepeat) {
     if (still_ || !started_) return false;
@@ -1207,6 +1342,12 @@ void Sarge::speech(uint32_t stepMs) {
     // He finishes a line. Only important news cuts one short.
     const bool interrupt = best >= 0 && wishes_[best].priority >= 3 && wishes_[best].priority > linePriority_;
     if (speaking_ && !interrupt) {
+        if (breathMs_) {
+            // The breath ends with the little push that starts the next balloon.
+            if (breathMs_ > stepMs) { breathMs_ -= stepMs; return; }
+            breathMs_ = 0;
+            if (voice_ != Voice::Think) squashV_ += 0.45f;
+        }
         beatMs_ += stepMs;
         shown_ = static_cast<uint16_t>(std::min<uint32_t>(beatLength_, beatMs_ / 26u));
         if (shown_ >= beatLength_) {
@@ -1276,6 +1417,7 @@ PigSprite Sarge::sprite(int centerX, int horizon) const {
         case Mood::Sleepy: ears[0] = ears[1] = 'v'; eye = '-'; break;
         case Mood::Sad: ears[0] = ears[1] = '.'; eye = 'T'; break;
         case Mood::Angry: ears[0] = '\\'; ears[1] = '/'; eye = '#'; break;
+        case Mood::Weary: ears[0] = ears[1] = 'v'; eye = 'u'; break;
         default: break;
     }
     // At a gallop the wind lays them back.
@@ -1292,7 +1434,7 @@ PigSprite Sarge::sprite(int centerX, int horizon) const {
     pig.ears[0] = ears[0]; pig.ears[1] = ears[1];
     pig.eye = eye;
 
-    const bool talking = speaking_ && shown_ < beatLength_ && voice_ != Voice::Think;
+    const bool talking = speaking_ && !breathMs_ && shown_ < beatLength_ && voice_ != Voice::Think;
     if (noseOver_[0]) { pig.nose[0] = noseOver_[0]; pig.nose[1] = noseOver_[1] ? noseOver_[1] : noseOver_[0]; }
     else if (sniffMs_) {
         static constexpr char Cycle[3][2] = {{'o', 'o'}, {'o', 'O'}, {'O', 'o'}};

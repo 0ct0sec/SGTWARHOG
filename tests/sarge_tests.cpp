@@ -135,7 +135,7 @@ void checkLine(const char* pattern, const Facts& worst) {
     for (const char* at = pattern; *at; ++at) {
         if (*at != '%') continue;
         ++at;
-        assert(*at && std::strchr("nxlopskmbchrtu%", *at)); // Only fields that expand() knows.
+        assert(*at && std::strchr("nxlopskmbchrtua%", *at)); // Only fields that expand() knows.
     }
     char expanded[200];
     const size_t length = expand(pattern, worst, expanded, sizeof(expanded));
@@ -382,7 +382,7 @@ void checkBootAndSpeech() {
     assert(rig.hears(Topic::Boot, 4000));
     assert(rig.sarge.voice() == Voice::Say && std::strlen(rig.sarge.speech()) >= 1);
     // The balloon's fill is the first step off the background.
-    rig.run(1500);
+    rig.run(600);
     const uint16_t sheet = windowShade(Classic, Classic.pig.body, WindowSheet);
     assert(rig.count(sheet) > 100);
     // A line is told beat by beat and then he falls silent.
@@ -495,6 +495,7 @@ void checkReactions() {
         std::strcpy(rig.model.title, "FIELD SCRIBE");
         rig.frame();
         assert(rig.sarge.topic() == Topic::LevelUp);
+        assert(rig.sarge.gag() == Gag::Salute); // A new rank is received at attention.
         assert(rig.hears(Topic::NewRank, 11000));
         rig.silence();
         rig.model.achievements |= 4;
@@ -576,6 +577,130 @@ void checkReactions() {
         rig.now += 60000;
         rig.model.activity = Activity::Surveying;
         assert(!rig.hears(Topic::Paused, 600));
+    }
+}
+
+// A line is delivered with timing: the balloon comes down between beats, longest before the last.
+void checkDelivery() {
+    Rig rig;
+    rig.quietMoment();
+    const uint16_t sheet = windowShade(Classic, Classic.pig.body, WindowSheet);
+    assert(rig.sarge.say(Topic::Sync)); // Every line on this topic has three beats.
+    std::vector<unsigned> breaths;
+    std::set<std::string> beats;
+    unsigned down = 0;
+    while (rig.sarge.speaking()) {
+        beats.insert(rig.sarge.speech());
+        if (rig.count(sheet) == 0) ++down;
+        else if (down) { breaths.push_back(down); down = 0; }
+        rig.frame();
+    }
+    assert(beats.size() == 3 && breaths.size() == 2);
+    assert(breaths[0] >= 3 && breaths[1] > breaths[0] && breaths[1] <= 14);
+    // Every line has one breath fewer than it has beats, so a line of one beat has none.
+    bool single = false;
+    for (int attempt = 0; attempt < 12; ++attempt) {
+        rig.silence();
+        assert(rig.sarge.say(Topic::Shake));
+        beats.clear();
+        unsigned pauses = 0;
+        down = 0;
+        while (rig.sarge.speaking()) {
+            beats.insert(rig.sarge.speech());
+            if (rig.count(sheet) == 0) ++down;
+            else if (down) { ++pauses; down = 0; }
+            rig.frame();
+        }
+        assert(pauses + 1 == beats.size());
+        single |= beats.size() == 1;
+    }
+    assert(single);
+}
+
+// What the operator does around him: a tap beside him, a cable, the scheme and the other window.
+void checkOperator() {
+    {
+        // Straight after his entrance he stands in the middle of the window, clear of both edges.
+        Rig rig;
+        rig.frame();
+        assert(rig.until(8000, [&] { return rig.sarge.gag() == Gag::None; }));
+        rig.sarge.poke(2);
+        assert(!rig.sarge.facingRight());
+        rig.sarge.poke(rig.width - 3);
+        assert(rig.sarge.facingRight());
+        rig.sarge.poke(2);
+        assert(!rig.sarge.facingRight());
+        // A tap on him, or one that gives no place, leaves him as he stands.
+        rig.sarge.poke(rig.width / 2);
+        rig.sarge.poke();
+        assert(!rig.sarge.facingRight());
+    }
+    {
+        // How loud a new network is decides how he takes it.
+        Rig rig;
+        rig.quietMoment();
+        rig.model.lastRssi = -34;
+        rig.discover();
+        rig.frame();
+        assert(rig.sarge.gag() == Gag::AlertNear);
+        rig.run(8000);
+        rig.sarge.perform(Gag::None);
+        rig.model.lastRssi = -91;
+        rig.discover();
+        rig.frame();
+        assert(rig.sarge.gag() == Gag::AlertFaint);
+    }
+    {
+        // The scheme changes on another page. He remarks on it when he is next on screen.
+        Rig rig;
+        rig.quietMoment();
+        rig.sarge.scheme(true);
+        assert(rig.hears(Topic::SchemeDaylight, 600));
+        rig.silence();
+        rig.sarge.scheme(false);
+        rig.now += 30000;
+        assert(rig.hears(Topic::SchemeClassic, 5000));
+        rig.silence();
+        rig.sarge.scheme(false);
+        assert(!rig.hears(Topic::SchemeClassic, 3000) && !rig.hears(Topic::SchemeDaylight, 3000));
+    }
+    {
+        // A cable and the other window are remarked on some of the time, and never twice in a row.
+        Rig rig;
+        rig.quietMoment();
+        bool cable = false, window = false;
+        for (int attempt = 0; attempt < 10 && !(cable && window); ++attempt) {
+            rig.model.usbHost = false;
+            rig.run(125000);
+            rig.silence();
+            rig.model.usbHost = true;
+            cable |= rig.hears(Topic::Usb, 9000);
+            rig.silence();
+            rig.width = WideW;
+            rig.height = WideH;
+            const bool remarked = rig.hears(Topic::WideWindow, 6000);
+            window |= remarked;
+            rig.silence();
+            // Straight back to the first window: no second remark so soon.
+            rig.width = NarrowW;
+            rig.height = NarrowH;
+            if (remarked) assert(!rig.hears(Topic::NarrowWindow, 3000));
+        }
+        assert(cable && window);
+    }
+    {
+        // A line that is only true with the analyser image installed is not said without it.
+        Rig rig;
+        rig.run(2000);
+        bool roommate = false;
+        for (int attempt = 0; attempt < 1500; ++attempt)
+            if (rig.sarge.say(Topic::Idle)) roommate |= std::strstr(rig.sarge.speech(), "ROOMMATE") != nullptr;
+        assert(!roommate);
+        rig.model.spectrumInstalled = true;
+        rig.frame();
+        for (int attempt = 0; attempt < 3000 && !roommate; ++attempt)
+            if (rig.sarge.say(Topic::Idle)) roommate |= std::strstr(rig.sarge.speech(), "ROOMMATE") != nullptr;
+        assert(roommate);
     }
 }
 
@@ -675,10 +800,10 @@ LowerEdge lowerEdge(Rig& rig) {
     rig.draw();
     const int floor = Rig::Margin + rig.height - GroundHeight + FeetBelowHorizon[2] - 1;
     for (int y = floor + 3; y >= floor - 28; --y) {
-        std::vector<int> widths;
+        std::vector<int> widths, starts;
         int ink = 0;
         for (int x = Rig::Margin; x < Rig::Margin + rig.width; ++x) {
-            if (rig.canvas.readPixel(x, y) == Classic.pig.body) ++ink;
+            if (rig.canvas.readPixel(x, y) == Classic.pig.body) { if (!ink++) starts.push_back(x); }
             else if (ink) { widths.push_back(ink); ink = 0; }
         }
         if (ink) widths.push_back(ink);
@@ -688,8 +813,12 @@ LowerEdge lowerEdge(Rig& rig) {
         for (int width : widths) visible += width;
         // A foreground prop may split an otherwise broad, flat belly into two runs.
         if (longest >= 32 && visible >= 38) return {Underside::Belly, y};
-        if (widths.size() == 2 && std::all_of(widths.begin(), widths.end(), [](int w) { return 4 <= w && w <= 8; }))
-            return {Underside::Tips, y};
+        // Two tips are three blocks wide and fourteen apart. A prop that hides most of the belly
+        // also leaves two short runs, but not at that distance.
+        if (widths.size() == 2 && std::all_of(widths.begin(), widths.end(), [](int w) { return 4 <= w && w <= 8; })) {
+            const int gap = starts[1] - (starts[0] + widths[0]);
+            if (gap >= 22 && gap <= 34) return {Underside::Tips, y};
+        }
         return {Underside::Obscured, y};
     }
     return {Underside::Obscured, -1};
@@ -780,6 +909,16 @@ void checkStillness() {
     rig.frame();
     rig.draw();
     assert(rig.pixels != still);
+    // So does the last of the battery: his ears droop.
+    rig.model = surveying();
+    rig.model.reducedMotion = true;
+    rig.frame();
+    rig.draw();
+    assert(rig.pixels == still);
+    rig.model.battery.percent = 5;
+    rig.frame();
+    rig.draw();
+    assert(rig.pixels != still && !rig.sarge.speaking());
     // Motion comes back with a fresh entrance.
     rig.model = surveying();
     rig.frame();
@@ -1020,6 +1159,8 @@ int main() {
     checkHoofTipPixels();
     checkBootAndSpeech();
     checkReactions();
+    checkDelivery();
+    checkOperator();
     checkTouch();
     checkSleepAndTravel();
     checkJumpOnlyHooves();
@@ -1028,5 +1169,5 @@ int main() {
     checkSceneryParallax();
     checkRoutinesFinish();
     checkLongRun();
-    std::cout << "Companion contracts: " << LineCount << " lines that fit, clipping, both schemes, reactions, rest, travel, stillness\n";
+    std::cout << "Companion contracts: " << LineCount << " lines that fit, clipping, both schemes, reactions, delivery, rest, travel, stillness\n";
 }

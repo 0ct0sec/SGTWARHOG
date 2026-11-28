@@ -42,6 +42,8 @@ enum class Topic : uint8_t {
     Uptime30, Uptime60, Uptime120, Uptime180, Uptime360,
     Trip, Peek, CloseUp, Wrap, Far, Moonwalk, Sneeze, Yawn, Stare, Shake, Sniff, Hop, Hide,
     BiomeBoard, BiomeMeadow, BiomeRoad, BiomeWaste,
+    Salute, TailChase, Dig, Glitch, Drill, Star,
+    Usb, SchemeDaylight, SchemeClassic, WideWindow, NarrowWindow,
     Clock, Milestone,
     Count
 };
@@ -85,6 +87,7 @@ struct Facts {
     uint16_t kph = 0, tour = 1;
     uint8_t level = 1, satellites = 0, channel = 0, scanChannel = 0, rssi = 0;
     int8_t battery = -1;
+    bool analyser = false; // The spectrum analyser image is installed beside this one.
     const char* rank = "";
     const char* time = "--:--";
 };
@@ -97,6 +100,7 @@ enum class Gag : uint8_t {
     Peek, Wrap, CloseUp, Far, Trip, Moonwalk,
     Alert, Cheer, PokeHappy, PokeStartled, PokeAnnoyed, Hide,
     Doze, Wake, WakeStartled, Paperwork, Transmit, Sulk,
+    Salute, TailChase, Dig, Glitch, Listen, Drill, Stargaze, AlertNear, AlertFaint,
     Count
 };
 enum class Biome : uint8_t { Board, Meadow, Road, Waste, Count };
@@ -117,8 +121,11 @@ public:
     void draw(Canvas& canvas, int x, int y, int width, int height) const;
     // Foreground of the window: the restyle on screen. Reduced motion holds HYPE on its first ink.
     uint16_t restyle(const Palette& palette) const;
-    // A tap on his window.
-    void poke();
+    // The scheme the page is drawn in. He remarks on a change the next time he is free.
+    void scheme(bool daylight) { daylight_ = daylight; }
+    // A tap on his window. sceneX counts pixels from the window's left edge, and a tap beside
+    // him turns him toward it. Negative means the place is not known.
+    void poke(int sceneX = -1);
     // Starts a routine or a line at once, whatever he was doing.
     void perform(sarge::Gag gag);
     bool say(sarge::Topic topic) { return say(topic, true); }
@@ -126,6 +133,7 @@ public:
     bool asleep() const { return asleep_; }
     bool traveling() const { return traveling_; }
     bool speaking() const { return speaking_; }
+    bool facingRight() const { return faceRight_; }
     sarge::Gag gag() const { return gag_; }
     sarge::Topic topic() const { return topic_; }
     sarge::Voice voice() const { return voice_; }
@@ -153,14 +161,14 @@ private:
         uint16_t tour = 0;
         uint8_t activity = 0, level = 0, cosmetic = 0, batteryBand = 0, speedBand = 0, uptimeBand = 0;
         bool ownerReady = false, storageReady = false, radioReady = false, gpsFresh = false;
-        bool countsValid = false, ledgerFull = false, timeValid = false;
+        bool countsValid = false, ledgerFull = false, timeValid = false, usbHost = false;
     };
     struct Wish {
         sarge::Topic topic;
         uint8_t priority;
         uint32_t leftMs;
     };
-    enum class Mood : uint8_t { Content, Working, Happy, Excited, Sleepy, Sad, Angry };
+    enum class Mood : uint8_t { Content, Working, Happy, Excited, Sleepy, Sad, Angry, Weary };
 
     uint32_t random();
     int random(int low, int high);
@@ -198,7 +206,7 @@ private:
     bool say(sarge::Topic topic, bool allowRepeat);
     bool known(const char* pattern) const;
     bool sayText(const char* pattern, sarge::Topic topic, sarge::Voice voice);
-    bool nextBeat();
+    bool nextBeat(bool first = false);
     void hush();
     void speech(uint32_t stepMs);
     sarge::Topic ambientTopic();
@@ -212,6 +220,7 @@ private:
     uint32_t rng_ = 0x5A17C0DEu;
     uint32_t nowMs_ = 0;
     bool started_ = false, still_ = false, parked_ = false, worldMade_ = false;
+    bool daylight_ = false, daylightSeen_ = false;
     int16_t viewWidth_ = 0, viewHeight_ = 0;
 
     // Body. Distances are scene pixels and his own plane uses two per block.
@@ -253,6 +262,7 @@ private:
     // Milliseconds since each event. They start long ago.
     uint32_t sincePoke_ = 1000000, sinceFind_ = 1000000, sinceAlert_ = 1000000, sinceFoundLine_ = 1000000;
     uint32_t sinceMoveLine_ = 1000000, sinceGpsLine_ = 1000000, burstMs_ = 1000000;
+    uint32_t sinceUsbLine_ = 1000000, sinceWindowLine_ = 1000000;
     uint32_t movedMs_ = 0, noFixMs_ = 0, quietMs_ = 0, foundGapMs_ = 0;
 
     // Scenery. Each stretch of the world keeps the biome chosen when it came into range.
@@ -267,6 +277,7 @@ private:
     char line_[200] = "", scratch_[200] = "", beat_[sarge::BeatCapacity] = "";
     uint16_t lineAt_ = 0, beatLength_ = 0, shown_ = 0;
     uint32_t beatMs_ = 0, holdMs_ = 0, chatterMs_ = 0, mouthRestMs_ = 0;
+    uint32_t breathMs_ = 0; // The balloon is down between two beats of one line.
     bool speaking_ = false, seated_ = false;
     sarge::Topic topic_ = sarge::Topic::Boot;
     sarge::Voice voice_ = sarge::Voice::Say;

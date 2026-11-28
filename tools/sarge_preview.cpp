@@ -157,7 +157,20 @@ void render(const fs::path& dir, bool daylight) {
     strip(dir, "far", daylight, Page::Avatar, 18, 8, gag(Gag::Far));
     strip(dir, "wrap", daylight, Page::Avatar, 18, 8, gag(Gag::Wrap));
     strip(dir, "moonwalk", daylight, Page::Avatar, 18, 5, gag(Gag::Moonwalk));
+    strip(dir, "salute", daylight, Page::Survey, 18, 4, gag(Gag::Salute));
+    strip(dir, "tail-chase", daylight, Page::Survey, 24, 4, gag(Gag::TailChase));
+    strip(dir, "dig", daylight, Page::Survey, 24, 5, gag(Gag::Dig));
+    strip(dir, "glitch", daylight, Page::Survey, 18, 2, gag(Gag::Glitch));
+    strip(dir, "listen", daylight, Page::Survey, 18, 4, gag(Gag::Listen));
+    strip(dir, "drill", daylight, Page::Survey, 24, 4, gag(Gag::Drill));
+    strip(dir, "stargaze", daylight, Page::Avatar, 18, 3, gag(Gag::Stargaze));
     strip(dir, "find", daylight, Page::Survey, 24, 2, [](Stage& stage) { stage.discover(); });
+    // The same news at two signal strengths: one in his face and one he has to lean in for.
+    strip(dir, "find-near", daylight, Page::Survey, 18, 2, [](Stage& stage) { stage.model.lastRssi = -34; stage.discover(); });
+    strip(dir, "find-faint", daylight, Page::Survey, 18, 3, [](Stage& stage) { stage.model.lastRssi = -91; stage.discover(); });
+    // A tap beside him turns him toward it.
+    strip(dir, "poke-beside", daylight, Page::Avatar, 9, 4, [](Stage& stage) { stage.ui.touch(292, 100, stage.model); });
+    strip(dir, "weary", daylight, Page::Survey, 12, 12, [](Stage& stage) { stage.model.battery.percent = 5; });
     strip(dir, "cheer", daylight, Page::Avatar, 18, 3, [](Stage& stage) { ++stage.model.level; });
     strip(dir, "poke", daylight, Page::Survey, 18, 3, [](Stage& stage) { stage.ui.touch(240, 100, stage.model); });
     strip(dir, "doze", daylight, Page::Survey, 24, 8, gag(Gag::Doze));
@@ -165,6 +178,8 @@ void render(const fs::path& dir, bool daylight) {
     strip(dir, "gallop", daylight, Page::Avatar, 18, 3, [](Stage& stage) { stage.model.gpsFresh = true; stage.model.speedKph = 90; });
     strip(dir, "talk", daylight, Page::Survey, 24, 12, line(Topic::Idle));
     strip(dir, "talk-wide", daylight, Page::Avatar, 18, 12, line(Topic::Idle), 9000, 11);
+    // Three beats: the balloon comes down between them, longest before the last, where he blinks.
+    strip(dir, "beats", daylight, Page::Survey, 36, 5, line(Topic::Sync));
     strip(dir, "shout", daylight, Page::Survey, 12, 6, line(Topic::Move));
     strip(dir, "dream", daylight, Page::Survey, 12, 12, [](Stage& stage) {
         stage.ui.sarge().perform(Gag::Doze);

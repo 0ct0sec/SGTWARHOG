@@ -743,6 +743,7 @@ void Ui::render(Canvas& c, const Model& m, uint32_t now) {
     // He only lives while one of his windows is on screen. Coming back counts as a visit.
     if (page_ == Page::Survey || page_ == Page::Avatar) {
         const Rect scene = page_ == Page::Survey ? sceneIn(ReconWindow, 0) : sceneIn(HogWindow, Nameplate);
+        sarge_.scheme(&c.palette() == &Daylight);
         sarge_.update(m, now, scene.w, scene.h);
     }
     switch (page_) {
@@ -786,10 +787,10 @@ Action Ui::touch(int x, int y, const Model& m) {
         case Page::Survey:
             if (Spectrum.contains(x,y) && actionAvailable(Action::OpenSpectrum,m)) return Action::OpenSpectrum;
             if (Pause.contains(x,y) && actionAvailable(Action::PauseResume,m)) return Action::PauseResume;
-            if (ReconWindow.contains(x,y)) sarge_.poke();
+            if (ReconWindow.contains(x,y)) sarge_.poke(x - sceneIn(ReconWindow, 0).x);
             break;
         case Page::Avatar:
-            if (HogWindow.contains(x,y)) sarge_.poke();
+            if (HogWindow.contains(x,y)) sarge_.poke(x - sceneIn(HogWindow, Nameplate).x);
             else if (Record.contains(x,y)) {
                 selectedAward_ = 0;
                 recordView_ = RecordView::List;
