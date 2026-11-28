@@ -832,6 +832,70 @@ void checkStarClearsHeadwear() {
     }
 }
 
+// The height each look's headwear is given is the height it is drawn at: the top of the look's
+// ink at native size, measured against the bare head's.
+void checkHeadwearHeight() {
+    std::array<uint16_t, Width * Height> pixels{};
+    Canvas canvas(pixels.data());
+    const auto top = [&](uint8_t look) {
+        canvas.clear();
+        PigSprite sprite;
+        sprite.x = Width / 2;
+        sprite.y = Height - 40;
+        sprite.cosmetic = look;
+        drawPigSprite(canvas, sprite, 0);
+        for (int y = 0; y < Height; ++y)
+            for (int x = 0; x < Width; ++x)
+                if (canvas.readPixel(x, y) != Classic.background) return y;
+        return Height;
+    };
+    const int bare = top(0);
+    assert(bare > 30 && bare < Height);
+    for (uint8_t look = 0; look < 8; ++look) assert(bare - top(look) == headwearHeight(look));
+    assert(headwearHeight(4) == 20 && headwearHeight(6) == 23 && headwearHeight(7) == 23);
+}
+
+// A one-row balloon leaves what he wears on his head in view. It sits above a fedora or a crown
+// as it sits above bare ears: the lowest row of its sheet, tail included, is higher than the top
+// of his own ink was before he spoke.
+void checkBalloonAboveHeadwear() {
+    const uint16_t body = Classic.pig.body, sheet = windowShade(Classic, body, WindowSheet);
+    for (const uint8_t look : {0, 4, 6}) {
+        int checked = 0;
+        for (uint32_t seed = 1; seed <= 12; ++seed) {
+            Rig rig(seed);
+            rig.model.selectedCosmetic = look;
+            rig.run(9000 + 1400 * seed);
+            rig.silence();
+            rig.sarge.perform(Gag::None);
+            // The top of him at rest is the lowest it gets over a few frames. An ear twitch raises it.
+            int head = 0, ink = 0;
+            for (int frames = 0; frames < 8; ++frames) {
+                rig.frame();
+                rig.draw();
+                int top = 0;
+                ink = 0;
+                for (int y = Rig::Margin; y < Rig::Margin + rig.height; ++y)
+                    for (int x = Rig::Margin; x < Rig::Margin + rig.width; ++x)
+                        if (rig.canvas.readPixel(x, y) == body) { ++ink; if (!top) top = y; }
+                head = std::max(head, top);
+            }
+            // He has to be in view and at rest, and the line has to open with one plain row.
+            if (ink < 1200 || rig.sarge.gag() != Gag::None || !rig.sarge.say(Topic::Idle) ||
+                rig.sarge.voice() != Voice::Say || std::strlen(rig.sarge.speech()) > 21) continue;
+            rig.run(600);
+            rig.draw();
+            int paper = 0;
+            for (int y = Rig::Margin; y < Rig::Margin + rig.height; ++y)
+                for (int x = Rig::Margin; x < Rig::Margin + rig.width; ++x)
+                    if (rig.canvas.readPixel(x, y) == sheet) paper = y;
+            assert(paper && paper < head);
+            ++checked;
+        }
+        assert(checked >= 3);
+    }
+}
+
 void checkTouch() {
     Rig rig;
     rig.quietMoment();
@@ -1291,6 +1355,8 @@ int main() {
     checkOperator();
     checkEffectsInView();
     checkStarClearsHeadwear();
+    checkHeadwearHeight();
+    checkBalloonAboveHeadwear();
     checkTouch();
     checkSleepAndTravel();
     checkJumpOnlyHooves();

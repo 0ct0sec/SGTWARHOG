@@ -26,6 +26,8 @@ struct PigSprite {
 };
 // hueMs steps the HYPE look through its inks.
 void drawPigSprite(Canvas& canvas, const PigSprite& sprite, uint32_t hueMs);
+// Authored pixels a look's headwear stands above the tops of his ears. Zero for a bare head.
+int headwearHeight(uint8_t cosmetic);
 
 namespace sarge {
 // What a line is about. The companion asks for a topic and the pool supplies the wording.

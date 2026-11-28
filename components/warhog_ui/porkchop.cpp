@@ -193,5 +193,7 @@ void drawPigSprite(Canvas& c,const PigSprite& s,uint32_t hueMs) {
     drawFilledPigLine(pen,face,0,headY,fg,bg,1);
     accessories(pen,s.cosmetic,s.headDrop-s.hatLift,palette.pig.body);
 }
+// His ears start at row 45. The fedora's crown starts at row 25 and the crown's middle point at 22.
+int headwearHeight(uint8_t cosmetic) { return cosmetic==4 ? 20 : cosmetic>=6 ? 23 : 0; }
 }
 // --- posed sprite end ---
