@@ -515,7 +515,8 @@ static void checkServiceRecord() {
 
 static void batteryCalibrationPage() {
     using Header = BatteryPage::Header;
-    assert(BatteryPage::hitHeader(Header::Wardrive, 82, 0));
+    assert(BatteryPage::hitHeader(Header::Wardrive, 78, 0)); // The gauge's left edge.
+    assert(!BatteryPage::hitHeader(Header::Wardrive, 77, 0)); // Brand
     assert(!BatteryPage::hitHeader(Header::Wardrive, 234, 5)); // UTC
     assert(!BatteryPage::hitHeader(Header::Spectrum, 179, 22)); // Sweep
     assert(BatteryPage::hitHeader(Header::Sweep, 246, 30));
@@ -618,11 +619,15 @@ int main() {
             m.battery = battery;
             m.usbHost = usbHost;
             ui.render(c,m,0);
-            expectText(target,104,5,33,level,Classic.muted,Classic.panel);
-            expectText(target,137,5,36,voltage,Classic.text,Classic.panel);
-            expectText(target,173,5,61,detail,Classic.secondary,Classic.panel);
+            expectText(target,100,5,33,level,Classic.muted,Classic.panel);
+            expectText(target,133,5,36,voltage,Classic.text,Classic.panel);
+            // The detail's cell runs up to the clock. Ten characters leave six clear columns.
+            expectText(target,169,5,65,detail,Classic.secondary,Classic.panel);
+            assert(std::strlen(detail) <= 10);
             for (int x=0; x<13; ++x)
-                assert(c.readPixel(84+x,8)==(x<filled ? Classic.muted : Classic.panel));
+                assert(c.readPixel(80+x,8)==(x<filled ? Classic.muted : Classic.panel));
+            // The brand keeps three clear columns before the gauge.
+            for (int x=75; x<78; ++x) for (int y=0; y<17; ++y) assert(c.readPixel(x,y)==Classic.panel);
             expectText(target,234,5,78,"23:59 GPS UTC",Classic.muted,Classic.panel);
         };
         checkBattery(WARHOG_BATTERY_UNKNOWN, false, "--", 0, "-- V", "");
@@ -635,6 +640,9 @@ int main() {
         checkBattery({3780, 50, WARHOG_BATTERY_TREND_STEADY, 47}, false, "~50%", 7, "3.78V", "~47m LEFT");
         checkBattery({4199, 100, WARHOG_BATTERY_TREND_FALLING, 135}, false, "~100%", 13, "4.20V", "~2h15 LEFT");
         checkBattery({4199, 100, WARHOG_BATTERY_TREND_FALLING, 135}, true, "~100%", 13, "4.20V", "USB V DOWN");
+        checkBattery({4199, 100, WARHOG_BATTERY_TREND_STEADY, -1}, true, "~100%", 13, "4.20V", "USB V FLAT");
+        checkBattery({3700, 42, WARHOG_BATTERY_TREND_FALLING, 599}, false, "~42%", 5, "3.70V", "~9h59 LEFT");
+        checkBattery({3700, 42, WARHOG_BATTERY_TREND_FALLING, 600}, false, "~42%", 5, "3.70V", "~10h LEFT");
         checkBattery({4201, 101, WARHOG_BATTERY_TREND_RISING, -1}, true, "--", 0, "4.20V", "USB V UP");
     }
     m=Model{};

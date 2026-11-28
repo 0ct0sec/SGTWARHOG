@@ -107,7 +107,8 @@ void topRail(Canvas& c, const Model& m) {
     c.fillRect(0, 0, Width, 17, colors.panel);
     c.fillRect(8, 4, 3, 9, colors.accent);
     c.text(16, 5, "SGT.WARHOG", colors.text);
-    theme::drawBattery(c, m.battery, m.usbHost, 82, 5, false);
+    // The longest readout, such as "~2h15 LEFT", ends six columns short of the clock.
+    theme::drawBattery(c, m.battery, m.usbHost, RailBatteryX, 5, false);
     char clock[32];
     const char* source = !m.timeValid ? "UTC" : m.timeFromGps ? "GPS UTC" : "NTP UTC";
     std::snprintf(clock, sizeof(clock), "%.5s %s", m.timeValid ? m.time : "--:--", source);

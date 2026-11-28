@@ -335,6 +335,21 @@ void rankedPeaks() {
     f.peakCount = 0;
     s.ingest(f);
     assert(render(s)[1 + 37 + 60 + y * ui::Width] != ui::Classic.secondary);
+
+    // Full-scale peaks keep both marks inside the frame, clear of the legend row above it.
+    SpectrumUi loud;
+    f.dbfs[140] = f.dbfs[60] = 0;
+    f.clipped = true;
+    f.peakCount = 2;
+    f.peaks[1].dbfs = 0;
+    loud.ingest(f);
+    const auto full = render(loud);
+    assert(pixelAt(full, 37 + 140 - 3, 51) == ui::Classic.text);     // Chevron arm.
+    assert(pixelAt(full, 37 + 60 - 2, 51) == ui::Classic.secondary); // Crossbar of the T.
+    for (int x : {37 + 60, 37 + 140})
+        for (int dx = -3; dx <= 3; ++dx)
+            for (int row = 47; row < 50; ++row)
+                assert(pixelAt(full, x + dx, row) == ui::Classic.background);
 }
 void isoMarkerAndFrozenFault() {
     SpectrumUi s;
@@ -578,8 +593,12 @@ void sweepPeakAtPlotEdge() {
     spectrum::Sweep::Dwell dwell{};
     dwell[dwell.size() - 128] = 1.f; // -5 MHz from the first LO, at the lower band limit.
     s.finishSweepDwell(&dwell, 1000);
-    assert(render(s)[1 + 34 + 46 * ui::Width] == ui::Classic.text);
-    assert(s.touch(34, 46) == SpectrumAction::Reconfigure); // Outer tip of the peak chevron.
+    // A full-scale peak keeps its chevron inside the frame, so nothing reaches the legend row.
+    const auto view = render(s);
+    assert(view[1 + 34 + 51 * ui::Width] == ui::Classic.text);
+    for (int x = 34; x <= 43; ++x)
+        for (int y = 36; y < 50; ++y) assert(view[1 + x + y * ui::Width] == ui::Classic.background);
+    assert(s.touch(34, 51) == SpectrumAction::Reconfigure); // Outer tip of the peak chevron.
     assert(!s.sweeping() && s.settings().centerMHz == 2401);
 }
 void sweepHeatCoverage() {

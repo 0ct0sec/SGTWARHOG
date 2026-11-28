@@ -8,6 +8,9 @@ namespace warhog::ui::theme {
 constexpr int MessageHeight = 12;
 
 constexpr int Margin = 8;
+// The survey rail's battery readout starts at the first column and a known clock at the
+// second. A tap between them opens the battery page.
+constexpr int RailBatteryX = 78, RailClockX = 234;
 void drawHeading(Canvas& c, const char* title, int y = 26);
 // The survey rail uses one row with a gauge. The instrument fits the same
 // readings on two rows beside its frequency or setup title.

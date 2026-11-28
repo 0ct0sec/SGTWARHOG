@@ -133,7 +133,10 @@ void measurement(Canvas& c, const char* source, double mhz, double dbfs, bool ro
 void emptyMeasurement(Canvas& c, const char* label) {
     c.text(theme::Margin, 163, label, c.palette().secondary);
 }
+// The chevron over the strongest peak. A peak near full scale keeps it inside the plot
+// frame, clear of the legend row above.
 void marker(Canvas& c, int x, int y, uint16_t ink) {
+    y = std::max(y, TraceTop + 5);
     c.drawLine(x - 3, y - 5, x, y - 2, ink);
     c.drawLine(x, y - 2, x + 3, y - 5, ink);
 }
@@ -277,7 +280,7 @@ void SpectrumUi::drawTrace(Canvas& c) const {
                     marker(c, X + peak, TraceBottom - level(frame.dbfs[peak], h), p.text);
                     continue;
                 }
-                const int y = TraceBottom - level(frame.dbfs[other], h) - 2;
+                const int y = std::max(TraceBottom - level(frame.dbfs[other], h) - 2, TraceTop + 4);
                 c.drawLine(X + other, y - 4, X + other, y, p.secondary);
                 c.drawLine(X + other - 2, y - 4, X + other + 2, y - 4, p.secondary);
             }

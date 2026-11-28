@@ -30,7 +30,8 @@ const char* logLabel(BatteryLogState state) {
 }
 
 bool BatteryPage::hitHeader(Header header, int x, int y) {
-    if (header == Header::Wardrive) return x >= 82 && x < 234 && y >= 0 && y < 17;
+    if (header == Header::Wardrive)
+        return x >= theme::RailBatteryX && x < theme::RailClockX && y >= 0 && y < 17;
     const int left = header == Header::Sweep ? 174 : 108;
     const int right = header == Header::Sweep ? 247 : 179;
     return x >= left && x < right && y >= 15 && y < 36;
