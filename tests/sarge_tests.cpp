@@ -650,6 +650,16 @@ void checkOperator() {
         rig.discover();
         rig.frame();
         assert(rig.sarge.gag() == Gag::AlertFaint);
+        // A strength of zero was never measured. It is not a loud one and he does not quote it.
+        rig.run(8000);
+        rig.sarge.perform(Gag::None);
+        rig.model.lastRssi = 0;
+        rig.discover();
+        rig.frame();
+        assert(rig.sarge.gag() == Gag::Alert);
+        rig.silence();
+        for (int attempt = 0; attempt < 200; ++attempt)
+            if (rig.sarge.say(Topic::FoundStrong)) assert(!std::strstr(rig.sarge.speech(), "DBM"));
     }
     {
         // The scheme changes on another page. He remarks on it when he is next on screen.

@@ -80,6 +80,8 @@ constexpr int StepBlocks = 6;     // The body travels this far over one planted 
 constexpr float SeatedCompression = 0.12f;
 // Room in front of him that dirt, a find or a wavefront needs to stay inside the window.
 constexpr float EffectReach = 76.0f;
+// A new network this strong is in his face, and one this weak he has to strain for.
+constexpr int NearDbm = -40, FaintDbm = -88;
 constexpr int ScriptTopic = -1, BiomeTopic = -2;
 enum : int {
     Dust, Bang, Heart, Note, Stars, Zed, Waves, Dots, Curse, Achoo, Sweat, Streak, Spinner, Query,
@@ -521,11 +523,13 @@ void Sarge::observe(const Model& model, bool quietly) {
         sinceFind_ = 0; quietMs_ = 0;
         burst_ = burstMs_ < 20000 ? static_cast<uint8_t>(std::min(burst_ + 1, 50)) : 1;
         if (burst_ == 1) burstMs_ = 0;
+        // How loud it was decides how he takes it. Zero is a strength nobody measured.
+        const int dbm = model.lastRssi;
+        const bool loud = dbm < 0 && dbm >= NearDbm, faint = dbm <= FaintDbm;
         if (asleep_) { scriptTopic_ = Topic::Wake; start(Gag::WakeStartled); }
         else if (sinceAlert_ > 3500 && interruptible(gag_) && !traveling_) {
-            // How loud it was decides how he takes it.
             sinceAlert_ = 0;
-            start(model.lastRssi >= -40 ? Gag::AlertNear : model.lastRssi <= -88 ? Gag::AlertFaint : Gag::Alert);
+            start(loud ? Gag::AlertNear : faint ? Gag::AlertFaint : Gag::Alert);
         } else emit(Bang);
         Topic topic = Topic::Found;
         const uint8_t channel = model.lastChannel;
@@ -533,8 +537,8 @@ void Sarge::observe(const Model& model, bool quietly) {
         else if (burst_ >= 6) { topic = Topic::FoundMany; burst_ = 0; }
         else if (chance(45)) {
             if (!std::strcmp(model.lastSsid, "<HIDDEN>")) topic = Topic::FoundHidden;
-            else if (model.lastRssi >= -40) topic = Topic::FoundStrong;
-            else if (model.lastRssi <= -88) topic = Topic::FoundWeak;
+            else if (loud) topic = Topic::FoundStrong;
+            else if (faint) topic = Topic::FoundWeak;
             else if (channel >= 52 && channel <= 144) topic = Topic::FoundDfs;
             else if (channel > 14) topic = Topic::FoundFive;
             else if (channel >= 2 && channel <= 13 && channel != 6 && channel != 11) topic = Topic::FoundOdd;
@@ -1288,7 +1292,7 @@ bool Sarge::known(const char* pattern) const {
         const bool unknown = (*at == 'h' && !facts_.scanChannel) || (*at == 'c' && !facts_.channel) ||
                              (*at == 's' && !facts_.satellites) || (*at == 'b' && facts_.battery < 0) ||
                              ((*at == 'k' || *at == 'm') && !facts_.kph) || (*at == 'p' && !rank_[0]) ||
-                             (*at == 'a' && !facts_.analyser) ||
+                             (*at == 'a' && !facts_.analyser) || (*at == 'r' && !facts_.rssi) ||
                              (*at == 't' && (time_[0] < '0' || time_[0] > '9'));
         if (unknown) return false;
     }
