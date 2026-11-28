@@ -382,7 +382,7 @@ const Line Lines[] = {
     {Topic::LookFedora, Say, "M'NETWORK."},
     {Topic::LookHype, Say, "HYPE MODE.|I'M A WALKING|GAMER KEYBOARD."},
     {Topic::LookCrown, Say, "THREE STARS.|ONE FOR EACH PERSON|WHO READ MY CSV."},
-    {Topic::LookAscended, Say, "ASCENDED.|I HAVE TRANSCENDED THE BARN.|STILL NO ANTENNA GAIN."},
+    {Topic::LookAscended, Say, "ASCENDED.|I'VE TRANSCENDED THE BARN.|STILL NO ANTENNA GAIN."},
     // Time since power-on.
     {Topic::Uptime30, Say, "30 MINUTES OF UPTIME.|A PERSONAL BEST|SINCE THE LAST REBOOT."},
     {Topic::Uptime60, Say, "ONE HOUR IN.|OUTSIDE EXISTS, BY THE WAY.|OH. WE MAY BE IN IT."},

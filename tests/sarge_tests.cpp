@@ -167,6 +167,14 @@ void checkPool() {
         checkLine(line.text, worst);
         assert(seen.insert(line.text).second); // No line twice.
         ++perTopic[static_cast<size_t>(line.topic)];
+        // A look is chosen on the page with the wide window, whose rows hold 26 characters. A line
+        // that greets headwear keeps to one row a beat there, so its balloon clears what it is about.
+        if (line.topic == Topic::LookFedora || line.topic == Topic::LookCrown || line.topic == Topic::LookAscended)
+            for (const char* at = line.text; *at;) {
+                const size_t beat = std::strcspn(at, "|");
+                assert(beat <= 26);
+                at += beat + (at[beat] == '|');
+            }
     }
     for (size_t topic = 0; topic < perTopic.size(); ++topic) {
         const bool tabled = topic == static_cast<size_t>(Topic::Clock) || topic == static_cast<size_t>(Topic::Milestone);
