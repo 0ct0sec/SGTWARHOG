@@ -134,6 +134,10 @@ void chrome(Canvas& c, const Model& m, Page page) {
     for (int i=0; i<4; ++i) {
         drawRailItem(c, i * 80, NavY, 80, Tabs[i], static_cast<int>(page) == i);
     }
+    // The current tab stands alone. The dividers on either side of it are left out.
+    const int current = static_cast<int>(page);
+    for (int edge : {current, current + 1})
+        if (edge > 0 && edge < 4) c.fillRect(edge * 80, NavY + 10, 1, Height - NavY - 20, colors.panel);
 }
 // What a page says about itself when no timed notice is showing.
 struct Caption {
@@ -198,9 +202,11 @@ void survey(Canvas& c, const Model& m, const Sarge& sarge) {
     c.text(95, 98, "5 GHz", colors.secondary);
     const bool compactBands = countsReady && std::max(m.networks24,m.networks5) >= 100000;
     number(line, sizeof(line), m.networks24);
-    c.text(14, 108, countsReady ? line : "--", colors.text, compactBands ? 1 : 2);
+    // An unknown count is as quiet as the unknown total above it.
+    const uint16_t bandInk = countsReady ? colors.text : colors.muted;
+    c.text(14, 108, countsReady ? line : "--", bandInk, compactBands ? 1 : 2);
     number(line, sizeof(line), m.networks5);
-    c.text(88, 108, countsReady ? line : "--", colors.text, compactBands ? 1 : 2);
+    c.text(88, 108, countsReady ? line : "--", bandInk, compactBands ? 1 : 2);
     sargeWindow(c, ReconWindow, 0, sarge);
     c.fillRect(8, 137, 304, 11, colors.panel);
     if (m.lastSeen) {
@@ -440,13 +446,14 @@ void awardDetail(Canvas& c, const Model& m, const Award& award) {
     drawAwardStatus(c,312-statusWidth,30,status);
     c.fillRect(8,54,304,23,colors.panel);
     c.text(17,62,"HOW TO EARN",colors.secondary);
-    c.fillRect(8,86,2,88,colors.edge);
     int y = 95;
     for (const char* line : award.requirement) {
         if (!line) break;
         c.text(18,y,line,colors.text,2);
         y += 24;
     }
+    // The margin rule is as tall as the requirement, four rows clear at each end.
+    c.fillRect(8,91,2,y-97,colors.edge);
     button(c,FooterLeft,"AWARD LIST");
     button(c,FooterRight,"TO WARHOG");
 }
@@ -461,8 +468,13 @@ void rebirth(Canvas& c, const Model& m) {
     c.text(17,60,tour,colors.secondary);
     drawLabel(c,17,79,"RETURN TO LEVEL 1",colors.text);
     c.text(8,119,"CARRIED INTO THE NEXT TOUR",colors.secondary);
-    c.text(8,138,"NETWORKS AND ACHIEVEMENTS",colors.text);
-    c.text(8,153,"UNLOCKED LOOKS",colors.text);
+    // Each kept item carries the filled square of an earned award.
+    int y = 134;
+    for (const char* kept : {"NETWORKS AND ACHIEVEMENTS", "UNLOCKED LOOKS"}) {
+        c.fillRect(8,y+1,5,5,colors.accent);
+        c.text(8+AwardMarkAdvance,y,kept,colors.text);
+        y += 14;
+    }
     button(c,FooterLeft,"CANCEL",true,true);
     button(c,FooterRight,"REINCARNATE",actionAvailable(Action::Reincarnate,m));
 }
@@ -604,12 +616,16 @@ void theme::drawRailItem(Canvas& c, int x, int y, int w, const char* label, bool
     c.fillRect(x, y, w, h, p.panel);
     c.fillRect(x, y, w, 1, p.edge);
     if (x) c.fillRect(x, y + 10, 1, h - 20, p.edge);
-    if (active || !enabled)
-        drawControlSurface(c, x + 3, y + 4, w - 6, h - 8, enabled, true);
-    const uint16_t ink = !enabled ? p.muted : active ? p.onAccent : p.secondary;
     const int width = labelWidth(label);
-    if (width <= w - 8) drawLabel(c, x + (w - width)/2, y + (h - 14)/2 + 1, label, ink);
-    else c.text(x + (w - int(std::strlen(label))*6)/2, y + (h - 8)/2 + 1, label, ink);
+    const bool large = width <= w - 8;
+    const int drawn = large ? width : int(std::strlen(label))*6;
+    // The tab is inset three pixels, less where its label needs three clear pixels each side.
+    const int inset = std::clamp((w - drawn)/2 - 3, 1, 3);
+    if (active || !enabled)
+        drawControlSurface(c, x + inset, y + 4, w - 2*inset, h - 8, enabled, true);
+    const uint16_t ink = !enabled ? p.muted : active ? p.onAccent : p.secondary;
+    if (large) drawLabel(c, x + (w - width)/2, y + (h - 14)/2 + 1, label, ink);
+    else c.text(x + (w - drawn)/2, y + (h - 8)/2 + 1, label, ink);
 }
 void theme::drawStackedButton(Canvas& c, int x, int y, int w, int h, const char* large,
                               const char* small, bool enabled, bool primary, bool captionFirst) {

@@ -809,6 +809,9 @@ int main() {
     m.journalCountsValid=false; m.storageReady=false; m.level=42; m.achievements=7;
     ui.render(c,m,2100);
     expectText(target,14,67,136,"--",Classic.muted,Classic.panel,3);
+    // The band counts are as quiet as the total, and no divider adjoins the current tab.
+    for (int x : {14,88}) expectText(target,x,108,60,"--",Classic.muted,Classic.panel,2);
+    assert(c.readPixel(80,220)==Classic.panel && c.readPixel(160,220)==Classic.edge);
     ui.setPage(Page::Avatar); ui.render(c,m,2100);
     expectText(target,14,135,126,"RANK UNAVAILABLE",Classic.secondary,Classic.panel);
     expectText(target,170,135,30,"LV --",Classic.muted,Classic.panel);
