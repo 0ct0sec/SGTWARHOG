@@ -773,15 +773,37 @@ void checkEffectsInView() {
     assert(turned >= 8 && kept >= 8);
 }
 
-// The shooting star passes over whatever he wears on his head. A fedora and a crown stand well
-// above his ears, and he raises his head to look. The star is the spark ink that was not in the
-// sky before it appeared, in a run longer than a twinkling speck. The asterisk is fourteen pixels
-// tall with a six-pixel row either side of its middle, and two more rows hang below the lower one.
-// Its middle row and the streak behind it are ten pixels long.
-void checkStarClearsHeadwear() {
+// The fewest rows from a run of fresh spark ink down to his own ink in the same column, or 99
+// when nothing of him is under one. Fresh is spark ink that `before` did not have in that place,
+// which leaves out the moon. A run is `shortest` to `longest` pixels across, and six or more
+// leaves out a twinkling speck. `seen` is set when the scene as drawn has such a run.
+int rowsOverHim(const Rig& rig, const std::array<uint16_t, Rig::W * Rig::H>& before, int shortest, int longest,
+                bool& seen) {
     const uint16_t body = Classic.pig.body, spark = windowShade(Classic, body, WindowSpark);
+    const auto at = [](int x, int y) { return static_cast<size_t>(y) * Rig::W + x; };
+    const int right = Rig::Margin + rig.width, floor = Rig::Margin + rig.height;
+    int closest = 99;
+    for (int y = Rig::Margin; y < floor; ++y) {
+        for (int x = Rig::Margin, run = 0; x <= right; ++x) {
+            if (x < right && rig.pixels[at(x, y)] == spark && before[at(x, y)] != spark) { ++run; continue; }
+            const int length = run;
+            run = 0;
+            if (length < shortest || length > longest) continue;
+            seen = true;
+            for (int column = x - length; column < x; ++column)
+                for (int below = y + 1; below < floor; ++below)
+                    if (rig.pixels[at(column, below)] == body) { closest = std::min(closest, below - y); break; }
+        }
+    }
+    return closest;
+}
+
+// The shooting star passes over whatever he wears on his head. A fedora and a crown stand well
+// above his ears, and he raises his head to look. The asterisk is fourteen pixels tall with a
+// six-pixel row either side of its middle, and two more rows hang below the lower one. Its
+// middle row and the streak behind it are ten pixels long.
+void checkStarClearsHeadwear() {
     for (const uint8_t look : {0, 4, 6, 7}) {
-        // Rows from the asterisk's six-pixel rows, and from the ten-pixel ones, down to his own ink.
         int flights = 0, star = 99, streak = 99;
         for (uint32_t seed = 1; seed <= 8; ++seed) {
             for (int wide = 0; wide < 2; ++wide) {
@@ -802,33 +824,43 @@ void checkStarClearsHeadwear() {
                     rig.frame();
                     if (rig.sarge.speaking()) break;
                     rig.draw();
-                    const auto fresh = [&](int x, int y) {
-                        const size_t at = static_cast<size_t>(y) * Rig::W + x;
-                        return rig.pixels[at] == spark && sky[at] != spark;
-                    };
-                    const int right = Rig::Margin + rig.width, floor = Rig::Margin + rig.height;
-                    for (int y = Rig::Margin; y < floor; ++y) {
-                        for (int x = Rig::Margin, run = 0; x <= right; ++x) {
-                            if (x < right && fresh(x, y)) { ++run; continue; }
-                            const int length = run;
-                            run = 0;
-                            if (length < 6) continue;
-                            flew = true;
-                            int& closest = length == 6 ? star : streak;
-                            for (int column = x - length; column < x; ++column)
-                                for (int below = y + 1; below < floor; ++below)
-                                    if (rig.canvas.readPixel(column, below) == body) {
-                                        closest = std::min(closest, below - y);
-                                        break;
-                                    }
-                        }
-                    }
+                    star = std::min(star, rowsOverHim(rig, sky, 6, 6, flew));
+                    streak = std::min(streak, rowsOverHim(rig, sky, 7, 99, flew));
                 }
                 flights += flew;
             }
         }
         // Two clear rows under the asterisk's lowest point, and under the streak.
         assert(flights >= 12 && star >= 7 && streak >= 3);
+    }
+}
+
+// A mark that pops up over his head starts above his headwear. The question mark that opens the
+// tail chase is fourteen pixels tall, and the six-pixel run found here is its top row.
+void checkMarksClearHeadwear() {
+    for (const uint8_t look : {0, 4, 6, 7}) {
+        int marks = 0, closest = 99;
+        for (uint32_t seed = 1; seed <= 8; ++seed) {
+            Rig rig(seed);
+            rig.model.selectedCosmetic = look;
+            rig.run(9000 + 1400 * seed);
+            rig.silence();
+            rig.sarge.perform(Gag::None);
+            rig.draw();
+            const auto sky = rig.pixels;
+            rig.sarge.perform(Gag::TailChase);
+            bool popped = false;
+            // He stands and wonders for 420 ms before the first spin.
+            for (int frames = 0; frames < 9 && !rig.sarge.speaking(); ++frames) {
+                rig.frame();
+                rig.draw();
+                closest = std::min(closest, rowsOverHim(rig, sky, 6, 6, popped));
+            }
+            marks += popped;
+        }
+        // Counted from the lower half of that row: thirteen more rows of the mark, then at least one
+        // clear row at the instant it appears. The pop that follows opens the gap.
+        assert(marks >= 6 && closest >= 14);
     }
 }
 
@@ -1355,6 +1387,7 @@ int main() {
     checkOperator();
     checkEffectsInView();
     checkStarClearsHeadwear();
+    checkMarksClearHeadwear();
     checkHeadwearHeight();
     checkBalloonAboveHeadwear();
     checkTouch();

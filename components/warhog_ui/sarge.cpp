@@ -1124,6 +1124,10 @@ void Sarge::emit(int kind) {
     // Heights are measured up from the horizon.
     const float feet = -float(FeetBelowHorizon[cell]);
     const float top = feet + (y_ + 42.0f * (1.0f - SeatedCompression * (1.0f - legs_))) * scale;
+    // A mark that appears over his head starts above what he wears on it, though no higher
+    // than keeps its 16 rows and their 8 of travel inside the window.
+    const float worn = float(headwearHeight(cosmetic_)) * (2.0f / 3.0f) * scale;
+    const float over = std::max(top, std::min(top + worn, float(viewHeight_ - GroundHeight) - 25.0f));
     const float snout = x_ + facing * 34.0f * scale;
     switch (kind) {
         case Dust:
@@ -1131,8 +1135,8 @@ void Sarge::emit(int kind) {
                 addMote(x_ + float(random(-16, 16)) * scale, feet + 1.0f, float(random(-26, 26)),
                         float(random(14, 34)), 380, ".", InkMuted, MoteBurst);
             break;
-        case Bang: addMote(x_ + facing * 16.0f * scale, top + 2.0f, 0, 70.0f, 900, "!", InkAccent, MotePop); break;
-        case Heart: addMote(x_ + facing * 10.0f * scale, top + 2.0f, facing * 6.0f, 22.0f, 1300, "\x03", InkAccent, MoteRise); break;
+        case Bang: addMote(x_ + facing * 16.0f * scale, over + 2.0f, 0, 70.0f, 900, "!", InkAccent, MotePop); break;
+        case Heart: addMote(x_ + facing * 10.0f * scale, over + 2.0f, facing * 6.0f, 22.0f, 1300, "\x03", InkAccent, MoteRise); break;
         case Note: addMote(x_ + facing * 22.0f * scale, top - 4.0f, facing * 9.0f, 20.0f, 1500, "\x0E", InkGold, MoteRise); break;
         case Stars:
             for (int i = 0; i < 5; ++i)
@@ -1140,7 +1144,7 @@ void Sarge::emit(int kind) {
                         float(random(60, 120)), 800, "*", InkGold, MoteBurst);
             break;
         case Zed:
-            addMote(x_ - facing * 4.0f * scale, top + 1.0f, -facing * 5.0f, 12.0f, 2600,
+            addMote(x_ - facing * 4.0f * scale, over + 1.0f, -facing * 5.0f, 12.0f, 2600,
                     chance(50) ? "z" : "Z", InkMuted, MoteRise);
             break;
         case Waves:
@@ -1148,10 +1152,10 @@ void Sarge::emit(int kind) {
                 addMote(snout + facing * float(4 + i * 7), feet + 18.0f * scale, facing * 34.0f, 0,
                         static_cast<uint16_t>(520 + i * 120), faceRight_ ? ")" : "(", InkIce, MoteStreak);
             break;
-        case Dots: addMote(x_ + facing * 8.0f * scale, top + 2.0f, 0, 40.0f, 1200, "...", InkText, MotePop); break;
-        case Query: addMote(x_ + facing * 16.0f * scale, top + 2.0f, 0, 60.0f, 800, "?", InkGold, MotePop); break;
-        case Spinner: addMote(x_ + facing * 8.0f * scale, top + 9.0f, 0, 0, 1500, "|", InkText, MoteSpin); break;
-        case Curse: addMote(x_, top + 2.0f, 0, 60.0f, 1100, "#@!", InkAccent, MotePop); break;
+        case Dots: addMote(x_ + facing * 8.0f * scale, over + 2.0f, 0, 40.0f, 1200, "...", InkText, MotePop); break;
+        case Query: addMote(x_ + facing * 16.0f * scale, over + 2.0f, 0, 60.0f, 800, "?", InkGold, MotePop); break;
+        case Spinner: addMote(x_ + facing * 8.0f * scale, over + 9.0f, 0, 0, 1500, "|", InkText, MoteSpin); break;
+        case Curse: addMote(x_, over + 2.0f, 0, 60.0f, 1100, "#@!", InkAccent, MotePop); break;
         case Achoo:
             for (int i = 0; i < 4; ++i)
                 addMote(snout, feet + 16.0f * scale, facing * float(random(50, 110)), float(random(-10, 40)),
