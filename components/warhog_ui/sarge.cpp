@@ -236,9 +236,9 @@ constexpr Step DrillScript[] = {
     {Op::Wait, 300}, {Op::Pose, 11}, {Op::Wait, 300}, {Op::Pose, -13}, {Op::Wait, 340}, {Op::Pose, 7},
     {Op::Wait, 380}, {Op::Pose, 0}, {Op::Ears, 'v', 'v'}, {Op::Eye, '-'}, {Op::Emit, Sweat}, {Op::Legs, 0},
     {Op::Wait, 1000, 400}, {Op::Legs, 1}, {Op::Reset}, {Op::Say, about(Topic::Drill), 45}, {Op::End}};
-// He looks up in time to see something cross the sky.
+// He looks up in time to see something cross the sky. It comes down on the roomier side.
 constexpr Step StargazeScript[] = {
-    {Op::Face, Either}, {Op::NoBlink, 1}, {Op::Head, -2}, {Op::Eye, 'O'}, {Op::Wait, 520, 400},
+    {Op::Face, Center}, {Op::NoBlink, 1}, {Op::Head, -2}, {Op::Eye, 'O'}, {Op::Wait, 520, 400},
     {Op::Emit, Meteor}, {Op::Wait, 300}, {Op::Eye, '*'}, {Op::Ears, '^', '^'}, {Op::Wait, 1300, 400},
     {Op::Reset}, {Op::Say, about(Topic::Star), 50}, {Op::End}};
 // A signal close enough to make him jump back, and one so faint he has to lean in for it.
@@ -1174,10 +1174,11 @@ void Sarge::emit(int kind) {
                         static_cast<uint16_t>(520 + i * 110), faceRight_ ? "(" : ")", InkIce, MoteStreak);
             break;
         case Meteor: {
-            // High in the sky, from behind him to ahead of him and down toward the horizon.
+            // From just behind him, over his head while it is still clear of his ears, and down
+            // toward the horizon ahead. It burns out inside the window he is facing across.
             const float sky = float(viewHeight_ - GroundHeight);
-            addMote(x_ - facing * float(viewWidth_) * 0.30f, sky - 18.0f, facing * float(viewWidth_) * 0.62f,
-                    -sky * 0.36f, 950, faceRight_ ? "-*" : "*-", InkGold, MoteGlide);
+            addMote(x_ - facing * float(viewWidth_) * 0.12f, sky - 16.0f, facing * float(viewWidth_) * 0.58f,
+                    -sky * 0.30f, 950, faceRight_ ? "-*" : "*-", InkGold, MoteGlide);
             break;
         }
         default: break;
