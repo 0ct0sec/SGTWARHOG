@@ -1184,10 +1184,11 @@ void Sarge::emit(int kind) {
         case Meteor: {
             // From just behind him, level along the top of the window while it passes over his head
             // and whatever he wears on it, then down toward the horizon ahead. It burns out inside
-            // the window he is facing across.
+            // the window he is facing across. Over headwear it takes the last row the wide window
+            // has, where its tip meets the frame. Over a bare head it keeps a gap below the frame.
             const float sky = float(viewHeight_ - GroundHeight);
-            addMote(x_ - facing * float(viewWidth_) * 0.12f, sky - 15.0f, facing * float(viewWidth_) * 0.58f,
-                    0, 950, faceRight_ ? "-*" : "*-", InkGold, MoteGlide);
+            addMote(x_ - facing * float(viewWidth_) * 0.12f, sky - (worn > 0.0f ? 15.0f : 16.0f),
+                    facing * float(viewWidth_) * 0.58f, 0, 950, faceRight_ ? "-*" : "*-", InkGold, MoteGlide);
             break;
         }
         default: break;
