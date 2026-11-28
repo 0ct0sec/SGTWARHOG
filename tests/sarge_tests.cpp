@@ -1014,6 +1014,158 @@ void checkBalloonAboveHeadwear() {
     }
 }
 
+// The first row of the scene as last drawn that holds his own ink, or 0.
+int topOfInk(const Rig& rig) {
+    for (int y = Rig::Margin; y < Rig::Margin + rig.height; ++y)
+        for (int x = Rig::Margin; x < Rig::Margin + rig.width; ++x)
+            if (rig.canvas.readPixel(x, y) == Classic.pig.body) return y;
+    return 0;
+}
+// The top of him at rest: the lowest it gets over a few frames, because an ear twitch raises it.
+// 0 when he is out of view or busy.
+int topAtRest(Rig& rig) {
+    int rest = 0;
+    for (int frames = 0; frames < 8; ++frames) {
+        rig.frame();
+        rig.draw();
+        rest = std::max(rest, topOfInk(rig));
+    }
+    return rig.count(Classic.pig.body) < 1200 || rig.sarge.gag() != Gag::None ? 0 : rest;
+}
+// Follows the line he has just begun to the pause before its second beat, when the balloon is down
+// and he has not moved. Returns the top of him there. `paper` gets the last row the first balloon's
+// sheet reached, tail included.
+int topBetweenBeats(Rig& rig, int& paper) {
+    const uint16_t sheet = windowShade(Classic, Classic.pig.body, WindowSheet);
+    paper = 0;
+    while (rig.sarge.speaking()) {
+        rig.frame();
+        rig.draw();
+        int lowest = 0;
+        for (int y = Rig::Margin; y < Rig::Margin + rig.height; ++y)
+            for (int x = Rig::Margin; x < Rig::Margin + rig.width; ++x)
+                if (rig.canvas.readPixel(x, y) == sheet) lowest = y;
+        if (lowest) paper = lowest;
+        else if (paper) return topOfInk(rig);
+    }
+    return 0;
+}
+// A line whose first beat is 25 characters, which is two rows of the narrow window.
+bool sayTwoRows(Rig& rig) {
+    for (int attempt = 0; attempt < 4000; ++attempt)
+        if (rig.sarge.say(Topic::NarrowWindow) && !std::strncmp(rig.sarge.speech(), "BACK IN THE", 11)) return true;
+    return false;
+}
+
+// In a fedora or a crown he sits down under a two-row balloon, and seated it clears what he wears.
+// Bare-headed two rows fit over his ears and he stays on his feet.
+void checkHeadwearSitsUnderTwoRows() {
+    for (const uint8_t look : {0, 4, 6}) {
+        int checked = 0;
+        for (uint32_t seed = 1; seed <= 12; ++seed) {
+            Rig rig(seed);
+            rig.model.selectedCosmetic = look;
+            rig.run(9000 + 1400 * seed);
+            rig.silence();
+            rig.sarge.perform(Gag::None);
+            const int rest = topAtRest(rig);
+            if (!rest) continue;
+            assert(sayTwoRows(rig));
+            int paper = 0;
+            const int between = topBetweenBeats(rig, paper);
+            assert(paper && between);
+            // Seated, the top of his headwear is at least a clear row below the last row of the tail.
+            if (look) assert(between >= rest + 4 && paper + 1 < between);
+            else assert(between >= rest - 2 && between <= rest + 2);
+            ++checked;
+        }
+        assert(checked >= 3);
+    }
+}
+
+// A routine that ends on its line lets go of him as the first balloon goes up. In headwear he sits
+// for a tall one there and then. The sneeze ends that way a quarter of the time, and one of its
+// lines opens with 26 characters.
+void checkHeadwearSitsAsRoutineEnds() {
+    for (const uint8_t look : {0, 4}) {
+        int checked = 0;
+        for (uint32_t seed = 1; seed <= 400 && checked < 2; ++seed) {
+            Rig rig(seed);
+            rig.model.selectedCosmetic = look;
+            rig.run(9000 + 700 * (seed % 16));
+            rig.silence();
+            rig.sarge.perform(Gag::None);
+            const int rest = topAtRest(rig);
+            if (!rest) continue;
+            rig.sarge.perform(Gag::Sneeze);
+            rig.until(4000, [&] { return rig.sarge.gag() != Gag::Sneeze; });
+            if (!rig.sarge.speaking() || std::strncmp(rig.sarge.speech(), "DUST IN THE", 11)) continue;
+            int paper = 0;
+            const int between = topBetweenBeats(rig, paper);
+            assert(paper && between);
+            if (look) assert(between >= rest + 4 && paper + 1 < between);
+            else assert(between >= rest - 2 && between <= rest + 2);
+            ++checked;
+        }
+        assert(checked >= 1);
+    }
+}
+
+// A new network while he sits under a balloon makes him hop where he sits. When that reaction is
+// over the balloon is still up, and he is still seated under it.
+void checkHeadwearStaysSeatedThroughAlert() {
+    int checked = 0;
+    for (uint32_t seed = 1; seed <= 12; ++seed) {
+        Rig rig(seed);
+        rig.model.selectedCosmetic = 4;
+        rig.run(9000 + 1400 * seed);
+        rig.silence();
+        rig.sarge.perform(Gag::None);
+        const int rest = topAtRest(rig);
+        if (!rest) continue;
+        assert(sayTwoRows(rig));
+        rig.run(300);
+        rig.discover();
+        rig.frame();
+        assert(rig.sarge.gag() == Gag::Alert);
+        assert(rig.until(3000, [&] { return rig.sarge.gag() == Gag::None; }) && rig.sarge.speaking());
+        int paper = 0;
+        const int between = topBetweenBeats(rig, paper);
+        assert(paper && between >= rest + 4);
+        ++checked;
+    }
+    assert(checked >= 3);
+}
+
+// Seven taps send him off in a huff. Tapped while he sits under a balloon, he says his piece
+// sitting and is on his feet again by the time he walks.
+void checkHeadwearStandsToLeave() {
+    int checked = 0;
+    for (uint32_t seed = 1; seed <= 12; ++seed) {
+        Rig rig(seed);
+        rig.model.selectedCosmetic = 4;
+        rig.run(9000 + 1400 * seed);
+        rig.silence();
+        rig.sarge.perform(Gag::None);
+        const int rest = topAtRest(rig);
+        if (!rest) continue;
+        assert(sayTwoRows(rig));
+        rig.run(600);
+        for (int tap = 0; tap < 7; ++tap) {
+            rig.sarge.poke();
+            rig.run(120);
+        }
+        assert(rig.sarge.gag() == Gag::Hide);
+        assert(rig.until(12000, [&] { return !rig.sarge.speaking(); }));
+        rig.run(400);
+        rig.draw();
+        if (rig.count(Classic.pig.body) < 1200) continue;
+        assert(topOfInk(rig) <= rest + 2);
+        ++checked;
+    }
+    assert(checked >= 3);
+}
+
 void checkTouch() {
     Rig rig;
     rig.quietMoment();
@@ -1517,6 +1669,10 @@ int main() {
     checkExclamationClearsHop();
     checkHeadwearHeight();
     checkBalloonAboveHeadwear();
+    checkHeadwearSitsUnderTwoRows();
+    checkHeadwearSitsAsRoutineEnds();
+    checkHeadwearStaysSeatedThroughAlert();
+    checkHeadwearStandsToLeave();
     checkTouch();
     checkSleepAndTravel();
     checkJumpOnlyHooves();

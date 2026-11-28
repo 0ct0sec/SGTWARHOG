@@ -676,16 +676,23 @@ void Sarge::clearFace() {
     lean_ = noBlink_ = flap_ = moodHeld_ = false;
     moodMs_ = 0;
 }
-// Leaves him as any routine may assume to find him.
+// Leaves him as any routine may assume to find him. Under a balloon he sat down for he stays
+// down until it closes, so a reaction in the middle of a line does not stand him up into it.
 void Sarge::settle() {
     clearFace();
     follow_ = true;
     depthGoal_ = 2;
-    standing_ = !asleep_;
+    standing_ = !asleep_ && !seated_;
     walkLeft_ = 0;
     backward_ = waiting_ = false;
     spins_ = 0;
     tapMs_ = sniffMs_ = jitterMs_ = 0;
+}
+// He gets to his feet when a routine walks him somewhere. A line he sat down for can leave him
+// seated as the routine begins, and he is slow enough off the mark to be up before he has moved.
+void Sarge::getUp() {
+    standing_ = true;
+    seated_ = false;
 }
 void Sarge::start(Gag gag) {
     const Step* script = scriptFor(gag);
@@ -702,6 +709,13 @@ void Sarge::finish() {
     script_ = nullptr;
     gag_ = Gag::None;
     idleMs_ = static_cast<uint32_t>(random(1200, 4200));
+    // A routine that ends on its line leaves him standing under the first balloon. Bare-headed
+    // that balloon clears his ears. In a fedora or a crown two rows would cover it, so there he
+    // sits as the routine lets go of him, before any of the balloon is up.
+    if (speaking_ && !beatMs_ && headwearHeight(cosmetic_) > 0 && tallBeat() && !traveling_ && !asleep_ && grounded_) {
+        standing_ = false;
+        seated_ = true;
+    }
 }
 void Sarge::wake() {
     asleep_ = false;
@@ -752,6 +766,7 @@ void Sarge::runScript(uint32_t stepMs) {
                 break;
             case Op::Walk:
                 if (!waiting_) {
+                    getUp();
                     waiting_ = true;
                     backward_ = step.a < 0;
                     walkLeft_ = facing * float(step.a < 0 ? step.a - spread : step.a + spread);
@@ -762,6 +777,7 @@ void Sarge::runScript(uint32_t stepMs) {
                 break;
             case Op::Goto:
                 if (!waiting_) {
+                    getUp();
                     waiting_ = true;
                     walkLeft_ = float(side_) * edge(step.a + spread) - x_;
                     walkSpeed_ = float(step.c);
@@ -939,6 +955,7 @@ void Sarge::tick(uint32_t stepMs) {
         if (moving) {
             if (script_) { settle(); script_ = nullptr; gag_ = Gag::None; }
             wake();
+            seated_ = false;
             standing_ = faceRight_ = follow_ = true;
             depthGoal_ = 2;
             movedMs_ = 0;
@@ -1302,13 +1319,19 @@ bool Sarge::nextBeat(bool first) {
     lineAt_ = static_cast<uint16_t>(line_[end] ? end + 1 : end);
     speaking_ = true;
     if (voice_ != Voice::Think && first) squashV_ += 0.45f;
-    // He sits to make room for a tall balloon: three rows, or two at double size.
-    Wrap block;
-    bool tall;
-    if (voice_ == Voice::Shout && wrap(beat_, length, (viewWidth_ - 16) / 12, block) && block.rows <= 2) tall = block.rows == 2;
-    else tall = wrap(beat_, length, std::clamp((viewWidth_ - 12) / 6, 8, 26), block) && block.rows >= 3;
-    if (tall && !script_ && !traveling_ && !asleep_ && grounded_) { standing_ = false; seated_ = true; }
+    // He sits to make room for a tall balloon.
+    if (tallBeat() && !script_ && !traveling_ && !asleep_ && grounded_) { standing_ = false; seated_ = true; }
     return true;
+}
+// A balloon he has to sit down for: three rows, or two at double size. A fedora or a crown stands
+// where the second row would go, so in one of those two rows are tall already, and so is a single
+// row at double size.
+bool Sarge::tallBeat() const {
+    const bool headwear = headwearHeight(cosmetic_) > 0;
+    Wrap block;
+    if (voice_ == Voice::Shout && wrap(beat_, beatLength_, (viewWidth_ - 16) / 12, block) && block.rows <= 2)
+        return block.rows == 2 || headwear;
+    return wrap(beat_, beatLength_, std::clamp((viewWidth_ - 12) / 6, 8, 26), block) && block.rows >= (headwear ? 2 : 3);
 }
 // False for a line that quotes a value he does not have.
 bool Sarge::known(const char* pattern) const {
@@ -1440,8 +1463,9 @@ PigSprite Sarge::sprite(int centerX, int horizon) const {
         // Breathing moves the top of him by whole pixels, so the outline stays crisp.
         const uint32_t period = asleep_ ? 4800u : 3200u;
         const uint32_t phase = (nowMs_ % period) * 4u / period;
+        // Seated under a balloon he keeps the breath in, so the top of him does not rise into it.
         if (asleep_) stretch += phase == 1 || phase == 3 ? 0.026f : phase == 2 ? 0.052f : 0.0f;
-        else if (phase >= 2) stretch += 0.026f;
+        else if (phase >= 2 && !seated_) stretch += 0.026f;
     }
     pig.stretch = static_cast<int16_t>(std::clamp(256.0f + stretch * 256.0f, 150.0f, 340.0f));
 

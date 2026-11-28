@@ -189,6 +189,7 @@ private:
     void start(sarge::Gag gag);
     void finish();
     void settle();
+    void getUp();
     void clearFace();
     void physics(float dt);
     void land(float impact);
@@ -212,6 +213,7 @@ private:
     bool known(const char* pattern) const;
     bool sayText(const char* pattern, sarge::Topic topic, sarge::Voice voice);
     bool nextBeat(bool first = false);
+    bool tallBeat() const;
     void hush();
     void speech(uint32_t stepMs);
     sarge::Topic ambientTopic();
