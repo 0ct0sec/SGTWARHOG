@@ -28,6 +28,9 @@ struct PigSprite {
 void drawPigSprite(Canvas& canvas, const PigSprite& sprite, uint32_t hueMs);
 // Authored pixels a look's headwear stands above the tops of his ears. Zero for a bare head.
 int headwearHeight(uint8_t cosmetic);
+// Authored pixels from the middle of his head out to the edge of what he wears above his ears:
+// the fedora's brim or the crown's outer point. Zero for a bare head.
+int headwearReach(uint8_t cosmetic);
 
 namespace sarge {
 // What a line is about. The companion asks for a topic and the pool supplies the wording.

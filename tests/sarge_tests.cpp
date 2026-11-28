@@ -864,6 +864,66 @@ void checkMarksClearHeadwear() {
     }
 }
 
+// The exclamation keeps clear of him while he hops under it: at a new network, at one close by,
+// at a tap that startles him and when a network wakes him. Its stem is two pixels across and ten
+// tall, with a dot two rows below. He stretches as he takes off, so the top of him rises further
+// than the hop alone. Over a bare head the mark starts high enough for that. In a fedora or a
+// crown it starts ahead of the brim or the outer point, where nothing comes up under it.
+void checkExclamationClearsHop() {
+    const uint16_t body = Classic.pig.body, spark = windowShade(Classic, body, WindowSpark);
+    const auto at = [](int x, int y) { return static_cast<size_t>(y) * Rig::W + x; };
+    for (const Gag routine : {Gag::Alert, Gag::AlertNear, Gag::PokeStartled, Gag::WakeStartled}) {
+        for (const uint8_t look : {0, 4, 6, 7}) {
+            int marks = 0;
+            for (uint32_t seed = 1; seed <= 8; ++seed) {
+                for (int wide = 0; wide < 2; ++wide) {
+                    Rig rig(seed);
+                    rig.model.selectedCosmetic = look;
+                    rig.width = wide ? WideW : NarrowW;
+                    rig.height = wide ? WideH : NarrowH;
+                    rig.run(9000 + 1400 * seed);
+                    rig.silence();
+                    rig.sarge.perform(Gag::None);
+                    if (routine == Gag::WakeStartled) {
+                        rig.sarge.perform(Gag::Doze);
+                        assert(rig.until(20000, [&] { return rig.sarge.asleep(); }));
+                        rig.silence();
+                    }
+                    rig.draw();
+                    const auto sky = rig.pixels;
+                    const auto fresh = [&](int x, int y) {
+                        return rig.inScene(x, y) && rig.pixels[at(x, y)] == spark && sky[at(x, y)] != spark;
+                    };
+                    rig.sarge.perform(routine);
+                    bool popped = false;
+                    // He is back on the ground inside 350 ms. The mark starts to fade at 675.
+                    for (int frames = 0; frames < 14 && !rig.sarge.speaking(); ++frames) {
+                        rig.frame();
+                        rig.draw();
+                        for (int y = Rig::Margin; y < Rig::Margin + rig.height - 14; ++y) {
+                            for (int x = Rig::Margin; x < Rig::Margin + rig.width - 1; ++x) {
+                                if (fresh(x - 1, y) || fresh(x, y - 1)) continue;
+                                int stem = 0;
+                                while (fresh(x, y + stem) && fresh(x + 1, y + stem)) ++stem;
+                                if (stem != 10 || !fresh(x, y + 12) || !fresh(x, y + 13) || fresh(x, y + 14)) continue;
+                                popped = true;
+                                // The whole mark is in the window, with two clear pixels either side
+                                // of it and under its dot.
+                                assert(y > Rig::Margin || look);
+                                for (int row = y; row < y + 16; ++row)
+                                    for (int column = x - 2; column < x + 4; ++column)
+                                        assert(!rig.inScene(column, row) || rig.pixels[at(column, row)] != body);
+                            }
+                        }
+                    }
+                    marks += popped;
+                }
+            }
+            assert(marks >= 12);
+        }
+    }
+}
+
 // The height each look's headwear is given is the height it is drawn at: the top of the look's
 // ink at native size, measured against the bare head's.
 void checkHeadwearHeight() {
@@ -885,6 +945,23 @@ void checkHeadwearHeight() {
     assert(bare > 30 && bare < Height);
     for (uint8_t look = 0; look < 8; ++look) assert(bare - top(look) == headwearHeight(look));
     assert(headwearHeight(4) == 20 && headwearHeight(6) == 23 && headwearHeight(7) == 23);
+    // How far it reaches from the middle of his head, in the rows above his ears. The wings of
+    // the ascended look are lower and wider.
+    const auto reach = [&](uint8_t look) {
+        canvas.clear();
+        PigSprite sprite;
+        sprite.x = Width / 2;
+        sprite.y = Height - 40;
+        sprite.cosmetic = look;
+        drawPigSprite(canvas, sprite, 0);
+        int far = 0;
+        for (int y = 0; y < bare; ++y)
+            for (int x = 0; x < Width; ++x)
+                if (canvas.readPixel(x, y) != Classic.background) far = std::max(far, x + 1 - Width / 2);
+        return far;
+    };
+    for (uint8_t look = 0; look < 8; ++look) assert(reach(look) == headwearReach(look));
+    assert(headwearReach(0) == 0 && headwearReach(4) == 27 && headwearReach(6) == 30);
 }
 
 // A one-row balloon leaves what he wears on his head in view. It sits above a fedora or a crown
@@ -1388,6 +1465,7 @@ int main() {
     checkEffectsInView();
     checkStarClearsHeadwear();
     checkMarksClearHeadwear();
+    checkExclamationClearsHop();
     checkHeadwearHeight();
     checkBalloonAboveHeadwear();
     checkTouch();

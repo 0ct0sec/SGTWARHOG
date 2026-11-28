@@ -1128,6 +1128,11 @@ void Sarge::emit(int kind) {
     // than keeps its 16 rows and their 8 of travel inside the window.
     const float worn = float(headwearHeight(cosmetic_)) * (2.0f / 3.0f) * scale;
     const float over = std::max(top, std::min(top + worn, float(viewHeight_ - GroundHeight) - 25.0f));
+    // The exclamation and the question mark start over his front ear. A fedora's brim and a
+    // crown's outer point stand there, and the hop that follows an exclamation would carry them
+    // up into the mark, so in headwear the two start six pixels ahead of it.
+    const float reach = float(headwearReach(cosmetic_)) * (2.0f / 3.0f);
+    const float brow = x_ + facing * (reach > 0.0f ? reach + 6.0f : 16.0f) * scale;
     const float snout = x_ + facing * 34.0f * scale;
     switch (kind) {
         case Dust:
@@ -1135,7 +1140,15 @@ void Sarge::emit(int kind) {
                 addMote(x_ + float(random(-16, 16)) * scale, feet + 1.0f, float(random(-26, 26)),
                         float(random(14, 34)), 380, ".", InkMuted, MoteBurst);
             break;
-        case Bang: addMote(x_ + facing * 16.0f * scale, over + 2.0f, 0, 70.0f, 900, "!", InkAccent, MotePop); break;
+        case Bang: {
+            // He hops as it appears, and from a doze he gets to his feet first. The strongest of
+            // those hops has brought his ears up 12 pixels by the time the mark has popped 5, so
+            // over a bare head it starts 10 above where they stand. Ahead of headwear nothing
+            // rises under it.
+            const float standing = feet + (y_ + 42.0f) * scale;
+            addMote(brow, worn > 0.0f ? over + 2.0f : standing + 10.0f * scale, 0, 70.0f, 900, "!", InkAccent, MotePop);
+            break;
+        }
         case Heart: addMote(x_ + facing * 10.0f * scale, over + 2.0f, facing * 6.0f, 22.0f, 1300, "\x03", InkAccent, MoteRise); break;
         case Note: addMote(x_ + facing * 22.0f * scale, top - 4.0f, facing * 9.0f, 20.0f, 1500, "\x0E", InkGold, MoteRise); break;
         case Stars:
@@ -1153,7 +1166,7 @@ void Sarge::emit(int kind) {
                         static_cast<uint16_t>(520 + i * 120), faceRight_ ? ")" : "(", InkIce, MoteStreak);
             break;
         case Dots: addMote(x_ + facing * 8.0f * scale, over + 2.0f, 0, 40.0f, 1200, "...", InkText, MotePop); break;
-        case Query: addMote(x_ + facing * 16.0f * scale, over + 2.0f, 0, 60.0f, 800, "?", InkGold, MotePop); break;
+        case Query: addMote(brow, over + 2.0f, 0, 60.0f, 800, "?", InkGold, MotePop); break;
         case Spinner: addMote(x_ + facing * 8.0f * scale, over + 9.0f, 0, 0, 1500, "|", InkText, MoteSpin); break;
         case Curse: addMote(x_, over + 2.0f, 0, 60.0f, 1100, "#@!", InkAccent, MotePop); break;
         case Achoo:

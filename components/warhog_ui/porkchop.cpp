@@ -195,5 +195,8 @@ void drawPigSprite(Canvas& c,const PigSprite& s,uint32_t hueMs) {
 }
 // His ears start at row 45. The fedora's crown starts at row 25 and the crown's middle point at 22.
 int headwearHeight(uint8_t cosmetic) { return cosmetic==4 ? 20 : cosmetic>=6 ? 23 : 0; }
+// The middle of his head is column 54. The fedora's brim ends at column 81 and the crown's
+// outer point at 84.
+int headwearReach(uint8_t cosmetic) { return cosmetic==4 ? 27 : cosmetic>=6 ? 30 : 0; }
 }
 // --- posed sprite end ---
