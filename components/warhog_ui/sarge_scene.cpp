@@ -721,8 +721,10 @@ void Sarge::drawBalloon(Canvas& canvas, int x, int y, int width, int height, con
     const auto& p = canvas.palette();
     Wrap block;
     int scale = 1;
-    // A short shout is lettered at double size.
-    if (voice_ == Voice::Shout && wrap(beat_, beatLength_, (width - 16) / 12, block) && block.rows <= 2) scale = 2;
+    // A short shout is lettered at double size. One such row fits over his head. Two only fit
+    // once he has sat down for them, so in a routine or on the move they keep the plain size.
+    if (voice_ == Voice::Shout && wrap(beat_, beatLength_, (width - 16) / 12, block) &&
+        (block.rows == 1 || (block.rows == 2 && seated_ && !standing_))) scale = 2;
     else if (!wrap(beat_, beatLength_, std::clamp((width - 12) / 6, 8, 26), block)) return;
     const int advance = 6 * scale, pitch = 9 * scale;
     const int w = block.columns * advance - scale + 8, h = block.rows * pitch - 2 * scale + 6;

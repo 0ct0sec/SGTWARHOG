@@ -616,6 +616,26 @@ void checkDelivery() {
         single |= beats.size() == 1;
     }
     assert(single);
+
+    // A raised voice takes two rows of double-size lettering only once he has sat down under
+    // them. In a routine he stands, so the same words keep the plain size and clear his ears.
+    const auto raise = [&] {
+        for (int attempt = 0; attempt < 4000; ++attempt)
+            if (rig.sarge.say(Topic::Salute) && !std::strncmp(rig.sarge.speech(), "PRESENT", 7)) return true;
+        return false;
+    };
+    rig.silence();
+    rig.sarge.perform(Gag::None);
+    assert(raise());
+    rig.run(800);
+    const int seated = rig.count(sheet);
+    rig.silence();
+    rig.sarge.perform(Gag::Salute);
+    rig.run(400);
+    assert(raise() && rig.sarge.gag() == Gag::Salute);
+    rig.run(800);
+    const int standing = rig.count(sheet);
+    assert(standing > 300 && seated > 2 * standing);
 }
 
 // What the operator does around him: a tap beside him, a cable, the scheme and the other window.
