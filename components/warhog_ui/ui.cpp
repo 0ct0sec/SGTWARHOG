@@ -309,16 +309,18 @@ void journalTotal(Canvas& c, int y, const char* title, uint32_t value, bool vali
     const int scale = std::strlen(label) > 7 ? 2 : 3;
     c.text(15, y + 12, label, valid ? colors.text : colors.secondary, scale);
 }
-void receipt(Canvas& c, int y, const char* title, uint32_t value, bool valid) {
+// One cell of the two-by-two upload table: a caption above its count.
+// Five digits fit at double size. A longer count uses the small font.
+void receipt(Canvas& c, int x, int y, const char* title, uint32_t value, bool valid,
+             bool flagged = false) {
     const auto& colors = c.palette();
-    c.text(172, y + 4, title, colors.secondary);
+    c.text(x, y, title, colors.secondary);
     char digits[16];
     number(digits, sizeof(digits), value);
     const char* label = valid ? digits : "--";
-    const int length = static_cast<int>(std::strlen(label));
-    const int scale = length > 5 ? 1 : 2;
-    c.text(308 - length * 6 * scale, y + (scale == 1 ? 4 : 0),
-           label, valid ? colors.text : colors.secondary, scale);
+    const int scale = std::strlen(label) > 5 ? 1 : 2;
+    const uint16_t ink = !valid ? colors.secondary : flagged ? colors.accent : colors.text;
+    c.text(x, y + (scale == 1 ? 15 : 11), label, ink, scale);
 }
 struct SyncControl {
     Action action;
@@ -336,12 +338,15 @@ void journal(Canvas& c, const Model& m) {
     journalTotal(c, 103, "MAPPED NETWORKS", m.geotagged, m.journalCountsValid);
     c.fillRect(166, 52, 146, 13, colors.panel);
     c.text(172, 55, "UPLOAD FILES", colors.secondary);
-    receipt(c, 68, "READY", m.queuedFiles, m.receiptCountsValid);
-    receipt(c, 85, "PROCESSING", m.processingFiles, m.receiptCountsValid);
-    receipt(c, 102, "REVIEW", m.reviewFiles, m.receiptCountsValid);
-    receipt(c, 119, "PROCESSED", m.uploadedFiles, m.receiptCountsValid);
-    if (m.storageReady && m.receiptCountsValid && m.reviewFiles)
-        drawBadge(c,312,135,"CHECK WIGLE HISTORY");
+    const bool review = m.storageReady && m.receiptCountsValid && m.reviewFiles;
+    receipt(c, 172, 70, "READY", m.queuedFiles, m.receiptCountsValid);
+    receipt(c, 245, 70, "PROCESSING", m.processingFiles, m.receiptCountsValid);
+    receipt(c, 172, 103, "REVIEW", m.reviewFiles, m.receiptCountsValid, review);
+    receipt(c, 245, 103, "PROCESSED", m.uploadedFiles, m.receiptCountsValid);
+    c.fillRect(166, 99, 146, 1, colors.edge);
+    c.fillRect(239, 70, 1, 25, colors.edge);
+    c.fillRect(239, 103, 1, 25, colors.edge);
+    if (review) drawBadge(c,312,135,"CHECK WIGLE HISTORY");
     caption(c,m,loading(m) ? loadCaption(m) : !m.storageReady ? storageFault(m) :
                 Caption{m.uploadStatus,sizeof(m.uploadStatus),false});
     button(c,Left,"EXPORT CSV",actionAvailable(Action::Export,m));

@@ -371,8 +371,9 @@ void inspectFrozenWaterfall() {
     const auto& p = ui::Classic;
     const auto earlier = render(s);
     expectMeasurement(earlier, "MARK", "2412.820", "-9", p);
-    expectLabel(earlier, 8, 177, "1 BURST AGO  MED -93.7 dBFS  +85 dB VS MED", p.secondary);
-    expectLabel(earlier, 8, 187, "AGC G38", p.muted);
+    // Both readout rows end left of the history steps, which start at x=176.
+    expectLabel(earlier, 8, 177, "1 BURST AGO  AGC G38", p.secondary);
+    expectLabel(earlier, 8, 187, "MED -93.7  +85 dB VS MED", p.secondary);
     expectLabel(earlier, 133, 39, "CLIP", p.onAccent, p.accent);
     assert(earlier[1 + 31 + 115 * ui::Width] == p.text);
     assert(earlier[1 + 294 + 115 * ui::Width] == p.text);

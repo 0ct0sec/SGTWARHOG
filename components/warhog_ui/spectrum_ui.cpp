@@ -15,7 +15,9 @@ constexpr int SweepX = 179, ExitX = 247, ExitH = 36, FootY = 200;
 constexpr int SweepBottom = 139, HighBandX = 84, PauseX = 160, TraceButtonX = 240;
 constexpr int StatusY = 185, SetupStatusY = 38;
 constexpr int OlderX = 176, NewerX = 247;
-constexpr int AutoPeakX = 258, AutoPeakY = 159, AutoPeakWidth = 54, AutoPeakHeight = 14;
+// AUTO PK fills the end of the readout strip. The history steps use both rows beneath it.
+constexpr int AutoPeakX = 258, AutoPeakY = 158, AutoPeakWidth = 58, AutoPeakHeight = 18;
+constexpr int BrowseY = 179;
 struct BandLimits { int minMHz, maxMHz; };
 constexpr BandLimits bandLimits(int centerMHz) {
     return centerMHz < 3000 ? BandLimits{2400, 2483} : BandLimits{5150, 5895};
@@ -396,17 +398,36 @@ void SpectrumUi::drawReadouts(Canvas& c) const {
             settings_.rateMHz * (double(bin) / settings_.fftSize - 0.5);
         measurement(c, "MARK", mhz, frame.dbfs[marker_], true);
         // Return to the strongest peak of the newest burst.
-        theme::drawButton(c, AutoPeakX, AutoPeakY, AutoPeakWidth, AutoPeakHeight, "AUTO PK", true, false, true);
+        theme::drawButton(c, AutoPeakX + 1, AutoPeakY + 1, AutoPeakWidth - 2, AutoPeakHeight - 2,
+                          "AUTO PK", true, false, true);
     } else if (frame.hasPeak) {
         measurement(c, "PEAK", settings_.centerMHz + frame.peakOffsetHz * 1e-6, frame.peakDbfs, false);
     } else emptyMeasurement(c, "NO MEASURABLE PEAK");
 
-    if (marker_ >= 0 && rows_) {
+    const char* mode = settings_.autoGain ? "AGC" : "FIX";
+    // Stepping through a frozen history: the readouts keep to the left of the two steps.
+    const bool browse = rows_ && frozen() && !iso_ && marker_ >= 0;
+    if (browse) {
         char age[20] = "LATEST";
         if (markerAge_)
             std::snprintf(age, sizeof(age), "%d BURST%s AGO", markerAge_, markerAge_ == 1 ? "" : "S");
-        std::snprintf(label, sizeof(label), "%s  MED %.1f dBFS  %+.0f dB VS MED",
-                      age, double(frame.medianDbfs), double(frame.dbfs[marker_]) - frame.medianDbfs);
+        std::snprintf(label, sizeof(label), "%s  %s G%u%s", age, mode, unsigned(frame.gainIndex),
+                      frame.gainChanged ? " VAR" : "");
+        c.text(theme::Margin, 177, label, p.secondary);
+        if (error_[0]) {
+            theme::drawMessage(c, StatusY, error_);
+            return;
+        }
+        std::snprintf(label, sizeof(label), "MED %.1f  %+.0f dB VS MED",
+                      double(frame.medianDbfs), double(frame.dbfs[marker_]) - frame.medianDbfs);
+        c.text(theme::Margin, 187, label, p.secondary);
+        button(c, OlderX, BrowseY, NewerX - OlderX, FootY - BrowseY, "OLDER", false, markerAge_ + 1 < rows_);
+        button(c, NewerX, BrowseY, Width - NewerX, FootY - BrowseY, "NEWER", false, markerAge_ > 0);
+        return;
+    }
+    if (marker_ >= 0 && rows_) {
+        std::snprintf(label, sizeof(label), "LATEST  MED %.1f dBFS  %+.0f dB VS MED",
+                      double(frame.medianDbfs), double(frame.dbfs[marker_]) - frame.medianDbfs);
         c.text(theme::Margin, 177, label, p.secondary);
     } else if (rows_) {
         std::snprintf(label, sizeof(label), "RBW %.1f kHz   BIN %.1f kHz", frame.rbwHz / 1000.0,
@@ -419,18 +440,10 @@ void SpectrumUi::drawReadouts(Canvas& c) const {
     }
     if (error_[0]) theme::drawMessage(c, StatusY, error_);
     else {
-        const char* mode = settings_.autoGain ? "AGC" : "FIX";
         if (rows_) {
-            const bool browse = frozen() && !iso_ && marker_ >= 0;
             std::snprintf(label, sizeof(label), "%s G%u%s   %d dB/DIV%s",
                           mode, unsigned(frame.gainIndex), frame.gainChanged ? " VAR" : "",
-                          -floorDb_ / 3, browse ? "" : iso_ ? "   1 BURST/RIDGE" : "   1 BURST/ROW");
-            if (browse) {
-                button(c, OlderX, StatusY - 1, NewerX - OlderX, FootY - StatusY + 1,
-                       "OLDER", false, markerAge_ + 1 < rows_);
-                button(c, NewerX, StatusY - 1, Width - NewerX, FootY - StatusY + 1,
-                       "NEWER", false, markerAge_ > 0);
-            }
+                          -floorDb_ / 3, iso_ ? "   1 BURST/RIDGE" : "   1 BURST/ROW");
         } else std::snprintf(label, sizeof(label), "%s   %d dB/DIV   1 BURST/%s", mode,
                              -floorDb_ / 3, iso_ ? "RIDGE" : "ROW");
         c.text(theme::Margin, 187, label, p.muted);
@@ -661,7 +674,7 @@ SpectrumAction SpectrumUi::touch(int x, int y) {
                 marker_ = x - X;
             }
         } else if (rows_ && frozen() && !iso_ && marker_ >= 0 && !error_[0] &&
-                   y >= StatusY - 1 && x >= OlderX) {
+                   y >= BrowseY && x >= OlderX) {
             markerAge_ = std::clamp(markerAge_ + (x < NewerX ? 1 : -1), 0, rows_ - 1);
         } else if (rows_ && marker_ >= 0 && x >= AutoPeakX && x < AutoPeakX + AutoPeakWidth &&
                    y >= AutoPeakY && y < AutoPeakY + AutoPeakHeight) {

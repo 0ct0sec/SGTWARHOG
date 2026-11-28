@@ -390,7 +390,9 @@ void SettingsEditor::render(Canvas& c) const {
         if (draft_.wifiNetworks.empty() || index_ == draft_.activeWifi) {
             c.fillRect(164,SwitchY,148,SwitchHeight,colors.panel);
             c.fillRect(164,SwitchY,3,SwitchHeight,colors.accent);
-            c.text(174,SwitchY+10,"SYNC NETWORK");
+            // The sync network cannot be switched off here. Say what the mark means.
+            c.text(174,SwitchY+4,"SYNC NETWORK");
+            c.text(174,SwitchY+16,"TIME SYNC AND UPLOADS",colors.secondary);
         } else switchRow(c,164,SwitchY,148,SwitchHeight,"USE FOR SYNC",selectProfile_);
         if (index_ < draft_.wifiNetworks.size()) {
             drawControlSurface(c,8,ForgetY,304,ForgetHeight,true,false);

@@ -823,16 +823,22 @@ int main() {
     // Unavailable receipt inventory is distinct from an honest zero.
     ui.setPage(Page::Journal); m.receiptCountsValid=false;
     ui.render(c,m,2100); const auto unknown=target;
-    for (int y : {68,85,102,119})
-        expectText(target,284,y,24,"--",Classic.secondary,Classic.background,2);
+    // Four cells of the upload table: a caption with its count beneath.
+    for (int x : {172,245}) for (int y : {81,114})
+        expectText(target,x,y,60,"--",Classic.secondary,Classic.background,2);
     m.receiptCountsValid=true; ui.render(c,m,2100); assert(target!=unknown);
     m.observations=m.geotagged=m.queuedFiles=UINT32_MAX;
     m.processingFiles=4000000001u; m.reviewFiles=4000000002u; m.uploadedFiles=4000000003u;
     ui.render(c,m,2100); assert(target.front()==0xBEEF && target.back()==0xBEEF);
-    expectText(target,248,72,60,"4294967295",Classic.text,Classic.background);
-    expectText(target,248,89,60,"4000000001",Classic.text,Classic.background);
-    expectText(target,248,106,60,"4000000002",Classic.text,Classic.background);
-    expectText(target,248,123,60,"4000000003",Classic.text,Classic.background);
+    // A ten-digit count fills its cell in the small font, clear of the divider at x=239.
+    expectText(target,172,85,66,"4294967295",Classic.text,Classic.background);
+    expectText(target,245,85,66,"4000000001",Classic.text,Classic.background);
+    expectText(target,172,118,66,"4000000002",Classic.text,Classic.background);
+    // With the card readable, a file awaiting review is marked like its reminder.
+    m.storageReady=true; ui.render(c,m,2100);
+    expectText(target,172,118,66,"4000000002",Classic.accent,Classic.background);
+    m.storageReady=false;
+    expectText(target,245,118,66,"4000000003",Classic.text,Classic.background);
     ui.setPage(Page::Avatar); ui.render(c,m,1000);
     assert(ui.touch(80,100,m)==Action::None); // visual-only companionship
     ui.render(c,m,1400);
