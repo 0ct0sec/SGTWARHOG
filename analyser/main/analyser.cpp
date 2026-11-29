@@ -376,6 +376,7 @@ extern "C" void app_main() {
             if (batteryPage.active()) batteryPage.render(canvas, battery.details, true, battery.status, battery.usbHost);
             else if (rawMode) {
                 raw.tracker.snapshot(clockMs(), raw.pose, raw.displayed);
+                raw.views.setReducedMotion(preferences.reducedMotion);
                 raw.views.renderRaw(canvas, raw.displayed, raw.error);
                 nextRawPaintMs = now + 80;
             }

@@ -102,29 +102,31 @@ void check(bool daylight) {
     assert(!equalArea(a, right, 206, 51, 106, 51));
 
     assert(!views.touch(276, 222, requested)); // RAD
+    s.poseFresh = true;
+    s.sectors[1].count = 0;
     views.render(c, s, list);
     const auto emptyRad = a;
-    s.poseFresh = true;
+    s.sectors[1].count = 4;
     s.sectors[1].yawDeg = 180;
     views.render(c, s, list);
-    assert(equalArea(a, emptyRad, 8, 51, 191, 111)); // rear reading only gets an out-of-fan cue
-    assert(!equalArea(a, emptyRad, 8, 164, 91, 11));
+    assert(equalArea(a, emptyRad, 8, 51, 213, 114)); // rear reading only gets an out-of-fan cue
+    assert(!equalArea(a, emptyRad, 8, 166, 150, 8));
     s.sectors[1].yawDeg = 0;
     views.render(c, s, list);
-    assert(!equalArea(a, emptyRad, 94, 118, 18, 20)); // measured contact dead ahead
+    assert(!equalArea(a, emptyRad, 107, 98, 16, 17)); // measured contact dead ahead
     const auto beforeTilt = a;
     s.pose.pitchDeg = 90;
     views.render(c, s, list);
-    assert(equalArea(a, beforeTilt, 8, 51, 191, 125)); // RAD is a plan view
+    assert(equalArea(a, beforeTilt, 8, 51, 213, 125)); // RAD is a plan view
     s.locked = true; s.bestSector = 1;
     views.render(c, s, list);
-    assert(!equalArea(a, beforeTilt, 94, 118, 18, 20));
+    assert(!equalArea(a, beforeTilt, 107, 98, 16, 17));
     s.sectors[1].yawDeg = -70;
     views.render(c, s, list);
-    assert(!equalArea(a, emptyRad, 53, 144, 24, 20));
+    assert(!equalArea(a, emptyRad, 55, 134, 18, 18));
     s.sectors[1].yawDeg = -70.1f;
     views.render(c, s, list);
-    assert(equalArea(a, emptyRad, 53, 144, 24, 20));
+    assert(equalArea(a, emptyRad, 55, 134, 18, 18));
     views.touch(105, 220, requested);
     views.render(c, s, list);
     assert(views.wantsTargets() && views.touch(12, 58, requested));
@@ -264,22 +266,38 @@ void fanPalette(bool daylight, bool raw) {
     plot.poseFresh = true;
     plot.pose = {true, 1, 0, 0, 5000};
     render();
-    assert(c.readPixel(104, 74) == p.accent); // outer arc
-    assert(c.readPixel(104, 98) == p.edge);   // interior scale
-    assert(c.readPixel(103, 168) == p.accent); // operator origin
-    for (int y = 51; y < 176; ++y) for (int x = 8; x < 199; ++x) {
+    assert(c.readPixel(114, 142) == p.accent); // expanding ping at t=200 ms
+    assert(c.readPixel(114, 124) == p.edge && c.readPixel(114, 125) == p.background); // dotted spoke
+    for (int y = 51; y < 176; ++y) for (int x = 8; x < 221; ++x) {
         const auto color = c.readPixel(x, y);
         assert(color == p.background || color == p.edge || color == p.accent || color == p.secondary);
     }
+    const auto ping = frame;
+    plot.pose.ms += 400;
+    render();
+    assert(!equalArea(frame, ping, 25, 76, 180, 80));
+    views.setReducedMotion(true); render();
+    assert(c.readPixel(114, 68) == p.accent); // fixed outer dotted bow
+    const auto still = frame;
+    plot.pose.ms += 400; render();
+    assert(equalArea(frame, still, 8, 51, 213, 125));
     plot.sectors[0] = {1, raw ? -30 : -45, 0, 0, 0};
     plot.sampleCount = 1;
     render();
-    assert(c.readPixel(100, 124) == p.accent);
-    assert(c.readPixel(103, 124) == p.text);
+    assert(c.readPixel(114, 104) == p.accent && c.readPixel(115, 105) == p.accent);
+    assert(c.readPixel(12, 66) == p.accent); // one real reading earns a leader and inverse tag
+    assert(c.readPixel(111, 101) != p.accent); // a single reading cannot earn the boxed cross
+    plot.bestSector = 0; plot.locked = true; render();
+    assert(c.readPixel(12, 66) == p.accent);   // inverse label
+    assert(c.readPixel(111, 101) == p.accent); // qualified square
+    assert(c.readPixel(114, 104) == p.text);
+    assert(!equalArea(frame, still, 80, 78, 33, 15)); // leader joins label to measured orientation
+    plot.bestSector = -1; plot.locked = false;
     plot.sectors[0].ageMs = (raw ? signal::RawFreshMs : signal::SignalFreshMs) + 1;
     render();
-    assert(c.readPixel(100, 124) == p.muted);
-    assert(c.readPixel(103, 124) == p.text);
+    assert(c.readPixel(114, 104) == p.muted); // retained observation shrinks to one pixel
+    assert(c.readPixel(115, 105) == p.background);
+    assert(c.readPixel(12, 66) == p.background); // stale-only unqualified observation loses its tag
 }
 }
 

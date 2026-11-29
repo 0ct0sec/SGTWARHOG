@@ -592,6 +592,7 @@ void uiTask(void *) {
                                       ui::actionAvailable(ui::Action::OpenRawVision, snapshot);
             const char *launchNotice = snapshot.noticeVisible && strncmp(snapshot.status, "I/Q ", 4) == 0
                 ? snapshot.status : nullptr;
+            signalView.setReducedMotion(reducedMotion);
             signalView.render(canvas, signalSnapshot, targetList, rawAvailable, launchNotice);
         } else if (batteryPage.active()) {
             canvas.setDaylight(daylight);

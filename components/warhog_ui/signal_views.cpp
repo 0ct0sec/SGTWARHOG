@@ -42,58 +42,119 @@ int inkLevel(int db, uint32_t ageMs, Units units) {
     return std::clamp(8 + strength(db, units) / 10 - int(ageMs / 5000), 3, 15);
 }
 
-bool drawRad(Canvas& c, const signal::DirectionPlot& s, Units units) {
+constexpr int RadX = 8, RadY = 51, RadW = 213, RadH = 125;
+constexpr int RadCx = RadX + RadW / 2, RadOrigin = RadY + RadH - 16;
+constexpr int RadRadius = 92;
+
+struct RadPoint { int x, y; };
+
+RadPoint radialPoint(float angleDeg, int radius) {
+    const float angle = angleDeg * Radians;
+    return {RadCx + int(std::lround(radius * std::sin(angle))),
+            RadOrigin - int(std::lround(radius * std::cos(angle)))};
+}
+
+void dottedRay(Canvas& c, RadPoint end, uint16_t ink) {
+    const int dx = end.x - RadCx, dy = end.y - RadOrigin;
+    const int steps = std::max(std::abs(dx), std::abs(dy));
+    for (int d = 0; d <= steps; d += 4)
+        c.drawPixel(RadCx + dx * d / steps, RadOrigin + dy * d / steps, ink);
+}
+
+void drawRadGraticule(Canvas& c, const signal::DirectionPlot& s, Units units, bool reducedMotion) {
     const auto& p = c.palette();
-    constexpr int originY = PlotY + PlotH - 8, outer = 94, halfAngle = 70;
-    struct Ray { float side, forward; };
-    static const auto rays = [] {
-        std::array<Ray, 29> result{};
-        for (int i = 0; i < int(result.size()); ++i) {
-            const float a = (i * 5 - halfAngle) * Radians;
-            result[i] = {std::sin(a), std::cos(a)};
-        }
-        return result;
-    }();
-    for (int r : {23, 47, 70, outer}) {
-        int x0 = 0, y0 = 0;
-        for (unsigned i = 0; i < rays.size(); ++i) {
-            const int x = CenterX + int(std::lround(r * rays[i].side));
-            const int y = originY - int(std::lround(r * rays[i].forward));
-            if (i) c.drawLine(x0, y0, x, y, r == outer ? p.accent : p.edge);
-            x0 = x; y0 = y;
+    // Pancetta's Geiger scope: five dotted spokes, two broken bows and
+    // a 1.2-second expanding ping. The ping is a display reference only.
+    for (int a = -60; a <= 60; a += 30) dottedRay(c, radialPoint(float(a), RadRadius), p.edge);
+    for (int radius : {RadRadius / 3, 2 * RadRadius / 3}) {
+        for (int a = -72; a <= 72; a += 12) {
+            const auto point = radialPoint(float(a), radius);
+            c.drawPixel(point.x, point.y, p.edge);
         }
     }
-    for (unsigned i = 0; i < rays.size(); i += 7)
-        c.drawLine(CenterX, originY, CenterX + int(std::lround(outer * rays[i].side)),
-                   originY - int(std::lround(outer * rays[i].forward)), p.edge);
-    c.fillRect(CenterX - 3, originY - 1, 7, 3, p.accent);
-    c.text(PlotX + 5, PlotY + 4, "FWD FAN", p.secondary);
-    c.text(PlotX + PlotW - 46, PlotY + 4, "+/-70", p.secondary);
-    int peakX = -1, peakY = -1;
-    unsigned shown = 0, outside = 0;
+    if (s.poseFresh) {
+        const int radius = reducedMotion ? RadRadius :
+            4 + int((s.pose.ms % 1200) * (RadRadius - 4) / 1200);
+        for (int a = -78; a <= 78; a += 6) {
+            const auto point = radialPoint(float(a), radius);
+            c.drawPixel(point.x, point.y, p.accent);
+        }
+    }
+    const char* scope = units == Units::Rssi ? "WIFI" : "RAW I/Q";
+    c.text(RadX + 5, RadY + 5, scope, p.accent);
+    for (int x = RadX + 8 + int(std::strlen(scope)) * 6; x < RadX + RadW - 4; x += 3)
+        c.drawPixel(x, RadY + 6, p.edge);
+    const int mid = (RadY + RadOrigin) / 2;
+    c.text(RadX + 4, mid - 3, "<", p.accent);
+    c.text(RadX + RadW - 9, mid - 3, ">", p.accent);
+    c.text(RadCx - 2, RadOrigin - 1, s.poseFresh ? "^" : "?", p.accent);
+}
+
+void radarCallout(Canvas& c, RadPoint point, int yaw, int peak, Units units, bool old) {
+    const auto& p = c.palette();
+    char tag[30];
+    std::snprintf(tag, sizeof(tag), "%s%s %+d  %d %s", old ? "OLD " : "",
+                  units == Units::Rssi ? "RX" : "IQ", yaw, peak, units == Units::Rssi ? "dBm" : "dBFS");
+    const int w = 6 + 6 * int(std::strlen(tag));
+    const int x = point.x < RadCx ? RadX + RadW - w - 4 : RadX + 4;
+    const int y = RadY + 15;
+    const int attach = std::clamp(point.x, x + 1, x + w - 2);
+    c.drawLine(attach, y + 9, point.x, point.y, p.accent);
+    c.fillRect(x, y, w, 10, p.accent);
+    c.text(x + 3, y + 1, tag, p.onAccent);
+}
+
+bool drawRad(Canvas& c, const signal::DirectionPlot& s, Units units, bool reducedMotion) {
+    const auto& p = c.palette();
+    c.fillRect(RadX, RadY, RadW, RadH, p.background);
+    c.drawRect(RadX, RadY, RadW, RadH, p.edge);
+    drawRadGraticule(c, s, units, reducedMotion);
+    RadPoint tagged{};
+    const signal::Sector* contact = nullptr;
+    int taggedYaw = 0;
+    unsigned outside = 0, shown = 0;
+    bool taggedLock = false;
+    const auto freshMs = units == Units::Rssi ? signal::SignalFreshMs : signal::RawFreshMs;
     if (s.poseFresh) for (unsigned i = 0; i < s.sectors.size(); ++i) {
         const auto& v = s.sectors[i];
         if (!v.count) continue;
         const float bearing = std::remainder(v.yawDeg - s.pose.yawDeg, 360.f);
-        if (std::abs(bearing) > halfAngle) { ++outside; continue; }
-        const float angle = bearing * Radians;
-        const float radius = 91.f - 70.f * strength(v.peakDb, units) / 75.f;
-        const int x = CenterX + int(std::lround(radius * std::sin(angle)));
-        const int y = originY - int(std::lround(radius * std::cos(angle)));
-        const auto freshMs = units == Units::Rssi ? signal::SignalFreshMs : signal::RawFreshMs;
-        const auto echo = v.ageMs <= freshMs ? p.accent : p.muted;
-        c.fillRect(x - 4, y - 1, 9, 3, echo);
-        c.fillRect(x - 2, y - 2, 5, 5, echo);
-        c.fillRect(x - 1, y - 1, 3, 3, p.text);
+        if (std::abs(bearing) > 70.f) { ++outside; continue; }
+        // Signal strength controls unitless display depth. The radius is the
+        // square-root projection used by the Geiger fan.
+        const float depth = 1.f - 0.98f * strength(v.peakDb, units) / 75.f;
+        const auto point = radialPoint(bearing, 4 + int(std::lround((RadRadius - 4) * std::sqrt(depth))));
         ++shown;
-        if (s.locked && int(i) == s.bestSector) { peakX = x; peakY = y; }
+        const bool lock = s.locked && int(i) == s.bestSector;
+        const bool fresh = v.ageMs <= freshMs;
+        // A single listen can label the pose where we heard it. Only a
+        // qualified sweep earns the larger boxed cross.
+        if (lock || (!taggedLock && fresh && (!contact || v.peakDb > contact->peakDb ||
+                   (v.peakDb == contact->peakDb && v.ageMs < contact->ageMs)))) {
+            contact = &v;
+            tagged = point;
+            taggedYaw = int(std::lround(bearing));
+            taggedLock = lock;
+        }
+        if (fresh) {
+            if (v.count > 1) c.drawRect(point.x - 2, point.y - 2, 5, 5, p.accent);
+            c.fillRect(point.x, point.y, 2, 2, p.accent);
+        } else c.drawPixel(point.x, point.y, p.muted);
     }
-    if (peakX >= 0) cross(c, peakX, peakY, p.text);
-    if (outside) {
-        char label[28];
-        std::snprintf(label, sizeof(label), "%u OUT OF FAN", outside);
-        c.text(PlotX + 4, originY - 2, label, p.secondary);
+    if (contact) {
+        const bool old = contact->ageMs > freshMs;
+        radarCallout(c, tagged, taggedYaw, contact->peakDb, units, old);
+        if (taggedLock) {
+            const auto ink = old ? p.muted : p.accent;
+            c.drawRect(tagged.x - 3, tagged.y - 3, 7, 7, ink);
+            c.fillRect(tagged.x - 1, tagged.y - 1, 3, 3, p.text);
+            cross(c, tagged.x, tagged.y, ink);
+        }
     }
+    char status[40];
+    std::snprintf(status, sizeof(status), "%u READ%s   %u OUT OF FAN", s.sampleCount,
+                  s.sampleCount == 1 ? "" : "S", outside);
+    c.text(RadX + 4, RadY + RadH - 10, status, p.secondary);
     return shown != 0;
 }
 
@@ -189,14 +250,48 @@ void drawEvidence(Canvas& c, const signal::Snapshot& s) {
     c.text(left, 162, text, p.secondary);
 }
 
-bool drawSpatial(Canvas& c, const signal::DirectionPlot& s, bool radar, Units units) {
+// The donor's wide layout puts a boxed instrument stack beside the scope.
+// Keep the source units and the selected receiver's actual trace in that stack.
+void drawRadStack(Canvas& c, const signal::DirectionPlot& s, const char* reading,
+                  const char* receiver, bool measured, bool fresh, uint64_t ageMs,
+                  const int8_t* values, unsigned count, unsigned capacity, Units units) {
+    constexpr int left = 229, right = 306;
     const auto& p = c.palette();
+    c.drawRect(225, RadY, 87, RadH, p.edge);
+    char label[40];
+    c.text(left, 55, units == Units::Rssi ? "BEACON RSSI" : "AC BURST PWR", p.secondary);
+    c.text(left, 66, reading, fresh ? p.text : p.muted);
+    c.text(left, 77, receiver, p.secondary);
+    if (!measured) std::snprintf(label, sizeof(label), "AGE --");
+    else if (ageMs < 1000) std::snprintf(label, sizeof(label), "AGE %ums", unsigned(ageMs));
+    else std::snprintf(label, sizeof(label), "AGE %us", unsigned(std::min<uint64_t>(99999, ageMs / 1000)));
+    c.text(left, 88, label, p.secondary);
+    std::snprintf(label, sizeof(label), "SEC %u/12", s.occupiedSectors);
+    c.text(left, 99, label, p.secondary);
+    std::snprintf(label, sizeof(label), "ARC %u DEG", s.coverageDeg);
+    c.text(left, 110, label, p.secondary);
+    c.text(left, 126, units == Units::Rssi ? "RSSI HISTORY" : "FFT -90..0", p.secondary);
+    constexpr int top = 139, bottom = 166;
+    c.drawRect(left, top, right - left + 1, bottom - top + 1, p.edge);
+    int lastX = 0, lastY = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        const int x = left + 1 + (capacity - count + i) * (right - left - 2) / (capacity - 1);
+        const int db = strength(values[i], units);
+        const int y = bottom - 1 - db * (bottom - top - 2) / 75;
+        if (i) c.drawLine(lastX, lastY, x, y, fresh ? p.accent : p.muted);
+        else c.drawPixel(x, y, fresh ? p.accent : p.muted);
+        lastX = x; lastY = y;
+    }
+}
+
+bool drawSpatial(Canvas& c, const signal::DirectionPlot& s, bool radar, Units units, bool reducedMotion) {
+    const auto& p = c.palette();
+    if (radar) return drawRad(c, s, units, reducedMotion);
     c.fillRect(PlotX, PlotY, PlotW, PlotH, p.background);
-    bool visible = true;
+    bool visible;
     {
         Clipped clip(c, PlotX + 1, PlotY + 1, PlotW - 2, PlotH - 2);
-        if (radar) visible = drawRad(c, s, units);
-        else visible = drawThru(c, s, units);
+        visible = drawThru(c, s, units);
     }
     c.drawRect(PlotX, PlotY, PlotW, PlotH, p.edge);
     return visible;
@@ -217,7 +312,7 @@ void drawPlotFooter(Canvas& c, bool radar, bool raw) {
     theme::drawRail(c, Footer, rail, 4);
 }
 
-void drawPlots(Canvas& c, const signal::Snapshot& s, bool radar, bool rawAvailable, const char* notice) {
+void drawPlots(Canvas& c, const signal::Snapshot& s, bool radar, bool rawAvailable, const char* notice, bool reducedMotion) {
     const auto& p = c.palette();
     theme::drawHeading(c, radar ? "RAD" : "THRU");
     if (s.hasTarget) {
@@ -229,8 +324,17 @@ void drawPlots(Canvas& c, const signal::Snapshot& s, bool radar, bool rawAvailab
     if (rawAvailable) {
         theme::drawButton(c, RawX, RawY, RawW, RawH, "CHANNEL I/Q", true, false, true);
     }
-    const bool visible = drawSpatial(c, s, radar, Units::Rssi);
-    drawEvidence(c, s);
+    const bool visible = drawSpatial(c, s, radar, Units::Rssi, reducedMotion);
+    if (radar) {
+        char reading[24] = "-- dBm", receiver[24] = "CH --";
+        if (s.hasTarget) {
+            std::snprintf(reading, sizeof(reading), "%d dBm", int(s.target.rssi));
+            std::snprintf(receiver, sizeof(receiver), "CH %u", unsigned(s.target.channel));
+        }
+        drawRadStack(c, s, reading, receiver, s.hasTarget, s.hasTarget && s.targetAgeMs <= signal::SignalFreshMs,
+                     s.targetAgeMs, s.trend.data(), std::min<unsigned>(s.trendCount, s.trend.size()),
+                     s.trend.size(), Units::Rssi);
+    } else drawEvidence(c, s);
     const char* state = !s.hasTarget ? "PICK A NETWORK IN TARGETS" :
         !s.poseFresh ? "HOLD STILL / FIRST ZERO FLAT, SCREEN UP FOR 1 SEC" :
         orientationCue(s, visible);
@@ -384,7 +488,7 @@ void SignalViews::render(Canvas& c, const signal::Snapshot& s, const signal::Tar
     topRail(c, s, wantsTargets(), automatic_);
     shownChannel_ = !wantsTargets() && rawAvailable && s.hasTarget ? s.target.channel : 0;
     if (wantsTargets()) drawTargets(c, s, list);
-    else drawPlots(c, s, view_ == View::Rad, shownChannel_ != 0, notice);
+    else drawPlots(c, s, view_ == View::Rad, shownChannel_ != 0, notice, reducedMotion_);
 }
 
 void SignalViews::renderRaw(Canvas& c, const signal::RawSnapshot& s, const char* captureError) {
@@ -400,8 +504,16 @@ void SignalViews::renderRaw(Canvas& c, const signal::RawSnapshot& s, const char*
     if (s.hasBurst) std::snprintf(label, sizeof(label), "%d MHz SPAN   GAIN %u", s.rateMHz, unsigned(s.gainIndex));
     else std::snprintf(label, sizeof(label), "%d MHz SPAN", s.rateMHz);
     c.text(80, 37, label, p.secondary);
-    const bool visible = drawSpatial(c, s, radar, Units::Dbfs);
-    drawRawEvidence(c, s);
+    const bool visible = drawSpatial(c, s, radar, Units::Dbfs, reducedMotion_);
+    if (radar) {
+        char reading[24] = "-- dBFS", receiver[24] = "FFT PK --";
+        if (s.hasBurst) {
+            std::snprintf(reading, sizeof(reading), "%.0f dBFS", double(s.acDbfs));
+            std::snprintf(receiver, sizeof(receiver), "PK %.0f dBFS", double(s.peakDbfs));
+        }
+        drawRadStack(c, s, reading, receiver, s.hasBurst, s.fresh, s.ageMs, s.fft.data(),
+                     s.hasBurst ? s.fft.size() : 0, s.fft.size(), Units::Dbfs);
+    } else drawRawEvidence(c, s);
     const char* cue = !s.hasBurst ? "WAITING FOR FIRST RAW I/Q BURST" :
         !s.fresh ? "LAST BURST HELD / WAITING FOR NEW I/Q" :
         s.clipped ? "CLIPPED BURST / SPATIAL SAMPLE SKIPPED" :
