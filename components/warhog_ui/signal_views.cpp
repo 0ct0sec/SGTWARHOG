@@ -232,7 +232,7 @@ void drawPlots(Canvas& c, const signal::Snapshot& s, bool radar, bool rawAvailab
     const bool visible = drawSpatial(c, s, radar, Units::Rssi);
     drawEvidence(c, s);
     const char* state = !s.hasTarget ? "PICK A NETWORK IN TARGETS" :
-        !s.poseFresh ? "HOLD STILL FOR GYRO / RSSI HISTORY AVAILABLE" :
+        !s.poseFresh ? "HOLD STILL / FIRST ZERO FLAT, SCREEN UP FOR 1 SEC" :
         orientationCue(s, visible);
     if (notice && *notice) theme::drawMessage(c, 178, notice);
     else c.text(8, 180, state, p.text);
@@ -406,7 +406,7 @@ void SignalViews::renderRaw(Canvas& c, const signal::RawSnapshot& s, const char*
         !s.fresh ? "LAST BURST HELD / WAITING FOR NEW I/Q" :
         s.clipped ? "CLIPPED BURST / SPATIAL SAMPLE SKIPPED" :
         s.gainChanged ? "GAIN CHANGED IN BURST / SPATIAL SAMPLE SKIPPED" :
-        !s.poseFresh ? "HOLD STILL FOR GYRO / BURST FFT AVAILABLE" : orientationCue(s, visible);
+        !s.poseFresh ? "HOLD STILL / FIRST ZERO FLAT, SCREEN UP FOR 1 SEC" : orientationCue(s, visible);
     if (captureError && *captureError) theme::drawMessage(c, 178, captureError);
     else c.text(8, 180, cue, p.text);
     drawPlotFooter(c, radar, true);

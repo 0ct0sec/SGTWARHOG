@@ -498,43 +498,97 @@ static void pose_contracts(void) {
     fake_imu_registers[0x2e] = 3;
     imu_i16(0x39, -8192); /* Back-mounted sensor, screen horizontal. */
     imu_i16(0x3f, 64);    /* Constant +1 degree/s zero offset. */
-    for (unsigned ms = 1040; ms < 1720; ms += 40) assert(!imu_tick(ms).valid);
-    pose = imu_tick(1720);
+    const unsigned ready = 2040, turned = ready + 1000;
+    for (unsigned ms = 1040; ms < ready; ms += 40) assert(!imu_tick(ms).valid);
+    pose = imu_tick(ready);
     assert(pose.valid && pose.yaw_deg == 0 && pose.incline_deg < 0.01f);
     imu_i16(0x3f, 91*64);
-    for (unsigned ms = 1760; ms <= 2720; ms += 40) pose = imu_tick(ms);
-    assert(fabsf(pose.yaw_deg - 90) < 0.02f && pose.sample_ms == 2720);
+    for (unsigned ms = ready + 40; ms <= turned; ms += 40) pose = imu_tick(ms);
+    assert(fabsf(pose.yaw_deg - 90) < 0.02f && pose.sample_ms == turned);
     fake_imu_registers[0x2e] = 1; /* Accel-only availability. */
-    assert(imu_tick(2760).sample_ms == 2720);
+    assert(imu_tick(turned + 40).sample_ms == turned);
     fake_imu_registers[0x2e] = 3;
     fake_imu_torn_read = true;
-    assert(imu_tick(2800).sample_ms == 2720);
+    assert(imu_tick(turned + 80).sample_ms == turned);
     fake_imu_torn_read = false;
     fake_mutex_busy = true;
-    assert(imu_tick(2960).valid && !imu_tick(3000).valid);
+    assert(imu_tick(turned + 240).valid && !imu_tick(turned + 280).valid);
     fake_mutex_busy = false;
-    assert(!imu_tick(3040).valid); /* Still rotating, cannot establish a bias. */
+    assert(!imu_tick(turned + 320).valid); /* Still rotating, cannot establish a bias. */
     assert(warhog_board_stop_pose() == ESP_OK && fake_imu_registers[8] == 0);
 
     /* Upright, the horizontal sensor axis is now vertical in the world. */
     imu_i16(0x39, 0); imu_i16(0x35, 8192); imu_i16(0x3f, 0);
-    for (unsigned ms = 4000; ms <= 4720; ms += 40) pose = imu_tick(ms);
+    const unsigned upright = 5040, rotated = upright + 1000;
+    for (unsigned ms = 4000; ms <= upright; ms += 40) pose = imu_tick(ms);
     assert(pose.valid && pose.yaw_deg == 0 && fabsf(pose.incline_deg - 90) < 0.01f);
     imu_i16(0x3b, 100*64);
-    for (unsigned ms = 4760; ms <= 5720; ms += 40) pose = imu_tick(ms);
+    for (unsigned ms = upright + 40; ms <= rotated; ms += 40) pose = imu_tick(ms);
     assert(fabsf(pose.yaw_deg - 260) < 0.02f);
     /* Repeated sensor timestamps do not refresh or integrate pose. */
-    assert(warhog_board_sample_pose(5800, &pose) == ESP_OK && pose.sample_ms == 5720);
-    assert(warhog_board_sample_pose(6000, &pose) == ESP_OK && !pose.valid);
-    assert(warhog_board_sample_pose(6800, &pose) == ESP_ERR_TIMEOUT && !pose.valid);
-    assert(!imu_tick(7800).valid);
+    assert(warhog_board_sample_pose(rotated + 80, &pose) == ESP_OK && pose.sample_ms == rotated);
+    assert(warhog_board_sample_pose(rotated + 280, &pose) == ESP_OK && !pose.valid);
+    assert(warhog_board_sample_pose(rotated + 1080, &pose) == ESP_ERR_TIMEOUT && !pose.valid);
+    assert(!imu_tick(8160).valid);
     fake_imu_read_result = ESP_FAIL;
-    assert(warhog_board_sample_pose(8000, &pose) == ESP_FAIL && !pose.valid);
+    assert(warhog_board_sample_pose(8400, &pose) == ESP_FAIL && !pose.valid);
     fake_imu_read_result = ESP_OK;
     fake_imu_fail_write = 8;
     assert(warhog_board_stop_pose() == ESP_FAIL);
     fake_imu_fail_write = 0;
     assert(warhog_board_stop_pose() == ESP_OK && fake_imu_registers[8] == 0);
+}
+
+static void pose_zero_rate_contracts(void) {
+    /* Six raw channels from this board while moving and then resting face up. */
+    const int moving[][6] = {
+        {720,-2153,-7588,221,582,-100}, {544,-2064,-7337,780,267,-8},
+        {88,-2146,-7199,-1395,478,-62}, {281,-2140,-7231,1130,754,33},
+        {239,-2110,-7633,395,232,13}, {520,-2143,-8027,455,179,-162},
+        {928,-1619,-7560,2208,-974,-914}, {24,-1663,-7045,-649,792,691}
+    };
+    const int resting[][6] = {
+        {192,307,-7942,651,396,-49}, {196,310,-7937,648,398,-44},
+        {202,303,-7941,650,398,-46}, {201,308,-7939,651,397,-43},
+        {194,308,-7941,652,391,-46}, {195,305,-7938,652,396,-42},
+        {198,314,-7948,660,396,-44}, {194,316,-7943,655,390,-46}
+    };
+    memset(&tracking, 0, sizeof(tracking));
+    previous_bias = (vector_t){0};
+    unsigned ms = 0;
+    for (unsigned i = 0; i < 96; ++i) {
+        const int* xyz = i < 48 ? moving[i % 8] : resting[i % 8];
+        vector_t a = {xyz[0]/8192.f, xyz[1]/8192.f, xyz[2]/8192.f};
+        vector_t g = {xyz[3]/64.f, xyz[4]/64.f, xyz[5]/64.f};
+        update_pose(a, g, ms += 40, 0.04f);
+        if (i < 68) assert(!tracking.value.valid);
+    }
+    assert(tracking.value.valid && tracking.value.incline_deg < 4);
+    assert(fabsf(tracking.bias.x - 10.2f) < 0.1f && fabsf(tracking.bias.y - 6.2f) < 0.1f);
+    assert(fabsf(remainderf(tracking.value.yaw_deg, 360)) < 0.1f);
+
+    const vector_t bias = previous_bias;
+    memset(&tracking, 0, sizeof(tracking));
+    for (unsigned i = 0; i < 32; ++i) {
+        // A steady pan looks stable to the accelerometer, including upright.
+        update_pose((vector_t){1,0,0}, add(bias, (vector_t){8,0,0}), ms += 40, 0.04f);
+        assert(!tracking.value.valid);
+    }
+    for (unsigned i = 0; i < 32; ++i)
+        update_pose((vector_t){1,0,0}, bias, ms += 40, 0.04f);
+    assert(tracking.value.valid && fabsf(tracking.value.incline_deg - 90) < 0.01f);
+
+    memset(&tracking, 0, sizeof(tracking));
+    previous_bias = (vector_t){0};
+    for (unsigned i = 0; i < 32; ++i) {
+        update_pose((vector_t){0,0,-1}, (vector_t){0,0,8}, ms += 40, 0.04f);
+        assert(!tracking.value.valid);
+    }
+    for (unsigned i = 0; i < 32; ++i) {
+        const float tilt = i * (0.04f * 8 / 57.29578f);
+        update_pose((vector_t){sinf(tilt),0,-cosf(tilt)}, (vector_t){0,8,0}, ms += 40, 0.04f);
+        assert(!tracking.value.valid);
+    }
 }
 
 int main(void) {
@@ -548,6 +602,7 @@ int main(void) {
     battery_gauge_contracts();
     battery_filter_settles();
     pose_contracts();
+    pose_zero_rate_contracts();
     puts("Board transport, display power, battery and IMU pose contracts passed");
     return 0;
 }

@@ -8,7 +8,7 @@
 enum {
     QMI_ADDRESS = 0x6b, WHO_AM_I = 0x00, CTRL1 = 0x02, CTRL2 = 0x03,
     CTRL3 = 0x04, CTRL7 = 0x08, STATUS0 = 0x2e, TIMESTAMP_L = 0x30,
-    TIMEOUT_MS = 20, SETTLE_MS = 120, MAX_GAP_MS = 250, RETRY_MS = 1000
+    TIMEOUT_MS = 20, SETTLE_MS = 210, MAX_GAP_MS = 250, RETRY_MS = 1000
 };
 
 typedef struct { float x, y, z; } vector_t;
@@ -19,6 +19,9 @@ static uint64_t started_ms, failed_ms, last_conversion_ms;
 static bool have_counter;
 static uint32_t last_counter;
 static esp_err_t last_error;
+// A bias proven while flat can be reused for stillness checks in any posture
+// within this boot. The relative turn and gravity estimate reset on every gap.
+static vector_t previous_bias;
 static struct {
     bool sampled;
     unsigned bias_samples;
@@ -52,21 +55,32 @@ static void update_pose(vector_t accel, vector_t gyro, uint64_t now_ms, float dt
     if (!tracking.value.valid) {
         /* Bias comes only from a continuous still interval at approximately
          * 1 g. An interrupted interval starts over in the new orientation. */
-        if (accel_norm < 0.94f || accel_norm > 1.06f || dot(gyro, gyro) > 16.0f) {
+        if (accel_norm < 0.85f || accel_norm > 1.15f) {
             tracking.bias_samples = 0;
             return;
         }
         vector_t up = scale(accel, 1.0f / accel_norm);
-        if (!tracking.bias_samples || dot(up, tracking.up) < 0.999f) {
+        vector_t corrected = add(gyro, scale(previous_bias, -1));
+        // Gravity constrains changing tilt. Rotation around gravity leaves
+        // it unchanged, so bound that component separately. A flat start
+        // permits large transverse sensor offsets without learning a pan.
+        if (dot(corrected, corrected) > 16.0f*16.0f || fabsf(dot(corrected, up)) > 3.0f) {
+            tracking.bias_samples = 0;
+            return;
+        }
+        vector_t deviation = add(gyro, scale(tracking.bias, -1));
+        if (!tracking.bias_samples || dot(up, tracking.up) < 0.9997f ||
+            dot(deviation, deviation) > 0.8f*0.8f) {
             tracking.up = up;
             tracking.still_since_ms = now_ms;
-            tracking.bias_samples = 0;
-            tracking.bias = (vector_t){0};
+            tracking.bias_samples = 1;
+            tracking.bias = gyro;
+            return;
         }
         ++tracking.bias_samples;
-        tracking.bias = add(tracking.bias, gyro);
-        if (tracking.bias_samples < 12 || now_ms - tracking.still_since_ms < 600) return;
-        tracking.bias = scale(tracking.bias, 1.0f / tracking.bias_samples);
+        tracking.bias = add(tracking.bias, scale(deviation, 1.0f / tracking.bias_samples));
+        if (tracking.bias_samples < 16 || now_ms - tracking.still_since_ms < 800) return;
+        previous_bias = tracking.bias;
         tracking.value.valid = true;
     } else {
         gyro = add(gyro, scale(tracking.bias, -1));
@@ -122,7 +136,7 @@ static esp_err_t configure(i2c_master_bus_handle_t bus)
     needs_stop = true;
     const uint8_t setup[][2] = {
         {CTRL7, 0x00}, {CTRL1, 0x40}, /* sensors off, little endian, address auto-increment */
-        {CTRL2, 0x17}, {CTRL3, 0x57}, /* ±4 g, ±512 degrees/s, both at 62.5 Hz */
+        {CTRL2, 0x17}, {CTRL3, 0x57}, /* ±4 g, ±512 degrees/s, matched ODR code 7 */
         {CTRL7, 0x03}                /* accelerometer and gyro enabled */
     };
     for (size_t i = 0; i < sizeof(setup)/sizeof(setup[0]); ++i) {
