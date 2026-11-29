@@ -80,7 +80,7 @@ groups = {
     'urboarOS startup': ['boot-wardrive', 'boot-spectrum', 'boot-wardrive-fault', 'boot-spectrum-fault', 'urboar-chew'],
     'Main screens': ['survey', 'avatar', 'journal', 'settings'],
     'Battery': ['battery-log', 'battery-review'],
-    'Survey and journal': ['first-boot', 'survey-notice', 'survey-working', 'paused', 'syncing',
+    'Survey and journal': ['first-boot', 'survey-quiet', 'survey-notice', 'survey-working', 'paused', 'syncing',
                            'survey-unchanged', 'survey-ascended', 'survey-no-analyser',
                            'survey-sd-error', 'survey-radio-error', 'survey-retrying',
                            'journal-notice', 'journal-loading', 'journal-exporting',

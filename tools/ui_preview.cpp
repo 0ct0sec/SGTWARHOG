@@ -263,6 +263,13 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     std::strcpy(m.storageStatus, "SD JOURNAL OK");
     std::strcpy(m.uploadStatus, "WIGLE READY TO SYNC");
     std::strcpy(m.status, "SURVEY RESUMED");
+    {
+        // RECON five seconds after it opens, before the sergeant has said anything. The
+        // design guide draws its anatomy and scheme plates over this frame.
+        Ui quiet;
+        for (uint32_t at = 0; at < 5000; at += 40) quiet.render(c, m, at);
+        ppm(dir / "survey-quiet.ppm", data.data(), Width, Height);
+    }
     const char* names[] = {"survey", "avatar", "journal", "settings"};
     show(m, 14000);
     for (unsigned page = 0; page < 4; ++page) {
