@@ -8,9 +8,10 @@ namespace warhog::signal {
 constexpr unsigned RawFftColumns = 64;
 constexpr uint64_t RawFreshMs = 1000;
 // The top stage of the receiver's gain table. On this board the resting level fell one dB
-// for each index below the table's top, at six centers on both bands: within about a dB of
-// that line over these eighteen. Below them the receiver's own output noise takes over, a
-// quiet burst no longer reads lower as the gain falls, and the steps cannot be told from it.
+// for each index below the table's top, at six centers on both bands: within a dB of that
+// line over these eighteen at 5 GHz and a dB and a half at 2.4 GHz. Further down the
+// receiver's own output noise takes over, a quiet burst no longer reads lower as the gain
+// falls, and the steps cannot be told from it.
 constexpr unsigned RawGainStageSpan = 18;
 
 struct RawReading {
