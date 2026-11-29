@@ -359,8 +359,7 @@ extern "C" void app_main() {
                     bootStatus = configValid ? ui::BootStatus{"first frame captured", 100, ui::BootResult::Ready}
                                              : ui::BootStatus{"using defaults", 100, ui::BootResult::Limited};
                 ++bursts;
-                // A Vision plot is fed about sixteen bursts a second. The instrument keeps its pace.
-                nextCapture = now + (rawMode ? 40 : 80);
+                nextCapture = now + 80;
             } else {
                 if (rawMode) raw.error = "MISSED BURST / RETRYING";
                 screen.setStatus("MISSED CAPTURE / RETRYING");

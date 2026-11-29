@@ -66,7 +66,7 @@ public:
     unsigned stackFree() const { return task_ ? unsigned(uxTaskGetStackHighWaterMark(task_)) : 0; }
 
 private:
-    // The sensor converts every 17 ms. A shorter period reads each conversion once.
+    // About the sensor's own conversion period, so nearly every conversion is read.
     static constexpr TickType_t Period = pdMS_TO_TICKS(16);
     static constexpr UBaseType_t Priority = 6;
     // Room for the listener and for an error line from the I2C driver, which formats on the
