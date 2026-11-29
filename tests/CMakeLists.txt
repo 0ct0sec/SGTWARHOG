@@ -114,7 +114,7 @@ add_test(NAME spectrum_ui_contracts COMMAND spectrum_ui_tests)
 
 add_executable(c5_receiver_tests c5_receiver_tests.c ../analyser/main/c5_receiver.c)
 set(receiver_fake_dir "${CMAKE_CURRENT_BINARY_DIR}/receiver_fake")
-foreach(header IN ITEMS esp_event.h esp_idf_version.h esp_log.h esp_rom_sys.h esp_wifi.h
+foreach(header IN ITEMS esp_event.h esp_idf_version.h esp_log.h esp_rom_sys.h esp_timer.h esp_wifi.h
         heap_memory_layout.h nvs_flash.h esp_private/esp_modem_clock.h soc/soc.h)
     get_filename_component(header_dir "${receiver_fake_dir}/${header}" DIRECTORY)
     file(MAKE_DIRECTORY "${header_dir}")

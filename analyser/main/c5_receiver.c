@@ -5,6 +5,7 @@
 #include "esp_log.h"
 #include "esp_private/esp_modem_clock.h"
 #include "esp_rom_sys.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "heap_memory_layout.h"
 #include "nvs_flash.h"
@@ -91,6 +92,12 @@ static volatile c5_heard_t heard;
 static uint8_t watched[6];
 static volatile bool watching;
 
+// The Wi-Fi task writes a beacon and then moves the head. The analyser task reads up to
+// the head and then moves the tail. Each index has one writer, and a word is written whole.
+enum { beacon_slots = 32 };
+static c5_beacon_t beacon_queue[beacon_slots];
+static volatile uint32_t beacon_head, beacon_tail;
+
 // Runs in the Wi-Fi task for every frame the MAC decodes while this receiver holds the
 // PHY. A frame's transmitter is its second address, ten bytes in. A beacon starts 0x80.
 static void frame_heard(void *buffer, wifi_promiscuous_pkt_type_t type) {
@@ -100,7 +107,8 @@ static void frame_heard(void *buffer, wifi_promiscuous_pkt_type_t type) {
     if (packet->rx_ctrl.sig_len < 16)
         return;
     const uint8_t *frame = packet->payload;
-    if (watching ? memcmp(frame + 10, watched, sizeof(watched)) != 0 : frame[0] != 0x80)
+    const bool wanted = watching;
+    if (frame[0] != 0x80 || (wanted && memcmp(frame + 10, watched, sizeof(watched)) != 0))
         return;
     const int8_t rssi = (int8_t)packet->rx_ctrl.rssi;
     if (!heard.matches || rssi < heard.weakest)
@@ -108,6 +116,16 @@ static void frame_heard(void *buffer, wifi_promiscuous_pkt_type_t type) {
     if (!heard.matches || rssi > heard.strongest)
         heard.strongest = rssi;
     ++heard.matches;
+    if (!wanted)
+        return;
+    const uint32_t head = beacon_head;
+    if (head - beacon_tail >= beacon_slots) {
+        ++heard.dropped;
+        return;
+    }
+    beacon_queue[head % beacon_slots].us = esp_timer_get_time();
+    beacon_queue[head % beacon_slots].rssi = rssi;
+    beacon_head = head + 1;
 }
 
 void c5_receiver_watch(const uint8_t address[6]) {
@@ -116,6 +134,8 @@ void c5_receiver_watch(const uint8_t address[6]) {
         memcpy(watched, address, sizeof(watched));
         watching = true;
     }
+    // A beacon queued for the last address while this ran is let go with the rest.
+    beacon_tail = beacon_head;
     c5_heard_t discard;
     c5_receiver_heard(&discard);
 }
@@ -124,10 +144,21 @@ void c5_receiver_heard(c5_heard_t *out) {
     if (out) {
         out->frames = heard.frames;
         out->matches = heard.matches;
+        out->dropped = heard.dropped;
         out->weakest = heard.weakest;
         out->strongest = heard.strongest;
     }
-    heard.frames = heard.matches = 0;
+    heard.frames = heard.matches = heard.dropped = 0;
+}
+
+unsigned c5_receiver_beacons(c5_beacon_t *out, unsigned capacity) {
+    const uint32_t head = beacon_head;
+    uint32_t tail = beacon_tail;
+    unsigned taken = 0;
+    while (out && taken < capacity && tail != head)
+        out[taken++] = beacon_queue[tail++ % beacon_slots];
+    beacon_tail = tail;
+    return taken;
 }
 
 static bool succeeded(esp_err_t err, const char *operation) {

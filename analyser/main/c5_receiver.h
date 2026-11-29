@@ -25,12 +25,26 @@ bool c5_receiver_capture(uint32_t *out, unsigned count);
 // The counts are kept by the Wi-Fi task and read here without a lock: good to a frame.
 typedef struct {
     uint32_t frames;           // Frames delivered whole.
-    uint32_t matches;          // Of those, the ones the watched address sent.
+    uint32_t matches;          // Of those, the watched address's beacons, or every beacon with no watch.
+    uint32_t dropped;          // Matches that found the beacon queue full.
     int8_t weakest, strongest; // RSSI of the matches in dBm. Unset while there are none.
 } c5_heard_t;
-// Count the frames one transmitter sends, or every beacon when address is NULL.
+// Count and queue the beacons one access point sends, or count every beacon when address
+// is NULL. Either starts the count and the queue afresh.
 void c5_receiver_watch(const uint8_t address[6]);
 void c5_receiver_heard(c5_heard_t *out);
+
+// One beacon from the watched address: the level the MAC reported for it, and the time on
+// the esp_timer clock at which the Wi-Fi task handed it over, within a few milliseconds of
+// its end. A beacon is sent whole, at one power, to nobody in particular, so its level
+// compares from one heading to the next as a data frame's does not.
+typedef struct {
+    int64_t us;
+    int8_t rssi; // dBm.
+} c5_beacon_t;
+// Take up to capacity of the queued beacons, oldest first. The queue holds 32, about three
+// seconds of one network's beacons, and turns the newest away while it is full.
+unsigned c5_receiver_beacons(c5_beacon_t *out, unsigned capacity);
 
 #ifdef __cplusplus
 }

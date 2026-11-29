@@ -52,6 +52,7 @@ int esp_wifi_deinit(void);
 void modem_clock_module_enable(int module);
 void esp_log_level_set(const char *tag, int level);
 void esp_rom_delay_us(unsigned us);
+int64_t esp_timer_get_time(void);
 const char *esp_err_to_name(int err);
 void fake_log(const char *tag, const char *format, ...);
 #define ESP_LOGE(...) fake_log(__VA_ARGS__)

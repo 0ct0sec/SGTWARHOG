@@ -92,6 +92,10 @@ void fake_log(const char *tag, const char *format, ...) {
 void esp_rom_delay_us(unsigned us) {
     (void)us;
 }
+static int64_t clock_us;
+int64_t esp_timer_get_time(void) {
+    return clock_us;
+}
 
 uint32_t fake_register_read(unsigned address) {
     if (address == gain_register)
@@ -183,16 +187,50 @@ int main(void) {
     assert(heard.frames == 4 && heard.matches == 2 && heard.weakest == -74 && heard.strongest == -61);
     c5_receiver_heard(&heard);
     assert(!heard.frames && !heard.matches); // Each call starts the count again.
-    // Watching one transmitter counts whatever it sends, and starts the count again too.
+    // Nothing is queued without a watch.
+    c5_beacon_t taken[40];
+    assert(!c5_receiver_beacons(taken, 40));
+    // Watching one access point counts and queues its beacons, each with the time it was
+    // handed over, and starts the count again. Its data frames and its neighbour's beacons
+    // are frames and no more.
     hear(0x80, 9, -74, 120);
     const uint8_t target[6] = {2, 1, 2, 3, 4, 7};
     c5_receiver_watch(target);
+    clock_us = 5000;
     hear(0x80, 9, -40, 120);
-    hear(0x08, 7, -55, 400);
+    hear(0x08, 7, -30, 400);
+    hear(0x80, 7, -55, 120);
+    clock_us = 107400;
     hear(0x80, 7, -52, 120);
+    hear(0x80, 7, -20, 14);
     c5_receiver_heard(&heard);
-    assert(heard.frames == 3 && heard.matches == 2 && heard.weakest == -55 && heard.strongest == -52);
+    assert(heard.frames == 5 && heard.matches == 2 && heard.weakest == -55 && heard.strongest == -52);
+    assert(!heard.dropped);
+    assert(!c5_receiver_beacons(NULL, 40) && c5_receiver_beacons(taken, 1) == 1);
+    assert(taken[0].us == 5000 && taken[0].rssi == -55); // Oldest first, and the rest wait.
+    assert(c5_receiver_beacons(taken, 40) == 1 && taken[0].us == 107400 && taken[0].rssi == -52);
+    assert(!c5_receiver_beacons(taken, 40));
+    // The queue holds 32. While it is full the newest is turned away and counted, and
+    // what was queued stays in order.
+    for (int i = 0; i < 35; ++i) {
+        clock_us = 200000 + i * 102400;
+        hear(0x80, 7, -60 - i, 120);
+    }
+    c5_receiver_heard(&heard);
+    assert(heard.matches == 35 && heard.dropped == 3 && heard.weakest == -94);
+    assert(c5_receiver_beacons(taken, 8) == 8 && taken[7].rssi == -67);
+    hear(0x80, 7, -33, 120); // Room again, behind the 24 still waiting.
+    assert(c5_receiver_beacons(taken, 40) == 25 && taken[0].rssi == -68 && taken[23].rssi == -91);
+    assert(taken[23].us == 200000 + 31 * 102400 && taken[24].rssi == -33);
+    c5_receiver_heard(&heard);
+    assert(heard.matches == 1 && !heard.dropped);
+    // A new watch lets go of what the last one queued.
+    hear(0x80, 7, -52, 120);
+    c5_receiver_watch(target);
+    assert(!c5_receiver_beacons(taken, 40));
+    hear(0x80, 7, -52, 120);
     c5_receiver_watch(NULL);
+    assert(!c5_receiver_beacons(taken, 40));
     hear(0x08, 7, -55, 400);
     hear(0x80, 9, -40, 120);
     c5_receiver_heard(NULL);
