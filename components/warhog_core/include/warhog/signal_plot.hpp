@@ -121,6 +121,7 @@ public:
     // A network not yet in a full catalog takes the place of one that has gone unheard
     // past the catalog's age. With none of those it takes the place of the weakest, if it
     // is stronger. Otherwise it is not kept. The selected network keeps its place.
+    // Hearing a network selects nothing: the list marks only a network that was picked.
     void observe(const ScanObservation& ap, uint64_t ms);
     const ScanObservation* selected() const;
     TargetList targets(uint64_t nowMs) const;

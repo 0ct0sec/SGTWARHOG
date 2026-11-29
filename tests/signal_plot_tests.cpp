@@ -30,8 +30,13 @@ bool listed(const Tracker& t, unsigned id, uint64_t now) {
         if (list.rows[i].bssid == ap(id).bssid) return true;
     return false;
 }
+// Network 1, heard at ms and picked, as every plot begins.
+void heardAndPicked(Tracker& t, uint64_t ms = 0, int rssi = -50) {
+    t.observe(ap(1, rssi), ms);
+    assert(t.select(ap(1).bssid, ms));
+}
 void sweep(Tracker& t) {
-    t.observe(ap(1), 0);
+    heardAndPicked(t);
     dwell(t, 100, 0, -40);
     dwell(t, 200, 7, -41);
     dwell(t, 300, 37, -49);
@@ -48,7 +53,11 @@ int main() {
     bad.bssid[0] = 1;
     catalog.observe(bad, 1);
     assert(!catalog.selected());
+    // Hearing a network selects nothing. The list marks only a network that was picked.
     catalog.observe(ap(1, -30), 1);
+    assert(!catalog.selected() && !catalog.snapshot(1, {}).hasTarget && catalog.targets(1).count == 1);
+    assert(catalog.select(ap(1).bssid, 1) && catalog.snapshot(1, {}).hasTarget);
+    assert(catalog.snapshot(1, {}).trendCount == 1 && catalog.snapshot(1, {}).trend[0] == -30);
     for (unsigned i = 2; i <= MaxTargets; ++i) catalog.observe(ap(i, -60), 1);
     auto shown = catalog.targets(1);
     catalog.observe(ap(77, -33), 2); // Takes the place of the weakest network that is not selected.
@@ -65,6 +74,7 @@ int main() {
 
     Tracker picker;
     for (unsigned i = 1; i <= MaxTargets; ++i) picker.observe(ap(i), 7000);
+    assert(picker.select(ap(1).bssid, 7000));
     const auto frozen = picker.targets(8000);
     dwell(picker, 8001, 42, -30);
     picker.observe(ap(99, -30), 8002);
@@ -88,7 +98,7 @@ int main() {
     static_assert(MaxTargets == 48);
     Tracker full;
     for (unsigned i = 1; i <= MaxTargets; ++i) full.observe(ap(i, -40 - int(i)), 1000 + i);
-    assert(full.targets(2000).count == MaxTargets && full.selected()->bssid == ap(1).bssid);
+    assert(full.targets(2000).count == MaxTargets && !full.selected()); // And none of them is selected.
     full.observe(ap(100, -88), 2000); // As weak as the weakest, which is network 48 at -88.
     full.observe(ap(101, -95), 2000);
     assert(!listed(full, 100, 2000) && !listed(full, 101, 2000) && listed(full, 48, 2000));
@@ -99,7 +109,7 @@ int main() {
     // The selected network keeps its place, however weak. Of equally weak ones the one
     // heard longest ago goes: network 3, once 2 has been heard again.
     Tracker held;
-    held.observe(ap(1, -95), 1000);
+    heardAndPicked(held, 1000, -95);
     for (unsigned i = 2; i <= MaxTargets; ++i) held.observe(ap(i, -50), 1000 + i);
     held.observe(ap(2, -50), 1500);
     held.observe(ap(200, -50), 2000);
@@ -135,7 +145,7 @@ int main() {
     assert(!snapshot.locked && snapshot.bestSector == -1);
     // Losing the competing sample in silence cannot promote a new lock.
     Tracker aging;
-    aging.observe(ap(1), 1);
+    heardAndPicked(aging, 1);
     dwell(aging, 100, 68, -41);
     dwell(aging, 1000, 0, -40);
     dwell(aging, 1100, 7, -42);
@@ -156,7 +166,7 @@ int main() {
     assert(!aging.snapshot(32000, pose(32000)).locked); // Earliest supporting sectors expired.
 
     Tracker narrow;
-    narrow.observe(ap(1), 1);
+    heardAndPicked(narrow, 1);
     dwell(narrow, 10, 29.8f, -40);
     dwell(narrow, 20, 29.9f, -42);
     dwell(narrow, 30, 31, -48);
@@ -178,7 +188,7 @@ int main() {
     // Focus retains scalar RSSI when the angle is missing, stale, non-finite,
     // or from an unusable reference. Full sweeps never cast directional votes.
     Tracker carrier;
-    carrier.observe(ap(1), 0);
+    heardAndPicked(carrier);
     carrier.focus(ap(1, -44), 200, pose(1));
     carrier.focus(ap(1, -43), 201, pose(201, std::numeric_limits<float>::infinity()));
     carrier.focus(ap(1, -40), 202, {});
@@ -196,7 +206,7 @@ int main() {
     assert(snapshot.sampleCount == 0 && snapshot.trendCount == 1 && snapshot.trend[0] == -55);
 
     Tracker wrapped;
-    wrapped.observe(ap(1), 0);
+    heardAndPicked(wrapped);
     for (unsigned i = 1; i <= 300; ++i)
         dwell(wrapped, i, static_cast<float>(i % 360), -static_cast<int>(i % 80));
     snapshot = wrapped.snapshot(300, pose(300));
@@ -211,7 +221,7 @@ int main() {
     assert(wrapped.snapshot(302, pose(302)).cellCount == 1);
 
     Tracker field;
-    field.observe(ap(1), 0);
+    heardAndPicked(field);
     auto lower = pose(100, 12);
     lower.pitchDeg = 20;
     field.focus(ap(1, -40), 100, lower);

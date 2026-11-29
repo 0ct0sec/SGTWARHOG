@@ -109,18 +109,20 @@ static void visionPreview(const std::filesystem::path& dir, Canvas& c,
     for (uint8_t i = 0; i < std::size(heard); ++i, now += 2500)
         tracker.observe(network(i, heard[i].ssid, heard[i].channel, heard[i].rssi), now);
     const auto target = network(0, heard[0].ssid, heard[0].channel, heard[0].rssi);
+    // Nothing is marked until a network is picked.
     tracker.snapshot(now, {}, snapshot);
     views.render(c, snapshot, tracker.targets(now));
     save("vision-targets");
-    // A pick goes to the Spectrum image, and the list says so until the unit restarts.
-    views.render(c, snapshot, tracker.targets(now), false, "OPENING VISION / SURVEY HELD");
-    save("vision-targets-opening");
     // The list stands strongest first, so the network the plots follow is tapped where it stands.
     bool found = false;
     for (int row = 0; row < 4 && !found; ++row)
         found = views.touch(20, 60 + row * 35, picked) && picked == target.bssid;
     if (!found || !tracker.select(picked, now))
         throw std::runtime_error("Vision preview could not pick its target");
+    // A pick goes to the Spectrum image. The list marks it and says so until the unit restarts.
+    tracker.snapshot(now, {}, snapshot);
+    views.render(c, snapshot, tracker.targets(now), false, "OPENING VISION / SURVEY HELD");
+    save("vision-targets-opening");
     views.selectionResult(true);
 
     const auto listen = [&](float yaw, float tilt) {

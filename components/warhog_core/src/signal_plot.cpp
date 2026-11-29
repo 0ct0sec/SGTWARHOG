@@ -76,10 +76,6 @@ void Tracker::observe(const ScanObservation& ap, uint64_t ms) {
         ++count_;
     }
     entries_[slot] = {ap, ms};
-    if (selected_ < 0) {
-        selected_ = static_cast<int>(slot);
-        pushTrend(ap.rssi);
-    }
 }
 
 // The slot a network new to the catalog takes: a free one, else one whose network has gone

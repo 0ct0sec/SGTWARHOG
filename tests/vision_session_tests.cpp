@@ -109,6 +109,8 @@ int main() {
     VisionSession::Focus focus;
     assert(!session.begin(110, focus));
     session.setPlotting(true);
+    assert(!session.begin(110, focus)); // Heard but not picked: there is nothing to listen for.
+    assert(session.tracker.select(ap.bssid, 100));
     auto sample = [&](uint64_t ms, float yaw = 0) {
         session.sample({true, 1, yaw, 45, ms});
     };
