@@ -342,6 +342,7 @@ void uiTask(void *) {
     static ui::SignalViews signalView;
     static signal::Snapshot signalSnapshot;
     static signal::TargetList targetList;
+    uint64_t targetListAt = 0;
     uint32_t poseEpoch = 0;
     bool poseRunning = false;
     auto stopPose = [&]() {
@@ -491,7 +492,15 @@ void uiTask(void *) {
                 signal::Bssid selected{};
                 if (signalView.touch(input.x(), input.y(), selected)) {
                     Lock l(modelMutex);
-                    signalView.selectionResult(vision.tracker.select(selected, nowMs()));
+                    bool accepted = false;
+                    for (unsigned i = 0; i < targetList.count; ++i) {
+                        if (targetList.rows[i].bssid == selected) {
+                            accepted = vision.tracker.selectDisplayed(targetList.rows[i],
+                                targetListAt - targetList.agesMs[i], nowMs());
+                            break;
+                        }
+                    }
+                    signalView.selectionResult(accepted);
                 }
                 const auto channel = signalView.takeRawChannel();
                 if (channel && signalSnapshot.hasTarget && channel == signalSnapshot.target.channel) {
@@ -572,8 +581,10 @@ void uiTask(void *) {
                 const auto shownAt = nowMs();
                 // A survey can replace a row between finger-down and release.
                 // Keep showing the BSSID the user put their finger on.
-                if (signalView.wantsTargets() && valid && !touch.pressed)
+                if (signalView.wantsTargets() && valid && !touch.pressed) {
+                    targetListAt = shownAt;
                     targetList = vision.tracker.targets(shownAt);
+                }
                 vision.tracker.snapshot(shownAt, vision.pose, signalSnapshot);
             }
             canvas.setDaylight(daylight);

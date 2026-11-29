@@ -54,6 +54,25 @@ int main() {
     assert(catalog.targets(130000).count == 1 && !catalog.select(ap(1).bssid, 130000));
     assert(catalog.snapshot(130000, {}).targetAgeMs == 129998);
 
+    Tracker picker;
+    for (unsigned i = 1; i <= MaxTargets; ++i) picker.observe(ap(i), 7000);
+    const auto frozen = picker.targets(8000);
+    dwell(picker, 8001, 42, -30);
+    picker.observe(ap(99, -30), 8002);
+    const auto originalMs = 8000 - frozen.agesMs[1];
+    assert(!picker.select(frozen.rows[1].bssid, 8003));
+    assert(!picker.selectDisplayed(frozen.rows[1], 8004, 8003));
+    assert(picker.selectDisplayed(frozen.rows[1], originalMs, 8003));
+    auto picked = picker.snapshot(8003, pose(8003));
+    assert(picked.target.bssid == ap(2).bssid && picked.targetAgeMs == 1003);
+    assert(picked.trendCount == 1 && picked.trend[0] == -50 && !picked.sampleCount);
+    assert(picker.targets(8003).count == MaxTargets);
+    picker.observe(ap(2, -66, 11), 8500); // A rediscovered row wins over its old screen data.
+    assert(picker.selectDisplayed(frozen.rows[1], originalMs, 8501));
+    assert(picker.selected()->channel == 11 && picker.snapshot(8501, {}).targetAgeMs == 1);
+    assert(!picker.selectDisplayed(ap(101), originalMs, 130000));
+    assert(picker.selected()->bssid == ap(2).bssid);
+
     Tracker t;
     sweep(t); // Second potential lobe is within 1 dB of the peak.
     auto snapshot = t.snapshot(600, pose(600));

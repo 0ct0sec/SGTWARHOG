@@ -65,17 +65,8 @@ void Tracker::observe(const ScanObservation& ap, uint64_t ms) {
         return;
     }
 
-    unsigned slot = count_;
+    const unsigned slot = replacementSlot(true);
     if (count_ == MaxTargets) {
-        // Keep the selected identity pinned. Favor strong results when a
-        // single completed survey supplies more APs than the catalog holds.
-        slot = selected_ == 0 ? 1u : 0u;
-        for (unsigned i = 0; i < count_; ++i) {
-            if (static_cast<int>(i) == selected_) continue;
-            if (entries_[i].lastMs < entries_[slot].lastMs ||
-                (entries_[i].lastMs == entries_[slot].lastMs && entries_[i].ap.rssi < entries_[slot].ap.rssi))
-                slot = i;
-        }
         if (ms < entries_[slot].lastMs || (ms == entries_[slot].lastMs && ap.rssi <= entries_[slot].ap.rssi))
             return;
     } else {
@@ -86,6 +77,18 @@ void Tracker::observe(const ScanObservation& ap, uint64_t ms) {
         selected_ = static_cast<int>(slot);
         pushTrend(ap.rssi);
     }
+}
+
+unsigned Tracker::replacementSlot(bool keepSelected) const {
+    if (count_ < MaxTargets) return count_;
+    unsigned slot = keepSelected && selected_ == 0 ? 1u : 0u;
+    for (unsigned i = 0; i < count_; ++i) {
+        if (keepSelected && static_cast<int>(i) == selected_) continue;
+        if (entries_[i].lastMs < entries_[slot].lastMs ||
+            (entries_[i].lastMs == entries_[slot].lastMs && entries_[i].ap.rssi < entries_[slot].ap.rssi))
+            slot = i;
+    }
+    return slot;
 }
 
 bool Tracker::listed(unsigned i, uint64_t nowMs) const {
@@ -114,6 +117,25 @@ bool Tracker::select(const Bssid& bssid, uint64_t nowMs) {
         return true;
     }
     return false;
+}
+
+bool Tracker::selectDisplayed(const ScanObservation& shown, uint64_t originalMs, uint64_t nowMs) {
+    if (select(shown.bssid, nowMs)) return true; // Prefer the newest channel, RSSI and timestamp.
+    if (!shown.valid() || !recent(nowMs, originalMs, CatalogAgeMs)) return false;
+
+    unsigned slot = replacementSlot(false);
+    for (unsigned i = 0; i < count_; ++i) {
+        if (entries_[i].ap.bssid != shown.bssid) continue;
+        if (originalMs < entries_[i].lastMs) return false;
+        slot = i;
+        break;
+    }
+    if (slot == count_) ++count_;
+    entries_[slot] = {shown, originalMs};
+    selected_ = static_cast<int>(slot);
+    resetTarget();
+    pushTrend(shown.rssi);
+    return true;
 }
 
 void Tracker::focus(const ScanObservation& ap, uint64_t ms, const Pose& pose) {

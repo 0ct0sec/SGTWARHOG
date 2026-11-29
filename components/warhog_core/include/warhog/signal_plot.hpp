@@ -93,6 +93,8 @@ public:
     const ScanObservation* selected() const;
     TargetList targets(uint64_t nowMs) const;
     bool select(const Bssid& bssid, uint64_t nowMs);
+    // A tapped row may have left the live catalog while the press was held.
+    bool selectDisplayed(const ScanObservation& shown, uint64_t originalMs, uint64_t nowMs);
     // A single on-channel passive dwell measured this AP. The caller must
     // bracket the dwell with stable poses in one reference. An invalid pose
     // updates scalar RSSI only. ms is the observation time on that clock.
@@ -116,6 +118,7 @@ private:
     void resetTarget();
     void pushTrend(int16_t rssi);
     bool listed(unsigned i, uint64_t nowMs) const;
+    unsigned replacementSlot(bool keepSelected) const;
 };
 
 } // namespace warhog::signal
