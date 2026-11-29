@@ -93,8 +93,8 @@ int main() {
     assert(picker.selected()->bssid == ap(2).bssid);
 
     // A full catalog keeps its strongest. A network new to it takes the place of the
-    // weakest, and only if it is stronger: one heard a moment ago does not push out a
-    // strong one heard a pass ago.
+    // weakest, and only if it is 8 dB stronger: one heard a moment ago does not push out a
+    // strong one heard a pass ago, and one reading a few dB up does not turn the last page over.
     static_assert(MaxTargets == 48);
     Tracker full;
     for (unsigned i = 1; i <= MaxTargets; ++i) full.observe(ap(i, -40 - int(i)), 1000 + i);
@@ -102,8 +102,10 @@ int main() {
     full.observe(ap(100, -88), 2000); // As weak as the weakest, which is network 48 at -88.
     full.observe(ap(101, -95), 2000);
     assert(!listed(full, 100, 2000) && !listed(full, 101, 2000) && listed(full, 48, 2000));
-    full.observe(ap(102, -87), 2001);
-    assert(listed(full, 102, 2001) && !listed(full, 48, 2001));
+    full.observe(ap(102, -81), 2001); // Seven above it.
+    assert(!listed(full, 102, 2001) && listed(full, 48, 2001));
+    full.observe(ap(103, -80), 2001);
+    assert(listed(full, 103, 2001) && !listed(full, 48, 2001));
     assert(listed(full, 1, 2001) && listed(full, 2, 2001) && listed(full, 47, 2001)); // The oldest stay.
     assert(full.targets(2001).count == MaxTargets);
     // The selected network keeps its place, however weak. Of equally weak ones the one
@@ -114,7 +116,7 @@ int main() {
     held.observe(ap(2, -50), 1500);
     held.observe(ap(200, -50), 2000);
     assert(!listed(held, 200, 2000));
-    held.observe(ap(201, -45), 2000);
+    held.observe(ap(201, -42), 2000);
     assert(listed(held, 201, 2000) && listed(held, 1, 2000) && listed(held, 2, 2000) && !listed(held, 3, 2000));
     assert(listed(held, 4, 2000) && held.targets(2000).count == MaxTargets);
     assert(held.selected()->bssid == ap(1).bssid && held.selected()->rssi == -95);

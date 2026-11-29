@@ -6,6 +6,10 @@
 namespace warhog::signal {
 namespace {
 constexpr uint64_t CatalogAgeMs = 120000;
+// A network new to a full catalog must be heard this far above the weakest to take its
+// place. One network's beacons read across 7 dB on the board with the unit at rest, and
+// with no margin the weakest places change hands on every pass in a room of more than 48.
+constexpr int ReplaceMarginDb = 8;
 
 bool recent(uint64_t now, uint64_t then, uint64_t limit) {
     return now >= then && now - then <= limit;
@@ -71,7 +75,7 @@ void Tracker::observe(const ScanObservation& ap, uint64_t ms) {
     const unsigned slot = replacementSlot(true, ms, stale);
     if (count_ == MaxTargets) {
         // A full catalog keeps its strongest. One that has gone unheard gives way to anything.
-        if (!stale && ap.rssi <= entries_[slot].ap.rssi) return;
+        if (!stale && ap.rssi < entries_[slot].ap.rssi + ReplaceMarginDb) return;
     } else {
         ++count_;
     }
