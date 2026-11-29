@@ -288,6 +288,12 @@ void fanPalette(bool daylight, bool raw) {
     assert(c.readPixel(114, 104) == p.accent && c.readPixel(115, 105) == p.accent);
     assert(c.readPixel(12, 66) == p.accent); // one real reading earns a leader and inverse tag
     assert(c.readPixel(111, 101) != p.accent); // a single reading cannot earn the boxed cross
+    // Dead ahead reads 0, without the sign a bearing to either side carries: the tag is a cell shorter.
+    const int pastTag = raw ? 104 : 99;
+    assert(c.readPixel(pastTag, 66) != p.accent);
+    plot.sectors[0].yawDeg = 6; render();
+    assert(c.readPixel(pastTag, 66) == p.accent);
+    plot.sectors[0].yawDeg = 0; render();
     plot.bestSector = 0; plot.locked = true; render();
     assert(c.readPixel(12, 66) == p.accent);   // inverse label
     assert(c.readPixel(111, 101) == p.accent); // qualified square

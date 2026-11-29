@@ -104,9 +104,11 @@ void drawRadGraticule(Canvas& c, const signal::DirectionPlot& s, Units units, bo
 
 void radarCallout(Canvas& c, RadPoint point, int yaw, int peak, Units units, bool old) {
     const auto& p = c.palette();
-    char tag[30];
-    std::snprintf(tag, sizeof(tag), "%s%s %+d  %d %s", old ? "OLD " : "",
-                  units == Units::Rssi ? "RX" : "IQ", yaw, peak, units == Units::Rssi ? "dBm" : "dBFS");
+    char tag[30], angle[8];
+    // Right of the heading is positive and left negative. Dead ahead carries no sign.
+    std::snprintf(angle, sizeof(angle), yaw ? "%+d" : "%d", yaw);
+    std::snprintf(tag, sizeof(tag), "%s%s %s  %d %s", old ? "OLD " : "",
+                  units == Units::Rssi ? "RX" : "IQ", angle, peak, units == Units::Rssi ? "dBm" : "dBFS");
     const int w = 6 + 6 * int(std::strlen(tag));
     const int x = point.x < RadCx ? RadX + RadW - w - 4 : RadX + 4;
     const int y = RadY + 15;
