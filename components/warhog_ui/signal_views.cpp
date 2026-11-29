@@ -390,7 +390,7 @@ void drawRawEvidence(Canvas& c, const signal::RawSnapshot& s) {
     c.text(212, 104, "FFT -90..0 dBFS", p.secondary);
     // Each column covers the same bandwidth. Digital silence and a missing
     // burst are distinguishable: the latter has no trace at all.
-    constexpr int left = 213, right = 304, top = 118, bottom = 141;
+    constexpr int left = 213, right = 304, top = 114, bottom = 136;
     c.drawLine(left, bottom + 1, right, bottom + 1, p.edge);
     c.drawLine((left + right) / 2, bottom + 1, (left + right) / 2, bottom + 3, p.secondary);
     if (s.hasBurst) {
@@ -402,12 +402,13 @@ void drawRawEvidence(Canvas& c, const signal::RawSnapshot& s) {
             oldX = x; oldY = y;
         }
         std::snprintf(label, sizeof(label), "PK %.0f dBFS", double(s.peakDbfs));
-        c.text(212, 149, label, ink);
+        c.text(212, 144, label, ink);
     }
-    char sectors[8], arc[8];
-    std::snprintf(label, sizeof(label), "%s/12    %s DEG", sweepCount(sectors, s, s.occupiedSectors),
-                  sweepCount(arc, s, s.coverageDeg));
-    c.text(212, 163, label, p.secondary);
+    char total[8];
+    std::snprintf(label, sizeof(label), "SEC %s/12", sweepCount(total, s, s.occupiedSectors));
+    c.text(212, 155, label, p.secondary);
+    std::snprintf(label, sizeof(label), "ARC %s DEG", sweepCount(total, s, s.coverageDeg));
+    c.text(212, 166, label, p.secondary);
 }
 
 void topRail(Canvas& c, const signal::DirectionPlot& s, bool targets, bool automatic) {
