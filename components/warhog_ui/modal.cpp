@@ -7,15 +7,15 @@
 namespace warhog::ui {
 namespace questions {
 // Opening the instrument restarts the unit into the Spectrum image, which runs no
-// survey, GPS reader or journal. RECON there restarts it back.
+// survey, GPS reader or journal. WARDRIVE in its mode menu restarts it back.
 const Question OpenSpectrum{
     "OPEN SPECTRUM?", "WARDRIVE STOPS",
-    {"NOTHING IS LOGGED WHILE SPECTRUM IS OPEN.", "TAP RECON THERE TO GO ON WITH THE SURVEY."},
+    {"NOTHING IS LOGGED WHILE SPECTRUM IS OPEN.", "PICK WARDRIVE IN THE MENU TO SURVEY AGAIN."},
     "KEEP SCANNING", "OPEN SPECTRUM"};
 // A picked network is plotted by the same image.
 const Question OpenVision{
     "OPEN VISION?", "WARDRIVE STOPS",
-    {"NOTHING IS LOGGED WHILE THE PLOT IS OPEN.", "TAP RECON THERE TO GO ON WITH THE SURVEY."},
+    {"NOTHING IS LOGGED WHILE THE PLOT IS OPEN.", "PICK WARDRIVE IN THE MENU TO SURVEY AGAIN."},
     "KEEP SCANNING", "OPEN VISION"};
 // Closing a changed settings draft. Nothing reaches the card until SAVE CHANGES.
 const Question DiscardChanges{

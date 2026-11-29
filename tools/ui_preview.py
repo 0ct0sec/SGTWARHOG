@@ -81,13 +81,15 @@ groups = {
     'Main screens': ['survey', 'avatar', 'journal', 'settings'],
     'Battery': ['battery-log', 'battery-review'],
     'Survey and journal': ['first-boot', 'survey-quiet', 'survey-notice', 'survey-working', 'paused', 'syncing',
-                           'survey-unchanged', 'survey-ascended', 'survey-no-analyser',
+                           'survey-unchanged', 'survey-ascended',
                            'survey-sd-error', 'survey-radio-error', 'survey-retrying',
                            'journal-notice', 'journal-loading', 'journal-exporting',
                            'journal-max-counters', 'journal-unavailable-counts', 'journal-no-sd'],
     'Vision': ['vision-targets', 'vision-targets-empty', 'vision-rad', 'vision-rad-old-lock',
                'vision-rad-no-pose', 'vision-thru', 'vision-thru-out-of-view',
                'vision-iq-waiting', 'vision-iq-rad', 'vision-iq-thru'],
+    # The one way between Wardrive, Vision and Spectrum, from a key in the same corner.
+    'Modes': ['modes', 'modes-closed'],
     # What the operator is asked before something ends: the same sheet over four pages.
     'Questions': ['ask-spectrum', 'ask-spectrum-held', 'ask-vision', 'config-discard', 'wifi-forget'],
     # Rendered by sarge_preview into the same directory. Each routine was requested for its sheet.

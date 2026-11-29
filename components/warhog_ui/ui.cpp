@@ -20,8 +20,6 @@ struct Rect {
     bool contains(int px, int py) const { return px >= x && px < x+w && py >= y && py < y+h; }
 };
 constexpr Rect Pause{232, ActionY, 80, 32};
-constexpr Rect Spectrum{134, ActionY, 90, 32};
-constexpr Rect Vision{96, 19, 110, 29};
 constexpr Rect Left{8, ActionY, 148, 32}, Right{164, ActionY, 148, 32};
 constexpr Rect Record{8, ActionY, 96, 32}, Look{112, ActionY, 96, 32}, Rebirth{216, ActionY, 96, 32};
 constexpr Rect FooterLeft{8, 196, 148, 40}, FooterRight{164, 196, 148, 40};
@@ -104,18 +102,22 @@ void topRail(Canvas& c, const Model& m) {
     std::snprintf(clock, sizeof(clock), "%.5s %s", m.timeValid ? m.time : "--:--", source);
     textRight(c, 312, 5, clock, colors.muted);
 }
-void chrome(Canvas& c, const Model& m, Page page) {
+void chrome(Canvas& c, const Model& m, Page page, const ModeMenu& modes) {
     const auto& colors = c.palette();
     theme::drawHeading(c, Tabs[static_cast<unsigned>(page)]);
+    // The way to the other modes has the heading row's corner on every tab. What the row
+    // reads out ends short of it.
+    modes.drawKey(c);
+    constexpr int right = ModeMenu::BesideKey;
     if (page == Page::Avatar) {
         char tour[20] = "TOUR --";
         if (m.journalCountsValid)
             std::snprintf(tour, sizeof(tour), "TOUR %u%s", unsigned(m.reincarnations) + 1,
                           m.reincarnations == UINT16_MAX ? "+" : "");
-        textRight(c, 312, 30, tour, colors.secondary);
+        textRight(c, right, 30, tour, colors.secondary);
     } else {
         const char* activity = activityLabel(m);
-        const int x = 312 - 6 * static_cast<int>(std::strlen(activity));
+        const int x = right - 6 * static_cast<int>(std::strlen(activity));
         // A live survey lights the indicator. Stopped and pending states keep an open outline.
         if (m.activity == Activity::Surveying && m.scanning && !working(m))
             c.fillRect(x - 10, 31, 5, 5, colors.accent);
@@ -167,7 +169,6 @@ Caption surveyCaption(const Model& m) {
 }
 void survey(Canvas& c, const Model& m, const Sarge& sarge) {
     const auto& colors = c.palette();
-    button(c, Vision, "VISION", actionAvailable(Action::OpenVision,m));
     char line[64];
     const bool countsReady = m.journalCountsValid;
     c.fillRect(8, 52, 156, 73, colors.panel);
@@ -209,16 +210,8 @@ void survey(Canvas& c, const Model& m, const Sarge& sarge) {
     caption(c, m, surveyCaption(m));
     c.fillRect(8, ActionY, 216, 32, colors.panel);
     c.text(14, 169, "GPS FIX", colors.secondary);
-    if (m.spectrumInstalled) {
-        // The channel readout is also the way into the instrument. Its outline divides the panel.
-        const bool open = actionAvailable(Action::OpenSpectrum,m);
-        drawControlSurface(c, Spectrum.x, Spectrum.y, Spectrum.w, Spectrum.h, open, false);
-        c.text(140, 169, "SPECTRUM", open ? colors.text : colors.muted);
-        if (open) drawChevron(c, 213, 168, colors.accent);
-    } else {
-        c.fillRect(133, ActionY+5, 1, 22, colors.edge);
-        c.text(140, 169, "CHANNEL", colors.secondary);
-    }
+    c.fillRect(133, ActionY+5, 1, 22, colors.edge);
+    c.text(140, 169, "CHANNEL", colors.secondary);
     if (m.gpsLink == GpsLink::Ready && m.gpsFresh) {
         char accuracy[12];
         if (m.accuracyM < 1.0f) std::snprintf(accuracy, sizeof(accuracy), "<1m");
@@ -675,6 +668,26 @@ const char* activityLabel(const Model& m) {
     return "STARTING";
 }
 
+void surveyModes(const Model& m, Mode here, ModeRow* rows) {
+    const char* waiting = !m.ownerReady ? "LOADING THE JOURNAL / PLEASE WAIT" :
+                          working(m) ? "BUSY / TRY AGAIN WHEN THE WORK ENDS" : nullptr;
+    rows[unsigned(Mode::Wardrive)] = {here == Mode::Wardrive ? "LOGS NETWORKS AS YOU MOVE" : "BACK TO RECON", true};
+    const bool list = actionAvailable(Action::OpenVision, m);
+    rows[unsigned(Mode::Vision)] = {
+        here == Mode::Vision ? "PLOTS ONE SIGNAL AS YOU TURN" :
+        list ? "PICK A NETWORK TO PLOT AS YOU TURN" :
+        waiting ? waiting :
+        !m.radioReady ? "RADIO NOT READY" : "RESUME THE SURVEY TO LIST NETWORKS",
+        here == Mode::Vision || list};
+    const bool instrument = actionAvailable(Action::OpenSpectrum, m);
+    rows[unsigned(Mode::Spectrum)] = {
+        !m.spectrumInstalled ? "NOT INSTALLED ON THIS UNIT" :
+        !instrument ? waiting :
+        spectrumAsks(m) ? "SWEEP THE BAND / WARDRIVE STOPS" : "SWEEP THE BAND / NOTHING IS LOGGED THERE",
+        instrument};
+}
+bool spectrumAsks(const Model& m) { return surveyRunning(m); }
+
 bool actionAvailable(Action action, const Model& m) {
     if (working(m)) return false;
     if (action==Action::Configure) return true;
@@ -761,7 +774,7 @@ void Ui::render(Canvas& c, const Model& m, uint32_t now) {
     if (rebirthConfirmation_) { rebirth(c,m); return; }
     if (recordView_ == RecordView::List) { achievements(c,m,firstAwardOnPage(selectedAward_)); return; }
     if (recordView_ == RecordView::Award) { awardDetail(c,m,Awards[selectedAward_]); return; }
-    chrome(c,m,page_);
+    chrome(c,m,page_,modes_);
     // He only lives while one of his windows is on screen. Coming back counts as a visit.
     if (page_ == Page::Survey || page_ == Page::Avatar) {
         const Rect scene = page_ == Page::Survey ? sceneIn(ReconWindow, 0) : sceneIn(HogWindow, Nameplate);
@@ -774,7 +787,10 @@ void Ui::render(Canvas& c, const Model& m, uint32_t now) {
         case Page::Journal: journal(c,m); break;
         case Page::Settings: settings(c,m); break;
     }
-    // The page goes on updating under the sheet: the survey runs until the answer.
+    // The page goes on updating under a sheet: the survey runs until the answer.
+    ModeRow rows[ModeCount];
+    surveyModes(m, Mode::Wardrive, rows);
+    modes_.render(c, Mode::Wardrive, rows);
     question_.render(c, actionAvailable(asked_,m), activityLabel(m));
 }
 Action Ui::touch(int x, int y, const Model& m) {
@@ -811,17 +827,22 @@ Action Ui::touch(int x, int y, const Model& m) {
         if (question_.touch(x,y,actionAvailable(asked_,m)) == Modal::Answer::Proceed) return asked_;
         return Action::None;
     }
+    ModeRow rows[ModeCount];
+    surveyModes(m, Mode::Wardrive, rows);
+    switch (modes_.touch(x, y, Mode::Wardrive, rows)) {
+        case ModeMenu::Pick::None: break;
+        case ModeMenu::Pick::Vision: return Action::OpenVision;
+        case ModeMenu::Pick::Spectrum:
+            // A paused or stopped survey has nothing to lose to the instrument.
+            if (!spectrumAsks(m)) return Action::OpenSpectrum;
+            asked_ = Action::OpenSpectrum;
+            question_.ask(questions::OpenSpectrum);
+            return Action::None;
+        default: return Action::None;
+    }
     if (y>=NavY) { setPage(static_cast<Page>(x/80)); return Action::None; }
     switch (page_) {
         case Page::Survey:
-            if (Vision.contains(x,y) && actionAvailable(Action::OpenVision,m)) return Action::OpenVision;
-            if (Spectrum.contains(x,y) && actionAvailable(Action::OpenSpectrum,m)) {
-                // A paused or stopped survey has nothing to lose to the instrument.
-                if (!surveyRunning(m)) return Action::OpenSpectrum;
-                asked_ = Action::OpenSpectrum;
-                question_.ask(questions::OpenSpectrum);
-                return Action::None;
-            }
             if (Pause.contains(x,y) && actionAvailable(Action::PauseResume,m)) return Action::PauseResume;
             if (ReconWindow.contains(x,y)) sarge_.poke(x - sceneIn(ReconWindow, 0).x);
             break;

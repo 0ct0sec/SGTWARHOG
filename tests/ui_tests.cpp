@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -29,7 +30,8 @@ static void expectHeading(const Frame& actual, const char* title, bool daylight)
     canvas.setDaylight(daylight);
     canvas.clear();
     theme::drawHeading(canvas, title);
-    sameRegion(actual, expected, 8, 24, 195, 20);
+    // The row's reading stands to the right of this, as far left as x=188 at its longest.
+    sameRegion(actual, expected, 8, 24, 178, 20);
 }
 // The caption row and its two rows of clearance above and below, y=149-160.
 static void expectCaption(const Frame& actual, const char* text, const Palette& p) {
@@ -227,30 +229,222 @@ static void checkBandShare() {
     }
 }
 
-static void checkSpectrumCell() {
+// The channel readout is a reading on every unit. The way into the instrument is the
+// mode key's, so nothing in the action row leads there.
+static void checkChannelReadout() {
     Frame frame{};
     Canvas canvas(frame.data()+1);
     Ui ui;
     Model m;
     m.ownerReady=m.radioReady=m.storageReady=m.journalCountsValid=true;
     m.scanning=true; m.activity=Activity::Surveying;
-    ui.render(canvas,m,0);
-    expectText(frame,140,169,84,"CHANNEL",Classic.secondary,Classic.panel);
-    assert(canvas.readPixel(133,180)==Classic.edge); // divider beside a plain readout
-    // With the instrument installed the readout becomes an outlined control with a chevron.
-    m.spectrumInstalled=true;
     m.scanChannel=m.channelIndex=m.channelCount=255;
+    for (bool installed : {false,true}) {
+        m.spectrumInstalled=installed;
+        ui.render(canvas,m,0);
+        expectText(frame,140,169,84,"CHANNEL",Classic.secondary,Classic.panel);
+        expectText(frame,140,183,78,"CH255 255/255",Classic.text,Classic.panel);
+        assert(canvas.readPixel(133,180)==Classic.edge); // divider beside a plain readout
+        // The panel runs unbroken to its end, eight columns short of PAUSE.
+        for (int y=164; y<196; ++y) {
+            assert(canvas.readPixel(134,y)==Classic.panel && canvas.readPixel(223,y)==Classic.panel);
+            assert(canvas.readPixel(224,y)==Classic.background);
+        }
+        assert(ui.touch(154,180,m)==Action::None && !ui.asking() && !ui.choosingMode());
+    }
+}
+
+// The mode key in the heading row's corner and the rows of the sheet it raises.
+constexpr int KeyX = 292, KeyY = 33, ModeRowX = 160, WardriveRowY = 147, VisionRowY = 182, SpectrumRowY = 217;
+static Action pickMode(Ui& ui, const Model& m, int rowY) {
+    assert(!ui.choosingMode());
+    assert(ui.touch(KeyX,KeyY,m)==Action::None && ui.choosingMode());
+    return ui.touch(ModeRowX,rowY,m);
+}
+
+// One key leads to the other modes from every tab. It stands in the heading row's corner,
+// and its sheet has a row for each mode with WARDRIVE filled.
+static void checkModeSheet() {
+    Model m;
+    m.ownerReady=m.radioReady=m.storageReady=m.journalCountsValid=m.spectrumInstalled=true;
+    m.scanning=true; m.activity=Activity::Surveying;
+    // A still companion makes two frames of one moment comparable.
+    m.reducedMotion=true;
+    const char* const tabs[] = {"RECON","WARHOG","AAR LOG","COMMS"};
+    for (bool daylight : {false,true}) {
+        for (int tab=0; tab<4; ++tab) {
+            Ui ui;
+            ui.setPage(static_cast<Page>(tab));
+            Frame frame{}, page{};
+            Canvas canvas(frame.data()+1), beneath(page.data()+1);
+            canvas.setDaylight(daylight);
+            beneath.setDaylight(daylight);
+            const auto& p = canvas.palette();
+            ui.render(canvas,m,2100);
+            // The key: an outlined face at x=272-311, y=19-47 with three bars of text ink.
+            // Eight clear columns stand before it and the page margin after it.
+            Frame expected{};
+            Canvas reference(expected.data()+1);
+            reference.setDaylight(daylight);
+            reference.clear();
+            theme::drawControlSurface(reference,272,19,40,29,true,false);
+            for (int bar=0; bar<3; ++bar) reference.fillRect(284,27+bar*5,16,2,p.text);
+            sameRegion(frame,expected,264,18,56,31);
+            // What the heading row reads out ends eight columns short of the key.
+            int readingX = 264-36;
+            if (tab==1) expectText(frame,readingX,30,36,"TOUR 1",p.secondary,p.background);
+            else {
+                expectText(frame,264-48,30,48,"SCANNING",p.secondary,p.background);
+                for (int y=31; y<36; ++y) for (int x=206; x<211; ++x) assert(canvas.readPixel(x,y)==p.accent);
+                readingX = 206;
+            }
+            // Between the page name and that reading the row is clear on every tab.
+            for (int y=19; y<48; ++y)
+                for (int x=18+theme::labelWidth(tabs[tab]); x<readingX; ++x) assert(canvas.readPixel(x,y)==p.background);
+
+            // A tap on the key raises the sheet over the page as it stands.
+            ui.render(beneath,m,2100);
+            const Frame before = page;
+            assert(!ui.choosingMode());
+            assert(ui.touch(KeyX,KeyY,m)==Action::None && ui.choosingMode() && !ui.asking());
+            ui.render(canvas,m,2100);
+            ModeRow rows[ModeCount];
+            surveyModes(m,Mode::Wardrive,rows);
+            ModeMenu sheet;
+            assert(sheet.touch(KeyX,KeyY,Mode::Wardrive,rows)==ModeMenu::Pick::Taken);
+            sheet.render(beneath,Mode::Wardrive,rows);
+            assert(frame == page && frame != before);
+            assert(canvas.readPixel(12,WardriveRowY)==p.accent && canvas.readPixel(12,VisionRowY)==p.panel);
+            assert(canvas.readPixel(12,SpectrumRowY)==p.panel && canvas.readPixel(276,KeyY)==p.accent);
+            if (tab==0) {
+                // The page goes on under the sheet: a changed reading shows in its shaded part.
+                Model later = m;
+                later.networks24 = 77;
+                ui.render(canvas,later,2100);
+                assert(frame != page);
+                sameRegion(frame,page,0,ModeMenu::Top,Width,Height-ModeMenu::Top);
+            }
+            // Nothing else answers: the tabs under the sheet, his window above it, the
+            // heading row beside the key, or the sheet's own margins and the gaps between
+            // its rows.
+            const std::pair<int,int> inert[] = {{240,90},{40,238},{200,238},{300,238},{160,34},{160,125},{4,150},{275,164},{275,199}};
+            for (auto [x,y] : inert) {
+                assert(ui.touch(x,y,m)==Action::None);
+                assert(ui.choosingMode() && ui.page()==static_cast<Page>(tab));
+            }
+            // The filled row changes nothing and gives the page back as it was.
+            assert(ui.touch(ModeRowX,WardriveRowY,m)==Action::None && !ui.choosingMode());
+            ui.render(canvas,m,2100);
+            assert(frame == before);
+            // So does a second tap on the key.
+            assert(ui.touch(KeyX,KeyY,m)==Action::None && ui.choosingMode());
+            assert(ui.touch(KeyX,KeyY,m)==Action::None && !ui.choosingMode());
+            ui.render(canvas,m,2100);
+            assert(frame == before);
+            // With the sheet away its rows' places belong to the page again.
+            if (tab==0) assert(ui.touch(275,180,m)==Action::PauseResume);
+            assert(ui.touch(ModeRowX,SpectrumRowY,m)==Action::None && ui.page()==Page::Journal);
+            ui.setPage(static_cast<Page>(tab));
+            // VISION opens the target list, once.
+            assert(pickMode(ui,m,VisionRowY)==Action::OpenVision && !ui.choosingMode() && !ui.asking());
+            assert(ui.page()==static_cast<Page>(tab));
+            // Leaving the tab puts the sheet away.
+            assert(ui.touch(KeyX,KeyY,m)==Action::None && ui.choosingMode());
+            ui.setPage(Page::Journal);
+            assert(!ui.choosingMode());
+        }
+    }
+
+    // What each row says, and which of them a tap can take. A closed way names what it
+    // is waiting for, and the sheet stays up under a tap on it.
+    struct Want { const char* vision; bool visionOpen; const char* spectrum; bool spectrumOpen; };
+    const auto expect = [](const Model& state, Want want) {
+        ModeRow rows[ModeCount];
+        surveyModes(state,Mode::Wardrive,rows);
+        assert(!std::strcmp(rows[0].line,"LOGS NETWORKS AS YOU MOVE") && rows[0].open);
+        assert(!std::strcmp(rows[1].line,want.vision) && rows[1].open==want.visionOpen);
+        assert(!std::strcmp(rows[2].line,want.spectrum) && rows[2].open==want.spectrumOpen);
+        assert(rows[1].open==actionAvailable(Action::OpenVision,state));
+        assert(rows[2].open==actionAvailable(Action::OpenSpectrum,state));
+        // From the target list the way back is named and Vision is where the page is.
+        ModeRow list[ModeCount];
+        surveyModes(state,Mode::Vision,list);
+        assert(!std::strcmp(list[0].line,"BACK TO RECON") && list[0].open);
+        assert(!std::strcmp(list[1].line,"PLOTS ONE SIGNAL AS YOU TURN") && list[1].open);
+        assert(!std::strcmp(list[2].line,want.spectrum) && list[2].open==want.spectrumOpen);
+        for (const ModeRow* set : {rows, list}) {
+            for (unsigned i=0; i<ModeCount; ++i) {
+                assert(set[i].line && *set[i].line && std::strlen(set[i].line) <= size_t(ModeMenu::LineCells));
+                for (const char* ch=set[i].line; *ch; ++ch) assert(!std::islower(static_cast<unsigned char>(*ch)));
+            }
+        }
+        Ui ui;
+        const Action vision = pickMode(ui,state,VisionRowY);
+        assert(vision==(want.visionOpen ? Action::OpenVision : Action::None));
+        assert(ui.choosingMode()==!want.visionOpen && !ui.asking());
+        if (!ui.choosingMode()) assert(ui.touch(KeyX,KeyY,state)==Action::None);
+        const Action spectrum = ui.touch(ModeRowX,SpectrumRowY,state);
+        if (!want.spectrumOpen) assert(spectrum==Action::None && ui.choosingMode() && !ui.asking());
+        else if (spectrumAsks(state)) assert(spectrum==Action::None && ui.asking() && !ui.choosingMode());
+        else assert(spectrum==Action::OpenSpectrum && !ui.asking() && !ui.choosingMode());
+    };
+    const char* const pick = "PICK A NETWORK TO PLOT AS YOU TURN";
+    const char* const stops = "SWEEP THE BAND / WARDRIVE STOPS";
+    const char* const unlogged = "SWEEP THE BAND / NOTHING IS LOGGED THERE";
+    const char* const busy = "BUSY / TRY AGAIN WHEN THE WORK ENDS";
+    const char* const loading = "LOADING THE JOURNAL / PLEASE WAIT";
+    const char* const absent = "NOT INSTALLED ON THIS UNIT";
+    expect(m,{pick,true,stops,true});
+    Model state = m;
+    state.activity=Activity::Retrying;
+    expect(state,{pick,true,stops,true});
+    assert(spectrumAsks(m) && spectrumAsks(state));
+    state.activity=Activity::Paused; state.scanning=false;
+    expect(state,{"RESUME THE SURVEY TO LIST NETWORKS",false,unlogged,true});
+    assert(!spectrumAsks(state));
+    state.activity=Activity::RadioError; state.radioReady=false;
+    expect(state,{"RADIO NOT READY",false,unlogged,true});
+    state.activity=Activity::Starting;
+    expect(state,{"RADIO NOT READY",false,unlogged,true});
+    state = m; state.spectrumInstalled=false;
+    expect(state,{pick,true,absent,false});
+    state = m; state.ownerReady=false;
+    expect(state,{loading,false,loading,false});
+    state.spectrumInstalled=false;
+    expect(state,{loading,false,absent,false});
+    state = m; state.commandPending=true;
+    expect(state,{busy,false,busy,false});
+    state = m; state.uploadBusy=true;
+    expect(state,{busy,false,busy,false});
+    for (Activity held : {Activity::Exporting,Activity::Synchronizing,Activity::Saving}) {
+        state = m; state.activity=held;
+        expect(state,{busy,false,busy,false});
+        state.spectrumInstalled=false;
+        expect(state,{busy,false,absent,false});
+    }
+
+    // A closed row is drawn with broken edges and muted lettering, in its own words.
+    Ui ui;
+    Frame frame{};
+    Canvas canvas(frame.data()+1);
+    state = m; state.activity=Activity::Paused; state.scanning=false; state.spectrumInstalled=false;
+    assert(ui.touch(KeyX,KeyY,state)==Action::None);
+    ui.render(canvas,state,0);
+    expectText(frame,18,166+22,276,"RESUME THE SURVEY TO LIST NETWORKS",Classic.muted,Classic.background);
+    expectText(frame,18,201+22,276,"NOT INSTALLED ON THIS UNIT",Classic.muted,Classic.background);
+    expectText(frame,18,131+22,252,"LOGS NETWORKS AS YOU MOVE",Classic.onAccent,Classic.accent);
+    assert(canvas.readPixel(12,VisionRowY)==Classic.background && canvas.readPixel(12,SpectrumRowY)==Classic.background);
+    // The ways open again as their cause clears, under a sheet that stayed up.
     ui.render(canvas,m,0);
-    expectText(frame,140,169,72,"SPECTRUM",Classic.text,Classic.panel);
-    expectText(frame,140,183,78,"CH255 255/255",Classic.text,Classic.panel);
-    assert(canvas.readPixel(223,183)==Classic.edge && canvas.readPixel(224,183)==Classic.background);
-    assert(canvas.readPixel(133,180)==Classic.panel && canvas.readPixel(134,180)==Classic.edge);
-    assert(canvas.readPixel(213,168)==Classic.accent && canvas.readPixel(217,172)==Classic.accent);
-    assert(canvas.readPixel(213,176)==Classic.accent);
-    m.commandPending=true;
-    ui.render(canvas,m,0);
-    expectText(frame,140,169,82,"SPECTRUM",Classic.muted,Classic.background);
-    assert(canvas.readPixel(134,180)==Classic.background);
+    expectText(frame,18,166+22,276,pick,Classic.secondary,Classic.panel);
+    assert(ui.touch(ModeRowX,VisionRowY,m)==Action::OpenVision);
+
+    // A page that takes the place of the tabs has its own footer and no key.
+    ui.setPage(Page::Avatar);
+    assert(ui.touch(40,180,m)==Action::None); // RECORD
+    assert(ui.touch(KeyX,KeyY,m)==Action::None && !ui.choosingMode());
+    assert(ui.touch(40,215,m)==Action::None); // TO WARHOG
+    assert(ui.touch(KeyX,KeyY,m)==Action::None && ui.choosingMode());
 }
 
 // SPECTRUM restarts the unit into an image that runs no survey. A running survey is
@@ -271,7 +465,7 @@ static void checkSpectrumQuestion() {
         ui.render(beneath,m,2100);
         const Frame before = page;
         assert(!ui.asking());
-        assert(ui.touch(154,180,m)==Action::None && ui.asking());
+        assert(pickMode(ui,m,SpectrumRowY)==Action::None && ui.asking() && !ui.choosingMode());
         // The frame is RECON as it stands, with the sheet drawn over it.
         ui.render(canvas,m,2100);
         Modal sheet;
@@ -286,12 +480,12 @@ static void checkSpectrumQuestion() {
         assert(frame != page);
         sameRegion(frame,page,0,sheet.top(),Width,Height-sheet.top());
 
-        // Nothing on the page answers: not the control that raised it, VISION, PAUSE,
-        // his window, the gutter between the answers or the tabs under them.
-        const std::pair<int,int> inert[] = {{154,180},{151,34},{275,180},{240,90},{160,215},{40,238},{200,238},{300,195}};
+        // Nothing on the page answers: not the mode key that led here, the channel
+        // readout, PAUSE, his window, the gutter between the answers or the tabs under them.
+        const std::pair<int,int> inert[] = {{KeyX,KeyY},{154,180},{275,180},{240,90},{160,215},{40,238},{200,238},{300,195}};
         for (auto [x,y] : inert) {
             assert(ui.touch(x,y,m)==Action::None);
-            assert(ui.asking() && ui.page()==Page::Survey);
+            assert(ui.asking() && !ui.choosingMode() && ui.page()==Page::Survey);
         }
         // The filled answer changes nothing and gives the page back as it was.
         assert(ui.touch(40,215,m)==Action::None && !ui.asking() && ui.page()==Page::Survey);
@@ -299,7 +493,7 @@ static void checkSpectrumQuestion() {
         assert(frame == before);
         assert(ui.touch(275,180,m)==Action::PauseResume);
         // The outlined answer issues the action, once.
-        assert(ui.touch(154,180,m)==Action::None && ui.asking());
+        assert(pickMode(ui,m,SpectrumRowY)==Action::None && ui.asking());
         assert(ui.touch(240,215,m)==Action::OpenSpectrum && !ui.asking());
         // With the sheet gone the same place is a tab again.
         assert(ui.touch(240,215,m)==Action::None && ui.page()==Page::Settings);
@@ -307,7 +501,7 @@ static void checkSpectrumQuestion() {
 
         // Work that starts by itself while the sheet is up holds the way ahead, and the
         // answer is taken again once it is done.
-        assert(ui.touch(154,180,m)==Action::None && ui.asking());
+        assert(pickMode(ui,m,SpectrumRowY)==Action::None && ui.asking());
         Model busy = m;
         busy.commandPending = true;
         busy.activity = Activity::Exporting;
@@ -322,7 +516,7 @@ static void checkSpectrumQuestion() {
         assert(ui.touch(240,215,m)==Action::OpenSpectrum);
 
         // Leaving the page withdraws the question.
-        assert(ui.touch(154,180,m)==Action::None && ui.asking());
+        assert(pickMode(ui,m,SpectrumRowY)==Action::None && ui.asking());
         ui.setPage(Page::Journal);
         assert(!ui.asking());
         ui.setPage(Page::Survey);
@@ -333,19 +527,19 @@ static void checkSpectrumQuestion() {
     Ui ui;
     for (Activity running : {Activity::Surveying, Activity::Retrying}) {
         m.activity = running;
-        assert(ui.touch(154,180,m)==Action::None && ui.asking());
+        assert(pickMode(ui,m,SpectrumRowY)==Action::None && ui.asking());
         assert(ui.touch(40,215,m)==Action::None && !ui.asking());
     }
     m.activity = Activity::Paused; m.scanning = false;
-    assert(ui.touch(154,180,m)==Action::OpenSpectrum && !ui.asking());
+    assert(pickMode(ui,m,SpectrumRowY)==Action::OpenSpectrum && !ui.asking());
     m.activity = Activity::RadioError; m.radioReady = false;
-    assert(ui.touch(154,180,m)==Action::OpenSpectrum && !ui.asking());
-    // The other tabs raise no question.
+    assert(pickMode(ui,m,SpectrumRowY)==Action::OpenSpectrum && !ui.asking());
+    // The key is on every tab, and the question is the same from each.
     m.activity = Activity::Surveying; m.radioReady = m.scanning = true;
-    for (Page other : {Page::Avatar, Page::Journal, Page::Settings}) {
-        ui.setPage(other);
-        ui.touch(154,180,m);
-        assert(!ui.asking());
+    for (Page tab : {Page::Avatar, Page::Journal, Page::Settings}) {
+        ui.setPage(tab);
+        assert(pickMode(ui,m,SpectrumRowY)==Action::None && ui.asking() && ui.page()==tab);
+        assert(ui.touch(240,215,m)==Action::OpenSpectrum && !ui.asking() && ui.page()==tab);
     }
 }
 static void checkSyncControl() {
@@ -743,7 +937,8 @@ int main() {
     checkCommsWifiProfile();
     checkReviewReminder();
     checkBandShare();
-    checkSpectrumCell();
+    checkChannelReadout();
+    checkModeSheet();
     checkSpectrumQuestion();
     checkCompanionWindows();
     checkRestyleStaysInTheFrame();
@@ -800,18 +995,13 @@ int main() {
     m.ownerReady=m.radioReady=m.storageReady=m.journalCountsValid=m.wifiConfigured=true;
     m.scanning=true; m.activity=Activity::Surveying;
     assert(ui.touch(275,180,m)==Action::PauseResume);
-    assert(ui.touch(151,34,m)==Action::OpenVision);
-    m.activity=Activity::Paused;
-    assert(ui.touch(151,34,m)==Action::None);
-    m.activity=Activity::Surveying;
-    assert(ui.touch(154,180,m)==Action::None);
-    m.spectrumInstalled=true;
-    // A running survey is asked about first. checkSpectrumQuestion follows the sheet.
-    assert(ui.touch(154,180,m)==Action::None && ui.asking());
-    assert(ui.touch(240,215,m)==Action::OpenSpectrum && !ui.asking());
-    m.commandPending=true;
-    assert(ui.touch(154,180,m)==Action::None && !ui.asking());
-    m.commandPending=false;
+    // The places VISION and SPECTRUM once had on RECON take no tap. checkModeSheet
+    // follows the key that leads to both.
+    for (bool installed : {false,true}) {
+        m.spectrumInstalled=installed;
+        assert(ui.touch(151,34,m)==Action::None && ui.touch(154,180,m)==Action::None);
+        assert(!ui.asking() && !ui.choosingMode());
+    }
     assert(ui.touch(231,180,m)==Action::None);
     assert(ui.touch(312,180,m)==Action::None);
     assert(ui.touch(275,163,m)==Action::None);

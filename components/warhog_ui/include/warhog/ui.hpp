@@ -1,6 +1,7 @@
 #pragma once
 #include "warhog_battery.h"
 #include "warhog/modal.hpp"
+#include "warhog/mode_menu.hpp"
 #include "warhog/palette.hpp"
 #include "warhog/sarge.hpp"
 #include <cstdint>
@@ -136,6 +137,12 @@ struct Model {
 bool actionAvailable(Action action, const Model& model);
 // The word a page shows beside its heading for what the survey task is doing.
 const char* activityLabel(const Model& model);
+// The mode sheet's rows as the survey image words them, for a page that belongs to
+// Wardrive or to Vision. rows holds ModeCount entries. A way that is closed says what it
+// is waiting for.
+void surveyModes(const Model& model, Mode here, ModeRow* rows);
+// Whether SPECTRUM on that sheet has a running survey to ask about first.
+bool spectrumAsks(const Model& model);
 
 class Ui {
 public:
@@ -143,6 +150,7 @@ public:
     void setPage(Page page) {
         page_ = page; rebirthConfirmation_ = false; recordView_ = RecordView::Closed;
         question_.close();
+        modes_.close();
     }
     void render(Canvas& canvas, const Model& model, uint32_t nowMs);
     // Call once on touch release; touch controller handles contact/drag rejection.
@@ -150,6 +158,8 @@ public:
     // A question is up over the page. It takes every tap until it is answered, so the
     // caller leaves its own tap targets on the page alone meanwhile.
     bool asking() const { return question_.active(); }
+    // The mode sheet is up over the page, and takes every tap as a question does.
+    bool choosingMode() const { return modes_.active(); }
     // The companion shown on the survey and companion pages.
     Sarge& sarge() { return sarge_; }
     const Sarge& sarge() const { return sarge_; }
@@ -162,6 +172,7 @@ private:
     // The action a yes to the open question issues.
     Modal question_;
     Action asked_ = Action::None;
+    ModeMenu modes_;
     Sarge sarge_;
 };
 

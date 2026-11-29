@@ -332,10 +332,12 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
         ppm(dir / "survey-quiet.ppm", data.data(), Width, Height);
     }
     {
-        // What RECON asks before SPECTRUM takes the radio from a running survey.
+        // What RECON asks before SPECTRUM takes the radio from a running survey: the
+        // mode key, then the sheet's SPECTRUM row.
         Ui asking;
         for (uint32_t at = 0; at < 5000; at += 40) asking.render(c, m, at);
-        asking.touch(154, 180, m);
+        asking.touch(292, 33, m);
+        asking.touch(160, 217, m);
         asking.render(c, m, 5000);
         ppm(dir / "ask-spectrum.ppm", data.data(), Width, Height);
         // An export that starts by itself holds the way ahead until it is done.
@@ -345,6 +347,21 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
         exporting.scanning = false;
         asking.render(c, exporting, 5040);
         ppm(dir / "ask-spectrum-held.ppm", data.data(), Width, Height);
+    }
+    {
+        // The mode sheet over RECON with every way open, then with two of them closed:
+        // a paused survey lists no networks, and this unit has no instrument image.
+        Ui choosing;
+        for (uint32_t at = 0; at < 5000; at += 40) choosing.render(c, m, at);
+        choosing.touch(292, 33, m);
+        choosing.render(c, m, 5000);
+        ppm(dir / "modes.ppm", data.data(), Width, Height);
+        Model limited = m;
+        limited.activity = Activity::Paused;
+        limited.scanning = false;
+        limited.spectrumInstalled = false;
+        choosing.render(c, limited, 5040);
+        ppm(dir / "modes-closed.ppm", data.data(), Width, Height);
     }
     const char* names[] = {"survey", "avatar", "journal", "settings"};
     show(m, 14000);
@@ -361,13 +378,9 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     std::strcpy(notified.status, "2 CSV FILES SAVED");
     ui.setPage(Page::Journal); show(notified);
     ppm(dir / "journal-notice.ppm", data.data(), Width, Height);
-    Model reconOnly = m;
-    reconOnly.spectrumInstalled = false;
-    ui.setPage(Page::Survey); show(reconOnly);
-    ppm(dir / "survey-no-analyser.ppm", data.data(), Width, Height);
     Model busy = m;
     busy.commandPending = true;
-    show(busy);
+    ui.setPage(Page::Survey); show(busy);
     ppm(dir / "survey-working.ppm", data.data(), Width, Height);
     // Fixture credentials only: previews never read the user's SD configuration.
     warhog::Config config;
