@@ -151,6 +151,12 @@ static void visionPreview(const std::filesystem::path& dir, Canvas& c,
     tracker.snapshot(now, {}, snapshot);
     views.render(c, snapshot, tracker.targets(now), false, "OPENING VISION / SURVEY HELD");
     save("vision-targets-opening");
+    // A page on, the mark is out of sight, and the line under the rows says where it is.
+    views.touch(240, 220, picked);
+    views.render(c, snapshot, tracker.targets(now));
+    save("vision-targets-page-two");
+    views.touch(80, 220, picked);
+    views.render(c, snapshot, tracker.targets(now));
     views.selectionResult(true);
 
     const auto listen = [&](float yaw, float tilt) {
@@ -174,6 +180,28 @@ static void visionPreview(const std::filesystem::path& dir, Canvas& c,
     listen(52.f, 24.f);
     now += 300;
     shoot("vision-rad-old-lock", {true, 1, 30.f, 24.f, now});
+    {
+        // A faint network, turned to and faced: its lock plots at the rim of the fan, under
+        // the title row that holds its tag. The other fixtures peak at -48 dBm, well inside.
+        signal::Tracker far;
+        signal::Snapshot weak;
+        auto faint = target;
+        faint.rssi = -84;
+        uint64_t at = 1000;
+        far.observe(faint, at);
+        if (!far.select(faint.bssid, at)) throw std::runtime_error("Vision preview could not pick its faint target");
+        for (int step = 0; step <= steps + 4; ++step, at += 700) {
+            auto reading = faint;
+            reading.rssi = int16_t(std::lround(-84.f - 12.f * offLobe(heading(step) + 20.f)));
+            far.focus(reading, at, {true, 1, heading(step), incline(step), at});
+        }
+        at += 700;
+        far.focus(faint, at, {true, 1, 0.f, 24.f, at});
+        at += 300;
+        far.snapshot(at, {true, 1, 0.f, 24.f, at}, weak);
+        views.render(c, weak, far.targets(at), true);
+        save("vision-rad-faint");
+    }
     views.touch(200, 220, picked); // THRU, held
     views.touch(200, 220, picked); // and back to following the tilt
     shoot("vision-thru", {true, 1, 30.f, 50.f, now});
