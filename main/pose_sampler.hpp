@@ -1,5 +1,6 @@
 #pragma once
 
+#include "burst_pose.hpp"
 #include "warhog/signal_plot.hpp"
 #include "warhog_board.h"
 #include "esp_timer.h"
@@ -37,6 +38,15 @@ public:
         return pose;
     }
 
+    // The readings on either side of a measurement taken from start to end. See PoseHistory.
+    bool span(uint64_t start, uint64_t end, signal::Pose& before, signal::Pose& after) const {
+        if (!lock_) return false;
+        xSemaphoreTake(lock_, portMAX_DELAY);
+        const bool covered = history_.span(start, end, before, after);
+        xSemaphoreGive(lock_);
+        return covered;
+    }
+
     // The gyro's resting offset as last measured, for the image that takes over at a restart.
     bool bias(float out[3]) const {
         if (lock_) xSemaphoreTake(lock_, portMAX_DELAY);
@@ -65,6 +75,7 @@ private:
     TaskHandle_t task_ = nullptr;
     std::atomic<bool> wanted_{false};
     signal::Pose latest_{};
+    PoseHistory history_;
     float bias_[3]{};
     bool biasKnown_ = false;
 
@@ -72,6 +83,7 @@ private:
         float bias[3];
         const bool known = warhog_board_pose_bias(bias);
         xSemaphoreTake(lock_, portMAX_DELAY);
+        history_.push(pose);
         latest_ = pose;
         if (known) {
             for (unsigned i = 0; i < 3; ++i) bias_[i] = bias[i];

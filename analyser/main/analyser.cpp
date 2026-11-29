@@ -29,7 +29,7 @@ struct RawCapture {
     signal::RawTracker tracker;
     signal::RawSnapshot displayed;
     ui::SignalViews views;
-    signal::Pose pose{}, before{};
+    signal::Pose pose{};
     uint64_t start = 0, end = 0;
     bool pending = false, primeGain = false;
     const char *error = nullptr;
@@ -45,15 +45,20 @@ struct RawCapture {
         primeGain = settings.autoGain;
         error = nullptr;
     }
-    void submit(const spectrum::Frame& frame, const signal::Pose& after) {
-        tracker.ingest(frame, start + (end - start) / 2, burstPose(before, after, start, end));
+    void submit(const spectrum::Frame& frame, const signal::Pose& at) {
+        tracker.ingest(frame, start + (end - start) / 2, at);
         pending = false;
     }
-    // The sampler task's newest reading. A burst waits for the first one taken after it.
-    void takePose(const signal::Pose& reading, uint64_t now, const spectrum::Frame& frame) {
+    // A burst is placed between the sampler's readings on either side of it, however much
+    // later this loop comes round. It waits up to 100 ms for the one that follows it.
+    void settle(const PoseSampler& sampler, uint64_t now, const spectrum::Frame& frame) {
+        const auto reading = sampler.latest();
         if (pose.valid && (!reading.valid || reading.epoch != pose.epoch)) tracker.resetDirection();
         pose = reading;
-        if (pending && (!pose.valid || pose.ms >= end || now - end > 100)) submit(frame, pose);
+        if (!pending) return;
+        signal::Pose before, after;
+        if (sampler.span(start, end, before, after)) submit(frame, burstPose(before, after, start, end));
+        else if (!pose.valid || now - end > 100) submit(frame, {});
     }
 };
 
@@ -281,7 +286,7 @@ extern "C" void app_main() {
             blanked = false;
         }
         if (rawMode) {
-            raw.takePose(poseSampler.latest(), clockMs(), instrument.frame);
+            raw.settle(poseSampler, clockMs(), instrument.frame);
             // Turning the handset is how the field is swept. Without this the screen would
             // sleep on its timer in the middle of a sweep and take the sweep with it.
             if (rawMotion.moved(raw.pose.valid, raw.pose.epoch, raw.pose.yawDeg, raw.pose.pitchDeg, raw.pose.ms))
@@ -320,7 +325,6 @@ extern "C" void app_main() {
             const auto count = static_cast<unsigned>(settings.fftSize);
             if (rawMode) {
                 if (raw.pending) raw.submit(instrument.frame, {});
-                raw.before = poseSampler.latest();
                 raw.start = clockMs();
             }
             if (instrument.capture(count, settings.rateMHz, rawMode ? &raw.end : nullptr)) {
@@ -340,7 +344,7 @@ extern "C" void app_main() {
                 } else {
                     raw.error = nullptr;
                     raw.pending = true;
-                    if (!raw.before.valid) raw.submit(instrument.frame, {});
+                    if (!raw.pose.valid) raw.submit(instrument.frame, {});
                 }
                 if (!rawMode && armed && screen.frozen()) {
                     // A held DISARM or FREEZE contact now sits over ARM or RESUME.

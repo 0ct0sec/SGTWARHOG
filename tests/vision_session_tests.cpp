@@ -17,6 +17,27 @@ int main() {
     after.yawDeg = 18;
     assert(!burstPose(before, after, 120, 121).valid);
 
+    // A burst is placed between the readings on either side of it, asked for afterwards.
+    PoseHistory history;
+    signal::Pose first, second;
+    assert(!history.span(0, 0, first, second));
+    for (uint64_t ms = 1000; ms <= 1160; ms += 16) history.push({true, 7, float(ms - 1000) / 4, 30, ms});
+    assert(!history.span(1150, 1161, first, second)); // The reading after it has not come yet.
+    history.push({true, 7, 40, 30, 1160});            // The same conversion, read twice.
+    history.push({true, 7, 44, 30, 1176});
+    assert(history.span(1150, 1161, first, second) && first.ms == 1144 && second.ms == 1176);
+    bracket = burstPose(first, second, 1150, 1161);
+    assert(bracket.valid && bracket.ms == 1155 && std::abs(bracket.yawDeg - 38.75f) < 0.01f);
+    assert(history.span(1016, 1016, first, second) && first.ms == 1016 && second.ms == 1016);
+    assert(!history.span(999, 1010, first, second));  // Began before the history does.
+    for (uint64_t ms = 1192; ms <= 1192 + 31 * 16; ms += 16) history.push({true, 7, 0, 30, ms});
+    assert(!history.span(1150, 1161, first, second)); // Half a second on, it has gone.
+    assert(history.span(1200, 1300, first, second) && first.ms == 1192 && second.ms == 1304);
+    history.push({true, 8, 0, 30, 1700});             // A new reference keeps nothing of the old.
+    assert(!history.span(1200, 1300, first, second) && history.span(1700, 1700, first, second));
+    history.push({});
+    assert(!history.span(1700, 1700, first, second));
+
     VisionSession session;
     ScanObservation ap;
     ap.bssid = {2, 1, 2, 3, 4, 5};
