@@ -1,5 +1,6 @@
 #include "warhog/signal_views.hpp"
 #include "warhog/spectrum_ui.hpp"
+#include "../components/warhog_ui/ui_theme.hpp"
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -93,6 +94,14 @@ void check(bool daylight) {
     views.touch(251, 31, requested);
     assert(views.takeRawChannel() == 0);
     views.render(c, s, list, true);
+    {
+        // The button beside a Recon plot names the page it opens.
+        Frame b = right;
+        Canvas reference(b.data() + 1);
+        reference.setDaylight(daylight);
+        theme::drawButton(reference, 210, 20, 102, 27, "SPECTRUM VISION", true, false, true);
+        assert(!equalArea(a, right, 210, 20, 102, 27) && equalArea(a, b, 210, 20, 102, 27));
+    }
     views.touch(251, 31, requested);
     assert(views.takeRawChannel() == s.target.channel && views.takeRawChannel() == 0);
     s.sectors[1].count = 0;
