@@ -38,7 +38,10 @@ public:
     void markGap() { gapPending_ = rows_ != 0; }
     void ingest(const spectrum::Frame& frame);
     void render(Canvas& canvas) const;
+    // Exit and OpenRaw come from the mode sheet: WARDRIVE and VISION on it.
     SpectrumAction touch(int x, int y);
+    // The mode sheet is up over the instrument, and takes every tap.
+    bool choosingMode() const { return modes_.active(); }
 
 private:
     static constexpr int Depth = 32;
@@ -58,7 +61,16 @@ private:
     int triggerDbfs_ = 0; // Off until the operator selects a negative threshold.
     bool setup_ = false, iso_ = false, hold_ = false, gapPending_ = false, sweeping_ = false;
     char error_[48]{};
+    // The way between modes, from the header's corner on every view.
+    ModeMenu modes_{ModeMenu::Place::Header};
+    struct ModeLines {
+        char vision[40];
+        ModeRow rows[ModeCount];
+    };
 
+    void modeRows(ModeLines& lines) const;
+    int visionMHz() const;
+    void drawPage(Canvas& canvas) const;
     const spectrum::Frame& row(int age) const;
     void resetCapture();
     SpectrumAction startSweep(bool highBand);

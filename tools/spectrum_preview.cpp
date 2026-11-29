@@ -71,6 +71,10 @@ static void render(const fs::path& path, bool daylight) {
         save(path / name, canvas);
     };
     capture("spectrum-trace.ppm");
+    // The mode sheet over the trace: the survey is a restart away and Vision plots this frequency.
+    screen.touch(292, 17);
+    capture("modes-spectrum.ppm");
+    screen.touch(292, 17);
     screen.touch(120, 220);
     capture("spectrum-isometric.ppm");
     screen.touch(32, 220);

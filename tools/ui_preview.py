@@ -89,7 +89,7 @@ groups = {
                'vision-rad-no-pose', 'vision-thru', 'vision-thru-out-of-view',
                'vision-iq-waiting', 'vision-iq-rad', 'vision-iq-thru'],
     # The one way between Wardrive, Vision and Spectrum, from a key in the same corner.
-    'Modes': ['modes', 'modes-closed', 'modes-targets', 'modes-vision'],
+    'Modes': ['modes', 'modes-closed', 'modes-targets', 'modes-vision', 'modes-spectrum'],
     # What the operator is asked before something ends: the same sheet over four pages.
     'Questions': ['ask-spectrum', 'ask-spectrum-held', 'ask-vision', 'config-discard', 'wifi-forget'],
     # Rendered by sarge_preview into the same directory. Each routine was requested for its sheet.

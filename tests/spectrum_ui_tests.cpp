@@ -9,6 +9,7 @@
 #include <initializer_list>
 #include <iostream>
 #include <set>
+#include <utility>
 
 using namespace warhog;
 using ui::SpectrumAction;
@@ -27,6 +28,15 @@ Pixels render(const SpectrumUi& screen, bool daylight = false) {
     screen.render(c);
     assert(pixels.front() == 0x1234 && pixels.back() == 0x1234);
     return pixels;
+}
+// The mode key in the header's corner and the rows of the sheet it raises.
+constexpr int KeyX = 292, KeyY = 17, ModeRowX = 160, WardriveRowY = 147, VisionRowY = 182, SpectrumRowY = 217;
+SpectrumAction pickMode(SpectrumUi& s, int rowY) {
+    assert(!s.choosingMode());
+    assert(s.touch(KeyX, KeyY) == SpectrumAction::None && s.choosingMode());
+    const auto action = s.touch(ModeRowX, rowY);
+    assert(!s.choosingMode());
+    return action;
 }
 void expectLabel(const Pixels& pixels, int x, int y, const char* label, uint16_t ink,
                  uint16_t background = ui::Classic.background) {
@@ -79,7 +89,7 @@ void batteryHeader() {
         s.touch(120, 220);             // 5 GHz sweep
         s.setBattery({4200, 100, WARHOG_BATTERY_TREND_STEADY, -1}, true);
         check(174, "USB V FLAT");
-        assert(s.touch(270, 15) == SpectrumAction::Exit);
+        assert(pickMode(s, WardriveRowY) == SpectrumAction::Exit);
     }
 }
 void expectEmpty(const Pixels& pixels, const char* message, const ui::Palette& p) {
@@ -145,7 +155,7 @@ void historyAndMarkers() {
     screen.touch(105, 226);
     assert(render(screen) != held);
     assert(render(screen, true) != render(screen));
-    assert(screen.touch(270, 12) == SpectrumAction::Exit);
+    assert(pickMode(screen, WardriveRowY) == SpectrumAction::Exit);
 }
 void waterfallScale() {
     SpectrumUi s;
@@ -230,12 +240,12 @@ void traceHeatFill() {
 }
 void controlsAndErrorRecovery() {
     SpectrumUi s;
-    assert(s.touch(253, 4) == SpectrumAction::Exit);
+    assert(pickMode(s, WardriveRowY) == SpectrumAction::Exit);
     s.touch(270, 212); // max hold active when opening settings
     s.ingest(signal(128, 45));
     s.setGainMax(48);
     s.touch(20, 212);
-    assert(s.touch(257, 20) == SpectrumAction::Exit);
+    assert(pickMode(s, WardriveRowY) == SpectrumAction::Exit);
     assert(s.touch(280, 70) == SpectrumAction::Reconfigure);
     assert(s.settings().centerMHz == 2417);
     for (int i = 0; i < 32; ++i) s.touch(280, 70);
@@ -570,7 +580,7 @@ void sweepPeakDrillDown(bool highBand) {
     assert(pixelAt(rail, 84, 220) == ui::Classic.panel && pixelAt(rail, 240, 220) == ui::Classic.edge);
     assert(pixelAt(rail, 160, 220) == (highBand ? ui::Classic.panel : ui::Classic.edge));
     assert(s.touch(100, 80) == SpectrumAction::None); // Waiting for the first dwell.
-    assert(s.touch(280, 20) == SpectrumAction::Exit);
+    assert(pickMode(s, WardriveRowY) == SpectrumAction::Exit && s.sweeping());
     const int center = s.sweep().centerMHz();
     spectrum::Sweep::Dwell dwell{};
     dwell[32] = 0.125f; // -9 dBFS, exactly 1.25 MHz above the sweep dwell's LO.
@@ -715,16 +725,139 @@ void emptyAndHeldReadouts() {
         }
     }
 }
+// One key in the header's corner leads to Wardrive and Vision from every view. RECON and
+// I/Q VISION, which stood in the header, are rows of its sheet.
+void modeSheet() {
+    using ui::ModeMenu;
+    using ui::ModeRow;
+    const auto same = [](const Pixels& a, const Pixels& b, int x, int y, int w, int h) {
+        for (int py = y; py < y + h; ++py)
+            for (int px = x; px < x + w; ++px)
+                if (pixelAt(a, px, py) != pixelAt(b, px, py)) return false;
+        return true;
+    };
+    // The views in the order a tap reaches them, and where Vision would plot from each.
+    enum View { Trace, Iso, Setup, Sweep24, Sweep5 };
+    const auto open = [](SpectrumUi& s, View view) {
+        if (view == Iso) s.touch(105, 226);
+        if (view == Setup) s.touch(32, 220);
+        if (view == Sweep24 || view == Sweep5) assert(s.touch(210, 15) == SpectrumAction::Reconfigure);
+        if (view == Sweep5) assert(s.touch(120, 220) == SpectrumAction::Reconfigure);
+    };
+    for (bool daylight : {false, true}) {
+        const auto& p = daylight ? ui::Daylight : ui::Classic;
+        for (View view : {Trace, Iso, Setup, Sweep24, Sweep5}) {
+            SpectrumUi s;
+            s.setGainMax(48);
+            s.ingest(signal(128, 45));
+            open(s, view);
+            const bool sweeping = view == Sweep24 || view == Sweep5;
+            assert(s.sweeping() == sweeping);
+            const Pixels plain = render(s, daylight);
+            // The key: an outlined face at x=272-311, y=4-30 with three bars of text ink.
+            Pixels expected{};
+            ui::Canvas reference(expected.data() + 1);
+            reference.setDaylight(daylight);
+            reference.fillRect(0, 0, ui::Width, 36, p.panel);
+            reference.fillRect(0, 35, ui::Width, 1, p.edge);
+            ui::theme::drawControlSurface(reference, 272, 4, 40, 27, true, false);
+            for (int bar = 0; bar < 3; ++bar) reference.fillRect(284, 11 + bar * 5, 16, 2, p.text);
+            assert(same(plain, expected, 271, 0, 49, 36));
+            if (!sweeping) {
+                // SWEEP stands beside it, four columns off, and nothing else is in the
+                // header's right half but the battery readout.
+                ui::theme::drawControlSurface(reference, 205, 4, 63, 27, true, false);
+                reference.text(216, 14, "SWEEP", p.text);
+                ui::theme::drawChevron(reference, 251, 13, p.secondary);
+                assert(same(plain, expected, 179, 0, 141, 36));
+            }
+            if (view == Trace || view == Iso) {
+                // The header's left end is two readings: the capture settings over the frequency.
+                reference.text(8, 5, "20M FFT512", p.muted);
+                ui::theme::drawHeading(reference, "2412 MHz", 18);
+                assert(same(plain, expected, 0, 0, 108, 36));
+                assert(s.touch(52, 18) == SpectrumAction::None && s.touch(9, 5) == SpectrumAction::None);
+            }
+
+            assert(!s.choosingMode());
+            assert(s.touch(KeyX, KeyY) == SpectrumAction::None && s.choosingMode());
+            const Pixels raised = render(s, daylight);
+            {
+                // The frame is the view as it stands, with the sheet drawn over it.
+                Pixels page = plain;
+                ui::Canvas under(page.data() + 1);
+                under.setDaylight(daylight);
+                const ModeRow rows[ui::ModeCount] = {{"RESTART INTO THE SURVEY"},
+                                                     {view == Sweep5 ? "PLOT 5180 MHz AS YOU TURN" : "PLOT 2412 MHz AS YOU TURN"},
+                                                     {"SWEEPS AND TRACES THE BAND"}};
+                ModeMenu sheet(ModeMenu::Place::Header);
+                assert(sheet.touch(KeyX, KeyY, ui::Mode::Spectrum, rows) == ModeMenu::Pick::Taken);
+                sheet.render(under, ui::Mode::Spectrum, rows);
+                assert(raised == page && raised != plain);
+                assert(pixelAt(raised, 12, SpectrumRowY) == p.accent && pixelAt(raised, 12, WardriveRowY) == p.panel);
+                assert(pixelAt(raised, 12, VisionRowY) == p.panel && pixelAt(raised, 276, KeyY) == p.accent);
+            }
+            // Nothing else answers: SWEEP and the readings above the sheet, the rail under
+            // it, or its margins and gaps.
+            for (auto [x, y] : std::initializer_list<std::pair<int, int>>{
+                     {230, 15}, {52, 18}, {130, 20}, {160, 60}, {20, 237}, {120, 237}, {200, 237}, {300, 237},
+                     {160, 125}, {4, 150}, {160, 164}, {160, 199}}) {
+                assert(s.touch(x, y) == SpectrumAction::None && s.choosingMode());
+            }
+            assert(s.sweeping() == sweeping && !s.frozen() && render(s, daylight) == raised);
+            // The filled row changes nothing and gives the view back as it was.
+            assert(s.touch(ModeRowX, SpectrumRowY) == SpectrumAction::None && !s.choosingMode());
+            assert(render(s, daylight) == plain);
+            // So does a second tap on the key.
+            s.touch(KeyX, KeyY);
+            assert(s.touch(KeyX, KeyY) == SpectrumAction::None && !s.choosingMode());
+            assert(render(s, daylight) == plain);
+            // WARDRIVE asks the owner for the restart and leaves the view as it is.
+            assert(pickMode(s, WardriveRowY) == SpectrumAction::Exit);
+            assert(render(s, daylight) == plain);
+            // VISION leaves setup and a sweep for the trace it plots from, at the frequency
+            // its row named.
+            assert(pickMode(s, VisionRowY) == SpectrumAction::OpenRaw);
+            assert(!s.sweeping() && s.settings().centerMHz == (view == Sweep5 ? 5180 : 2412));
+            const Pixels after = render(s, daylight);
+            expectLabel(after, 8, 5, "20M FFT512", p.muted, p.panel);
+        }
+    }
+    // A sweep opened from a trace in its own band plots where that trace was tuned. The
+    // other band's sweep plots where that band was last traced.
+    SpectrumUi s;
+    assert(s.setInitialCenter(2437));
+    s.touch(210, 15);
+    const auto row = [&](const char* line) {
+        if (!s.choosingMode()) s.touch(KeyX, KeyY);
+        expectLabel(render(s), 18, 166 + 22, line, ui::Classic.secondary, ui::Classic.panel);
+        s.touch(KeyX, KeyY);
+    };
+    row("PLOT 2437 MHz AS YOU TURN");
+    s.touch(120, 220); // 5 GHz
+    row("PLOT 5180 MHz AS YOU TURN");
+    assert(s.touch(280, 220) == SpectrumAction::Reconfigure && s.settings().centerMHz == 5180); // TRACE
+    row("PLOT 5180 MHz AS YOU TURN");
+    s.touch(210, 15);
+    s.touch(40, 220); // 2.4 GHz
+    row("PLOT 2437 MHz AS YOU TURN");
+    assert(pickMode(s, VisionRowY) == SpectrumAction::OpenRaw && s.settings().centerMHz == 2437 && !s.sweeping());
+    // The sheet is put away by nothing but its own taps: a burst arriving leaves it up.
+    s.touch(KeyX, KeyY);
+    s.ingest(signal(100, 30));
+    assert(s.choosingMode());
+}
 } // namespace
 int main() {
     {
         SpectrumUi tuned;
         assert(!tuned.setInitialCenter(2484) && !tuned.setInitialCenter(5000));
         assert(tuned.setInitialCenter(5825) && tuned.settings().centerMHz == 5825);
-        assert(tuned.touch(52, 18) == SpectrumAction::OpenRaw);
-        tuned.touch(20, 215);
-        assert(tuned.touch(52, 18) == SpectrumAction::None); // setup title
+        // The frequency heading is a reading. Vision is reached from the mode sheet.
+        assert(tuned.touch(52, 18) == SpectrumAction::None && !tuned.choosingMode());
+        assert(pickMode(tuned, VisionRowY) == SpectrumAction::OpenRaw && tuned.settings().centerMHz == 5825);
     }
+    modeSheet();
     batteryHeader();
     historyAndMarkers();
     waterfallScale();

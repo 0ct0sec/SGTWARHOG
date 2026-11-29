@@ -311,7 +311,9 @@ extern "C" void app_main() {
                 configure = receiverReady;
                 screen.markGap();
             }
-        } else if (tapped && ui::BatteryPage::hitHeader(batteryHeader, input.x(), input.y())) {
+        } else if (tapped && !screen.choosingMode() &&
+                   ui::BatteryPage::hitHeader(batteryHeader, input.x(), input.y())) {
+            // The mode sheet takes every tap, the header above it included.
             batteryPage.open();
         } else if (tapped) {
             const auto action = screen.touch(input.x(), input.y());
@@ -323,7 +325,7 @@ extern "C" void app_main() {
                 nextRawPaintMs = 0;
             } else if (action == ui::SpectrumAction::Exit) {
                 if (returnArmed || armReturnToRecon()) restartIntoRecon();
-                screen.setStatus("RECON BOOT FAILED");
+                screen.setStatus("WARDRIVE BOOT FAILED");
             } else if (action == ui::SpectrumAction::Reconfigure && receiverReady) {
                 sweepRx = {};
                 configure = !screen.sweeping();

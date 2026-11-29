@@ -11,7 +11,8 @@ namespace {
 constexpr int X = 37, LastX = X + spectrum::Columns - 1;
 constexpr int TraceTop = 51, TraceBottom = 108, WaterY = 114;
 constexpr int IsoX = 35, IsoWidth = 216, IsoY = 144, IsoRows = 24;
-constexpr int SweepX = 179, ExitX = 247, ExitH = 36, FootY = 200;
+// SWEEP ends a column short of the mode key, which has the header's corner.
+constexpr int SweepX = 203, SweepEnd = ModeMenu::KeyX - 1, HeaderH = 36, FootY = 200;
 constexpr int SweepBottom = 139, HighBandX = 84, PauseX = 160, TraceButtonX = 240;
 constexpr int StatusY = 185, SetupStatusY = 38;
 constexpr int OlderX = 176, NewerX = 247;
@@ -76,16 +77,13 @@ void button(Canvas& c, int x, int y, int w, int h, const char* label,
             bool selected = false, bool enabled = true) {
     theme::drawButton(c, x + 1, y + 1, w - 2, h - 2, label, enabled, selected);
 }
-void headerButton(Canvas& c, int x, int width, const char* label, bool back) {
+void headerButton(Canvas& c, int x, int width, const char* label) {
     const auto& p = c.palette();
-    theme::drawControlSurface(c, x + 2, 4, width - 5, ExitH - 9, true, false);
+    theme::drawControlSurface(c, x + 2, 4, width - 5, HeaderH - 9, true, false);
     const int labelWidth = int(std::strlen(label)) * 6;
     const int left = x + (width - labelWidth - 11) / 2;
-    if (back) {
-        c.drawLine(left + 4, 13, left, 17, p.secondary);
-        c.drawLine(left, 17, left + 4, 21, p.secondary);
-    } else theme::drawChevron(c, left + labelWidth + 5, 13, p.secondary);
-    c.text(left + (back ? 11 : 0), 14, label, p.text);
+    theme::drawChevron(c, left + labelWidth + 5, 13, p.secondary);
+    c.text(left, 14, label, p.text);
 }
 // A setting that cycles on each tap: its name above the current value.
 void setting(Canvas& c, int x, int y, int w, int h, const char* name, const char* value) {
@@ -578,18 +576,43 @@ void SpectrumUi::drawSweep(Canvas& c) const {
     theme::drawRail(c, FootY, rail, 4);
 }
 
+// Where Vision would plot from this view. A sweep has no one frequency, so it is the one
+// TRACE would tune: the trace this sweep was opened from, or the last one in its band.
+int SpectrumUi::visionMHz() const {
+    if (!sweeping_) return settings_.centerMHz;
+    const bool low = sweep_.lowMHz() < 3000;
+    if ((settings_.centerMHz < 3000) == low) return settings_.centerMHz;
+    return low ? lastLowMHz_ : lastHighMHz_;
+}
+
+void SpectrumUi::modeRows(ModeLines& lines) const {
+    std::snprintf(lines.vision, sizeof(lines.vision), "PLOT %d MHz AS YOU TURN", visionMHz());
+    lines.rows[unsigned(Mode::Wardrive)] = {"RESTART INTO THE SURVEY", true};
+    lines.rows[unsigned(Mode::Vision)] = {lines.vision, true};
+    lines.rows[unsigned(Mode::Spectrum)] = {"SWEEPS AND TRACES THE BAND", true};
+}
+
 void SpectrumUi::render(Canvas& c) const {
+    drawPage(c);
+    // The view goes on under the sheet: the receiver measures until the unit restarts.
+    ModeLines lines;
+    modeRows(lines);
+    modes_.render(c, Mode::Spectrum, lines.rows);
+}
+
+void SpectrumUi::drawPage(Canvas& c) const {
     const auto& p = c.palette();
     c.clear();
-    c.fillRect(0, 0, Width, ExitH, p.panel);
-    c.fillRect(0, ExitH - 1, Width, 1, p.edge);
-    headerButton(c, ExitX, Width - ExitX, "RECON", true);
+    c.fillRect(0, 0, Width, HeaderH, p.panel);
+    c.fillRect(0, HeaderH - 1, Width, 1, p.edge);
+    // The way to Wardrive and Vision has the header's corner on every view.
+    modes_.drawKey(c);
     theme::drawBattery(c, battery_, usbHost_, sweeping_ ? 174 : 108, 16, true);
     if (sweeping_) {
         drawSweep(c);
         return;
     }
-    headerButton(c, SweepX, ExitX - SweepX, "SWEEP", false);
+    headerButton(c, SweepX, SweepEnd - SweepX, "SWEEP");
     char label[48];
     if (setup_) {
         std::snprintf(label, sizeof(label), "C5 I/Q   %.1f us/BURST",
@@ -599,11 +622,8 @@ void SpectrumUi::render(Canvas& c) const {
         drawSetup(c);
         return;
     }
-    theme::drawControlSurface(c, 3, 2, 102, 32, true, false);
-    c.text(9, 5, "I/Q VISION", p.secondary);
-    theme::drawChevron(c, 94, 5, p.secondary);
     std::snprintf(label, sizeof(label), "%dM FFT%d", settings_.rateMHz, settings_.fftSize);
-    c.text(108, 5, label, p.muted);
+    c.text(theme::Margin, 5, label, p.muted);
     std::snprintf(label, sizeof(label), "%d MHz", settings_.centerMHz);
     theme::drawHeading(c, label, 18);
     c.text(theme::Margin, 39, "dBFS", p.secondary);
@@ -634,7 +654,18 @@ void SpectrumUi::render(Canvas& c) const {
 
 SpectrumAction SpectrumUi::touch(int x, int y) {
     if (x < 0 || y < 0 || x >= Width || y >= Height) return SpectrumAction::None;
-    if (x >= ExitX && y < ExitH) return SpectrumAction::Exit;
+    ModeLines lines;
+    modeRows(lines);
+    switch (modes_.touch(x, y, Mode::Spectrum, lines.rows)) {
+        case ModeMenu::Pick::None: break;
+        case ModeMenu::Pick::Wardrive: return SpectrumAction::Exit;
+        case ModeMenu::Pick::Vision:
+            // Vision plots one frequency. From a sweep it is the one the sheet named.
+            if (sweeping_) openTrace(-1);
+            setup_ = false;
+            return SpectrumAction::OpenRaw;
+        default: return SpectrumAction::None;
+    }
     if (sweeping_) {
         if (y >= FootY) {
             if (x < PauseX) {
@@ -649,9 +680,8 @@ SpectrumAction SpectrumUi::touch(int x, int y) {
         }
         return SpectrumAction::None;
     }
-    if (x >= SweepX && y < ExitH) return startSweep(settings_.centerMHz >= 3000);
+    if (x >= SweepX && x < SweepEnd && y < HeaderH) return startSweep(settings_.centerMHz >= 3000);
     if (!setup_) {
-        if (x >= 3 && x < 105 && y >= 2 && y < 34) return SpectrumAction::OpenRaw;
         if (y >= FootY) {
             switch (int(std::upper_bound(std::begin(Tool), std::end(Tool), x) - std::begin(Tool)) - 1) {
             case 0: setup_ = true; break;
