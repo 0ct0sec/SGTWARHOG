@@ -73,17 +73,17 @@ void BatteryPage::render(Canvas& c, const BatteryDetails& info, bool spectrum,
     if (stale) {
         std::snprintf(label, sizeof(label), "%08u", unsigned(reviewId_));
         detailRow(c, 52, "SELECTED RUN", label);
-        c.text(15, 106, "This run is no longer available.", p.text);
-        c.text(15, 124, "Go back to check the current log.", p.text);
+        c.text(15, 106, "THIS RUN IS NO LONGER AVAILABLE.", p.text);
+        c.text(15, 124, "GO BACK TO CHECK THE CURRENT LOG.", p.text);
     } else if (reviewId_) {
         duration(elapsed, sizeof(elapsed), info.candidateSeconds);
         std::snprintf(label, sizeof(label), "%08u  /  %s", unsigned(reviewId_), elapsed);
         detailRow(c, 52, "SELECTED RUN", label);
         if (replacing) duration(elapsed, sizeof(elapsed), info.profileSeconds);
         detailRow(c, 90, "CURRENT PROFILE FOR THIS MODE", replacing ? elapsed : "GENERIC ESTIMATE");
-        c.text(15, 137, "Use this run if the pack started full,", p.text);
-        c.text(15, 152, "all power cables stayed unplugged, and", p.text);
-        c.text(15, 167, "the unit shut down on battery.", p.text);
+        c.text(15, 137, "USE THIS RUN IF THE PACK STARTED FULL,", p.text);
+        c.text(15, 152, "ALL POWER CABLES STAYED UNPLUGGED, AND", p.text);
+        c.text(15, 167, "THE UNIT SHUT DOWN ON BATTERY.", p.text);
     } else {
         const char* log = logLabel(info.log);
         if (info.recordingId && info.log == BatteryLogState::Recording) {
@@ -109,7 +109,7 @@ void BatteryPage::render(Canvas& c, const BatteryDetails& info, bool spectrum,
         const char* message = info.save == BatterySave::Pending ? "SAVING PROFILE" :
                               info.save == BatterySave::Saved ? "PACK PROFILE SAVED" :
                               info.save == BatterySave::Failed ? "COULD NOT APPLY / CHECK SD AND RUN" :
-                              info.log == BatteryLogState::NoCard ? "Check the card, then restart to record." :
+                              info.log == BatteryLogState::NoCard ? "CHECK THE CARD, THEN RESTART TO RECORD." :
                               "CSV FILES  /battery/";
         if (info.save != BatterySave::None) theme::drawMessage(c, 172, message);
         else c.text(8, 174, message, p.secondary);

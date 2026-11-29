@@ -232,20 +232,22 @@ struct Award {
     const char* name;
     const char* requirement[3];
 };
+// A requirement is lettered in capitals, as every line of explanation on the panel is.
+// A unit keeps its own case.
 constexpr Award Awards[] = {
-    {FirstSniff, "FIRST CONTACT", {"Log your first network."}},
-    {TenNetworks, "TEN ON FILE", {"Log 10 different", "networks."}},
-    {Centurion, "CENTURION", {"Log 100 different", "networks."}},
-    {ThousandSnouts, "1K FIELD NOTES", {"Log 1,000 different", "networks."}},
-    {FiveThousand, "5K PAPER TRAIL", {"Log 5,000 different", "networks."}},
-    {HighFive, "5 GHZ SCOUT", {"Log a new network", "on 5 GHz."}},
-    {BothBands, "DUAL BAND", {"Log one new network on", "2.4 GHz and another", "on 5 GHz."}},
-    {Cartographer, "MAP DETAIL", {"Map 100 different", "networks with a usable", "fix and valid UTC."}},
-    {FusedTrail, "FUSED FIX", {"Log a network with a", "usable fused fix and", "valid UTC."}},
-    {HiddenSnout, "HIDDEN SSID", {"Log a new network", "with a hidden SSID."}},
-    {Wpa3Spotter, "WPA3 SPOTTER", {"Log a new WPA3 or", "WPA2/WPA3 network."}},
-    {LevelHundred, "LEVEL 100", {"Reach level 100", "in one tour."}},
-    {BornAgain, "RE-ENLISTED", {"Reach level 100, then", "confirm Reincarnate."}},
+    {FirstSniff, "FIRST CONTACT", {"LOG YOUR FIRST NETWORK."}},
+    {TenNetworks, "TEN ON FILE", {"LOG 10 DIFFERENT", "NETWORKS."}},
+    {Centurion, "CENTURION", {"LOG 100 DIFFERENT", "NETWORKS."}},
+    {ThousandSnouts, "1K FIELD NOTES", {"LOG 1,000 DIFFERENT", "NETWORKS."}},
+    {FiveThousand, "5K PAPER TRAIL", {"LOG 5,000 DIFFERENT", "NETWORKS."}},
+    {HighFive, "5 GHZ SCOUT", {"LOG A NEW NETWORK", "ON 5 GHz."}},
+    {BothBands, "DUAL BAND", {"LOG ONE NEW NETWORK ON", "2.4 GHz AND ANOTHER", "ON 5 GHz."}},
+    {Cartographer, "MAP DETAIL", {"MAP 100 DIFFERENT", "NETWORKS WITH A USABLE", "FIX AND VALID UTC."}},
+    {FusedTrail, "FUSED FIX", {"LOG A NETWORK WITH A", "USABLE FUSED FIX AND", "VALID UTC."}},
+    {HiddenSnout, "HIDDEN SSID", {"LOG A NEW NETWORK", "WITH A HIDDEN SSID."}},
+    {Wpa3Spotter, "WPA3 SPOTTER", {"LOG A NEW WPA3 OR", "WPA2/WPA3 NETWORK."}},
+    {LevelHundred, "LEVEL 100", {"REACH LEVEL 100", "IN ONE TOUR."}},
+    {BornAgain, "RE-ENLISTED", {"REACH LEVEL 100, THEN", "CONFIRM REINCARNATE."}},
 };
 constexpr unsigned AwardCount = sizeof(Awards) / sizeof(Awards[0]);
 constexpr unsigned AwardsPerPage = 8;

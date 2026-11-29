@@ -760,6 +760,24 @@ static void checkServiceRecord() {
         "5 GHZ SCOUT", "DUAL BAND", "MAP DETAIL", "FUSED FIX", "HIDDEN SSID",
         "WPA3 SPOTTER", "LEVEL 100", "RE-ENLISTED"
     };
+    // How each is earned, as lettered: in capitals like every line of explanation on the
+    // panel, with a unit in its own case.
+    constexpr const char* requirements[][3] = {
+        {"LOG YOUR FIRST NETWORK."},
+        {"LOG 10 DIFFERENT", "NETWORKS."},
+        {"LOG 100 DIFFERENT", "NETWORKS."},
+        {"LOG 1,000 DIFFERENT", "NETWORKS."},
+        {"LOG 5,000 DIFFERENT", "NETWORKS."},
+        {"LOG A NEW NETWORK", "ON 5 GHz."},
+        {"LOG ONE NEW NETWORK ON", "2.4 GHz AND ANOTHER", "ON 5 GHz."},
+        {"MAP 100 DIFFERENT", "NETWORKS WITH A USABLE", "FIX AND VALID UTC."},
+        {"LOG A NETWORK WITH A", "USABLE FUSED FIX AND", "VALID UTC."},
+        {"LOG A NEW NETWORK", "WITH A HIDDEN SSID."},
+        {"LOG A NEW WPA3 OR", "WPA2/WPA3 NETWORK."},
+        {"REACH LEVEL 100", "IN ONE TOUR."},
+        {"REACH LEVEL 100, THEN", "CONFIRM REINCARNATE."},
+    };
+    static_assert(sizeof(requirements) / sizeof(requirements[0]) == sizeof(names) / sizeof(names[0]));
     Frame frame{};
     Canvas canvas(frame.data()+1);
     Ui ui;
@@ -802,10 +820,11 @@ static void checkServiceRecord() {
             expectText(frame,276,30,36,"LOCKED",p.secondary,p.background);
             // A hollow square is locked and a filled one earned, whatever ink the scheme gives them.
             assert(canvas.readPixel(267,31)==p.secondary && canvas.readPixel(269,33)==p.background);
-            if (i==8) {
-                expectText(frame,18,95,286,"Log a network with a",p.text,p.background,2);
-                expectText(frame,18,119,286,"usable fused fix and",p.text,p.background,2);
-                expectText(frame,18,143,286,"valid UTC.",p.text,p.background,2);
+            // A row of double-size lettering for each line of the requirement, and nothing
+            // in the rows it does not use.
+            for (int row=0; row<3; ++row) {
+                const char* line = requirements[i][row];
+                expectText(frame,18,95+row*24,286,line ? line : "",p.text,p.background,2);
             }
             m.achievements = uint64_t{1} << i;
             assert(ui.touch(160,210,m)==Action::None); // footer gutter keeps this detail open
@@ -870,13 +889,26 @@ static void batteryCalibrationPage() {
             theme::drawButton(footer, 164, 194, 148, 41, right, enabled, !leftPrimary);
             sameRegion(image, expected, 8, 194, 304, 41);
         };
+        // A line of explanation under the rows: in capitals, on the page color, and
+        // alone on its rows from its first column to the right margin.
+        auto expectLine = [&](int x, int y, const char* line, uint16_t ink) {
+            expectText(image, x, y, 312 - x, line, ink, p.background);
+        };
+        // When to take a run as the pack's profile.
+        auto expectAdvice = [&] {
+            expectLine(15, 137, "USE THIS RUN IF THE PACK STARTED FULL,", p.text);
+            expectLine(15, 152, "ALL POWER CABLES STAYED UNPLUGGED, AND", p.text);
+            expectLine(15, 167, "THE UNIT SHUT DOWN ON BATTERY.", p.text);
+        };
         page.render(c, info, false, battery, false);
         expectRowValue(143, "--");
         expectFooter("BACK", "REVIEW RUN", false, true);
+        expectLine(8, 174, "CSV FILES  /battery/", p.secondary); // A folder as the card names it.
         info.log = BatteryLogState::NoCard;
         page.render(c, info, false, battery, false);
         expectRowValue(67, "SD NOT MOUNTED");
         expectRowValue(143, "--");
+        expectLine(8, 174, "CHECK THE CARD, THEN RESTART TO RECORD.", p.secondary);
         info.log = BatteryLogState::Recording;
         info.recordingId = 99999999;
         info.profileSeconds = 48 * 3600;
@@ -901,6 +933,7 @@ static void batteryCalibrationPage() {
         expectHeading(image, "REPLACE PROFILE?", daylight);
         expectRowValue(67, "00000004  /  2h 30m");
         expectRowValue(105, "48h 00m");
+        expectAdvice();
         expectFooter("KEEP PROFILE", "REPLACE", true, true);
         assert(!page.touch(60, 214, info) && page.active()); // Cancel returns to details.
         assert(!page.touch(220, 214, info));
@@ -909,6 +942,8 @@ static void batteryCalibrationPage() {
         page.render(c, info, false, battery, false);
         expectHeading(image, "RUN UNAVAILABLE", daylight);
         expectRowValue(67, "00000004");
+        expectLine(15, 106, "THIS RUN IS NO LONGER AVAILABLE.", p.text);
+        expectLine(15, 124, "GO BACK TO CHECK THE CURRENT LOG.", p.text);
         expectFooter("BACK", "USE RUN", false, true);
         const Frame unavailable = image;
         assert(!page.touch(220, 214, info)); // The disabled button cannot apply or dismiss the review.
@@ -921,6 +956,7 @@ static void batteryCalibrationPage() {
         expectHeading(image, "USE THIS RUN?", daylight);
         expectRowValue(67, "00000005  /  1h 00m");
         expectRowValue(105, "GENERIC ESTIMATE");
+        expectAdvice();
         expectFooter("CANCEL", "USE RUN", true, false);
         assert(page.touch(220, 214, info) == 5);
         info.save = BatterySave::Pending;

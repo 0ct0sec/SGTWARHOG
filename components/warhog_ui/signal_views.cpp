@@ -822,7 +822,7 @@ void SignalViews::drawTargets(Canvas& c, const signal::Snapshot& s, const signal
     if (!rows_) {
         c.fillRect(8, ListY, 304, 124, p.panel);
         theme::drawLabel(c, 16, 85, "NO NETWORKS YET", p.text);
-        c.text(16, 111, "Targets appear as the survey hears them.", p.secondary);
+        c.text(16, 111, "TARGETS APPEAR AS THE SURVEY HEARS THEM.", p.secondary);
     }
     // A pick that could not be taken says so first. Otherwise the owner's word on the
     // one that was: opening, or why it did not.

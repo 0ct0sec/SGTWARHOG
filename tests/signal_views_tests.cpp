@@ -1395,6 +1395,38 @@ void listOrder() {
     assert(frame.front() == 0 && frame.back() == 0);
 }
 
+// With nothing heard yet the list says so on one panel: what is missing in large lettering
+// and, under it, a line of explanation in capitals as on every other page. No row takes a
+// pick and neither PREV nor NEXT turns anything.
+void emptyList(bool daylight) {
+    SignalViews views;
+    signal::Snapshot s;
+    const signal::TargetList list{};
+    Frame frame{}, expected{};
+    Canvas c(frame.data() + 1), reference(expected.data() + 1);
+    c.setDaylight(daylight);
+    reference.setDaylight(daylight);
+    const auto& p = c.palette();
+    views.open();
+    views.render(c, s, list);
+    reference.clear();
+    reference.fillRect(8, 49, 304, 124, p.panel);
+    theme::drawLabel(reference, 16, 85, "NO NETWORKS YET", p.text);
+    reference.text(16, 111, "TARGETS APPEAR AS THE SURVEY HEARS THEM.", p.secondary);
+    assert(16 + 40 * 6 <= 312 - 8); // The line ends inside the panel.
+    // The panel, and the band between it and the rail, which holds nothing.
+    assert(equalArea(frame, expected, 0, 49, Width, 204 - 49));
+    const Frame empty = frame;
+    SignalViews::Bssid picked{};
+    const SignalViews::Bssid none{};
+    for (auto [x, y] : std::initializer_list<std::pair<int, int>>{{12, 60}, {160, 111}, {12, 165}, {80, 220}, {240, 220}}) {
+        assert(!views.touch(x, y, picked) && picked == none && views.wantsTargets());
+        views.render(c, s, list);
+        assert(frame == empty);
+    }
+    assert(frame.front() == 0 && frame.back() == 0);
+}
+
 // A pick the Spectrum image takes restarts the unit, and no survey runs there. The list
 // asks first, on the shared question sheet, and so does ADD RAW I/Q beside a plot.
 void leavingWardrive(bool daylight) {
@@ -1553,6 +1585,8 @@ void leavingWardrive(bool daylight) {
 
 int main() {
     listOrder();
+    emptyList(false);
+    emptyList(true);
     leavingWardrive(false);
     leavingWardrive(true);
     listModes(false);
