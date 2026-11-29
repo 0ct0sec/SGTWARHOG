@@ -5,6 +5,7 @@
 #include <cstring>
 #include <iostream>
 #include <string>
+#include <string_view>
 
 using namespace warhog;
 using namespace warhog::ui;
@@ -21,6 +22,16 @@ static Frame frame(const SettingsEditor& editor) {
     editor.render(canvas);
     assert(pixels.front() == 0xBEEF && pixels.back() == 0xBEEF);
     return pixels;
+}
+// A page with the shared question sheet over it, as the editor should have drawn it.
+static Frame asked(Frame page, const SettingsEditor& editor, const Question& question,
+                   std::string_view subject = {}) {
+    Canvas canvas(page.data() + 1);
+    canvas.setDaylight(editor.draft().daylight);
+    Modal sheet;
+    sheet.ask(question, subject);
+    sheet.render(canvas);
+    return page;
 }
 static uint16_t pixel(const SettingsEditor& editor, int x, int y) {
     return frame(editor)[1 + y * Width + x];
@@ -256,18 +267,35 @@ int main() {
     tap(editor, 10, 140); back(editor); tap(editor, 10, 120);
     assert(editor.draft().donate && editor.draft().autoSync);
     const Config changedSettings = editor.draft();
+    const auto changedHome = frame(editor);
     back(editor); // dirty editor asks before discarding
     assert(editor.active() && editor.dirty() && same(editor.draft(), changedSettings));
+    // The question is the shared sheet over the draft it is about.
     const auto discard = frame(editor);
+    assert(discard != changedHome && discard == asked(changedHome, editor, questions::DiscardChanges));
+    // Only its two answers take a tap: not the gutter between them, and not the cards,
+    // the switch or the display row of the page underneath.
     tap(editor, 160, 210); tap(editor, 10, 190);
+    tap(editor, 10, 60); tap(editor, 180, 60); tap(editor, 10, 120); tap(editor, 120, 162);
     assert(frame(editor) == discard && same(editor.draft(), changedSettings));
     back(editor); // keep editing
-    assert(editor.active() && same(editor.draft(), changedSettings));
+    assert(editor.active() && same(editor.draft(), changedSettings) && frame(editor) == changedHome);
     back(editor);
     assert(editor.touch(180, 210) == Result::Close);
     assert(!editor.active() && editor.draft().wifiNetworks.empty() && editor.draft().apiToken.empty());
     editor.start(source);
     assert(same(editor.draft(), source)); // global cancel did not modify caller
+    // Opening the editor again withdraws a question left standing.
+    tap(editor, 180, 120); back(editor);
+    const auto standing = frame(editor);
+    editor.start(source);
+    const auto reopened = frame(editor);
+    assert(reopened != standing);
+    // The page takes taps again: the switch turns and turns back.
+    tap(editor, 180, 120);
+    assert(editor.dirty());
+    tap(editor, 180, 120);
+    assert(!editor.dirty() && frame(editor) == reopened);
 
     // Motion is a persisted preference in the same transaction, not an immediate override.
     tap(editor, 180, 120);
@@ -380,7 +408,20 @@ int main() {
 
     // Forget has a separate confirmation, adjusts the active selection when a
     // preceding row vanishes, and remains an unsaved transaction.
-    profile(editor, 0); tap(editor, 20, 170); back(editor); back(editor);
+    profile(editor, 0);
+    const auto editing = frame(editor);
+    tap(editor, 20, 170);
+    // The same sheet, naming the network, over the profile it would remove.
+    const auto forget = frame(editor);
+    assert(forget != editing &&
+           forget == asked(editing, editor, questions::ForgetNetwork, full.wifiNetworks[0].ssid));
+    // The fields, the switches and the row that raised it are out of reach under it.
+    tap(editor, 20, 60); tap(editor, 20, 100); tap(editor, 20, 130); tap(editor, 200, 130);
+    tap(editor, 20, 170); tap(editor, 160, 210);
+    assert(frame(editor) == forget && same(editor.draft(), full));
+    back(editor);
+    assert(frame(editor) == editing);
+    back(editor);
     assert(same(editor.draft(), full));
     profile(editor, 0); tap(editor, 20, 170); tap(editor, 165, 200);
     assert(editor.draft().wifiNetworks.size() == Config::MaxWifiNetworks - 1);

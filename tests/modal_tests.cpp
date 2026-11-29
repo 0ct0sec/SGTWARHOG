@@ -188,8 +188,51 @@ static void checkSubject() {
     }
 }
 
+// Where each line stands. The card ends eight rows above the answers and grows upward,
+// so the last lines of every question are read in the same place.
+static void checkRows() {
+    static const Question Plain{"PLAIN QUESTION?", nullptr, {"FIRST LINE.", "SECOND LINE."}, "KEEP", "GO"};
+    struct Case {
+        const Question& question;
+        const char* subject;
+        int top, card, subjectY, effectY, detailY[2];
+    };
+    const Case cases[] = {
+        {Full, "A NETWORK", 81, 113, 122, 136, {158, 171}},
+        {Full, "", 95, 127, 0, 136, {158, 171}},
+        // With no large line between them the subject stands nine rows clear of the lines
+        // that explain, which stand five apart.
+        {Plain, "A NETWORK", 100, 132, 141, 0, {158, 171}},
+        {Plain, "", 117, 149, 0, 0, {158, 171}},
+        {Bare, "", 138, 170, 0, 0, {0, 0}},
+    };
+    for (const Case& item : cases) {
+        for (bool daylight : {false, true}) {
+            Frame frame, expected;
+            frame.fill(Beneath);
+            Canvas canvas(frame.data()), reference(expected.data());
+            canvas.setDaylight(daylight);
+            reference.setDaylight(daylight);
+            const auto& p = canvas.palette();
+            Modal modal;
+            modal.ask(item.question, item.subject);
+            modal.render(canvas);
+            assert(modal.top() == item.top);
+            expected.fill(p.background);
+            theme::drawHeading(reference, item.question.title, item.card - 22);
+            reference.fillRect(8, item.card, 304, 188 - item.card, p.panel);
+            if (item.subjectY) reference.text(TextX, item.subjectY, item.subject, p.text);
+            if (item.effectY) theme::drawLabel(reference, TextX, item.effectY, item.question.effect, p.text);
+            for (int i = 0; i < 2; ++i)
+                if (item.detailY[i]) reference.text(TextX, item.detailY[i], item.question.detail[i], p.secondary);
+            sameRegion(frame, expected, 0, item.top + 1, Width, ButtonY - item.top - 1);
+        }
+    }
+}
+
 int main() {
     checkWording();
+    checkRows();
     checkSheet();
     checkAnswers();
     checkSubject();

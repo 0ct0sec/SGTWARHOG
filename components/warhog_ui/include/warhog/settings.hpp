@@ -1,6 +1,7 @@
 #pragma once
 #include "warhog/config.hpp"
 #include "warhog/keyboard.hpp"
+#include "warhog/modal.hpp"
 #include "warhog/wifi_qr.hpp"
 
 namespace warhog::ui {
@@ -18,7 +19,10 @@ public:
     void saving() { saving_ = true; notice_ = "SAVING TO SD..."; }
     void saveFinished(bool success, const char* message);
 private:
-    enum class Screen { Home, Display, WifiList, WifiEdit, Wigle, Delete, Discard, Qr };
+    enum class Screen { Home, Display, WifiList, WifiEdit, Wigle, Qr };
+    // What a yes to the open question does: close a changed draft, or take the
+    // profile being edited out of it.
+    enum class Asked { Discard, Forget };
     enum class Field { Ssid, Password, ApiName, ApiToken };
     void edit(Field field);
     void addWifi();
@@ -30,6 +34,8 @@ private:
     SoftKeyboard keyboard_;
     WifiQr qr_;
     Screen screen_ = Screen::Home;
+    Modal question_;
+    Asked asked_ = Asked::Discard;
     Field field_ = Field::Ssid;
     size_t index_ = 0;
     bool active_ = false, saving_ = false, selectProfile_ = false;

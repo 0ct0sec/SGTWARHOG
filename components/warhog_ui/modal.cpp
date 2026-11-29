@@ -17,7 +17,17 @@ const Question OpenVision{
     "OPEN VISION?", "WARDRIVE STOPS",
     {"NOTHING IS LOGGED WHILE THE PLOT IS OPEN.", "TAP RECON THERE TO GO ON WITH THE SURVEY."},
     "KEEP SCANNING", "OPEN VISION"};
-const Question* const All[] = {&OpenSpectrum, &OpenVision};
+// Closing a changed settings draft. Nothing reaches the card until SAVE CHANGES.
+const Question DiscardChanges{
+    "DISCARD CHANGES?", "EDITS WILL BE LOST",
+    {"YOUR LAST SAVED SETTINGS STAY IN USE.", nullptr},
+    "KEEP EDITING", "DISCARD"};
+// Removing a Wi-Fi profile from the draft. The sheet names the network.
+const Question ForgetNetwork{
+    "FORGET NETWORK?", nullptr,
+    {"FORGET REMOVES THIS LOGIN FROM YOUR DRAFT.", "SAVE CHANGES TO APPLY."},
+    "KEEP NETWORK", "FORGET"};
+const Question* const All[] = {&OpenSpectrum, &OpenVision, &DiscardChanges, &ForgetNetwork};
 const unsigned Count = sizeof(All) / sizeof(All[0]);
 } // namespace questions
 
@@ -40,7 +50,8 @@ Rows arrange(const Question& q, bool subject) {
     int height = 0;
     bool any = false, afterLarge = false, afterDetail = false;
     const auto place = [&](int& y, int rowHeight, bool detail) {
-        if (any) height += afterLarge ? 8 : afterDetail && detail ? 5 : 6;
+        // The subject stands a little apart from the lines that explain.
+        if (any) height += afterLarge ? 8 : !detail ? 6 : afterDetail ? 5 : 9;
         y = height;
         height += rowHeight;
         any = true;

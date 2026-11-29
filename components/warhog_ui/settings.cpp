@@ -129,7 +129,7 @@ void SettingsEditor::start(const Config& config, Entry entry) {
     active_ = true;
     saving_ = selectProfile_ = false;
     notice_.clear(); qrSsid_.clear();
-    keyboard_.stop(); qr_.clear();
+    keyboard_.stop(); qr_.clear(); question_.close();
     if (entry == Entry::AddWifi && draft_.wifiNetworks.size() < Config::MaxWifiNetworks)
         addWifi();
 }
@@ -141,7 +141,7 @@ void SettingsEditor::addWifi() {
     notice_.clear();
 }
 void SettingsEditor::close() {
-    keyboard_.stop(); qr_.clear();
+    keyboard_.stop(); qr_.clear(); question_.close();
     original_ = {}; draft_ = {}; profile_ = {};
     notice_.clear(); qrSsid_.clear(); active_ = saving_ = selectProfile_ = false;
 }
@@ -176,6 +176,16 @@ SettingsEditor::Result SettingsEditor::touch(int x, int y) {
         if (result != SoftKeyboard::Result::None) keyboard_.stop();
         return Result::None;
     }
+    if (question_.active()) {
+        if (question_.touch(x, y) != Modal::Answer::Proceed) return Result::None;
+        if (asked_ == Asked::Discard) { close(); return Result::Close; }
+        draft_.wifiNetworks.erase(draft_.wifiNetworks.begin() + index_);
+        if (draft_.activeWifi == index_) draft_.activeWifi = 0;
+        else if (draft_.activeWifi > index_) --draft_.activeWifi;
+        profile_ = {}; selectProfile_ = false; screen_ = Screen::WifiList;
+        notice_ = "REMOVED FROM DRAFT / SAVE TO APPLY";
+        return Result::None;
+    }
     if (screen_ == Screen::Qr) { qr_.clear(); qrSsid_.clear(); screen_ = Screen::WifiList; return Result::None; }
     switch (screen_) {
     case Screen::Home:
@@ -185,7 +195,7 @@ SettingsEditor::Result SettingsEditor::touch(int x, int y) {
         else if (hit(x,y,164,HomeSwitchY,148,HomeCardHeight)) { draft_.reducedMotion = !draft_.reducedMotion; notice_.clear(); }
         else if (hit(x,y,8,DisplayRowY,304,DisplayRowHeight)) { screen_ = Screen::Display; notice_.clear(); }
         else if (hit(x,y,8,FooterY,148,FooterHeight)) {
-            if (dirty()) { screen_ = Screen::Discard; notice_.clear(); }
+            if (dirty()) { asked_ = Asked::Discard; question_.ask(questions::DiscardChanges); notice_.clear(); }
             else { close(); return Result::Close; }
         } else if (hit(x,y,164,FooterY,148,FooterHeight)) return Result::Save;
         break;
@@ -234,7 +244,11 @@ SettingsEditor::Result SettingsEditor::touch(int x, int y) {
             selectProfile_ = draft_.wifiNetworks.empty() || index_ == draft_.activeWifi || !selectProfile_;
             notice_.clear();
         }
-        else if (hit(x,y,8,ForgetY,304,ForgetHeight) && index_ < draft_.wifiNetworks.size()) { screen_ = Screen::Delete; notice_.clear(); }
+        else if (hit(x,y,8,ForgetY,304,ForgetHeight) && index_ < draft_.wifiNetworks.size()) {
+            asked_ = Asked::Forget;
+            question_.ask(questions::ForgetNetwork, draft_.wifiNetworks[index_].ssid);
+            notice_.clear();
+        }
         else if (hit(x,y,164,FooterY,148,FooterHeight)) {
             if (profileValid(profile_, notice_)) {
                 const auto duplicate = std::find_if(draft_.wifiNetworks.begin(), draft_.wifiNetworks.end(),
@@ -258,20 +272,6 @@ SettingsEditor::Result SettingsEditor::touch(int x, int y) {
         else if (hit(x,y,8,SecondFieldY,304)) edit(Field::ApiToken);
         else if (hit(x,y,8,SwitchY,304,SwitchHeight)) { draft_.donate = !draft_.donate; notice_.clear(); }
         else if (hit(x,y,8,FooterY,304,FooterHeight)) { screen_ = Screen::Home; notice_.clear(); }
-        break;
-    case Screen::Delete:
-        if (hit(x,y,8,FooterY,148,FooterHeight)) screen_ = Screen::WifiEdit;
-        else if (hit(x,y,164,FooterY,148,FooterHeight)) {
-            draft_.wifiNetworks.erase(draft_.wifiNetworks.begin() + index_);
-            if (draft_.activeWifi == index_) draft_.activeWifi = 0;
-            else if (draft_.activeWifi > index_) --draft_.activeWifi;
-            profile_ = {}; selectProfile_ = false; screen_ = Screen::WifiList;
-            notice_ = "REMOVED FROM DRAFT / SAVE TO APPLY";
-        }
-        break;
-    case Screen::Discard:
-        if (hit(x,y,8,FooterY,148,FooterHeight)) screen_ = Screen::Home;
-        else if (hit(x,y,164,FooterY,148,FooterHeight)) { close(); return Result::Close; }
         break;
     case Screen::Qr: break;
     }
@@ -299,14 +299,12 @@ void SettingsEditor::render(Canvas& c) const {
     if (screen_ == Screen::WifiList) title = "WI-FI PROFILES";
     if (screen_ == Screen::WifiEdit) title = index_ < draft_.wifiNetworks.size() ? "EDIT NETWORK" : "ADD NETWORK";
     if (screen_ == Screen::Wigle) title = "WIGLE ACCOUNT";
-    if (screen_ == Screen::Delete) title = "FORGET NETWORK?";
-    if (screen_ == Screen::Discard) title = "DISCARD CHANGES?";
-    const bool profilePage = screen_ == Screen::WifiEdit || screen_ == Screen::Delete;
+    const bool profilePage = screen_ == Screen::WifiEdit;
     const char* path = screen_ == Screen::Home ? "SGT.WARHOG / COMMS" :
                        profilePage ? "LOCAL SETTINGS / WI-FI PROFILES" : "COMMS / LOCAL SETTINGS";
     c.text(8,5,path,colors.secondary);
     c.fillRect(8,16,304,1,colors.edge);
-    const bool changed = dirty() || ((screen_ == Screen::WifiEdit || screen_ == Screen::Delete) && profileChanged());
+    const bool changed = dirty() || (screen_ == Screen::WifiEdit && profileChanged());
     if (changed) drawBadge(c,312,3,"UNSAVED");
     theme::drawHeading(c, title);
     const char* notice = notice_.c_str();
@@ -409,23 +407,10 @@ void SettingsEditor::render(Canvas& c) const {
         if (!draft_.credentials()) c.text(8,ForgetY+8,"UPLOADS NEED BOTH AN API NAME AND TOKEN.",colors.secondary);
         button(c,8,FooterY,304,"BACK / KEEP EDITS");
         break;
-    case Screen::Delete:
-        c.fillRect(8,52,304,122,colors.panel);
-        c.text(20,68,"WI-FI PROFILE",colors.secondary);
-        text(c,20,85,draft_.wifiNetworks[index_].ssid,46);
-        c.fillRect(20,106,280,1,colors.edge);
-        c.text(20,120,"FORGET REMOVES THIS LOGIN FROM YOUR DRAFT.");
-        c.text(20,139,"SAVE CHANGES TO APPLY.",colors.secondary);
-        button(c,8,FooterY,148,"KEEP NETWORK",true,true); button(c,164,FooterY,148,"FORGET");
-        break;
-    case Screen::Discard:
-        c.fillRect(8,52,304,122,colors.panel);
-        c.text(20,84,"EDITS WILL BE LOST",colors.text,2);
-        c.text(20,117,"YOUR LAST SAVED SETTINGS STAY IN USE.",colors.secondary);
-        button(c,8,FooterY,148,"KEEP EDITING",true,true); button(c,164,FooterY,148,"DISCARD");
-        break;
     case Screen::Qr: break;
     }
     if (*notice) drawMessage(c,NoticeY,notice);
+    // The draft is in view above the sheet that asks about it.
+    question_.render(c);
 }
 } // namespace warhog::ui
