@@ -10,6 +10,7 @@ void RawTracker::reset(int centerMHz, int rateMHz) {
     reading_.centerMHz = centerMHz;
     reading_.rateMHz = rateMHz;
     lastMs_ = 0;
+    haveFieldGain_ = haveOddGain_ = false;
     direction_.reset();
 }
 
@@ -21,10 +22,6 @@ bool RawTracker::ingest(const spectrum::Frame& frame, uint64_t ms, const Pose& c
         frame.acDbfs < spectrum::FloorDbfs || frame.acDbfs > 3.02f ||
         (reading_.hasBurst && ms <= lastMs_)) return false;
 
-    if (frame.gainChanged || (reading_.hasBurst && frame.gainIndex != reading_.gainIndex)) {
-        reading_.trendCount = 0;
-        direction_.reset();
-    }
     reading_.hasBurst = true;
     reading_.acDbfs = frame.acDbfs;
     reading_.peakDbfs = frame.peakDbfs;
@@ -38,7 +35,25 @@ bool RawTracker::ingest(const spectrum::Frame& frame, uint64_t ms, const Pose& c
         const auto* first = frame.dbfs + i * width;
         reading_.fft[i] = *std::max_element(first, first + width);
     }
+    if (frame.gainChanged) ++reading_.gainOddBursts;
     if (frame.gainChanged || frame.clipped) return true;
+    if (!haveFieldGain_) {
+        fieldGain_ = frame.gainIndex;
+        haveFieldGain_ = true;
+    } else if (frame.gainIndex != fieldGain_) {
+        if (!haveOddGain_ || frame.gainIndex != oddGain_) {
+            oddGain_ = frame.gainIndex;
+            haveOddGain_ = true;
+            ++reading_.gainOddBursts;
+            return true;
+        }
+        // Levels taken at two gains cannot share a history or a field.
+        fieldGain_ = frame.gainIndex;
+        reading_.trendCount = 0;
+        direction_.reset();
+        ++reading_.gainRestarts;
+    }
+    haveOddGain_ = false;
     const auto level = static_cast<int8_t>(std::lround(frame.acDbfs));
     if (reading_.trendCount == TrendSize) {
         std::move(reading_.trend.begin() + 1, reading_.trend.end(), reading_.trend.begin());

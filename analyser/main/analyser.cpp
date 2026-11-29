@@ -377,10 +377,11 @@ extern "C" void app_main() {
                 if (rawMode && raw.displayed.hasBurst)
                     // The reference number counts yaw zeros. It should stand still through a sweep.
                     ESP_LOGI("spectrum", "Vision IQ center=%d MHz AC=%.1f dBFS gain=%u pose=%d reference=%u"
-                             " samples=%u sectors=%u cells=%u pose_stack_min_bytes=%u",
+                             " samples=%u sectors=%u cells=%u gain_odd=%u gain_restarts=%u pose_stack_min_bytes=%u",
                              settings.centerMHz, double(raw.displayed.acDbfs), unsigned(raw.displayed.gainIndex),
                              int(raw.displayed.poseFresh), unsigned(raw.pose.epoch), raw.displayed.sampleCount,
-                             raw.displayed.occupiedSectors, raw.displayed.cellCount, poseSampler.stackFree());
+                             raw.displayed.occupiedSectors, raw.displayed.cellCount, raw.displayed.gainOddBursts,
+                             raw.displayed.gainRestarts, poseSampler.stackFree());
                 c5_heard_t heard;
                 c5_receiver_heard(&heard);
                 ESP_LOGI("spectrum", "Heard frames=%u %s=%u rssi=%d..%d dBm", unsigned(heard.frames),

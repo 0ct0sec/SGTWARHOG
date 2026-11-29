@@ -82,21 +82,51 @@ int main() {
     raw.ingest(clipped, 32500, pose(32500, 80));
     assert(raw.snapshot(32500, pose(32500)).clipped);
     assert(raw.snapshot(32500, {}).trendCount == s.trendCount);
+    // The gain twitches for one burst while a frame arrives. A burst that mixes gains is
+    // shown as a reading and set aside, and so is a lone clean burst at another gain. The
+    // field and the history they would have wiped stand as they were.
+    raw.ingest(weak, 32600, pose(32600, 80));
+    const auto before = raw.snapshot(32600, pose(32600));
+    assert(before.cellCount == 4 && before.sampleCount == 1 && before.trendCount == s.trendCount + 1);
     auto changing = loud;
     changing.gainChanged = true;
-    raw.ingest(changing, 33000, pose(33000));
+    raw.ingest(changing, 33000, pose(33000, 80));
     s = raw.snapshot(33000, pose(33000));
-    assert(s.hasBurst && s.gainChanged && !s.cellCount && !s.trendCount);
-    raw.ingest(weak, 33500, pose(33500));
+    assert(s.hasBurst && s.gainChanged && s.cellCount == 4 && s.trendCount == before.trendCount);
+    assert(s.gainOddBursts == 1 && !s.gainRestarts);
     const auto louderGain = tone(dsp, 256, 4);
+    raw.ingest(louderGain, 33200, pose(33200, 91));
+    s = raw.snapshot(33200, pose(33200));
+    assert(s.gainIndex == 4 && !s.gainChanged && s.cellCount == 4 && s.sampleCount == 1);
+    assert(s.trendCount == before.trendCount && s.gainOddBursts == 2 && !s.gainRestarts);
+    raw.ingest(weak, 33500, pose(33500, 100));
+    s = raw.snapshot(33500, pose(33500));
+    assert(s.gainIndex == 3 && s.cellCount == 5 && s.sampleCount == 2 && s.trendCount == before.trendCount + 1);
+    // A second lone burst is judged afresh: the one before it was at the field's gain.
+    raw.ingest(louderGain, 33700, pose(33700, 91));
+    assert(raw.snapshot(33700, pose(33700)).cellCount == 5);
+    raw.ingest(weak, 33800, pose(33800, 100));
+    // Two clean bursts running at the new gain are a real change. The field starts again
+    // from the second of them, since levels at two gains cannot be compared.
+    raw.ingest(louderGain, 33900, pose(33900, 91));
+    s = raw.snapshot(33900, pose(33900));
+    assert(s.cellCount == 5 && s.gainOddBursts == 4 && !s.gainRestarts);
     raw.ingest(louderGain, 34000, pose(34000, 91));
     s = raw.snapshot(34000, pose(34000));
     assert(s.gainIndex == 4 && s.trendCount == 1 && s.sampleCount == 1 && s.sectors[3].count == 1);
+    assert(s.cellCount == 1 && s.gainRestarts == 1 && s.gainOddBursts == 4);
+    raw.ingest(louderGain, 34000 + 200, pose(34200, 91));
+    assert(raw.snapshot(34200, pose(34200)).trendCount == 2);
     raw.resetDirection();
-    assert(!raw.snapshot(34001, pose(34001)).cellCount && raw.snapshot(34001, {}).hasBurst);
+    assert(!raw.snapshot(34201, pose(34201)).cellCount && raw.snapshot(34201, {}).hasBurst);
     raw.reset(2412, 10);
-    raw.snapshot(34002, pose(34002), s);
+    raw.snapshot(34202, pose(34202), s);
     assert(!s.hasBurst && !s.cellCount && !s.trendCount && s.centerMHz == 2412 && s.rateMHz == 10);
+    assert(!s.gainOddBursts && !s.gainRestarts);
+    // A reset forgets the field's gain too: the next burst sets it, whatever it is.
+    assert(raw.ingest(louderGain, 34300, pose(34300)) && raw.snapshot(34300, pose(34300)).cellCount == 1);
+    assert(!raw.snapshot(34300, pose(34300)).gainOddBursts);
+    raw.reset(2412, 10);
 
     // One LSB of alternating I on a large fixed DC offset, with constant Q.
     std::array<uint32_t, 1024> words;

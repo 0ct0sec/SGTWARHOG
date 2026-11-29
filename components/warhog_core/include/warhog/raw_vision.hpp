@@ -16,6 +16,9 @@ struct RawReading {
     std::array<int8_t, RawFftColumns> fft{}; // Bin maxima, from center − Fs/2 through +Fs/2.
     std::array<int8_t, TrendSize> trend{};  // Oldest to newest unclipped, same-gain AC measurements.
     unsigned trendCount = 0;
+    // Bursts set aside because their gain was not the field's, and the times the field
+    // started again at a new gain. Both since the last reset, for the console.
+    unsigned gainOddBursts = 0, gainRestarts = 0;
 };
 
 struct RawSnapshot : DirectionPlot, RawReading {
@@ -29,6 +32,10 @@ public:
     // and after sleep/reentry. No input is accepted until the center/rate are set.
     void reset(int centerMHz, int rateMHz);
     void resetDirection() { direction_.reset(); }
+    // The field holds one gain. A burst that mixes gains, or a lone burst at another gain,
+    // is shown as a reading and set aside: the receiver's gain can twitch for one burst
+    // while a frame arrives. Two clean bursts in a row at a new gain are a real change,
+    // and the field starts again from the second.
     // Submit each completed burst once. Use its capture time, and a pose
     // bracketed around that capture. A missing pose leaves all scalar data live.
     bool ingest(const spectrum::Frame& frame, uint64_t ms, const Pose& capturePose);
@@ -37,6 +44,8 @@ public:
 private:
     RawReading reading_;
     uint64_t lastMs_ = 0;
+    uint8_t fieldGain_ = 0, oddGain_ = 0;
+    bool haveFieldGain_ = false, haveOddGain_ = false;
     DirectionSweep direction_;
 };
 
