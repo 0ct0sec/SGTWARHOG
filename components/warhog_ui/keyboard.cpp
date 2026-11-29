@@ -132,14 +132,20 @@ void SoftKeyboard::render(Canvas& c) const {
         preview[i] = secret_ && !revealed_ ? '*' : glyph;
     }
     const int textX = scrolled ? TextX + 12 : TextX;
-    c.fillRect(4, 20, Width - 8, 18, colors.panel);
-    c.fillRect(4, 37, Width - 8, 1, colors.edge);
+    // The field is eighteen rows with a rule along its last. The entry is lettered double
+    // size from the second row, which leaves the tail of a g, a p or a comma on the two
+    // rows above the rule. A row lower and it was drawn through the rule.
+    constexpr int FieldY = 20, EntryY = FieldY + 1, RuleY = FieldY + 17;
+    c.fillRect(4, FieldY, Width - 8, 18, colors.panel);
+    c.fillRect(4, RuleY, Width - 8, 1, colors.edge);
     if (scrolled) {
-        c.drawLine(8, 29, 15, 29, colors.accent);
-        c.drawLine(8, 29, 11, 26, colors.accent);
-        c.drawLine(8, 29, 11, 32, colors.accent);
+        // The arrow points along the middle of the lettering.
+        constexpr int mid = EntryY + 7;
+        c.drawLine(8, mid, 15, mid, colors.accent);
+        c.drawLine(8, mid, 11, mid - 3, colors.accent);
+        c.drawLine(8, mid, 11, mid + 3, colors.accent);
     }
-    c.text(textX, 22, preview, colors.text, 2);
+    c.text(textX, EntryY, preview, colors.text, 2);
     const int caretX = textX + static_cast<int>(shown) * 12;
     c.fillRect(caretX, 35, CaretWidth, 2, colors.accent);
     if (full) c.fillRect(caretX, 33, CaretWidth, 1, colors.accent);

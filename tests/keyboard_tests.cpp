@@ -120,10 +120,32 @@ int main() {
     // All 25 glyphs and the caret fit. The scroll arrow first appears on glyph 26.
     keyboard.start("SSID", std::string(25, 'a'), 32);
     const auto entireValue = frame(keyboard);
-    const int arrow = 1 + 29 * warhog::ui::Width + 8;
+    const int arrow = 1 + 28 * warhog::ui::Width + 8;
     assert(entireValue[arrow] != warhog::ui::Classic.accent);
     tap(keyboard, 6, 40);
     assert(frame(keyboard)[arrow] == warhog::ui::Classic.accent);
+
+    // The tail of a g, a p or a comma ends on the row above the field's rule. The rule
+    // runs whole under the entry, and the caret marks the next cell on the same two rows.
+    for (const bool daylight : {false, true}) {
+        SoftKeyboard field;
+        const auto& palette = daylight ? warhog::ui::Daylight : warhog::ui::Classic;
+        field.start("SSID", "gypsy;,q", 32);
+        const auto tails = frame(field, daylight);
+        auto pixel = [&](int x, int y) { return tails[1 + y * 320 + x]; };
+        for (int x = 4; x < 316; ++x) assert(pixel(x, 37) == palette.edge);
+        int onTailRows = 0, aboveCaps = 0;
+        for (int x = 8; x < 8 + 8 * 12; ++x) {
+            onTailRows += pixel(x, 35) == palette.text && pixel(x, 36) == palette.text;
+            aboveCaps += pixel(x, 20) == palette.text;
+        }
+        assert(onTailRows >= 14 && aboveCaps == 0); // every one of the seven tails, and none of them cut
+        assert(pixel(8 + 8 * 12, 35) == palette.accent && pixel(8 + 8 * 12, 36) == palette.accent);
+        field.start("SSID", "TALL", 32);
+        const auto caps = frame(field, daylight);
+        assert(caps[1 + 21 * 320 + 8] == palette.text && caps[1 + 34 * 320 + 12] == palette.text);
+        assert(caps[1 + 35 * 320 + 12] == palette.panel);
+    }
 
     keyboard.start("TOKEN", "secretA", 64, true);
     const auto masked = frame(keyboard);
