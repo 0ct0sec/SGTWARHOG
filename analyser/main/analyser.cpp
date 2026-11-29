@@ -403,10 +403,13 @@ extern "C" void app_main() {
                 nextCapture = now + 250;
             }
             if (now - observedFrom >= 10000) {
-                ESP_LOGI("spectrum", "RX bursts=%u missed=%u span_ms=%lld sampled_us=%.1f free_internal=%u",
+                // The stack figure is the least this task has had free, of its 8 KB, whatever it drew.
+                ESP_LOGI("spectrum", "RX bursts=%u missed=%u span_ms=%lld sampled_us=%.1f free_internal=%u"
+                         " stack_min_bytes=%u",
                          bursts, misses, static_cast<long long>(now - observedFrom),
                          double(bursts) * count / settings.rateMHz,
-                         unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
+                         unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                         unsigned(uxTaskGetStackHighWaterMark(nullptr)));
                 if (rawMode && raw.displayed.hasBurst)
                     // The reference number counts yaw zeros. It should stand still through a sweep.
                     ESP_LOGI("spectrum", "Vision IQ center=%d MHz AC=%.1f dBFS gain=%u pose=%d reference=%u"
