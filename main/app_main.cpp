@@ -1048,6 +1048,8 @@ void surveyTask(void *) {
                     status("RECORD NOT SAVED / CHECK SD");
             }
             esp_wifi_clear_ap_list();
+            // An open plot gets two listens on its target for each survey channel.
+            scanVisionTarget();
             scanVisionTarget();
         } else if (scanned == ESP_ERR_INVALID_ARG) {
             // A zero country mask delegates 5GHz regulatory filtering to the

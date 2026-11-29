@@ -5,9 +5,11 @@
 
 namespace warhog {
 
-// The survey and display tasks take the model lock before using this session.
-// Register one focused scan at a time. Its RSSI becomes directional only after
-// IMU samples cover the entire blocking radio call, including both ends.
+// The survey, display and pose tasks take the model lock before using this session.
+// Register one focused scan at a time. Its RSSI becomes directional only when IMU
+// samples cover the blocking radio call from before its start to its end. The pose task
+// reads every 16 ms, so a reading up to 40 ms before the end closes the bracket: the
+// listens can then follow one another without each waiting for the next reading.
 class VisionSession {
 public:
     signal::Tracker tracker;
@@ -50,7 +52,7 @@ public:
         end_ = endMs;
         pending_ = true;
         if (!stable_ || end_ - start_ > MaxDwellMs) finishPending({});
-        else if (last_.ms >= end_) finishPending(last_);
+        else if (last_.ms + BracketSlackMs >= end_) finishPending(last_);
     }
 
     void sample(const signal::Pose& reading) {
@@ -63,12 +65,12 @@ public:
                   std::abs(std::remainder(reading.yawDeg - first_.yawDeg, 360.0f)) <= 8 &&
                   std::abs(reading.pitchDeg - first_.pitchDeg) <= 8;
         last_ = reading;
-        if (pending_ && (!stable_ || reading.ms >= end_))
+        if (pending_ && (!stable_ || reading.ms + BracketSlackMs >= end_))
             finishPending(stable_ ? reading : signal::Pose{});
     }
 
 private:
-    static constexpr uint64_t MaxPoseGap = 100, MaxDwellMs = 220;
+    static constexpr uint64_t MaxPoseGap = 100, MaxDwellMs = 220, BracketSlackMs = 40;
     bool plotting_ = false, collecting_ = false, pending_ = false, stable_ = false;
     uint32_t generation_ = 0;
     uint64_t start_ = 0, end_ = 0;

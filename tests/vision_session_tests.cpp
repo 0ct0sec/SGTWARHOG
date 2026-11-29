@@ -36,43 +36,69 @@ int main() {
     assert(focus.target.bssid == ap.bssid);
     sample(160, 0);
     sample(200, 1);
-    sample(240, 2);
     session.end(focus, 260, &ap);
-    assert(snapshot(260).sampleCount == 0); // The pose must bracket the end.
+    assert(snapshot(260).sampleCount == 0); // A reading 60 ms before the end does not bracket it.
     sample(275, 1);
     assert(snapshot(275).sampleCount == 1 && snapshot(275).trendCount == 2);
+    // One taken within 40 ms of the end does, and the next listen can begin at once.
+    assert(session.begin(280, focus));
+    sample(300, 1);
+    sample(340, 2);
+    sample(380, 2);
+    session.end(focus, 420, &ap);
+    assert(snapshot(420).sampleCount == 2 && snapshot(420).trendCount == 3);
+    assert(session.begin(421, focus));
+    sample(440, 2);
+    sample(480, 3);
+    sample(520, 3);
+    session.end(focus, 561, &ap);
+    assert(snapshot(561).sampleCount == 2); // 41 ms: wait for the next reading.
+    assert(session.begin(562, focus));      // A listen begun meanwhile gives up that direction.
+    session.end(focus, 563, nullptr);
+    assert(snapshot(563).sampleCount == 2 && snapshot(563).trendCount == 4);
 
-    assert(session.begin(300, focus));
-    sample(320, 25);
-    sample(360, 1); // A turn and return between the endpoints invalidates direction.
-    sample(400);
-    session.end(focus, 430, &ap);
-    sample(440);
-    assert(snapshot(440).sampleCount == 1 && snapshot(440).trendCount == 3);
+    sample(600, 2);
+    assert(session.begin(620, focus));
+    sample(640, 25);
+    sample(680, 1); // A turn and return between the endpoints invalidates direction.
+    sample(720);
+    session.end(focus, 750, &ap);
+    sample(760);
+    assert(snapshot(760).sampleCount == 2 && snapshot(760).trendCount == 5);
 
-    assert(session.begin(450, focus));
-    sample(440); // Cached IMU read. The subsequent 140 ms sensor gap is real.
-    sample(580);
-    session.end(focus, 580, &ap);
-    assert(snapshot(580).sampleCount == 1 && snapshot(580).trendCount == 4);
-
-    assert(session.begin(600, focus));
-    session.setPlotting(false); // A result from before returning to the picker is obsolete.
-    session.setPlotting(true);
-    session.end(focus, 720, &ap);
-    sample(740);
-    assert(snapshot(740).sampleCount == 0 && snapshot(740).trendCount == 4);
-
-    assert(session.begin(750, focus));
-    sample(790);
-    sample(830);
-    sample(870);
-    session.end(focus, 880, nullptr); // No receipt must never extend RSSI freshness.
+    assert(session.begin(770, focus));
+    sample(760); // Cached IMU read. The subsequent 140 ms sensor gap is real.
     sample(900);
-    assert(snapshot(900).trendCount == 4);
+    session.end(focus, 900, &ap);
+    assert(snapshot(900).sampleCount == 2 && snapshot(900).trendCount == 6);
+
     assert(session.begin(920, focus));
-    sample(950);
+    session.setPlotting(false); // A result from before returning to the picker is obsolete.
+    assert(session.pose.valid); // The IMU reference outlives the visit.
+    session.setPlotting(true);
+    session.end(focus, 1040, &ap);
+    sample(1060);
+    assert(snapshot(1060).sampleCount == 0 && snapshot(1060).trendCount == 6);
+
+    assert(session.begin(1070, focus));
+    sample(1110);
+    sample(1150);
+    sample(1190);
+    session.end(focus, 1200, nullptr); // No receipt must never extend RSSI freshness.
+    sample(1220);
+    assert(snapshot(1220).trendCount == 6);
+    assert(session.begin(1240, focus));
+    sample(1270);
     session.sample({});
-    session.end(focus, 1060, &ap);
-    assert(snapshot(1060).sampleCount == 0 && snapshot(1060).trendCount == 5);
+    session.end(focus, 1380, &ap);
+    assert(snapshot(1380).sampleCount == 0 && snapshot(1380).trendCount == 7);
+    // A new IMU reference drops what the old one placed.
+    session.sample({true, 1, 0, 45, 1400});
+    assert(session.begin(1410, focus));
+    sample(1440);
+    sample(1480);
+    session.end(focus, 1500, &ap);
+    assert(snapshot(1500).sampleCount == 1);
+    session.sample({true, 2, 0, 45, 1520});
+    assert(session.tracker.snapshot(1520, session.pose).sampleCount == 0);
 }
