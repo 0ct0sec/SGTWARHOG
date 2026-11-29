@@ -540,8 +540,18 @@ static void batteryCalibrationPage() {
             sameRegion(image, expected, 8, y, 304, 14);
             assert(theme::labelWidth(value) <= 312 - 15);
         };
+        auto expectFooter = [&](const char* left, const char* right, bool enabled, bool leftPrimary) {
+            Frame expected{};
+            Canvas footer(expected.data() + 1);
+            footer.setDaylight(daylight);
+            footer.clear();
+            theme::drawButton(footer, 8, 194, 148, 41, left, true, leftPrimary);
+            theme::drawButton(footer, 164, 194, 148, 41, right, enabled, !leftPrimary);
+            sameRegion(image, expected, 8, 194, 304, 41);
+        };
         page.render(c, info, false, battery, false);
         expectRowValue(143, "--");
+        expectFooter("BACK", "REVIEW RUN", false, true);
         info.log = BatteryLogState::NoCard;
         page.render(c, info, false, battery, false);
         expectRowValue(67, "SD NOT MOUNTED");
@@ -563,10 +573,14 @@ static void batteryCalibrationPage() {
         expectText(image, 251, 5, 61, "USB HOST", p.secondary, p.panel);
         info.candidateId = 4;
         info.candidateSeconds = 9000;
+        page.render(c, info, false, battery, false);
+        expectFooter("BACK", "REVIEW RUN", true, false);
         assert(!page.touch(220, 214, info)); // Review doesn't apply a profile.
         page.render(c, info, false, battery, false);
+        expectHeading(image, "REPLACE PROFILE?", daylight);
         expectRowValue(67, "00000004  /  2h 30m");
-        expectText(image, 15, 164, 294, "Replaces the saved profile for this mode.", p.secondary, p.background);
+        expectRowValue(105, "48h 00m");
+        expectFooter("KEEP PROFILE", "REPLACE", true, true);
         assert(!page.touch(60, 214, info) && page.active()); // Cancel returns to details.
         assert(!page.touch(220, 214, info));
         info.candidateId = 5;
@@ -574,14 +588,19 @@ static void batteryCalibrationPage() {
         page.render(c, info, false, battery, false);
         expectHeading(image, "RUN UNAVAILABLE", daylight);
         expectRowValue(67, "00000004");
+        expectFooter("BACK", "USE RUN", false, true);
         const Frame unavailable = image;
         assert(!page.touch(220, 214, info)); // The disabled button cannot apply or dismiss the review.
         page.render(c, info, false, battery, false);
         assert(image == unavailable);
         assert(!page.touch(60, 214, info) && page.active());
+        info.profileSeconds = 0;
         assert(!page.touch(220, 214, info));
         page.render(c, info, false, battery, false);
+        expectHeading(image, "USE THIS RUN?", daylight);
         expectRowValue(67, "00000005  /  1h 00m");
+        expectRowValue(105, "GENERIC ESTIMATE");
+        expectFooter("CANCEL", "USE RUN", true, false);
         assert(page.touch(220, 214, info) == 5);
         info.save = BatterySave::Pending;
         assert(!page.touch(220, 214, info));

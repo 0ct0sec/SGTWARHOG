@@ -65,7 +65,10 @@ void BatteryPage::render(Canvas& c, const BatteryDetails& info, bool spectrum,
     c.text(8, 5, spectrum ? "SPECTRUM / BATTERY" : "WARDRIVE / BATTERY", p.secondary);
     theme::drawBattery(c, battery, usbHost, 160, 5, false);
     const bool stale = reviewId_ && reviewId_ != info.candidateId;
-    theme::drawHeading(c, stale ? "RUN UNAVAILABLE" : reviewId_ ? "USE THIS RUN?" : "BATTERY LOG");
+    const bool replacing = reviewId_ && !stale && info.profileSeconds;
+    const char* heading = stale ? "RUN UNAVAILABLE" : replacing ? "REPLACE PROFILE?" :
+                          reviewId_ ? "USE THIS RUN?" : "BATTERY LOG";
+    theme::drawHeading(c, heading);
     char label[48], elapsed[18];
     if (stale) {
         std::snprintf(label, sizeof(label), "%08u", unsigned(reviewId_));
@@ -76,11 +79,11 @@ void BatteryPage::render(Canvas& c, const BatteryDetails& info, bool spectrum,
         duration(elapsed, sizeof(elapsed), info.candidateSeconds);
         std::snprintf(label, sizeof(label), "%08u  /  %s", unsigned(reviewId_), elapsed);
         detailRow(c, 52, "SELECTED RUN", label);
-        c.text(15, 101, "Use this run if the pack started full,", p.text);
-        c.text(15, 116, "all power cables stayed unplugged, and", p.text);
-        c.text(15, 131, "the unit shut down on battery.", p.text);
-        c.text(15, 164, info.profileSeconds ? "Replaces the saved profile for this mode."
-                                            : "Sets the runtime profile for this mode.", p.secondary);
+        if (replacing) duration(elapsed, sizeof(elapsed), info.profileSeconds);
+        detailRow(c, 90, "CURRENT PROFILE FOR THIS MODE", replacing ? elapsed : "GENERIC ESTIMATE");
+        c.text(15, 137, "Use this run if the pack started full,", p.text);
+        c.text(15, 152, "all power cables stayed unplugged, and", p.text);
+        c.text(15, 167, "the unit shut down on battery.", p.text);
     } else {
         const char* log = logLabel(info.log);
         if (info.recordingId && info.log == BatteryLogState::Recording) {
@@ -111,8 +114,11 @@ void BatteryPage::render(Canvas& c, const BatteryDetails& info, bool spectrum,
         if (info.save != BatterySave::None) theme::drawMessage(c, 172, message);
         else c.text(8, 174, message, p.secondary);
     }
-    theme::drawButton(c, 8, ButtonsY, 148, ButtonHeight, reviewId_ && !stale ? "CANCEL" : "BACK", true, false);
     const bool canUse = canReview(info);
-    theme::drawButton(c, 164, ButtonsY, 148, ButtonHeight, reviewId_ ? "USE RUN" : "REVIEW RUN", canUse, canUse);
+    const bool highlightBack = !canUse || replacing;
+    const char* back = stale || !reviewId_ ? "BACK" : replacing ? "KEEP PROFILE" : "CANCEL";
+    const char* apply = replacing ? "REPLACE" : reviewId_ ? "USE RUN" : "REVIEW RUN";
+    theme::drawButton(c, 8, ButtonsY, 148, ButtonHeight, back, true, highlightBack);
+    theme::drawButton(c, 164, ButtonsY, 148, ButtonHeight, apply, canUse, !highlightBack);
 }
 } // namespace warhog::ui
