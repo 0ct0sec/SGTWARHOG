@@ -8,6 +8,8 @@ The gamepad enclosure adds a rounded control deck for the Adafruit Mini I²C Gam
 
 The default **Classic** interface keeps the M5PORKCHOP pig in its original **P1NK `0xF92A` on black**, with coral controls and dark teal panels. **Daylight** uses deep teal on ivory, with the pig in berry ink. Both schemes use the donor pixel font and expressions. On the 320×240 display, the filled tab shows the current page. RECON puts the saved total, the split between bands, and the latest reception beside the companion. Faults and notices appear above the action buttons.
 
+For artwork, color values, screen layouts and interaction patterns, see the illustrated [UI/UX design and brand guidelines](docs/DESIGN_GUIDELINES.md).
+
 Sgt. Warhog lives in a window of his own on **RECON** and **WARHOG**. A fan spins inside the board, a windmill turns in the meadow, a cable car crosses town and a pumpjack works the wastes. He leaves split hoofprints as he waddles past and comments on the survey in a comic balloon. His rank exceeds his antenna. [Voice and UI contract](docs/UI_VOICE.md)
 
 ## Daily use
