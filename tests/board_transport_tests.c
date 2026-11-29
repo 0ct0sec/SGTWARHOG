@@ -511,23 +511,46 @@ static void pose_contracts(void) {
     fake_imu_torn_read = true;
     assert(imu_tick(turned + 80).sample_ms == turned);
     fake_imu_torn_read = false;
+    /* A busy bus is a stretch of missing data. The reference is held through it and the
+     * turn across it is taken from the rates at its two ends. */
+    const uint32_t first_reference = pose.reference;
+    assert(first_reference != 0);
     fake_mutex_busy = true;
-    assert(imu_tick(turned + 240).valid && !imu_tick(turned + 280).valid);
+    assert(imu_tick(turned + 240).valid);
+    pose = imu_tick(turned + 280);
+    assert(pose.valid && pose.sample_ms == turned && fabsf(pose.yaw_deg - 90) < 0.02f);
     fake_mutex_busy = false;
-    assert(!imu_tick(turned + 320).valid); /* Still rotating, cannot establish a bias. */
+    pose = imu_tick(turned + 320);
+    assert(pose.valid && pose.reference == first_reference && pose.sample_ms == turned + 320);
+    assert(fabsf(pose.yaw_deg - (90 + 90 * 0.32f)) < 0.05f);
+    /* Past 750 ms the turn is unknown and the reference ends. The offset is already
+     * measured, so the next reading starts a new reference while the unit still turns. */
+    fake_mutex_busy = true;
+    assert(imu_tick(turned + 320 + 750).valid && !imu_tick(turned + 320 + 760).valid);
+    fake_mutex_busy = false;
+    pose = imu_tick(turned + 320 + 800);
+    assert(pose.valid && pose.reference == first_reference + 1 && pose.yaw_deg == 0);
+    pose = imu_tick(turned + 320 + 840);
+    assert(pose.reference == first_reference + 1 && fabsf(pose.yaw_deg - 90 * 0.04f) < 0.01f);
     assert(warhog_board_stop_pose() == ESP_OK && fake_imu_registers[8] == 0);
 
-    /* Upright, the horizontal sensor axis is now vertical in the world. */
+    /* Upright, the horizontal sensor axis is now vertical in the world. After a stop
+     * the first reading past the settling time is a reference, with no still interval. */
     imu_i16(0x39, 0); imu_i16(0x35, 8192); imu_i16(0x3f, 0);
     const unsigned upright = 5040, rotated = upright + 1000;
-    for (unsigned ms = 4000; ms <= upright; ms += 40) pose = imu_tick(ms);
+    assert(!imu_tick(4000).valid && !imu_tick(4200).valid);
+    pose = imu_tick(4240);
+    assert(pose.valid && pose.reference == first_reference + 2 && pose.yaw_deg == 0);
+    for (unsigned ms = 4280; ms <= upright; ms += 40) pose = imu_tick(ms);
     assert(pose.valid && pose.yaw_deg == 0 && fabsf(pose.incline_deg - 90) < 0.01f);
     imu_i16(0x3b, 100*64);
     for (unsigned ms = upright + 40; ms <= rotated; ms += 40) pose = imu_tick(ms);
     assert(fabsf(pose.yaw_deg - 260) < 0.02f);
     /* Repeated sensor timestamps do not refresh or integrate pose. */
     assert(warhog_board_sample_pose(rotated + 80, &pose) == ESP_OK && pose.sample_ms == rotated);
-    assert(warhog_board_sample_pose(rotated + 280, &pose) == ESP_OK && !pose.valid);
+    assert(warhog_board_sample_pose(rotated + 280, &pose) == ESP_OK && pose.valid &&
+           pose.sample_ms == rotated && fabsf(pose.yaw_deg - 260) < 0.02f);
+    assert(warhog_board_sample_pose(rotated + 760, &pose) == ESP_OK && !pose.valid);
     assert(warhog_board_sample_pose(rotated + 1080, &pose) == ESP_ERR_TIMEOUT && !pose.valid);
     assert(!imu_tick(8160).valid);
     fake_imu_read_result = ESP_FAIL;
@@ -555,6 +578,7 @@ static void pose_zero_rate_contracts(void) {
     };
     memset(&tracking, 0, sizeof(tracking));
     previous_bias = (vector_t){0};
+    have_bias = false;
     unsigned ms = 0;
     for (unsigned i = 0; i < 96; ++i) {
         const int* xyz = i < 48 ? moving[i % 8] : resting[i % 8];
@@ -567,19 +591,73 @@ static void pose_zero_rate_contracts(void) {
     assert(fabsf(tracking.bias.x - 10.2f) < 0.1f && fabsf(tracking.bias.y - 6.2f) < 0.1f);
     assert(fabsf(remainderf(tracking.value.yaw_deg, 360)) < 0.1f);
 
+    /* With the offset measured, a lost reference is replaced on the next reading: upright,
+     * in the middle of a steady pan, which the first zero could never have accepted. */
     const vector_t bias = previous_bias;
+    const uint32_t zero = tracking.value.reference;
     memset(&tracking, 0, sizeof(tracking));
     for (unsigned i = 0; i < 32; ++i) {
-        // A steady pan looks stable to the accelerometer, including upright.
-        update_pose((vector_t){1,0,0}, add(bias, (vector_t){8,0,0}), ms += 40, 0.04f);
-        assert(!tracking.value.valid);
+        update_pose((vector_t){1,0,0}, add(bias, (vector_t){8,0,0}), ms += 40, i ? 0.04f : 0);
+        assert(tracking.value.valid && tracking.value.reference == zero + 1);
     }
-    for (unsigned i = 0; i < 32; ++i)
-        update_pose((vector_t){1,0,0}, bias, ms += 40, 0.04f);
-    assert(tracking.value.valid && fabsf(tracking.value.incline_deg - 90) < 0.01f);
+    assert(fabsf(tracking.value.yaw_deg - (360 - 31 * 8 * 0.04f)) < 0.01f);
+    assert(fabsf(tracking.value.incline_deg - 90) < 0.01f);
+    /* An 8 degrees/s pan is not rest, and the offset is the one measured flat. */
+    assert(previous_bias.x == bias.x && previous_bias.y == bias.y && previous_bias.z == bias.z);
+
+    /* Left on a surface, a warmed-up sensor reads a little under half a degree/s off the offset in use.
+     * Within a second the offset follows it and the heading stops creeping. */
+    const vector_t warm = add(bias, (vector_t){0.4f, -0.3f, 0.2f});
+    for (unsigned i = 0; i < 24; ++i) update_pose((vector_t){1,0,0}, warm, ms += 40, 0.04f);
+    assert(fabsf(previous_bias.x - warm.x) < 0.001f && fabsf(previous_bias.y - warm.y) < 0.001f &&
+           fabsf(previous_bias.z - warm.z) < 0.001f);
+    assert(tracking.value.reference == zero + 1);
+    const float settled = tracking.value.yaw_deg;
+    for (unsigned i = 0; i < 250; ++i) update_pose((vector_t){1,0,0}, warm, ms += 40, 0.04f);
+    assert(fabsf(tracking.value.yaw_deg - settled) < 0.01f);
+    /* A hand is never that steady. Tremor of 1.5 degrees/s leaves the offset alone. */
+    for (unsigned i = 0; i < 100; ++i) {
+        const float shake = i % 2 ? 1.5f : -1.5f;
+        update_pose((vector_t){1,0,0}, add(warm, (vector_t){0, shake, 0}), ms += 40, 0.04f);
+    }
+    assert(fabsf(previous_bias.y - warm.y) < 0.001f);
+    /* Nor is a slow, even pan about gravity an offset, however steady it is. */
+    const float before_pan = tracking.value.yaw_deg;
+    for (unsigned i = 0; i < 100; ++i)
+        update_pose((vector_t){1,0,0}, add(warm, (vector_t){1.5f, 0, 0}), ms += 40, 0.04f);
+    assert(fabsf(previous_bias.x - warm.x) < 0.001f);
+    assert(fabsf(remainderf(tracking.value.yaw_deg - (before_pan - 100 * 1.5f * 0.04f), 360)) < 0.02f);
+    /* A slow tilt moves gravity, which a still unit does not. */
+    for (unsigned i = 0; i < 100; ++i) {
+        const float tilt = i * (0.04f * 1.5f / 57.29578f);
+        update_pose((vector_t){cosf(tilt), sinf(tilt), 0}, add(warm, (vector_t){0, 0, 1.5f}), ms += 40, 0.04f);
+    }
+    assert(fabsf(previous_bias.z - warm.z) < 0.001f);
+
+    /* An offset handed in from before a restart spares the flat second in any posture.
+     * It never replaces one measured here, and a value no gyro rests at is refused. */
+    float handed[3] = {9, 9, 9}, known[3] = {0, 0, 0};
+    warhog_board_set_pose_bias(handed);
+    assert(warhog_board_pose_bias(known) && known[0] == previous_bias.x && known[0] != 9);
+    memset(&tracking, 0, sizeof(tracking));
+    previous_bias = (vector_t){0};
+    have_bias = false;
+    assert(!warhog_board_pose_bias(known));
+    warhog_board_set_pose_bias(NULL);
+    handed[1] = 40;
+    warhog_board_set_pose_bias(handed);
+    handed[1] = NAN;
+    warhog_board_set_pose_bias(handed);
+    assert(!have_bias);
+    handed[1] = -6.25f;
+    warhog_board_set_pose_bias(handed);
+    assert(warhog_board_pose_bias(known) && known[0] == 9 && known[1] == -6.25f && known[2] == 9);
+    update_pose((vector_t){0.6f,0.8f,0}, (vector_t){9, -6.25f, 9}, ms += 40, 0);
+    assert(tracking.value.valid && tracking.value.reference == zero + 2 && tracking.value.yaw_deg == 0);
 
     memset(&tracking, 0, sizeof(tracking));
     previous_bias = (vector_t){0};
+    have_bias = false;
     for (unsigned i = 0; i < 32; ++i) {
         update_pose((vector_t){0,0,-1}, (vector_t){0,0,8}, ms += 40, 0.04f);
         assert(!tracking.value.valid);

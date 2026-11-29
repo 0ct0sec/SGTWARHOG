@@ -56,18 +56,27 @@ esp_err_t warhog_board_touch_read(warhog_touch_t *sample);
 
 typedef struct {
     bool valid;
+    uint32_t reference; /* Nonzero while valid. Yaw from two references cannot be compared. */
     uint64_t sample_ms; /* Time of the last fresh sensor conversion read by the host. */
-    float yaw_deg;      /* Clockwise turn around gravity since calibration, [0, 360). */
+    float yaw_deg;      /* Clockwise turn around gravity since this reference began, [0, 360). */
     float incline_deg;  /* Screen plane relative to horizontal, [0, 90]. */
 } warhog_pose_t;
 
-/* One task owns both calls. Poll at roughly 25 Hz. ESP_OK with valid=false
- * means to hold still while the gyro settles and its bias is measured.
- * A data gap over 250 ms discards the reference. A hard I/O error clears
- * the output and starts a one-second retry interval. Stop on exit or sleep.
- * Repeat stop after an error to finish powering down. */
+/* One task owns these four calls. Poll at 25 Hz or faster. The gyro's resting offset is
+ * measured once, flat and still for a second: until then ESP_OK comes with valid=false.
+ * After that a reference starts on the first reading, in any posture, and a unit at rest
+ * on a surface re-measures the offset as it goes. Data missing for up to 750 ms is
+ * bridged within the reference. A longer gap, a saturated gyro, a stop or a hard I/O
+ * error ends the reference, and the next reading begins a new one. A hard error also
+ * starts a one-second retry interval. Stop on exit or sleep. Repeat stop after an error
+ * to finish powering down. */
 esp_err_t warhog_board_sample_pose(uint64_t now_ms, warhog_pose_t *pose);
 esp_err_t warhog_board_stop_pose(void);
+/* The resting offset in degrees per second, false until one is known. An offset
+ * measured before a restart of the same power session may be handed back in, which
+ * spares the flat second. A measured offset is never replaced by one handed in. */
+bool warhog_board_pose_bias(float degrees_per_second[3]);
+void warhog_board_set_pose_bias(const float degrees_per_second[3]);
 /* Zero turns off the backlight and puts the ST7789 in sleep mode. Touch and
  * display RAM remain accessible. Present the wake frame before restoring a
  * nonzero brightness. Retry or reverse a failed change with this same API. */

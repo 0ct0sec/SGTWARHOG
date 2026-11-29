@@ -8,7 +8,7 @@
 enum {
     QMI_ADDRESS = 0x6b, WHO_AM_I = 0x00, CTRL1 = 0x02, CTRL2 = 0x03,
     CTRL3 = 0x04, CTRL7 = 0x08, STATUS0 = 0x2e, TIMESTAMP_L = 0x30,
-    TIMEOUT_MS = 20, SETTLE_MS = 210, MAX_GAP_MS = 250, RETRY_MS = 1000
+    TIMEOUT_MS = 20, SETTLE_MS = 210, MAX_GAP_MS = 250, BRIDGE_MS = 750, RETRY_MS = 1000
 };
 
 typedef struct { float x, y, z; } vector_t;
@@ -19,14 +19,17 @@ static uint64_t started_ms, failed_ms, last_conversion_ms;
 static bool have_counter;
 static uint32_t last_counter;
 static esp_err_t last_error;
-// A bias proven while flat can be reused for stillness checks in any posture
-// within this boot. The relative turn and gravity estimate reset on every gap.
+/* The resting gyro offset is measured once, flat and still. It then holds for the
+ * session: every later reference starts at once from it, in any posture and in motion,
+ * and each rest on a surface refines it. The owner may carry it across a restart. */
 static vector_t previous_bias;
+static bool have_bias;
+static uint32_t references; /* Yaw zeros taken since boot. Never reset. */
 static struct {
     bool sampled;
     unsigned bias_samples;
     uint64_t last_ms, still_since_ms;
-    vector_t up, bias;
+    vector_t up, bias, rate, rest_up, rest_mean;
     warhog_pose_t value;
 } tracking;
 
@@ -48,62 +51,118 @@ static vector_t read_axes(const uint8_t *p, float units_per_count)
     return scale(raw, units_per_count);
 }
 
+/* A new yaw zero in the current posture. Readings taken against an earlier one cannot
+ * be placed against this one, so each zero carries its own number. */
+static void begin_reference(vector_t up)
+{
+    tracking.up = up;
+    tracking.rate = (vector_t){0};
+    tracking.bias_samples = 0;
+    tracking.value.valid = true;
+    tracking.value.yaw_deg = 0;
+    if (!++references) ++references; /* Zero means no reference. */
+    tracking.value.reference = references;
+}
+
+/* A unit left on a surface re-measures its offset while it is being used. The raw rate
+ * must sit within 2 degrees/s of the offset in use, and within half a degree/s about
+ * gravity, where a slow pan cannot be told from an offset. Gravity itself must hold to a
+ * quarter of a degree, which a slow tilt does not. A hand-held unit is never this steady
+ * and keeps the offset it has. */
+static void refine_bias_at_rest(vector_t up, bool level, vector_t raw, uint64_t now_ms)
+{
+    vector_t excess = add(raw, scale(tracking.bias, -1));
+    if (!level || dot(excess, excess) > 2.0f*2.0f || fabsf(dot(excess, up)) > 0.5f) {
+        tracking.bias_samples = 0;
+        return;
+    }
+    vector_t deviation = add(raw, scale(tracking.rest_mean, -1));
+    if (!tracking.bias_samples || dot(up, tracking.rest_up) < 0.99999f ||
+        dot(deviation, deviation) > 0.8f*0.8f) {
+        tracking.rest_up = up;
+        tracking.still_since_ms = now_ms;
+        tracking.bias_samples = 1;
+        tracking.rest_mean = raw;
+        return;
+    }
+    ++tracking.bias_samples;
+    tracking.rest_mean = add(tracking.rest_mean, scale(deviation, 1.0f / tracking.bias_samples));
+    if (tracking.bias_samples < 16 || now_ms - tracking.still_since_ms < 800) return;
+    tracking.bias = previous_bias = tracking.rest_mean;
+    tracking.bias_samples = 0;
+}
+
 static void update_pose(vector_t accel, vector_t gyro, uint64_t now_ms, float dt)
 {
     const float degrees_per_rad = 57.2957795f;
     float accel_norm = sqrtf(dot(accel, accel));
+    const bool level = accel_norm >= 0.85f && accel_norm <= 1.15f;
     if (!tracking.value.valid) {
-        /* Bias comes only from a continuous still interval at approximately
-         * 1 g. An interrupted interval starts over in the new orientation. */
-        if (accel_norm < 0.85f || accel_norm > 1.15f) {
+        if (!level) {
             tracking.bias_samples = 0;
             return;
         }
         vector_t up = scale(accel, 1.0f / accel_norm);
-        vector_t corrected = add(gyro, scale(previous_bias, -1));
-        // Gravity constrains changing tilt. Rotation around gravity leaves
-        // it unchanged, so bound that component separately. A flat start
-        // permits large transverse sensor offsets without learning a pan.
-        if (dot(corrected, corrected) > 16.0f*16.0f || fabsf(dot(corrected, up)) > 3.0f) {
-            tracking.bias_samples = 0;
-            return;
+        if (have_bias) {
+            tracking.bias = previous_bias;
+            begin_reference(up);
+        } else {
+            /* The first offset comes only from a continuous still interval at
+             * approximately 1 g. An interrupted interval starts over. Gravity
+             * constrains changing tilt. Rotation around gravity leaves it unchanged,
+             * so bound that component separately. A flat start permits large
+             * transverse sensor offsets without learning a pan. */
+            if (dot(gyro, gyro) > 16.0f*16.0f || fabsf(dot(gyro, up)) > 3.0f) {
+                tracking.bias_samples = 0;
+                return;
+            }
+            vector_t deviation = add(gyro, scale(tracking.bias, -1));
+            if (!tracking.bias_samples || dot(up, tracking.up) < 0.9997f ||
+                dot(deviation, deviation) > 0.8f*0.8f) {
+                tracking.up = up;
+                tracking.still_since_ms = now_ms;
+                tracking.bias_samples = 1;
+                tracking.bias = gyro;
+                return;
+            }
+            ++tracking.bias_samples;
+            tracking.bias = add(tracking.bias, scale(deviation, 1.0f / tracking.bias_samples));
+            if (tracking.bias_samples < 16 || now_ms - tracking.still_since_ms < 800) return;
+            previous_bias = tracking.bias;
+            have_bias = true;
+            begin_reference(tracking.up);
         }
-        vector_t deviation = add(gyro, scale(tracking.bias, -1));
-        if (!tracking.bias_samples || dot(up, tracking.up) < 0.9997f ||
-            dot(deviation, deviation) > 0.8f*0.8f) {
-            tracking.up = up;
-            tracking.still_since_ms = now_ms;
-            tracking.bias_samples = 1;
-            tracking.bias = gyro;
-            return;
-        }
-        ++tracking.bias_samples;
-        tracking.bias = add(tracking.bias, scale(deviation, 1.0f / tracking.bias_samples));
-        if (tracking.bias_samples < 16 || now_ms - tracking.still_since_ms < 800) return;
-        previous_bias = tracking.bias;
-        tracking.value.valid = true;
     } else {
+        const vector_t raw = gyro;
         gyro = add(gyro, scale(tracking.bias, -1));
-        const float vertical_rate = dot(gyro, tracking.up);
+        /* Between samples at the polling interval the newest rate stands for the whole
+         * step. Across a longer gap in the data the turn is taken as the mean of the
+         * rates at its two ends, which keeps the reference through a missed stretch. */
+        const vector_t step = dt * 1000.0f > MAX_GAP_MS ? scale(add(gyro, tracking.rate), 0.5f) : gyro;
+        tracking.rate = gyro;
+        const float vertical_rate = dot(step, tracking.up);
         /* A clockwise turn is negative in the right-handed sensor frame.
          * Project onto gravity so flat and upright holds use the same sign. */
-        float yaw = tracking.value.yaw_deg - vertical_rate * dt;
-        tracking.value.yaw_deg = yaw >= 360 ? yaw - 360 : yaw < 0 ? yaw + 360 : yaw;
+        float yaw = fmodf(tracking.value.yaw_deg - vertical_rate * dt, 360.0f);
+        if (yaw < 0) yaw += 360;
+        /* A tiny negative angle can round to exactly 360 after adding one turn. */
+        tracking.value.yaw_deg = yaw < 360 ? yaw : 0;
         /* Rotate the previous vertical into the new sensor frame. Gravity
          * slowly corrects that estimate when measured acceleration is near 1 g. */
-        float rate = sqrtf(dot(gyro, gyro));
+        float rate = sqrtf(dot(step, step));
         if (rate > 0.001f) {
-            vector_t axis = scale(gyro, 1.0f / rate);
+            vector_t axis = scale(step, 1.0f / rate);
             float angle = -rate * dt / degrees_per_rad;
             float c = cosf(angle), s = sinf(angle);
             tracking.up = add(add(scale(tracking.up, c), scale(cross(axis, tracking.up), s)),
                               scale(axis, dot(axis, tracking.up) * (1.0f - c)));
         }
-        if (accel_norm >= 0.85f && accel_norm <= 1.15f) {
+        if (level) {
             float weight = dt / (0.4f + dt);
             tracking.up = add(scale(tracking.up, 1.0f-weight), scale(accel, weight/accel_norm));
         }
         tracking.up = scale(tracking.up, 1.0f / sqrtf(dot(tracking.up, tracking.up)));
+        refine_bias_at_rest(level ? scale(accel, 1.0f / accel_norm) : tracking.up, level, raw, now_ms);
     }
     tracking.value.incline_deg = atan2f(hypotf(tracking.up.x, tracking.up.y), fabsf(tracking.up.z))
                                  * degrees_per_rad;
@@ -164,7 +223,7 @@ static esp_err_t read_sample(uint8_t frame[17], bool *fresh)
 esp_err_t qmi8658_sample(i2c_master_bus_handle_t bus, SemaphoreHandle_t mutex,
                          uint64_t now_ms, warhog_pose_t *pose)
 {
-    if (tracking.sampled && (now_ms < tracking.last_ms || now_ms - tracking.last_ms > MAX_GAP_MS))
+    if (tracking.sampled && (now_ms < tracking.last_ms || now_ms - tracking.last_ms > BRIDGE_MS))
         memset(&tracking, 0, sizeof(tracking));
     if (last_error != ESP_OK && now_ms >= failed_ms && now_ms - failed_ms < RETRY_MS) return last_error;
     *pose = tracking.value;
@@ -216,6 +275,26 @@ esp_err_t qmi8658_sample(i2c_master_bus_handle_t bus, SemaphoreHandle_t mutex,
     }
     *pose = tracking.value;
     return ESP_OK;
+}
+
+bool qmi8658_bias(float degrees_per_second[3])
+{
+    if (!have_bias) return false;
+    degrees_per_second[0] = previous_bias.x;
+    degrees_per_second[1] = previous_bias.y;
+    degrees_per_second[2] = previous_bias.z;
+    return true;
+}
+
+void qmi8658_set_bias(const float degrees_per_second[3])
+{
+    /* An offset measured here outranks one handed in. The part's zero-rate offset is
+     * specified well inside this bound, so anything beyond it is not an offset. */
+    if (have_bias) return;
+    for (unsigned i = 0; i < 3; ++i)
+        if (!isfinite(degrees_per_second[i]) || fabsf(degrees_per_second[i]) > 32.0f) return;
+    previous_bias = (vector_t){degrees_per_second[0], degrees_per_second[1], degrees_per_second[2]};
+    have_bias = true;
 }
 
 esp_err_t qmi8658_stop(SemaphoreHandle_t mutex)

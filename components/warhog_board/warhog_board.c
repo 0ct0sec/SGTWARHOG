@@ -426,6 +426,16 @@ esp_err_t warhog_board_stop_pose(void)
     return qmi8658_stop(i2c_mutex);
 }
 
+bool warhog_board_pose_bias(float degrees_per_second[3])
+{
+    return degrees_per_second && qmi8658_bias(degrees_per_second);
+}
+
+void warhog_board_set_pose_bias(const float degrees_per_second[3])
+{
+    if (degrees_per_second) qmi8658_set_bias(degrees_per_second);
+}
+
 esp_err_t warhog_board_gps_uart_init(uint32_t baud)
 {
     if (baud < 1200 || baud > 921600) return ESP_ERR_INVALID_ARG;
