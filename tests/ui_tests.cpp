@@ -313,9 +313,12 @@ static void checkSpectrumQuestion() {
         busy.activity = Activity::Exporting;
         ui.render(canvas,busy,2100);
         assert(canvas.readPixel(164+4,196+20) == p.background);
+        // The page's EXPORTING is under the shade, so the sheet says it beside its heading.
+        expectText(frame,312-54,sheet.top()+14,54,"EXPORTING",p.secondary,p.background);
         assert(ui.touch(240,215,busy)==Action::None && ui.asking());
         ui.render(canvas,m,2100);
         assert(canvas.readPixel(164+4,196+20) == p.panel);
+        expectText(frame,312-54,sheet.top()+14,54,"",p.secondary,p.background);
         assert(ui.touch(240,215,m)==Action::OpenSpectrum);
 
         // Leaving the page withdraws the question.

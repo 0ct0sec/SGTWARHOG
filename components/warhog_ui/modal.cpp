@@ -88,7 +88,7 @@ int Modal::top() const {
     return open_ ? arrange(question_, subject_[0] != '\0').top : Height;
 }
 
-void Modal::render(Canvas& c, bool canProceed) const {
+void Modal::render(Canvas& c, bool canProceed, const char* waiting) const {
     if (!open_) return;
     const auto& colors = c.palette();
     const auto rows = arrange(question_, subject_[0] != '\0');
@@ -97,6 +97,15 @@ void Modal::render(Canvas& c, bool canProceed) const {
     c.fillRect(0, rows.top, Width, Height - rows.top, colors.background);
     c.fillRect(0, rows.top, Width, 1, colors.edge);
     theme::drawHeading(c, question_.title, rows.heading);
+    if (!canProceed && waiting && *waiting) {
+        // An open square and the word, as the page chrome shows work in progress. A
+        // heading that leaves no room for it goes without.
+        const int x = Width - theme::Margin - int(std::strlen(waiting)) * 6;
+        if (x - 10 >= TextX + theme::labelWidth(question_.title) + 12) {
+            c.drawRect(x - 10, rows.heading + 5, 5, 5, colors.secondary);
+            c.text(x, rows.heading + 4, waiting, colors.secondary);
+        }
+    }
     c.fillRect(CardX, rows.card, CardWidth, CardBottom - rows.card, colors.panel);
     if (subject_[0]) theme::drawText(c, TextX, rows.subject, subject_, TextCells, colors.text);
     if (question_.effect) theme::drawLabel(c, TextX, rows.effect, question_.effect, colors.text);

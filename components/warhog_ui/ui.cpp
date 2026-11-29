@@ -88,21 +88,6 @@ const char* gpsLinkLabel(GpsLink link) {
     }
     return "NO FIX";
 }
-const char* activityLabel(const Model& m) {
-    if (m.commandPending && m.activity != Activity::Exporting &&
-        m.activity != Activity::Synchronizing && m.activity != Activity::Saving) return "WORKING";
-    switch (m.activity) {
-        case Activity::Starting: return "STARTING";
-        case Activity::Surveying: return "SCANNING";
-        case Activity::Paused: return "PAUSED";
-        case Activity::Exporting: return "EXPORTING";
-        case Activity::Synchronizing: return "SYNCING";
-        case Activity::Saving: return "SAVING";
-        case Activity::RadioError: return "RADIO ERROR";
-        case Activity::Retrying: return "RETRYING";
-    }
-    return "STARTING";
-}
 void number(char* out, size_t size, uint64_t n) {
     std::snprintf(out, size, "%llu", static_cast<unsigned long long>(n));
 }
@@ -674,6 +659,22 @@ void theme::drawMeter(Canvas& c, int x, int y, int w, unsigned percent, bool kno
     if (known) c.fillRect(x + 1, y + 1, (w - 2)*int(std::min(percent, 100u))/100, 4, colors.accent);
 }
 
+const char* activityLabel(const Model& m) {
+    if (m.commandPending && m.activity != Activity::Exporting &&
+        m.activity != Activity::Synchronizing && m.activity != Activity::Saving) return "WORKING";
+    switch (m.activity) {
+        case Activity::Starting: return "STARTING";
+        case Activity::Surveying: return "SCANNING";
+        case Activity::Paused: return "PAUSED";
+        case Activity::Exporting: return "EXPORTING";
+        case Activity::Synchronizing: return "SYNCING";
+        case Activity::Saving: return "SAVING";
+        case Activity::RadioError: return "RADIO ERROR";
+        case Activity::Retrying: return "RETRYING";
+    }
+    return "STARTING";
+}
+
 bool actionAvailable(Action action, const Model& m) {
     if (working(m)) return false;
     if (action==Action::Configure) return true;
@@ -774,7 +775,7 @@ void Ui::render(Canvas& c, const Model& m, uint32_t now) {
         case Page::Settings: settings(c,m); break;
     }
     // The page goes on updating under the sheet: the survey runs until the answer.
-    question_.render(c, actionAvailable(asked_,m));
+    question_.render(c, actionAvailable(asked_,m), activityLabel(m));
 }
 Action Ui::touch(int x, int y, const Model& m) {
     if (x<0 || y<0 || x>=Width || y>=Height) return Action::None;

@@ -134,6 +134,8 @@ struct Model {
 
 // The renderer and input dispatcher share the same availability decisions.
 bool actionAvailable(Action action, const Model& model);
+// The word a page shows beside its heading for what the survey task is doing.
+const char* activityLabel(const Model& model);
 
 class Ui {
 public:

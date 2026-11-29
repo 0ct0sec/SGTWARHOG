@@ -17,8 +17,12 @@ public:
     void openRaw();
     void setReducedMotion(bool enabled) { reducedMotion_ = enabled; }
     // Whether a pick restarts the unit into the Spectrum image, where no survey runs.
-    // While it does, the list asks before it takes a pick. Set it before each render.
-    void setHandoff(bool available) { handoff_ = available; }
+    // While it does, the list asks before it takes a pick. Set it before each render,
+    // with the survey task's activity, which a question shows while the way is closed.
+    void setHandoff(bool available, const char* activity = nullptr) {
+        handoff_ = available;
+        activity_ = activity;
+    }
     // A question is up over the list or a plot. It takes every tap until it is answered.
     bool asking() const { return question_.active(); }
     bool active() const { return view_ != View::Closed; }
@@ -54,6 +58,7 @@ private:
     Modal question_;
     ScanObservation asked_{}, plotted_{};
     bool askedFromPlot_ = false, handoff_ = false;
+    const char* activity_ = nullptr;
     uint32_t candidateEpoch_ = 0;
     uint64_t candidateSinceMs_ = 0, candidateLastMs_ = 0;
     std::array<ScanObservation, PageSize> shown_{};

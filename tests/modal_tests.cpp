@@ -230,8 +230,54 @@ static void checkRows() {
     }
 }
 
+// While the way ahead is held the sheet names what it waits for, where a page names its
+// activity: right of the heading, behind an open square.
+static void checkWaiting() {
+    static const Question Wide{"A HEADING AS WIDE AS IT GETS?", nullptr, {nullptr, nullptr}, "KEEP", "GO"};
+    for (bool daylight : {false, true}) {
+        const auto draw = [&](const Question& q, bool canProceed, const char* waiting, Frame& frame) {
+            frame.fill(Beneath);
+            Canvas canvas(frame.data());
+            canvas.setDaylight(daylight);
+            Modal modal;
+            modal.ask(q);
+            modal.render(canvas, canProceed, waiting);
+            return modal.top();
+        };
+        const auto& p = daylight ? Daylight : Classic;
+        Frame held, open, silent, expected;
+        const int top = draw(Full, false, "EXPORTING", held);
+        draw(Full, true, "EXPORTING", open);
+        draw(Full, false, nullptr, silent);
+        // Nine letters end at the right margin, with the square ten pixels before them.
+        expected.fill(p.background);
+        Canvas reference(expected.data());
+        reference.setDaylight(daylight);
+        reference.drawRect(312 - 54 - 10, top + 15, 5, 5, p.secondary);
+        reference.text(312 - 54, top + 14, "EXPORTING", p.secondary);
+        sameRegion(held, expected, 200, top + 1, 120, 30);
+        // It shows only while the answer cannot be taken, and only when there is a word.
+        expected.fill(p.background);
+        sameRegion(open, expected, 200, top + 1, 120, 30);
+        sameRegion(silent, expected, 200, top + 1, 120, 30);
+        draw(Full, false, "", silent);
+        sameRegion(silent, expected, 200, top + 1, 120, 30);
+        // A heading that leaves no room keeps its row to itself.
+        Frame wide, plain;
+        draw(Wide, false, "EXPORTING", wide);
+        draw(Wide, false, nullptr, plain);
+        assert(wide == plain);
+    }
+    // The two questions that leave Wardrive can be held, and each has room for the longest
+    // word a page shows, RADIO ERROR. Nothing holds an answer in the settings editor.
+    for (unsigned i = 0; i < questions::Count; ++i)
+        assert(TextX + theme::labelWidth(questions::All[i]->title) + 12 <= 312 - 11 * 6 - 10 ||
+               questions::All[i] == &questions::DiscardChanges || questions::All[i] == &questions::ForgetNetwork);
+}
+
 int main() {
     checkWording();
+    checkWaiting();
     checkRows();
     checkSheet();
     checkAnswers();

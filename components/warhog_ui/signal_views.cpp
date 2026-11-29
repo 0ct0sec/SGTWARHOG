@@ -777,7 +777,7 @@ void SignalViews::render(Canvas& c, const signal::Snapshot& s, const signal::Tar
     if (wantsTargets()) drawTargets(c, s, list, notice);
     else drawPlots(c, s, view_ == View::Rad, shownChannel_ != 0, notice, reducedMotion_);
     // The list and the plot go on under the sheet: the survey runs until the answer.
-    question_.render(c, canHandOff());
+    question_.render(c, canHandOff(), activity_);
 }
 
 void SignalViews::ask(const ScanObservation& network, bool fromPlot) {

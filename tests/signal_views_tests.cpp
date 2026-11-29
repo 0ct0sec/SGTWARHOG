@@ -911,7 +911,7 @@ void leavingWardrive(bool daylight) {
         same.render(under, s, list);
         Modal sheet;
         sheet.ask(questions::OpenVision, subject);
-        sheet.render(under, canProceed);
+        sheet.render(under, canProceed, "EXPORTING");
         return a == b;
     };
 
@@ -978,9 +978,11 @@ void leavingWardrive(bool daylight) {
     views.open();
     views.render(c, s, list);
     assert(!views.touch(12, rowY(0), picked) && views.asking());
-    views.setHandoff(false);
+    views.setHandoff(false, "EXPORTING");
     views.render(c, s, list);
     assert(expectSheet("COFFEE_AND_POOR_DECISIONS  CH1", false));
+    // The sheet says what the answer waits for beside its heading.
+    assert(c.readPixel(312 - 54 - 10, 81 + 15) == p.secondary);
     assert(c.readPixel(164 + 4, 196 + 20) == p.background);
     picked = none;
     assert(!views.touch(ProceedX, AnswerY, picked) && views.asking() && picked == none);

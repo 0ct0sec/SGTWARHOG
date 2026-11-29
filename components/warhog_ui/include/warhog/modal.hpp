@@ -40,8 +40,10 @@ public:
     void close() { open_ = false; }
     bool active() const { return open_; }
     // Draws over a finished frame. While going ahead is not possible the right answer
-    // shows as unavailable and takes no tap; the left one always answers.
-    void render(Canvas& canvas, bool canProceed = true) const;
+    // shows as unavailable and takes no tap; the left one always answers. The page's own
+    // word for what is going on is under the shade then, so `waiting` puts it beside
+    // the heading, where a page shows its activity.
+    void render(Canvas& canvas, bool canProceed = true, const char* waiting = nullptr) const;
     // An answer closes the sheet. A tap anywhere else is taken and answers nothing.
     Answer touch(int x, int y, bool canProceed = true);
     // The first row the sheet covers, below the shaded page.
