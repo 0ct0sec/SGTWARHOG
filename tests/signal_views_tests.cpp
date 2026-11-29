@@ -351,9 +351,52 @@ void fanPalette(bool daylight, bool raw) {
 }
 }
 
+// Every label in the plot rail is drawn at rail size, so its ink reaches the two rows
+// that only double-size glyphs occupy. A cell's first column is where its tap begins.
+void plotRail(bool daylight) {
+    Frame frame{};
+    Canvas c(frame.data() + 1);
+    c.setDaylight(daylight);
+    const auto large = [&](int x0, int x1) {
+        for (int x = x0; x < x1; ++x)
+            for (int y = 216; y < 218; ++y)
+                if (c.readPixel(x, y) != c.palette().panel) return true;
+        return false;
+    };
+    SignalViews views;
+    SignalViews::Bssid chosen{};
+    signal::Snapshot s;
+    auto list = targets();
+    const auto pick = [&] {
+        views.render(c, s, list);
+        assert(views.touch(15, 60, chosen));
+        views.selectionResult(true);
+        views.render(c, s, list);
+    };
+    views.open();
+    pick();
+    assert(large(2, 62) && large(66, 158)); // RECON and TARGETS
+    views.touch(64, 220, chosen);
+    assert(views.wantsTargets());
+    pick();
+    views.touch(63, 220, chosen);
+    assert(!views.active());
+
+    signal::RawSnapshot burst;
+    burst.centerMHz = 2437; burst.rateMHz = 20;
+    views.openRaw();
+    views.renderRaw(c, burst);
+    assert(large(2, 62) && large(66, 158)); // RECON and SPECTRUM
+    assert(views.touchRaw(64, 220) == RawAction::Spectrum);
+    views.openRaw();
+    assert(views.touchRaw(63, 220) == RawAction::Recon);
+}
+
 int main() {
     check(false);
     check(true);
+    plotRail(false);
+    plotRail(true);
     postureSwitch();
     rawField(false);
     rawField(true);

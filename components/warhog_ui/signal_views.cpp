@@ -9,6 +9,9 @@
 namespace warhog::ui {
 namespace {
 constexpr int Footer = 204, ListY = 49, RowStep = 35, RowHeight = 33;
+// Plot rail cells. The second is wide enough for SPECTRUM at rail size, and
+// THRU and RAD keep the half of the rail they share with nothing else.
+constexpr int RailSource = 64, RailThru = 160, RailRad = 240;
 constexpr int PlotX = 8, PlotY = 51, PlotW = 191, PlotH = 125;
 constexpr int CenterX = PlotX + PlotW / 2, CenterY = PlotY + PlotH / 2;
 constexpr float Radians = 0.01745329252f;
@@ -323,8 +326,8 @@ const char* orientationCue(const signal::DirectionPlot& s, bool visible) {
 void drawPlotFooter(Canvas& c, bool radar, bool raw) {
     c.text(8, 193, radar ? "RELATIVE YAW / STRONGER SIGNAL PLOTS CLOSER"
                           : "RELATIVE YAW / TILT CHANGE / WIDER = STRONGER", c.palette().secondary);
-    const theme::RailItem rail[] = {{0, "RECON"}, {80, raw ? "SPECTRUM" : "TARGETS"},
-                                    {160, "THRU", !radar}, {240, "RAD", radar}};
+    const theme::RailItem rail[] = {{0, "RECON"}, {RailSource, raw ? "SPECTRUM" : "TARGETS"},
+                                    {RailThru, "THRU", !radar}, {RailRad, "RAD", radar}};
     theme::drawRail(c, Footer, rail, 4);
 }
 
@@ -548,11 +551,11 @@ void SignalViews::choosePlot(View chosen) {
 
 RawAction SignalViews::touchRaw(int x, int y) {
     if (!active() || x < 0 || x >= Width || y < Footer || y >= Height) return RawAction::None;
-    if (x < 160) {
+    if (x < RailThru) {
         view_ = View::Closed;
-        return x < 80 ? RawAction::Recon : RawAction::Spectrum;
+        return x < RailSource ? RawAction::Recon : RawAction::Spectrum;
     }
-    choosePlot(x < 240 ? View::Thru : View::Rad);
+    choosePlot(x < RailRad ? View::Thru : View::Rad);
     return RawAction::None;
 }
 
@@ -576,9 +579,9 @@ bool SignalViews::touch(int x, int y, Bssid& selected) {
             if (row < rows_) { selected = shown_[row]; return true; }
         }
     } else if (y >= Footer) {
-        if (x < 80) view_ = View::Closed;
-        else if (x < 160) { view_ = View::Targets; rows_ = 0; }
-        else choosePlot(x < 240 ? View::Thru : View::Rad);
+        if (x < RailSource) view_ = View::Closed;
+        else if (x < RailThru) { view_ = View::Targets; rows_ = 0; }
+        else choosePlot(x < RailRad ? View::Thru : View::Rad);
     } else if (x >= RawX && x < RawX + RawW && y >= RawY && y < RawY + RawH)
         requestedChannel_ = shownChannel_;
     return false;
