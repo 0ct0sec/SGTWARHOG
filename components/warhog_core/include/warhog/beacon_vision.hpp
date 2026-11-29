@@ -28,6 +28,7 @@ class BeaconTracker {
 public:
     // Start again for this network. An observation that is not valid watches nothing.
     void watch(const ScanObservation& network);
+    bool watching() const { return watching_; }
     // Forget what was heard and keep the watch: after sleep, or a visit to the trace.
     void reset();
     void resetDirection() { direction_.reset(); }

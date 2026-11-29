@@ -1,5 +1,6 @@
 #include "analyser_boot.hpp"
 #include "vision_handoff.hpp"
+#include "beacon_feed.hpp"
 #include "burst_pose.hpp"
 #include "battery_monitor.hpp"
 #include "c5_receiver.h"
@@ -25,9 +26,15 @@ uint64_t clockMs() { return uint64_t(esp_timer_get_time() / 1000); }
 
 // Keep the uncommitted burst in Instrument::frame until the next fresh IMU
 // read brackets it. Missing pose still permits scalar and FFT measurements.
+// With a network picked in Recon and the receiver on its channel, the same sweep also
+// takes that network's beacons, which the MAC goes on decoding around the bursts.
 struct RawCapture {
     signal::RawTracker tracker;
     signal::RawSnapshot displayed;
+    signal::BeaconTracker beacons;
+    signal::BeaconSnapshot network;
+    BeaconFeed feed;
+    c5_beacon_t taken[BeaconFeed::Capacity];
     ui::SignalViews views;
     signal::Pose pose{};
     uint64_t start = 0, end = 0;
@@ -36,10 +43,16 @@ struct RawCapture {
 
     void reset(const ui::SpectrumSettings& settings) {
         tracker.reset(settings.centerMHz, settings.rateMHz);
+        beacons.reset();
+        feed.clear();
         pending = false;
         pose = {};
     }
-    void open(const ui::SpectrumSettings& settings) {
+    // The network is watched only while the receiver sits on its channel's center, which
+    // is where its beacons are sent. Tuned anywhere else the page is raw I/Q alone.
+    void open(const ui::SpectrumSettings& settings, const ScanObservation* picked) {
+        const bool onChannel = picked && settings.centerMHz == channelFrequency(picked->channel);
+        beacons.watch(onChannel ? *picked : ScanObservation{});
         reset(settings);
         views.openRaw();
         primeGain = settings.autoGain;
@@ -53,12 +66,24 @@ struct RawCapture {
     // later this loop comes round. It waits up to 100 ms for the one that follows it.
     void settle(const PoseSampler& sampler, uint64_t now, const spectrum::Frame& frame) {
         const auto reading = sampler.latest();
-        if (pose.valid && (!reading.valid || reading.epoch != pose.epoch)) tracker.resetDirection();
+        if (pose.valid && (!reading.valid || reading.epoch != pose.epoch)) {
+            tracker.resetDirection();
+            beacons.resetDirection();
+        }
         pose = reading;
         if (!pending) return;
         signal::Pose before, after;
         if (sampler.span(start, end, before, after)) submit(frame, burstPose(before, after, start, end));
         else if (!pose.valid || now - end > 100) submit(frame, {});
+    }
+    // Take what the receiver queued, as far as there is room, and place each beacon
+    // between the IMU readings around it. Call after settle(), which refreshes the pose.
+    void hear(const PoseSampler& sampler) {
+        const unsigned count = c5_receiver_beacons(taken, feed.room());
+        for (unsigned i = 0; i < count; ++i) feed.push(uint64_t(taken[i].us / 1000), taken[i].rssi);
+        feed.settle(clockMs(), pose.valid, [&](uint64_t from, uint64_t to, signal::Pose& before, signal::Pose& after) {
+            return sampler.span(from, to, before, after);
+        }, beacons);
     }
 };
 
@@ -156,8 +181,9 @@ extern "C" void app_main() {
     auto& instrument = *new(memory) Instrument{};
     auto& screen = instrument.screen;
     auto& raw = instrument.raw;
+    const ScanObservation* picked = fromVision ? &entryTarget : nullptr;
     bool rawMode = fromVision && screen.setInitialCenter(channelFrequency(entryTarget.channel));
-    if (rawMode) raw.open(screen.settings());
+    if (rawMode) raw.open(screen.settings(), picked);
     // Recon may have measured the gyro's resting offset moments ago.
     static PoseSampler poseSampler;
     float gyroBias[3];
@@ -196,9 +222,15 @@ extern "C" void app_main() {
 
     const bool receiverReady = returnArmed && c5_receiver_init();
     if (!receiverReady) raw.error = "RECEIVER UNAVAILABLE";
-    // Does the MAC still decode the picked network's frames around the raw captures? The
-    // console says how many it heard. Without a pick it counts every beacon.
-    if (receiverReady && fromVision) c5_receiver_watch(entryTarget.bssid.data());
+    // The receiver queues the picked network's beacons while a plot of them is on screen.
+    // The rest of the time it counts every beacon on the channel for the console.
+    bool listening = false;
+    auto listen = [&](bool wanted) {
+        if (wanted == listening) return;
+        listening = wanted;
+        c5_receiver_watch(wanted ? entryTarget.bssid.data() : nullptr);
+        raw.feed.clear();
+    };
     if (receiverReady) {
         bootStatus = {"tuning receiver", 50};
         drawBoot();
@@ -256,7 +288,7 @@ extern "C" void app_main() {
             const auto action = screen.touch(input.x(), input.y());
             if (action == ui::SpectrumAction::OpenRaw) {
                 rawMode = true;
-                raw.open(screen.settings());
+                raw.open(screen.settings(), picked);
                 if (!receiverReady) raw.error = "RECEIVER UNAVAILABLE";
                 configure = receiverReady;
                 nextRawPaintMs = 0;
@@ -271,6 +303,7 @@ extern "C" void app_main() {
         const bool sleeping = firstPlotShown && input.idle(now, preferences.screenTimeoutSeconds);
         // The IMU runs for a Vision plot that is on screen and for nothing else.
         poseSampler.run(rawMode && !sleeping);
+        listen(receiverReady && rawMode && !sleeping && raw.beacons.watching());
         if (sleeping) {
             if (!blanked) {
                 if (rawMode) raw.reset(screen.settings());
@@ -290,6 +323,7 @@ extern "C" void app_main() {
         }
         if (rawMode) {
             raw.settle(poseSampler, clockMs(), instrument.frame);
+            if (listening) raw.hear(poseSampler);
             // Turning the handset is how the field is swept. Without this the screen would
             // sleep on its timer in the middle of a sweep and take the sweep with it.
             if (rawMotion.moved(raw.pose.valid, raw.pose.epoch, raw.pose.yawDeg, raw.pose.pitchDeg, raw.pose.ms))
@@ -384,8 +418,15 @@ extern "C" void app_main() {
                 c5_heard_t heard;
                 c5_receiver_heard(&heard);
                 ESP_LOGI("spectrum", "Heard frames=%u %s=%u rssi=%d..%d dBm", unsigned(heard.frames),
-                         fromVision ? "target" : "beacons", unsigned(heard.matches),
+                         listening ? "network_beacons" : "beacons", unsigned(heard.matches),
                          heard.matches ? int(heard.weakest) : 0, heard.matches ? int(heard.strongest) : 0);
+                if (listening)
+                    // What the page made of those beacons, as of its last frame.
+                    ESP_LOGI("spectrum", "Vision network ch=%u heard=%d level=%d dBm per_s=%u dropped=%u"
+                             " samples=%u sectors=%u cells=%u lock=%d",
+                             unsigned(raw.network.network.channel), int(raw.network.heard), raw.network.levelDbm,
+                             raw.network.perSecond, unsigned(heard.dropped), raw.network.sampleCount,
+                             raw.network.occupiedSectors, raw.network.cellCount, int(raw.network.locked));
                 observedFrom = now;
                 bursts = misses = 0;
             }
@@ -399,9 +440,11 @@ extern "C" void app_main() {
                                       (rawMode && now >= nextRawPaintMs))) {
             if (batteryPage.active()) batteryPage.render(canvas, battery.details, true, battery.status, battery.usbHost);
             else if (rawMode) {
-                raw.tracker.snapshot(clockMs(), raw.pose, raw.displayed);
+                const auto shownAt = clockMs();
+                raw.tracker.snapshot(shownAt, raw.pose, raw.displayed);
+                raw.beacons.snapshot(shownAt, raw.pose, raw.network);
                 raw.views.setReducedMotion(preferences.reducedMotion);
-                raw.views.renderRaw(canvas, raw.displayed, raw.error);
+                raw.views.renderRaw(canvas, raw.displayed, raw.error, &raw.network);
                 nextRawPaintMs = now + 80;
             }
             else screen.render(canvas);

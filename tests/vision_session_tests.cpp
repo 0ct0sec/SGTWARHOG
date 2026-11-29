@@ -1,5 +1,6 @@
 #include "../main/vision_session.hpp"
 #include "../main/burst_pose.hpp"
+#include "../main/beacon_feed.hpp"
 #include <cassert>
 
 using namespace warhog;
@@ -37,6 +38,67 @@ int main() {
     assert(!history.span(1250, 1300, first, second) && history.span(1700, 1700, first, second));
     history.push({false, 8, 0, 30, 1716});            // So does a lost pose, whatever it carries.
     assert(!history.span(1700, 1700, first, second));
+
+    // A beacon is placed as a burst is, from the time the Wi-Fi task handed it over. It
+    // waits for the reading that follows it.
+    {
+        static signal::BeaconTracker tracker;
+        static signal::BeaconSnapshot heard;
+        PoseHistory poses;
+        const auto around = [&](uint64_t start, uint64_t end, signal::Pose& a, signal::Pose& b) {
+            return poses.span(start, end, a, b);
+        };
+        const auto read = [&](uint64_t ms) { tracker.snapshot(ms, {true, 3, 10, 30, ms}, heard); };
+        ScanObservation network;
+        network.bssid = {2, 1, 2, 3, 4, 9};
+        network.channel = 44;
+        network.rssi = -70;
+        tracker.watch(network);
+        BeaconFeed feed;
+        for (uint64_t ms = 2000; ms <= 2032; ms += 16) poses.push({true, 3, 10, 30, ms});
+        assert(feed.room() == 16 && feed.push(2040, -61) && feed.room() == 15);
+        feed.settle(2041, true, around, tracker);
+        read(2041);
+        assert(!heard.heard && feed.room() == 15);
+        poses.push({true, 3, 12, 30, 2048});
+        feed.settle(2050, true, around, tracker);
+        read(2050);
+        // Three milliseconds of air before the handover: between the readings at 2032 and 2048.
+        assert(heard.heard && heard.levelDbm == -61 && heard.sampleCount == 1 && feed.room() == 16);
+        assert(heard.cellCount == 1 && heard.cells[0].yawDegX10 == 108);
+        // One that has waited 100 ms for a reading goes in as a level alone.
+        assert(feed.push(2060, -58));
+        feed.settle(2160, true, around, tracker);
+        read(2160);
+        assert(heard.ageMs == 120 && feed.room() == 15);
+        feed.settle(2161, true, around, tracker);
+        read(2161);
+        assert(heard.ageMs == 101 && heard.sampleCount == 1 && heard.cellCount == 1 && feed.room() == 16);
+        // With the pose lost there is nothing to wait for.
+        assert(feed.push(2200, -55));
+        feed.settle(2201, false, around, tracker);
+        read(2201);
+        assert(heard.ageMs == 1 && heard.levelDbm == -58 && heard.cellCount == 1); // The mean of the three.
+        // Beacons leave in the order they came. One that could be placed does not overtake
+        // one still waiting, here for a reading from before the pose came back.
+        poses.push({false, 3, 0, 30, 2250});
+        for (uint64_t ms = 2300; ms <= 2332; ms += 16) poses.push({true, 3, 40, 30, ms});
+        assert(feed.push(2290, -66) && feed.push(2310, -44));
+        feed.settle(2340, true, around, tracker);
+        read(2340);
+        assert(heard.ageMs == 140 && feed.room() == 14);
+        feed.settle(2391, true, around, tracker);
+        read(2391);
+        assert(heard.ageMs == 81 && feed.room() == 16 && heard.cellCount == 2);
+        assert(heard.cells[1].yawDegX10 == 400 && heard.cells[1].peakDb == -44);
+        // It holds 16 and says when it is full. A page that closes drops what is waiting.
+        for (unsigned i = 0; i < 16; ++i) assert(feed.push(2500 + i, -60));
+        assert(!feed.room() && !feed.push(2600, -60));
+        feed.clear();
+        feed.settle(2700, false, around, tracker);
+        read(2700);
+        assert(feed.room() == 16 && heard.ageMs == 390);
+    }
 
     VisionSession session;
     ScanObservation ap;
