@@ -195,7 +195,7 @@ static esp_err_t configure(i2c_master_bus_handle_t bus)
     needs_stop = true;
     const uint8_t setup[][2] = {
         {CTRL7, 0x00}, {CTRL1, 0x40}, /* sensors off, little endian, address auto-increment */
-        {CTRL2, 0x17}, {CTRL3, 0x57}, /* ±4 g, ±512 degrees/s, matched ODR code 7 */
+        {CTRL2, 0x17}, {CTRL3, 0x77}, /* ±4 g, ±2048 degrees/s, matched ODR code 7 */
         {CTRL7, 0x03}                /* accelerometer and gyro enabled */
     };
     for (size_t i = 0; i < sizeof(setup)/sizeof(setup[0]); ++i) {
@@ -263,8 +263,10 @@ esp_err_t qmi8658_sample(i2c_master_bus_handle_t bus, SemaphoreHandle_t mutex,
     }
     if (fresh) {
         float dt = tracking.sampled ? (now_ms - tracking.last_ms) * 0.001f : 0;
-        vector_t gyro = read_axes(frame + 11, 1.0f/64);
-        if (fabsf(gyro.x) >= 511 || fabsf(gyro.y) >= 511 || fabsf(gyro.z) >= 511) {
+        /* The widest range, 16 counts to the degree/s. A brisk turn of the wrist passes
+         * 512 degrees/s, and a clipped rate is a turn of unknown size: it ends the reference. */
+        vector_t gyro = read_axes(frame + 11, 1.0f/16);
+        if (fabsf(gyro.x) >= 2047 || fabsf(gyro.y) >= 2047 || fabsf(gyro.z) >= 2047) {
             memset(&tracking, 0, sizeof(tracking));
         } else {
             update_pose(read_axes(frame + 5, 1.0f/8192), gyro, now_ms, dt);

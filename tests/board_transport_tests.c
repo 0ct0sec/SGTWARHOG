@@ -492,17 +492,17 @@ static void pose_contracts(void) {
     assert(fake_imu_read_count == before_retry);
 
     fake_imu_registers[0] = 5;
-    const uint8_t setup[][2] = {{8,0}, {2,0x40}, {3,0x17}, {4,0x57}, {8,3}};
+    const uint8_t setup[][2] = {{8,0}, {2,0x40}, {3,0x17}, {4,0x77}, {8,3}};
     assert(!imu_tick(1000).valid);
     assert(fake_imu_write_count == 5 && !memcmp(fake_imu_writes, setup, sizeof(setup)));
     fake_imu_registers[0x2e] = 3;
     imu_i16(0x39, -8192); /* Back-mounted sensor, screen horizontal. */
-    imu_i16(0x3f, 64);    /* Constant +1 degree/s zero offset. */
+    imu_i16(0x3f, 16);    /* Constant +1 degree/s zero offset, at 16 counts to the degree/s. */
     const unsigned ready = 2040, turned = ready + 1000;
     for (unsigned ms = 1040; ms < ready; ms += 40) assert(!imu_tick(ms).valid);
     pose = imu_tick(ready);
     assert(pose.valid && pose.yaw_deg == 0 && pose.incline_deg < 0.01f);
-    imu_i16(0x3f, 91*64);
+    imu_i16(0x3f, 91*16);
     for (unsigned ms = ready + 40; ms <= turned; ms += 40) pose = imu_tick(ms);
     assert(fabsf(pose.yaw_deg - 90) < 0.02f && pose.sample_ms == turned);
     fake_imu_registers[0x2e] = 1; /* Accel-only availability. */
@@ -543,18 +543,32 @@ static void pose_contracts(void) {
     assert(pose.valid && pose.reference == first_reference + 2 && pose.yaw_deg == 0);
     for (unsigned ms = 4280; ms <= upright; ms += 40) pose = imu_tick(ms);
     assert(pose.valid && pose.yaw_deg == 0 && fabsf(pose.incline_deg - 90) < 0.01f);
-    imu_i16(0x3b, 100*64);
+    imu_i16(0x3b, 100*16);
     for (unsigned ms = upright + 40; ms <= rotated; ms += 40) pose = imu_tick(ms);
     assert(fabsf(pose.yaw_deg - 260) < 0.02f);
+    /* A flick of the wrist at 900 degrees/s is inside the range and is counted. Only a
+     * clipped rate, a turn of unknown size, ends the reference. */
+    const uint32_t steady = pose.reference;
+    imu_i16(0x3b, 900*16);
+    pose = imu_tick(rotated + 40);
+    assert(pose.valid && pose.reference == steady && fabsf(pose.yaw_deg - (260 - 36)) < 0.02f);
+    imu_i16(0x3b, 32767);
+    assert(!imu_tick(rotated + 80).valid);
+    imu_i16(0x3b, 100*16);
+    pose = imu_tick(rotated + 120);
+    assert(pose.valid && pose.reference == steady + 1 && pose.yaw_deg == 0);
+    for (unsigned ms = rotated + 160; ms <= rotated + 1120; ms += 40) pose = imu_tick(ms);
+    assert(fabsf(pose.yaw_deg - 260) < 0.02f);
+    const unsigned flicked = rotated + 1120;
     /* Repeated sensor timestamps do not refresh or integrate pose. */
-    assert(warhog_board_sample_pose(rotated + 80, &pose) == ESP_OK && pose.sample_ms == rotated);
-    assert(warhog_board_sample_pose(rotated + 280, &pose) == ESP_OK && pose.valid &&
-           pose.sample_ms == rotated && fabsf(pose.yaw_deg - 260) < 0.02f);
-    assert(warhog_board_sample_pose(rotated + 760, &pose) == ESP_OK && !pose.valid);
-    assert(warhog_board_sample_pose(rotated + 1080, &pose) == ESP_ERR_TIMEOUT && !pose.valid);
-    assert(!imu_tick(8160).valid);
+    assert(warhog_board_sample_pose(flicked + 80, &pose) == ESP_OK && pose.sample_ms == flicked);
+    assert(warhog_board_sample_pose(flicked + 280, &pose) == ESP_OK && pose.valid &&
+           pose.sample_ms == flicked && fabsf(pose.yaw_deg - 260) < 0.02f);
+    assert(warhog_board_sample_pose(flicked + 760, &pose) == ESP_OK && !pose.valid);
+    assert(warhog_board_sample_pose(flicked + 1080, &pose) == ESP_ERR_TIMEOUT && !pose.valid);
+    assert(!imu_tick(flicked + 2120).valid);
     fake_imu_read_result = ESP_FAIL;
-    assert(warhog_board_sample_pose(8400, &pose) == ESP_FAIL && !pose.valid);
+    assert(warhog_board_sample_pose(flicked + 2360, &pose) == ESP_FAIL && !pose.valid);
     fake_imu_read_result = ESP_OK;
     fake_imu_fail_write = 8;
     assert(warhog_board_stop_pose() == ESP_FAIL);
