@@ -403,6 +403,10 @@ void spectrumHeat(bool daylight) {
         assert(x == 103 || c.readPixel(x, y) == key[10]); // one whole block; the spoke runs up x=103
     assert(c.readPixel(112, 101) == key[7]);        // two blocks out, three steps cooler
     assert(c.readPixel(124, 101) == p.background);  // beyond its reach
+    // At 30 seconds its reach has drawn in by two pixels of twenty and still covers that block.
+    s.cells[0].ageDs = 300;
+    views.render(c, s, list);
+    assert(c.readPixel(100, 101) == key[10] && c.readPixel(112, 101) != p.background);
     // The same reading 104 seconds old keeps its color and has drawn in.
     s.cells[0].ageDs = 1040;
     views.render(c, s, list);
@@ -433,7 +437,8 @@ void spectrumHeat(bool daylight) {
     const Frame swapped = frame;
     views.render(c, s, list);
     assert(swapped == frame);
-    s.cells[0] = {5, 200, -80, 1, 0};
+    s.cells[0] = {0, 200, -45, 1, 0};
+    s.cells[1] = {5, 200, -80, 1, 0}; // Half a degree off, and drawn last.
     views.render(c, s, list);
     assert(c.readPixel(100, 116) == key[10]);
 

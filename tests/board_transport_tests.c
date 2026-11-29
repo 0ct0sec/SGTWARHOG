@@ -520,9 +520,10 @@ static void pose_contracts(void) {
     pose = imu_tick(turned + 280);
     assert(pose.valid && pose.sample_ms == turned && fabsf(pose.yaw_deg - 90) < 0.02f);
     fake_mutex_busy = false;
+    imu_i16(0x3f, 31*16); /* The turn slowed to 30 degrees/s somewhere in the gap. */
     pose = imu_tick(turned + 320);
     assert(pose.valid && pose.reference == first_reference && pose.sample_ms == turned + 320);
-    assert(fabsf(pose.yaw_deg - (90 + 90 * 0.32f)) < 0.05f);
+    assert(fabsf(pose.yaw_deg - (90 + (90 + 30) / 2 * 0.32f)) < 0.05f);
     /* Past 750 ms the turn is unknown and the reference ends. The offset is already
      * measured, so the next reading starts a new reference while the unit still turns. */
     fake_mutex_busy = true;
@@ -531,7 +532,7 @@ static void pose_contracts(void) {
     pose = imu_tick(turned + 320 + 800);
     assert(pose.valid && pose.reference == first_reference + 1 && pose.yaw_deg == 0);
     pose = imu_tick(turned + 320 + 840);
-    assert(pose.reference == first_reference + 1 && fabsf(pose.yaw_deg - 90 * 0.04f) < 0.01f);
+    assert(pose.reference == first_reference + 1 && fabsf(pose.yaw_deg - 30 * 0.04f) < 0.01f);
     assert(warhog_board_stop_pose() == ESP_OK && fake_imu_registers[8] == 0);
 
     /* Upright, the horizontal sensor axis is now vertical in the world. After a stop

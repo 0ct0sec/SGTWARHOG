@@ -152,6 +152,8 @@ int main() {
     wrapped.resetDirection();
     assert(!wrapped.snapshot(301, pose(301)).sampleCount && wrapped.snapshot(301, {}).trendCount == TrendSize);
     assert(!wrapped.snapshot(301, pose(301)).cellCount);
+    dwell(wrapped, 302, 90, -50); // Nothing of the old field comes back with the next reading.
+    assert(wrapped.snapshot(302, pose(302)).cellCount == 1);
 
     Tracker field;
     field.observe(ap(1), 0);
