@@ -186,6 +186,46 @@ static void visionPreview(const std::filesystem::path& dir, Canvas& c,
     iq_views.touchRaw(200, 220);
     iq_views.touchRaw(200, 220);
     shootRaw("vision-iq-thru", {true, 1, 30.f, 50.f, now});
+
+    // The one Vision of the Spectrum image: the same turn, measured two ways at once. The
+    // network's beacons peak on its lobe. The raw power of the channel peaks on a second
+    // emitter, 50 degrees to the left of it.
+    signal::BeaconTracker beacons;
+    signal::BeaconSnapshot heardNetwork;
+    signal::RawTracker power;
+    SignalViews both;
+    both.openRaw();
+    beacons.watch(target);
+    power.reset(5220, 20);
+    const auto shootBoth = [&](const char* name, const signal::Pose& live) {
+        power.snapshot(now, live, burst);
+        beacons.snapshot(now, live, heardNetwork);
+        both.renderRaw(c, burst, nullptr, &heardNetwork);
+        save(name);
+    };
+    now += 5000;
+    shootBoth("vision-both-waiting", {true, 1, 0.f, 24.f, now});
+    for (int step = 0; step <= steps; ++step, now += 400) {
+        const float yaw = heading(step);
+        // Four beacons to a step, a tenth of a second apart, as a network sends them.
+        for (uint64_t beat = 0; beat < 4; ++beat) {
+            const uint64_t at = now - 300 + beat * 100;
+            beacons.ingest(int(std::lround(-48.f - 26.f * offLobe(yaw))), at, {true, 1, yaw, incline(step), at});
+        }
+        power.ingest(burstAt(-30.0 - 26.0 * offLobe(yaw + 50.f)), now, {true, 1, yaw, incline(step), now});
+    }
+    now -= 300;
+    shootBoth("vision-both-rad", {true, 1, 0.f, 24.f, now});
+    both.touchRaw(250, 30); // PLOT RAW I/Q
+    shootBoth("vision-both-raw-rad", {true, 1, 0.f, 24.f, now});
+    both.touchRaw(250, 30); // PLOT NETWORK
+    both.touchRaw(200, 220); // THRU, held
+    both.touchRaw(200, 220); // and back to following the tilt
+    shootBoth("vision-both-thru", {true, 1, 0.f, 50.f, now});
+    // Four seconds on, the bursts still come and the network has gone quiet.
+    now += 4000;
+    power.ingest(burstAt(-38.0), now - 60, {true, 1, 0.f, 50.f, now - 60});
+    shootBoth("vision-both-lost", {true, 1, 0.f, 50.f, now});
 }
 static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     std::filesystem::create_directories(dir);

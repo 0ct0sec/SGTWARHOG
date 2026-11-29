@@ -576,6 +576,160 @@ void unknownSweep(bool daylight) {
     assert(!equalArea(rawCounted, frame, 212, 144, 94, 30));
 }
 
+// The Spectrum image's one Vision: the picked network's beacons and the raw power of its
+// channel, measured in the same sweep and shown on one page. One of them is plotted, the
+// other keeps its lock on the plot as an open box, and the panel reads both.
+void bothReadings(bool daylight) {
+    static Frame frame;
+    frame = {};
+    frame.front() = frame.back() = 0xBEEF;
+    Canvas c(frame.data() + 1);
+    c.setDaylight(daylight);
+    const auto& p = c.palette();
+    SignalViews views;
+    views.openRaw();
+    views.touchRaw(280, 220); // hold RAD
+    static signal::RawSnapshot raw;
+    static signal::BeaconSnapshot net;
+    raw = {};
+    net = {};
+    raw.centerMHz = 5220; raw.rateMHz = 20;
+    raw.poseFresh = net.poseFresh = true;
+    raw.pose = net.pose = {true, 1, 0, 20, 100};
+
+    // Without a watched network the page is raw I/Q alone, as it was, and a tap where the
+    // button would be changes nothing.
+    views.renderRaw(c, raw);
+    const Frame alone = frame;
+    views.renderRaw(c, raw, nullptr, &net);
+    assert(frame == alone);
+    views.touchRaw(250, 30);
+
+    net.watching = true;
+    net.network = targets().rows[2];
+    views.renderRaw(c, raw, nullptr, &net);
+    const Frame waiting = frame;
+    assert(!equalArea(alone, waiting, 80, 20, 232, 28));   // the network's name, its address and the button
+    assert(!equalArea(alone, waiting, 206, 51, 106, 125)); // two readings in the panel
+    assert(equalArea(alone, waiting, 0, 204, 320, 36));    // the same rail
+    // The network is plotted first, and the bar stands beside its reading.
+    assert(c.readPixel(208, 70) == p.accent && c.readPixel(208, 115) == p.panel);
+    views.touchRaw(250, 30);
+    views.renderRaw(c, raw, nullptr, &net);
+    assert(c.readPixel(208, 70) == p.panel && c.readPixel(208, 115) == p.accent);
+    assert(!equalArea(waiting, frame, 210, 20, 102, 27)); // the button names the reading a tap would plot
+    assert(!equalArea(waiting, frame, 12, 55, 60, 9));    // and the scope names the one that is
+    assert(!equalArea(waiting, frame, 8, 180, 304, 8));   // each reading has its own caption
+    views.touchRaw(209, 30); // beside the button
+    views.touchRaw(250, 48); // below it
+    views.renderRaw(c, raw, nullptr, &net);
+    assert(c.readPixel(208, 115) == p.accent);
+    views.touchRaw(210, 20); // its first corner
+    views.renderRaw(c, raw, nullptr, &net);
+    assert(frame == waiting);
+
+    // Each reading has its own field, and the plot draws the heat of the one it plots. The
+    // network's stands dead ahead and the raw one 45 degrees to the right, both 56 px out.
+    net.heard = net.fresh = true;
+    net.levelDbm = -52; net.perSecond = 10;
+    net.cellCount = 1;
+    net.cells[0] = {0, 200, -45, 1, 0};
+    net.sampleCount = 1; net.occupiedSectors = 3; net.coverageDeg = 80;
+    raw.hasBurst = raw.fresh = true;
+    raw.acDbfs = -60; raw.gainIndex = 41;
+    raw.cellCount = 1;
+    raw.cells[0] = {450, 200, -30, 1, 0};
+    raw.sampleCount = 1; raw.occupiedSectors = 5; raw.coverageDeg = 140;
+    views.renderRaw(c, raw, nullptr, &net);
+    const Frame network = frame;
+    assert(c.readPixel(100, 101) != p.background && c.readPixel(144, 121) == p.background);
+    assert(!equalArea(waiting, network, 213, 56, 92, 37));  // a level, and the beacons a second behind it
+    assert(!equalArea(waiting, network, 213, 102, 92, 37)); // the burst's power and its gain
+    assert(!equalArea(waiting, network, 8, 180, 304, 8));   // no longer waiting for a beacon
+    views.touchRaw(250, 30);
+    views.renderRaw(c, raw, nullptr, &net);
+    const Frame power = frame;
+    assert(c.readPixel(100, 101) == p.background && c.readPixel(144, 121) != p.background);
+    assert(equalArea(network, power, 213, 56, 92, 37) && equalArea(network, power, 213, 102, 92, 37));
+    // The sweep totals under the readings are those of the reading that is plotted.
+    assert(!equalArea(network, power, 213, 148, 92, 24));
+    raw.occupiedSectors = 3; raw.coverageDeg = 80;
+    views.renderRaw(c, raw, nullptr, &net);
+    assert(equalArea(network, frame, 213, 148, 92, 24));
+    raw.occupiedSectors = 5; raw.coverageDeg = 140;
+    views.touchRaw(250, 30);
+
+    // A network that has gone quiet keeps its last level, in muted ink and marked old.
+    net.fresh = false; net.ageMs = 4000;
+    views.renderRaw(c, raw, nullptr, &net);
+    assert(!equalArea(network, frame, 213, 56, 92, 8) && !equalArea(network, frame, 213, 66, 92, 16));
+    assert(!equalArea(network, frame, 213, 85, 92, 8) && !equalArea(network, frame, 8, 180, 304, 8));
+    assert(equalArea(network, frame, 213, 102, 92, 37)); // the raw reading is as live as it was
+    net.fresh = true; net.ageMs = 0;
+
+    // The reading that is not plotted keeps its lock on the plot: an open box in secondary
+    // ink on the page color, with that reading's tag beside it.
+    raw.sectors[1] = {4, -30, 45.f, 20.f, 150};
+    raw.locked = true; raw.bestSector = 1;
+    views.renderRaw(c, raw, nullptr, &net);
+    const Frame boxed = frame;
+    assert(c.readPixel(140, 117) == p.secondary && c.readPixel(146, 123) == p.secondary);
+    assert(c.readPixel(143, 120) == p.background && c.readPixel(139, 116) == p.background);
+    assert(!equalArea(network, boxed, 148, 115, 15, 11)); // its tag
+    assert(equalArea(network, boxed, 8, 180, 304, 8));    // one lock on the plot needs no key
+    // With the plotted reading locked as well, the caption says which mark is whose.
+    net.sectors[0] = {4, -45, 0.f, 20.f, 150};
+    net.locked = true; net.bestSector = 0;
+    views.renderRaw(c, raw, nullptr, &net);
+    const Frame twoLocks = frame;
+    assert(c.readPixel(100, 101) == p.accent && c.readPixel(103, 104) == p.text); // the boxed cross
+    assert(c.readPixel(140, 117) == p.secondary);
+    assert(!equalArea(boxed, twoLocks, 8, 180, 304, 8));
+    // The caption names only a box that is on the plot. One outside the fan is not drawn.
+    raw.sectors[1].yawDeg = 100;
+    views.renderRaw(c, raw, nullptr, &net);
+    assert(equalArea(network, frame, 139, 115, 26, 11) && !equalArea(twoLocks, frame, 8, 180, 304, 8));
+    // Plotting the raw reading swaps the marks: its lock is the cross and the network's the box.
+    raw.sectors[1].yawDeg = 45;
+    views.touchRaw(250, 30);
+    views.renderRaw(c, raw, nullptr, &net);
+    assert(c.readPixel(140, 117) == p.accent && c.readPixel(143, 120) == p.text);
+    assert(c.readPixel(100, 101) == p.secondary && c.readPixel(103, 104) == p.background);
+    assert(!equalArea(twoLocks, frame, 8, 180, 304, 8));
+    // A lock that was withdrawn leaves no box.
+    net.locked = false; net.bestSector = -1;
+    views.renderRaw(c, raw, nullptr, &net);
+    assert(c.readPixel(100, 101) == p.background);
+    net.locked = true; net.bestSector = 0;
+    views.touchRaw(250, 30);
+
+    // THRU titles the field for its reading and draws the same two marks.
+    views.touchRaw(200, 220);
+    raw.sectors[1].yawDeg = 20;
+    views.renderRaw(c, raw, nullptr, &net);
+    const Frame field = frame;
+    assert(c.readPixel(100, 116) != p.background && c.readPixel(190, 113) == p.background);
+    assert(c.readPixel(135, 110) == p.secondary && c.readPixel(138, 113) == p.background);
+    views.touchRaw(250, 30);
+    views.renderRaw(c, raw, nullptr, &net);
+    assert(!equalArea(field, frame, 9, 52, 90, 12));
+    assert(c.readPixel(190, 113) != p.background && c.readPixel(100, 110) == p.secondary);
+    // A box whose place is outside the frame is left out, tag and all.
+    views.touchRaw(250, 30);
+    raw.sectors[1].yawDeg = 45;
+    views.renderRaw(c, raw, nullptr, &net);
+    assert(equalArea(field, frame, 160, 100, 38, 30) && !equalArea(field, frame, 8, 180, 304, 8));
+
+    // The rail is the raw page's. Opening the page again plots the network.
+    views.touchRaw(250, 30);
+    assert(views.touchRaw(115, 221) == RawAction::Spectrum && !views.active());
+    views.openRaw();
+    views.renderRaw(c, raw, nullptr, &net);
+    assert(c.readPixel(208, 70) == p.accent);
+    assert(views.touchRaw(20, 221) == RawAction::Recon && !views.active());
+    assert(frame.front() == 0xBEEF && frame.back() == 0xBEEF);
+}
+
 int main() {
     check(false);
     check(true);
@@ -588,5 +742,7 @@ int main() {
     postureSwitch();
     rawField(false);
     rawField(true);
+    bothReadings(false);
+    bothReadings(true);
     for (bool day : {false, true}) for (bool raw : {false, true}) fanPalette(day, raw);
 }

@@ -20,6 +20,26 @@ constexpr int RawX = 210, RawY = 20, RawW = 102, RawH = 27;
 // The level key in the caption row: fifteen blocks between LO and HI.
 constexpr int KeyX = 252, KeyStep = 3;
 enum class Units { Rssi, Dbfs };
+// What a plot is drawn from: its unit, the age at which a return stops being fresh, and
+// the names it goes by in the scope's title and in a tag.
+struct Source {
+    Units units;
+    uint64_t freshMs;
+    const char* scope;
+    const char* tag;
+};
+constexpr Source Survey{Units::Rssi, signal::SignalFreshMs, "WIFI", "RX"};
+constexpr Source Beacons{Units::Rssi, signal::BeaconFreshMs, "NETWORK", "RX"};
+constexpr Source Raw{Units::Dbfs, signal::RawFreshMs, "RAW I/Q", "IQ"};
+// One reading of a sweep, and what it was read from.
+struct Layer {
+    const signal::DirectionPlot& plot;
+    const Source& source;
+};
+// What a plot put on screen: any of its own readings, and the other reading's lock.
+struct Drawn {
+    bool readings = false, companion = false;
+};
 
 std::string_view name(const ScanObservation& ap) {
     const auto end = std::find(ap.ssid.begin(), ap.ssid.end(), '\0');
@@ -159,6 +179,24 @@ void leader(Canvas& c, int x0, int y0, int x1, int y1, uint16_t ink) {
     c.drawLine(x0, y0, x1, y1, ink);
 }
 
+// Where two readings share a sweep, the one that is not plotted keeps its lock on the
+// plot: an open box with that reading's tag beside it, on the page color. The tag goes
+// to the left of the box where the frame leaves it no room on the right.
+void companionLock(Canvas& c, int x, int y, const char* tag) {
+    const auto& p = c.palette();
+    c.fillRect(x - 4, y - 4, 9, 9, p.background);
+    c.drawRect(x - 3, y - 3, 7, 7, p.secondary);
+    const int w = int(std::strlen(tag)) * 6 + 3;
+    const int left = x + 5 + w <= PlotX + PlotW - 1 ? x + 5 : x - 4 - w;
+    c.fillRect(left, y - 5, w, 11, p.background);
+    c.text(left + 2, y - 3, tag, p.secondary);
+}
+const signal::Sector* lockedSector(const signal::DirectionPlot& s) {
+    if (!s.poseFresh || !s.locked || s.bestSector < 0 || unsigned(s.bestSector) >= s.sectors.size()) return nullptr;
+    const auto& sector = s.sectors[s.bestSector];
+    return sector.count ? &sector : nullptr;
+}
+
 // A sweep is read back against the live pose. Without one its totals are
 // unknown, which is not the same reading as none.
 const char* sweepCount(char (&out)[8], const signal::DirectionPlot& s, unsigned value) {
@@ -186,7 +224,7 @@ void dottedRay(Canvas& c, RadPoint end, uint16_t ink) {
         c.drawPixel(RadCx + dx * d / steps, RadOrigin + dy * d / steps, ink);
 }
 
-void drawRadGraticule(Canvas& c, const signal::DirectionPlot& s, Units units, bool reducedMotion) {
+void drawRadGraticule(Canvas& c, const signal::DirectionPlot& s, const Source& source, bool reducedMotion) {
     const auto& p = c.palette();
     // Pancetta's Geiger scope: five dotted spokes, two broken bows and
     // a 1.2-second expanding ping. The ping is a display reference only.
@@ -205,7 +243,7 @@ void drawRadGraticule(Canvas& c, const signal::DirectionPlot& s, Units units, bo
             c.drawPixel(point.x, point.y, p.accent);
         }
     }
-    const char* scope = units == Units::Rssi ? "WIFI" : "RAW I/Q";
+    const char* scope = source.scope;
     c.text(PlotX + 5, PlotY + 5, scope, p.accent);
     for (int x = PlotX + 8 + int(std::strlen(scope)) * 6; x < PlotX + PlotW - 4; x += 3)
         c.drawPixel(x, PlotY + 6, p.edge);
@@ -215,13 +253,13 @@ void drawRadGraticule(Canvas& c, const signal::DirectionPlot& s, Units units, bo
     c.text(RadCx - 2, RadOrigin - 1, s.poseFresh ? "^" : "?", p.accent);
 }
 
-void radarCallout(Canvas& c, RadPoint point, int yaw, int peak, Units units, bool old) {
+void radarCallout(Canvas& c, RadPoint point, int yaw, int peak, const Source& source, bool old) {
     const auto& p = c.palette();
     char tag[30], angle[8];
     // Right of the heading is positive and left negative. Dead ahead carries no sign.
     std::snprintf(angle, sizeof(angle), yaw ? "%+d" : "%d", yaw);
     std::snprintf(tag, sizeof(tag), "%s%s %s  %d %s", old ? "OLD " : "",
-                  units == Units::Rssi ? "RX" : "IQ", angle, peak, units == Units::Rssi ? "dBm" : "dBFS");
+                  source.tag, angle, peak, source.units == Units::Rssi ? "dBm" : "dBFS");
     const int w = 6 + 6 * int(std::strlen(tag));
     const int x = point.x < RadCx ? PlotX + PlotW - w - 4 : PlotX + 4;
     const int y = PlotY + 15;
@@ -266,8 +304,10 @@ bool inFanWedge(int x, int y) {
     return up > 0 && dx * dx + up * up <= rim * rim && std::abs(dx) * 1000 <= up * 3078;
 }
 
-bool drawRad(Canvas& c, const signal::DirectionPlot& s, Units units, bool reducedMotion) {
+Drawn drawRad(Canvas& c, const Layer& layer, const Layer* also, bool reducedMotion) {
     const auto& p = c.palette();
+    const auto& s = layer.plot;
+    const auto units = layer.source.units;
     c.fillRect(PlotX, PlotY, PlotW, PlotH, p.background);
     // The same measured patches THRU shows, seen from above: bearing across and level as depth.
     clearHeat();
@@ -281,8 +321,16 @@ bool drawRad(Canvas& c, const signal::DirectionPlot& s, Units units, bool reduce
     }
     paintHeat(c, inFanWedge);
     c.drawRect(PlotX, PlotY, PlotW, PlotH, p.edge);
-    drawRadGraticule(c, s, units, reducedMotion);
-    const auto freshMs = units == Units::Rssi ? signal::SignalFreshMs : signal::RawFreshMs;
+    drawRadGraticule(c, s, layer.source, reducedMotion);
+    // The other reading's lock goes on first, so every mark of the plotted one lies over it.
+    Drawn drawn;
+    if (const auto* peak = s.poseFresh && also ? lockedSector(also->plot) : nullptr) {
+        const auto r = projectReturn(s.pose.yawDeg, peak->yawDeg, peak->peakDb, peak->ageMs, peak->count,
+                                     also->source.units);
+        drawn.companion = r.inFan();
+        if (drawn.companion) companionLock(c, r.point.x, r.point.y, also->source.tag);
+    }
+    const auto freshMs = layer.source.freshMs;
     std::optional<RadReturn> lock, live;
     std::array<RadReturn, signal::SectorCount> returns;
     unsigned outside = 0, shown = 0;
@@ -304,7 +352,7 @@ bool drawRad(Canvas& c, const signal::DirectionPlot& s, Units units, bool reduce
     // Label an active return in preference to an old lock. The old lock
     // keeps its own symbol at the original peak. Both can occupy one pixel.
     const auto& tag = lock && (!oldLock || !live) ? lock : live;
-    if (tag) radarCallout(c, tag->point, int(std::lround(tag->bearing)), tag->db, units, tag->ageMs > freshMs);
+    if (tag) radarCallout(c, tag->point, int(std::lround(tag->bearing)), tag->db, layer.source, tag->ageMs > freshMs);
     // The marks go on after the leader, whose surround would otherwise cut into the one it ends at.
     for (unsigned i = 0; i < shown; ++i) {
         const auto& r = returns[i];
@@ -337,7 +385,8 @@ bool drawRad(Canvas& c, const signal::DirectionPlot& s, Units units, bool reduce
     std::snprintf(status, sizeof(status), "%s READ%s  %s OUT OF FAN", sweepCount(reads, s, s.sampleCount),
                   s.poseFresh && s.sampleCount == 1 ? "" : "S", sweepCount(beyond, s, outside));
     c.text(PlotX + 4, PlotY + PlotH - 10, status, p.secondary);
-    return shown != 0 || lock.has_value();
+    drawn.readings = shown != 0 || lock.has_value();
+    return drawn;
 }
 
 bool project(float yawDeg, float inclineDeg, const signal::Pose& live, int& x, int& y) {
@@ -352,9 +401,11 @@ bool project(float yawDeg, float inclineDeg, const signal::Pose& live, int& x, i
     return true;
 }
 
-bool drawThru(Canvas& c, const signal::DirectionPlot& s, Units units) {
+Drawn drawThru(Canvas& c, const Layer& layer, const Layer* also, const char* title) {
     const auto& p = c.palette();
-    bool visible = false;
+    const auto& s = layer.plot;
+    const auto units = layer.source.units;
+    Drawn drawn;
     // One reading per measured 5-degree patch of yaw and incline. Unsampled
     // directions raise no block and stay the page color.
     clearHeat();
@@ -371,20 +422,25 @@ bool drawThru(Canvas& c, const signal::DirectionPlot& s, Units units) {
             addHeat(x, y, reach, heatLevel(cell.peakDb, units));
             const int dx = x - std::clamp(x, PlotX + 1, PlotX + PlotW - 2);
             const int dy = y - std::clamp(y, PlotY + 1, PlotY + PlotH - 2);
-            if (dx * dx + dy * dy < reach * reach) visible = true;
+            if (dx * dx + dy * dy < reach * reach) drawn.readings = true;
         }
     }
     paintHeat(c, [](int, int) { return true; });
     cross(c, CenterX, CenterY, p.muted);
-    if (s.poseFresh && s.locked && s.bestSector >= 0 && unsigned(s.bestSector) < s.sectors.size()) {
-        const auto& peak = s.sectors[s.bestSector];
-        int x, y;
-        if (peak.count && project(peak.yawDeg, peak.pitchDeg, s.pose, x, y)) cross(c, x, y, p.text);
+    int x, y;
+    // The other reading's lock goes on first, so the plotted one's cross lies over it.
+    if (const auto* peak = s.poseFresh && also ? lockedSector(also->plot) : nullptr) {
+        // Shown while the box itself lies inside the frame.
+        drawn.companion = project(peak->yawDeg, peak->pitchDeg, s.pose, x, y) &&
+                          x > PlotX + 4 && x < PlotX + PlotW - 5 && y > PlotY + 4 && y < PlotY + PlotH - 5;
+        if (drawn.companion) companionLock(c, x, y, also->source.tag);
     }
+    if (const auto* peak = lockedSector(s))
+        if (project(peak->yawDeg, peak->pitchDeg, s.pose, x, y)) cross(c, x, y, p.text);
     // The title keeps a plate of the page color over whatever heat lies behind it.
-    c.fillRect(PlotX + 1, PlotY + 1, 4 + 8 * 6 + 2, 12, p.background);
-    c.text(PlotX + 5, PlotY + 4, "RF FIELD", p.secondary);
-    return visible;
+    c.fillRect(PlotX + 1, PlotY + 1, 4 + int(std::strlen(title)) * 6 + 2, 12, p.background);
+    c.text(PlotX + 5, PlotY + 4, title, p.secondary);
+    return drawn;
 }
 
 void drawEvidence(Canvas& c, const signal::Snapshot& s) {
@@ -424,17 +480,19 @@ void drawEvidence(Canvas& c, const signal::Snapshot& s) {
     c.text(left, 162, text, p.secondary);
 }
 
-bool drawSpatial(Canvas& c, const signal::DirectionPlot& s, bool radar, Units units, bool reducedMotion) {
+// The field is titled for its source only where a page has two of them to tell apart.
+Drawn drawSpatial(Canvas& c, const Layer& layer, bool radar, bool reducedMotion,
+                  const Layer* also = nullptr, const char* fieldTitle = "RF FIELD") {
     const auto& p = c.palette();
-    if (radar) return drawRad(c, s, units, reducedMotion);
+    if (radar) return drawRad(c, layer, also, reducedMotion);
     c.fillRect(PlotX, PlotY, PlotW, PlotH, p.background);
-    bool visible;
+    Drawn drawn;
     {
         Clipped clip(c, PlotX + 1, PlotY + 1, PlotW - 2, PlotH - 2);
-        visible = drawThru(c, s, units);
+        drawn = drawThru(c, layer, also, fieldTitle);
     }
     c.drawRect(PlotX, PlotY, PlotW, PlotH, p.edge);
-    return visible;
+    return drawn;
 }
 
 const char* orientationCue(const signal::DirectionPlot& s, bool visible) {
@@ -470,7 +528,7 @@ void drawPlots(Canvas& c, const signal::Snapshot& s, bool radar, bool rawAvailab
     if (rawAvailable) {
         theme::drawButton(c, RawX, RawY, RawW, RawH, "CHANNEL I/Q", true, false, true);
     }
-    const bool visible = drawSpatial(c, s, radar, Units::Rssi, reducedMotion);
+    const bool visible = drawSpatial(c, {s, Survey}, radar, reducedMotion).readings;
     drawEvidence(c, s);
     const char* state = !s.hasTarget ? "PICK A NETWORK IN TARGETS" :
         !s.poseFresh ? "HOLD STILL / FIRST ZERO FLAT, SCREEN UP FOR 1 SEC" :
@@ -518,6 +576,43 @@ void drawRawEvidence(Canvas& c, const signal::RawSnapshot& s) {
     c.text(212, 166, label, p.secondary);
 }
 
+// Both readings of the one Vision, the network's above the raw one. An accent bar stands
+// beside the reading that is plotted, and the sweep totals under them are that reading's.
+void drawBothEvidence(Canvas& c, const signal::RawSnapshot& raw, const signal::BeaconSnapshot& net,
+                      bool networkPlotted) {
+    const auto& p = c.palette();
+    constexpr int left = 213, right = 304;
+    c.fillRect(206, PlotY, 106, PlotH, p.panel);
+    c.fillRect(207, networkPlotted ? 55 : 101, 3, 38, p.accent);
+    char text[40];
+    c.text(left, 56, net.heard && !net.fresh ? "NETWORK / OLD" : "NETWORK", p.secondary);
+    if (net.heard) std::snprintf(text, sizeof(text), "%d dBm", net.levelDbm);
+    else std::snprintf(text, sizeof(text), "-- dBm");
+    theme::drawLabel(c, left, 66, text, net.fresh ? p.text : p.muted);
+    // Heard: how many beacons a second make up that level. Lost: how long ago the last one came.
+    const unsigned channel = unsigned(net.network.channel);
+    if (!net.heard) std::snprintf(text, sizeof(text), "CH%u NO BEACON", channel);
+    else if (net.fresh) std::snprintf(text, sizeof(text), "CH%u %u BCN/S", channel, net.perSecond);
+    else std::snprintf(text, sizeof(text), "CH%u %us AGO", channel,
+                       unsigned(std::min<uint64_t>(99999, net.ageMs / 1000)));
+    c.text(left, 85, text, p.secondary);
+    c.fillRect(left, 97, right - left + 1, 1, p.edge);
+    c.text(left, 102, raw.hasBurst && !raw.fresh ? "RAW I/Q / OLD" : "RAW I/Q", p.secondary);
+    if (raw.hasBurst) std::snprintf(text, sizeof(text), "%.0f dBFS", double(raw.acDbfs));
+    else std::snprintf(text, sizeof(text), "-- dBFS");
+    theme::drawLabel(c, left, 112, text, raw.fresh ? p.text : p.muted);
+    if (raw.hasBurst) std::snprintf(text, sizeof(text), "%d MHz GAIN %u", raw.rateMHz, unsigned(raw.gainIndex));
+    else std::snprintf(text, sizeof(text), "%d MHz SPAN", raw.rateMHz);
+    c.text(left, 131, text, p.secondary);
+    c.fillRect(left, 143, right - left + 1, 1, p.edge);
+    const signal::DirectionPlot& plotted = networkPlotted ? static_cast<const signal::DirectionPlot&>(net) : raw;
+    char total[8];
+    std::snprintf(text, sizeof(text), "SECTORS  %s/12", sweepCount(total, plotted, plotted.occupiedSectors));
+    c.text(left, 150, text, p.secondary);
+    std::snprintf(text, sizeof(text), "ARC  %s DEG", sweepCount(total, plotted, plotted.coverageDeg));
+    c.text(left, 163, text, p.secondary);
+}
+
 void topRail(Canvas& c, const signal::DirectionPlot& s, bool targets, bool automatic) {
     const auto& p = c.palette();
     c.clear();
@@ -546,6 +641,8 @@ void SignalViews::open() {
 void SignalViews::openRaw() {
     open();
     view_ = lastPlot_;
+    plotNetwork_ = true;
+    bothShown_ = false;
 }
 
 void SignalViews::updatePosture(const signal::DirectionPlot& s) {
@@ -631,26 +728,55 @@ void SignalViews::render(Canvas& c, const signal::Snapshot& s, const signal::Tar
     else drawPlots(c, s, view_ == View::Rad, shownChannel_ != 0, notice, reducedMotion_);
 }
 
-void SignalViews::renderRaw(Canvas& c, const signal::RawSnapshot& s, const char* captureError) {
+void SignalViews::renderRaw(Canvas& c, const signal::RawSnapshot& s, const char* captureError,
+                            const signal::BeaconSnapshot* network) {
     if (!active()) return;
     updatePosture(s);
     const bool radar = view_ == View::Rad;
     const auto& p = c.palette();
+    bothShown_ = network && network->watching;
+    const bool networkPlotted = bothShown_ && plotNetwork_;
     topRail(c, s, false, automatic_);
     theme::drawHeading(c, radar ? "RAD" : "THRU");
     char label[64];
-    std::snprintf(label, sizeof(label), "CHANNEL I/Q   %d MHz", s.centerMHz);
-    c.text(80, 26, label, p.text);
-    if (s.hasBurst) std::snprintf(label, sizeof(label), "%d MHz SPAN   GAIN %u", s.rateMHz, unsigned(s.gainIndex));
-    else std::snprintf(label, sizeof(label), "%d MHz SPAN", s.rateMHz);
-    c.text(80, 37, label, p.secondary);
-    const bool visible = drawSpatial(c, s, radar, Units::Dbfs, reducedMotion_);
-    drawRawEvidence(c, s);
-    const char* cue = !s.hasBurst ? "WAITING FOR FIRST RAW I/Q BURST" :
+    Drawn drawn;
+    if (bothShown_) {
+        // The network keeps the place it has beside the heading in Recon, and the button
+        // says which reading a tap would plot.
+        theme::drawText(c, 80, 26, name(network->network), 21, p.text);
+        char address[18];
+        formatBssid(address, network->network.bssid);
+        c.text(80, 37, address, p.secondary);
+        theme::drawButton(c, RawX, RawY, RawW, RawH, networkPlotted ? "PLOT RAW I/Q" : "PLOT NETWORK",
+                          true, false, true);
+        const Layer beacons{*network, Beacons}, power{s, Raw};
+        drawn = networkPlotted ? drawSpatial(c, beacons, radar, reducedMotion_, &power, "NETWORK FIELD")
+                               : drawSpatial(c, power, radar, reducedMotion_, &beacons, "RAW I/Q FIELD");
+        drawBothEvidence(c, s, *network, networkPlotted);
+    } else {
+        std::snprintf(label, sizeof(label), "CHANNEL I/Q   %d MHz", s.centerMHz);
+        c.text(80, 26, label, p.text);
+        if (s.hasBurst) std::snprintf(label, sizeof(label), "%d MHz SPAN   GAIN %u", s.rateMHz, unsigned(s.gainIndex));
+        else std::snprintf(label, sizeof(label), "%d MHz SPAN", s.rateMHz);
+        c.text(80, 37, label, p.secondary);
+        drawn = drawSpatial(c, {s, Raw}, radar, reducedMotion_);
+        drawRawEvidence(c, s);
+    }
+    // The caption speaks for the reading that is plotted. With both locks on the plot it
+    // says which mark is whose.
+    const signal::DirectionPlot& plotted = networkPlotted ? static_cast<const signal::DirectionPlot&>(*network) : s;
+    const char* sweepCue = drawn.companion && plotted.locked && drawn.readings ?
+        (networkPlotted ? "CROSS = NETWORK LOCK / BOX = RAW I/Q LOCK" : "CROSS = RAW I/Q LOCK / BOX = NETWORK LOCK") :
+        orientationCue(plotted, drawn.readings);
+    const char* cue = networkPlotted ? (
+        !network->heard ? "NO BEACON FROM THIS NETWORK YET" :
+        !network->fresh ? "BEACONS STOPPED / LAST LEVEL HELD" :
+        !network->poseFresh ? "HOLD STILL / FIRST ZERO FLAT, SCREEN UP FOR 1 SEC" : sweepCue) :
+        !s.hasBurst ? "WAITING FOR FIRST RAW I/Q BURST" :
         !s.fresh ? "LAST BURST HELD / WAITING FOR NEW I/Q" :
         s.clipped ? "CLIPPED BURST / SPATIAL SAMPLE SKIPPED" :
         s.gainChanged ? "GAIN CHANGED IN BURST / SPATIAL SAMPLE SKIPPED" :
-        !s.poseFresh ? "HOLD STILL / FIRST ZERO FLAT, SCREEN UP FOR 1 SEC" : orientationCue(s, visible);
+        !s.poseFresh ? "HOLD STILL / FIRST ZERO FLAT, SCREEN UP FOR 1 SEC" : sweepCue;
     if (captureError && *captureError) theme::drawMessage(c, 178, captureError);
     else c.text(8, 180, cue, p.text);
     drawPlotFooter(c, radar, true);
@@ -663,7 +789,13 @@ void SignalViews::choosePlot(View chosen) {
 }
 
 RawAction SignalViews::touchRaw(int x, int y) {
-    if (!active() || x < 0 || x >= Width || y < Footer || y >= Height) return RawAction::None;
+    if (!active() || x < 0 || x >= Width || y < 0 || y >= Height) return RawAction::None;
+    if (y < Footer) {
+        // The button is there to tap only on a page that drew it.
+        if (bothShown_ && x >= RawX && x < RawX + RawW && y >= RawY && y < RawY + RawH)
+            plotNetwork_ = !plotNetwork_;
+        return RawAction::None;
+    }
     if (x < RailThru) {
         view_ = View::Closed;
         return x < RailSource ? RawAction::Recon : RawAction::Spectrum;
