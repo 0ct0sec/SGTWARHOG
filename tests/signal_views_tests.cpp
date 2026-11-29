@@ -834,6 +834,9 @@ void listOrder() {
     // A level that changes leaves its row where it is.
     at(2).rssi = -30;
     assert(rows(5, 1, 3, 2));
+    // A greyed button turns no page, so it puts nothing in order either.
+    views.touch(160, 219, picked);
+    assert(rows(5, 1, 3, 2));
     // A network heard for the first time goes above the first row weaker than it, and
     // below one as strong.
     add(6, -45);
@@ -846,11 +849,14 @@ void listOrder() {
     // Turning a page puts the whole list in order again: 2 has stood at -30 since.
     views.touch(280, 219, picked);
     assert(rows(3, 0, 4, -1));
+    at(4).rssi = -35; // On the last page NEXT is the greyed one, and a page back is a turn.
+    views.touch(280, 219, picked);
+    assert(rows(3, 0, 4, -1));
     views.touch(160, 219, picked);
-    assert(rows(2, 5, 7, 1));
+    assert(rows(2, 4, 5, 7));
     // So does opening the list.
     at(4).rssi = -20;
-    assert(rows(2, 5, 7, 1));
+    assert(rows(2, 4, 5, 7));
     views.open();
     assert(rows(4, 2, 5, 7));
     // And so does coming back to it from a plot.

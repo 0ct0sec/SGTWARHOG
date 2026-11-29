@@ -862,12 +862,14 @@ bool SignalViews::touch(int x, int y, Bssid& selected) {
     if (!active() || x < 0 || x >= Width || y < 0 || y >= Height) return false;
     if (wantsTargets()) {
         if (y >= Footer) {
+            const unsigned stood = page_;
             if (x < 107) view_ = View::Closed;
             else if (x < 214) { if (page_) --page_; }
             else if (page_ + 1 < pages_) ++page_;
             rows_ = 0;
             expired_ = false;
-            sortDue_ = true;
+            // A greyed button turns no page, and the rows stay as they stand.
+            if (page_ != stood) sortDue_ = true;
         } else if (x >= 8 && x < 312 && y >= ListY && (y - ListY) % RowStep < RowHeight) {
             const unsigned row = unsigned(y - ListY) / RowStep;
             if (row < rows_) { selected = shown_[row]; return true; }
