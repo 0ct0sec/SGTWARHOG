@@ -94,7 +94,9 @@ void surveyActivity(bool radioReady, bool paused) {
 }
 void publishConfig(const Config &value) {
     Lock l(modelMutex);
-    model.wifiConfigured = value.wifi() != nullptr;
+    const auto *wifi = value.wifi();
+    model.wifiConfigured = wifi != nullptr;
+    copy(model.syncSsid, wifi ? wifi->ssid.c_str() : "");
     model.wigleConfigured = value.credentials();
     copy(model.uploadStatus, !model.wifiConfigured    ? "TIME SYNC AND UPLOAD USE WI-FI"
                              : !model.wigleConfigured ? "ADD A WIGLE KEY FOR UPLOADS"

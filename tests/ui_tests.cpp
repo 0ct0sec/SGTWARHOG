@@ -89,6 +89,35 @@ static void checkPalettes() {
     }
 }
 
+static void checkCommsWifiProfile() {
+    Ui ui;
+    ui.setPage(Page::Settings);
+    Model model;
+    Frame frame{}, expected{};
+    Canvas canvas(frame.data()+1), reference(expected.data()+1);
+    for (bool daylight : {false, true}) {
+        canvas.setDaylight(daylight);
+        reference.setDaylight(daylight);
+        const auto& colors = canvas.palette();
+        const auto checkRow = [&](const char* status, const char* ssid) {
+            ui.render(canvas, model, 0);
+            reference.clear();
+            theme::drawLabel(reference, 98, ssid ? 54 : 59, status, colors.text);
+            if (ssid) reference.text(98, 71, ssid, colors.secondary);
+            sameRegion(frame, expected, 96, 52, 216, 28);
+        };
+        model.wifiConfigured = true;
+        model.wifiConnected = false;
+        std::strcpy(model.syncSsid, "0123456789abcdef0123456789abcdef");
+        checkRow("SAVED / OFFLINE", model.syncSsid);
+        model.wifiConnected = true;
+        std::strcpy(model.syncSsid, u8"Café");
+        checkRow("CONNECTED", "Caf?");
+        model.wifiConfigured = model.wifiConnected = false;
+        checkRow("NO PROFILE", nullptr);
+    }
+}
+
 static void checkGpsLinkFeedback() {
     Ui ui;
     ui.setPage(Page::Settings);
@@ -615,6 +644,7 @@ int main() {
     checkPalettes();
     checkSyncControl();
     checkGpsLinkFeedback();
+    checkCommsWifiProfile();
     checkReviewReminder();
     checkBandShare();
     checkSpectrumCell();

@@ -132,6 +132,7 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
                      warhog::Cartographer | warhog::FusedTrail;
     m.unlockedCosmetics = 7;
     std::strcpy(m.time, "14:32");
+    std::strcpy(m.syncSsid, "COFFEE_AND_POOR_DECISIONS");
     std::strcpy(m.title, "SIGNAL SGT");
     std::strcpy(m.lastSsid, "COFFEE_AND_POOR_DECISIONS");
     std::strcpy(m.storageStatus, "SD JOURNAL OK");
@@ -244,6 +245,7 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     show(setup);
     ppm(dir / "comms-add-wifi.ppm", data.data(), Width, Height);
     setup.wifiConfigured = true;
+    std::strcpy(setup.syncSsid, "Guest WiFi");
     setup.gpsLink = GpsLink::Retrying;
     std::strcpy(setup.uploadStatus, "ADD A WIGLE KEY FOR UPLOADS");
     show(setup);

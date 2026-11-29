@@ -118,6 +118,7 @@ struct Model {
     float accuracyM = 0;
     char time[6] = "--:--";
     char title[24] = "BOOT PIG";
+    char syncSsid[33] = "";
     char lastSsid[33] = "WAITING FOR FIRST SCAN";
     char status[48] = "PASSIVE RECON";
     char storageStatus[32] = "NO SD CARD";

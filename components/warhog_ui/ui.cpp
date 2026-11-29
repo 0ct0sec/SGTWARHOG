@@ -368,7 +368,8 @@ constexpr uint16_t KeyIcon[] = {
 constexpr uint16_t PinIcon[] = {
     0x1F8,0x30C,0x606,0x666,0x666,0x606,0x30C,0x198,0x0F0,0x060,0x060,0x000
 };
-void commsRow(Canvas& c, int y, const char* title, const char* value, const uint16_t (&icon)[12], bool ready) {
+void commsRow(Canvas& c, int y, const char* title, const char* value, const uint16_t (&icon)[12],
+              bool ready, std::string_view detail = {}) {
     const auto& colors = c.palette();
     c.fillRect(8, y, 79, 29, colors.panel);
     for (int row=0; row<12; ++row) {
@@ -377,11 +378,14 @@ void commsRow(Canvas& c, int y, const char* title, const char* value, const uint
         }
     }
     c.text(32, y+11, title, colors.secondary);
-    drawLabel(c, 98, y+7, value, colors.text);
+    drawLabel(c, 98, y + (detail.empty() ? 7 : 2), value, colors.text);
+    if (!detail.empty()) drawText(c, 98, y+19, detail, 32, colors.secondary);
     c.fillRect(96, y+28, 216, 1, colors.edge);
 }
 void settings(Canvas& c, const Model& m) {
-    commsRow(c,52,"WI-FI",m.wifiConnected ? "CONNECTED" : m.wifiConfigured ? "SAVED / OFFLINE" : "NO PROFILE",WifiIcon,m.wifiConnected);
+    const auto syncSsid = m.wifiConfigured ? bounded(m.syncSsid, sizeof(m.syncSsid)) : std::string_view{};
+    commsRow(c,52,"WI-FI",m.wifiConnected ? "CONNECTED" : m.wifiConfigured ? "SAVED / OFFLINE" : "NO PROFILE",
+             WifiIcon,m.wifiConnected,syncSsid);
     commsRow(c,84,"WIGLE",m.wigleConfigured ? "KEY SAVED" : "NO API KEY",KeyIcon,m.wigleConfigured);
     char fix[24];
     const char* gps = gpsLinkLabel(m.gpsLink);
