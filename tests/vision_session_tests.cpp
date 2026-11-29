@@ -1,9 +1,22 @@
 #include "../main/vision_session.hpp"
+#include "../main/burst_pose.hpp"
 #include <cassert>
 
 using namespace warhog;
 
 int main() {
+    const signal::Pose before{true, 7, 358, 30, 100};
+    signal::Pose after{true, 7, 2, 36, 140};
+    auto bracket = burstPose(before, after, 118, 122);
+    assert(bracket.valid && bracket.ms == 120 && bracket.yawDeg == 360 && bracket.pitchDeg == 33);
+    assert(!burstPose(before, after, 99, 121).valid);
+    assert(!burstPose(before, after, 120, 141).valid);
+    after.epoch = 8;
+    assert(!burstPose(before, after, 120, 121).valid);
+    after.epoch = 7;
+    after.yawDeg = 18;
+    assert(!burstPose(before, after, 120, 121).valid);
+
     VisionSession session;
     ScanObservation ap;
     ap.bssid = {2, 1, 2, 3, 4, 5};

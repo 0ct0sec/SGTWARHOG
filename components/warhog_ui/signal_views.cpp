@@ -11,6 +11,8 @@ constexpr int Footer = 204, ListY = 49, RowStep = 35, RowHeight = 33;
 constexpr int PlotX = 8, PlotY = 51, PlotW = 191, PlotH = 125;
 constexpr int CenterX = PlotX + PlotW / 2, CenterY = PlotY + PlotH / 2;
 constexpr float Radians = 0.01745329252f;
+constexpr int RawX = 210, RawY = 20, RawW = 102, RawH = 27;
+enum class Units { Rssi, Dbfs };
 
 std::string_view name(const ScanObservation& ap) {
     const auto end = std::find(ap.ssid.begin(), ap.ssid.end(), '\0');
@@ -31,101 +33,124 @@ void cross(Canvas& c, int x, int y, uint16_t color) {
     c.drawLine(x, y + 2, x, y + 6, color);
 }
 
-void ring(Canvas& c, int radius) {
-    int x = radius, y = 0, error = 1 - radius;
-    const uint16_t ink = c.palette().edge;
-    while (x >= y) {
-        for (const int sx : {-1, 1}) for (const int sy : {-1, 1}) {
-            c.drawPixel(CenterX + sx * x, CenterY + sy * y, ink);
-            c.drawPixel(CenterX + sx * y, CenterY + sy * x, ink);
-        }
-        ++y;
-        if (error < 0) error += 2 * y + 1;
-        else { --x; error += 2 * (y - x) + 1; }
-    }
+int strength(int db, Units units) {
+    return units == Units::Rssi ? std::clamp(db + 95, 0, 75) :
+                                  std::clamp(db + 90, 0, 90) * 75 / 90;
 }
 
-int strength(int rssi) { return std::clamp(rssi + 95, 0, 75); }
-
-// Ink and apparent depth describe receiver strength on this unitless display.
-// Neither curve estimates the radio's physical distance.
-int inkLevel(const signal::Sector& s) {
-    const int age = std::min<int>(s.ageMs / 5000, 6);
-    return std::clamp(8 + strength(s.peakRssi) / 10 - age, 3, 15);
+int inkLevel(int db, uint32_t ageMs, Units units) {
+    return std::clamp(8 + strength(db, units) / 10 - int(ageMs / 5000), 3, 15);
 }
 
-void drawRad(Canvas& c, const signal::Snapshot& s) {
+bool drawRad(Canvas& c, const signal::DirectionPlot& s, Units units) {
     const auto& p = c.palette();
-    ring(c, 50); ring(c, 32); ring(c, 14);
-    for (int d = -50; d <= 50; d += 5) {
-        c.drawPixel(CenterX + d, CenterY, p.edge);
-        c.drawPixel(CenterX, CenterY + d, p.edge);
+    constexpr int originY = PlotY + PlotH - 8, outer = 94, halfAngle = 70;
+    struct Ray { float side, forward; };
+    static const auto rays = [] {
+        std::array<Ray, 29> result{};
+        for (int i = 0; i < int(result.size()); ++i) {
+            const float a = (i * 5 - halfAngle) * Radians;
+            result[i] = {std::sin(a), std::cos(a)};
+        }
+        return result;
+    }();
+    const uint16_t guide = lerp565(p.background, p.pig.green, 3);
+    for (int r : {23, 47, 70, outer}) {
+        int x0 = 0, y0 = 0;
+        for (unsigned i = 0; i < rays.size(); ++i) {
+            const int x = CenterX + int(std::lround(r * rays[i].side));
+            const int y = originY - int(std::lround(r * rays[i].forward));
+            if (i) c.drawLine(x0, y0, x, y, r == outer ? p.pig.green : guide);
+            x0 = x; y0 = y;
+        }
     }
-    c.text(PlotX + 5, PlotY + 4, "PLAN", p.secondary);
-    c.text(PlotX + PlotW - 32, PlotY + 4, "FWD ^", p.secondary);
-    c.drawLine(CenterX - 3, CenterY + 2, CenterX, CenterY - 3, p.text);
-    c.drawLine(CenterX, CenterY - 3, CenterX + 3, CenterY + 2, p.text);
-    if (!s.poseFresh) return;
+    for (unsigned i = 0; i < rays.size(); i += 7)
+        c.drawLine(CenterX, originY, CenterX + int(std::lround(outer * rays[i].side)),
+                   originY - int(std::lround(outer * rays[i].forward)), guide);
+    c.fillRect(CenterX - 3, originY - 1, 7, 3, p.pig.green);
+    c.text(PlotX + 5, PlotY + 4, "FWD FAN", p.secondary);
+    c.text(PlotX + PlotW - 46, PlotY + 4, "+/-70", p.secondary);
     int peakX = -1, peakY = -1;
-    for (unsigned i = 0; i < s.sectors.size(); ++i) {
+    unsigned shown = 0, outside = 0;
+    if (s.poseFresh) for (unsigned i = 0; i < s.sectors.size(); ++i) {
         const auto& v = s.sectors[i];
         if (!v.count) continue;
-        const float angle = (v.yawDeg - s.pose.yawDeg) * Radians;
-        const float radius = 48.f - 36.f * strength(v.peakRssi) / 75.f;
+        const float bearing = std::remainder(v.yawDeg - s.pose.yawDeg, 360.f);
+        if (std::abs(bearing) > halfAngle) { ++outside; continue; }
+        const float angle = bearing * Radians;
+        const float radius = 91.f - 70.f * strength(v.peakDb, units) / 75.f;
         const int x = CenterX + int(std::lround(radius * std::sin(angle)));
-        const int y = CenterY - int(std::lround(radius * std::cos(angle)));
-        c.fillRect(x - 2, y - 2, 5, 5, lerp565<15>(p.panel, p.accent, inkLevel(v)));
+        const int y = originY - int(std::lround(radius * std::cos(angle)));
+        const int level = inkLevel(v.peakDb, v.ageMs, units);
+        const auto glow = lerp565<15>(p.background, p.pig.green, level);
+        c.fillRect(x - 4, y - 1, 9, 3, glow);
+        c.fillRect(x - 2, y - 2, 5, 5, glow);
+        c.fillRect(x - 1, y - 1, 3, 3, p.text);
+        ++shown;
         if (s.locked && int(i) == s.bestSector) { peakX = x; peakY = y; }
     }
     if (peakX >= 0) cross(c, peakX, peakY, p.text);
+    if (outside) {
+        char label[28];
+        std::snprintf(label, sizeof(label), "%u OUT OF FAN", outside);
+        c.text(PlotX + 4, originY - 2, label, p.secondary);
+    }
+    return shown != 0;
 }
 
-void wisp(Canvas& c, int x, int y, const signal::Sector& sector) {
-    const int radius = 5 + strength(sector.peakRssi) / 6;
+void wisp(Canvas& c, int x, int y, const signal::FieldCell& cell, Units units) {
+    // Compact support across adjacent 15-degree cells. The falloff is zero
+    // beyond the patch radius. Repeated support strengthens ink at its center.
+    const int radius = 14 + strength(cell.peakDb, units) / 8;
     const int rr = radius * radius;
-    const int level = inkLevel(sector);
+    const int level = std::clamp(inkLevel(cell.peakDb, cell.ageMs, units)
+                                 + std::min<int>(cell.count, 4) - 3, 2, 15);
     const auto ink = c.palette().accent;
-    for (int dy = -radius; dy <= radius; dy += 2) {
-        for (int dx = -radius; dx <= radius; dx += 2) {
+    // Anchor every patch to the same two-pixel raster so overlapping
+    // observations accumulate consistently regardless of insertion order.
+    for (int py = std::max(PlotY + 1, (y - radius) & ~1); py <= std::min(PlotY + PlotH - 2, y + radius); py += 2) {
+        for (int px = std::max(PlotX + 2, (x - radius) & ~1); px <= std::min(PlotX + PlotW - 2, x + radius); px += 2) {
+            const int dx = px - x, dy = py - y;
             const int weight = (rr - dx * dx - dy * dy) * level / rr;
-            if (weight > 0) {
-                const int px = x + dx, py = y + dy;
-                c.fillRect(px, py, 2, 2, lerp565<15>(c.readPixel(px, py), ink, weight));
-            }
+            if (weight > 0) c.fillRect(px, py, 2, 2, lerp565<15>(c.readPixel(px, py), ink, weight));
         }
     }
 }
 
-bool drawThru(Canvas& c, const signal::Snapshot& s) {
-    const auto& p = c.palette();
-    c.text(PlotX + 5, PlotY + 4, "RF FIELD", p.secondary);
-    for (int x = PlotX + 4; x < PlotX + PlotW - 2; x += 5) c.drawPixel(x, CenterY, p.edge);
-    for (int y = PlotY + 5; y < PlotY + PlotH - 2; y += 5) c.drawPixel(CenterX, y, p.edge);
-    cross(c, CenterX, CenterY, p.muted);
-    if (!s.poseFresh) return false;
+bool project(float yawDeg, float inclineDeg, const signal::Pose& live, int& x, int& y) {
+    const float angle = (yawDeg - live.yawDeg) * Radians;
+    const float forward = std::cos(angle);
+    if (forward <= 0) return false;
+    const float side = std::sin(angle) / forward, inclineDelta = inclineDeg - live.pitchDeg;
+    // Include kernels whose edge can still intersect the 90-degree field.
+    if (std::abs(side) > 1.26f || std::abs(inclineDelta) > 64.f) return false;
+    x = CenterX + int(std::lround(PlotW * 0.5f * side));
+    y = CenterY - int(std::lround(PlotH * inclineDelta / 90.f));
+    return true;
+}
 
-    // Horizontal is relative yaw with a 90-degree field. Vertical compares
-    // handset inclines. The IMU reports 0 flat to 90 upright, which supplies
-    // no signed elevation for an emitter or for a through-screen camera.
-    int peakX = 0, peakY = 0;
-    bool visible = false, peakVisible = false;
-    for (unsigned i = 0; i < s.sectors.size(); ++i) {
-        const auto& v = s.sectors[i];
-        if (!v.count) continue;
-        const float angle = (v.yawDeg - s.pose.yawDeg) * Radians;
-        const float forward = std::cos(angle);
-        if (forward <= 0) continue;
-        const float side = std::sin(angle) / forward;
-        const float inclineDelta = v.pitchDeg - s.pose.pitchDeg;
-        constexpr float focal = PlotW / 2.f;
-        if (std::abs(side) >= 1.f || std::abs(inclineDelta) >= 45.f) continue;
-        const int x = CenterX + int(std::lround(focal * side));
-        const int y = CenterY - int(std::lround(PlotH * inclineDelta / 90.f));
-        wisp(c, x, y, v);
-        visible = true;
-        if (s.locked && int(i) == s.bestSector) { peakX = x; peakY = y; peakVisible = true; }
+bool drawThru(Canvas& c, const signal::DirectionPlot& s, Units units) {
+    const auto& p = c.palette();
+    bool visible = false;
+    if (s.poseFresh) {
+        for (unsigned i = 0; i < std::min<unsigned>(s.cellCount, s.cells.size()); ++i) {
+            const auto& cell = s.cells[i];
+            int x, y;
+            if (!cell.count || !project(cell.yawDegX10 * 0.1f, cell.inclineDegX10 * 0.1f, s.pose, x, y)) continue;
+            wisp(c, x, y, cell, units);
+            const int reach = 14 + strength(cell.peakDb, units) / 8;
+            const int dx = x - std::clamp(x, PlotX + 1, PlotX + PlotW - 2);
+            const int dy = y - std::clamp(y, PlotY + 1, PlotY + PlotH - 2);
+            if (dx * dx + dy * dy < reach * reach) visible = true;
+        }
     }
-    if (peakVisible) cross(c, peakX, peakY, p.text);
+    cross(c, CenterX, CenterY, p.muted);
+    if (s.poseFresh && s.locked && s.bestSector >= 0 && unsigned(s.bestSector) < s.sectors.size()) {
+        const auto& peak = s.sectors[s.bestSector];
+        int x, y;
+        if (peak.count && project(peak.yawDeg, peak.pitchDeg, s.pose, x, y)) cross(c, x, y, p.text);
+    }
+    c.text(PlotX + 5, PlotY + 4, "RF FIELD", p.secondary);
     return visible;
 }
 
@@ -154,7 +179,7 @@ void drawEvidence(Canvas& c, const signal::Snapshot& s) {
     for (unsigned i = 0; i < count; ++i) {
         const int readingsAgo = int(count - 1 - i);
         const int xx = right - readingsAgo * (right - left) / int(s.trend.size() - 1);
-        const int yy = trendY + chartH - strength(s.trend[i]) * (chartH + 6) / 75;
+        const int yy = trendY + chartH - strength(s.trend[i], Units::Rssi) * (chartH + 6) / 75;
         if (i) c.drawLine(previousX, previousY, xx, yy, p.accent);
         else c.drawPixel(xx, yy, p.accent);
         previousX = xx; previousY = yy;
@@ -165,35 +190,103 @@ void drawEvidence(Canvas& c, const signal::Snapshot& s) {
     c.text(left, 162, text, p.secondary);
 }
 
-void drawPlots(Canvas& c, const signal::Snapshot& s, bool radar) {
+bool drawSpatial(Canvas& c, const signal::DirectionPlot& s, bool radar, Units units) {
+    const auto& p = c.palette();
+    c.fillRect(PlotX, PlotY, PlotW, PlotH, p.background);
+    bool visible = true;
+    {
+        Clipped clip(c, PlotX + 1, PlotY + 1, PlotW - 2, PlotH - 2);
+        if (radar) visible = drawRad(c, s, units);
+        else visible = drawThru(c, s, units);
+    }
+    c.drawRect(PlotX, PlotY, PlotW, PlotH, p.edge);
+    return visible;
+}
+
+const char* orientationCue(const signal::DirectionPlot& s, bool visible) {
+    if (!s.sampleCount) return "PAUSE TO RECORD SIGNAL AT THIS ORIENTATION";
+    if (!visible) return "READINGS OUT OF VIEW / TURN OR CHANGE TILT";
+    if (s.locked) return "CROSS = STRONGEST SUPPORTED SWEEP SECTOR";
+    return "TURN, THEN PAUSE TO SAMPLE MORE DIRECTIONS";
+}
+
+void drawPlotFooter(Canvas& c, bool radar, bool raw) {
+    c.text(8, 193, radar ? "RELATIVE YAW / STRONGER SIGNAL PLOTS CLOSER"
+                          : "RELATIVE YAW / TILT CHANGE / WIDER = STRONGER", c.palette().secondary);
+    const theme::RailItem rail[] = {{0, "RECON"}, {80, raw ? "SPECTRUM" : "TARGETS"},
+                                    {160, "THRU", !radar}, {240, "RAD", radar}};
+    theme::drawRail(c, Footer, rail, 4);
+}
+
+void drawPlots(Canvas& c, const signal::Snapshot& s, bool radar, bool rawAvailable, const char* notice) {
     const auto& p = c.palette();
     theme::drawHeading(c, radar ? "RAD" : "THRU");
     if (s.hasTarget) {
-        theme::drawText(c, 80, 26, name(s.target), 38, p.text);
+        theme::drawText(c, 80, 26, name(s.target), rawAvailable ? 21 : 38, p.text);
         char address[18];
         formatBssid(address, s.target.bssid);
         c.text(80, 37, address, p.secondary);
     }
-    c.fillRect(PlotX, PlotY, PlotW, PlotH, p.panel);
-    bool visible = true;
-    {
-        Clipped clip(c, PlotX + 1, PlotY + 1, PlotW - 2, PlotH - 2);
-        if (radar) drawRad(c, s);
-        else visible = drawThru(c, s);
+    if (rawAvailable) {
+        theme::drawButton(c, RawX, RawY, RawW, RawH, "CHANNEL I/Q", true, false, true);
     }
-    c.drawRect(PlotX, PlotY, PlotW, PlotH, p.edge);
+    const bool visible = drawSpatial(c, s, radar, Units::Rssi);
     drawEvidence(c, s);
     const char* state = !s.hasTarget ? "PICK A NETWORK IN TARGETS" :
         !s.poseFresh ? "HOLD STILL FOR GYRO / RSSI HISTORY AVAILABLE" :
-        !s.sampleCount ? "PAUSE TO RECORD SIGNAL AT THIS ORIENTATION" :
-        !visible ? "READINGS OUT OF VIEW / TURN OR CHANGE TILT" :
-        s.locked ? "CROSS = STRONGEST SUPPORTED SWEEP SECTOR" :
-                   "TURN, THEN PAUSE TO SAMPLE MORE DIRECTIONS";
-    c.text(8, 180, state, p.text);
-    c.text(8, 193, radar ? "RELATIVE YAW / STRONGER SIGNAL PLOTS CLOSER"
-                          : "RELATIVE YAW / TILT CHANGE / WIDER = STRONGER", p.secondary);
-    const theme::RailItem rail[] = {{0, "RECON"}, {80, "TARGETS"}, {160, "THRU", !radar}, {240, "RAD", radar}};
-    theme::drawRail(c, Footer, rail, 4);
+        orientationCue(s, visible);
+    if (notice && *notice) theme::drawMessage(c, 178, notice);
+    else c.text(8, 180, state, p.text);
+    drawPlotFooter(c, radar, false);
+}
+
+void drawRawEvidence(Canvas& c, const signal::RawSnapshot& s) {
+    const auto& p = c.palette();
+    const auto ink = s.fresh ? p.text : p.muted;
+    c.fillRect(206, PlotY, 106, PlotH, p.panel);
+    c.text(212, 56, s.hasBurst && !s.fresh ? "AC POWER / OLD" : "BURST AC POWER", p.secondary);
+    char label[48] = "-- dBFS";
+    if (s.hasBurst) std::snprintf(label, sizeof(label), "%.0f dBFS", double(s.acDbfs));
+    theme::drawLabel(c, 212, 67, label, ink);
+    if (s.hasBurst) {
+        if (s.ageMs < 1000) std::snprintf(label, sizeof(label), "%ums AGO", unsigned(s.ageMs));
+        else std::snprintf(label, sizeof(label), "%us AGO", unsigned(std::min<uint64_t>(99999, s.ageMs / 1000)));
+        c.text(212, 87, label, p.secondary);
+    }
+    c.fillRect(212, 100, 94, 1, p.edge);
+    c.text(212, 104, "FFT -90..0 dBFS", p.secondary);
+    // Each column covers the same bandwidth. Digital silence and a missing
+    // burst are distinguishable: the latter has no trace at all.
+    constexpr int left = 213, right = 304, top = 118, bottom = 141;
+    c.drawLine(left, bottom + 1, right, bottom + 1, p.edge);
+    c.drawLine((left + right) / 2, bottom + 1, (left + right) / 2, bottom + 3, p.secondary);
+    if (s.hasBurst) {
+        int oldX = 0, oldY = 0;
+        for (unsigned i = 0; i < s.fft.size(); ++i) {
+            const int x = left + i * (right - left) / (s.fft.size() - 1);
+            const int y = bottom - std::clamp(int(s.fft[i]) + 90, 0, 90) * (bottom - top) / 90;
+            if (i) c.drawLine(oldX, oldY, x, y, s.fresh ? p.accent : p.muted);
+            oldX = x; oldY = y;
+        }
+        std::snprintf(label, sizeof(label), "PK %.0f dBFS", double(s.peakDbfs));
+        c.text(212, 149, label, ink);
+    }
+    std::snprintf(label, sizeof(label), "%u/12    %u DEG", s.occupiedSectors, s.coverageDeg);
+    c.text(212, 163, label, p.secondary);
+}
+
+void topRail(Canvas& c, const signal::DirectionPlot& s, bool targets, bool automatic) {
+    const auto& p = c.palette();
+    c.clear();
+    c.fillRect(0, 0, Width, 17, p.panel);
+    c.text(8, 5, targets ? "WARDRIVE / VISION" :
+           automatic ? "VISION / AUTO TILT" : "MANUAL / TAP TAB FOR AUTO", p.secondary);
+    if (targets) return;
+    char pose[36] = "REL YAW --  TILT --";
+    if (s.poseFresh)
+        std::snprintf(pose, sizeof(pose), "REL YAW %ld  TILT %ld", std::lround(s.pose.yawDeg),
+                      std::lround(s.pose.pitchDeg));
+    c.text(312 - int(std::strlen(pose)) * 6, 5, pose, p.secondary);
 }
 } // namespace
 
@@ -204,9 +297,15 @@ void SignalViews::open() {
     automatic_ = true;
     candidate_ = View::Closed;
     expired_ = false;
+    shownChannel_ = requestedChannel_ = 0;
 }
 
-void SignalViews::updatePosture(const signal::Snapshot& s) {
+void SignalViews::openRaw() {
+    open();
+    view_ = lastPlot_;
+}
+
+void SignalViews::updatePosture(const signal::DirectionPlot& s) {
     // Pancetta's 0.75 g and 0.65 g face-normal thresholds correspond to
     // roughly 41 and 50 degrees of face incline. Count only fresh samples
     // from one uninterrupted IMU reference toward the 400 ms dwell.
@@ -279,23 +378,61 @@ void SignalViews::drawTargets(Canvas& c, const signal::Snapshot& s, const signal
     theme::drawRail(c, Footer, rail, 3);
 }
 
-void SignalViews::render(Canvas& c, const signal::Snapshot& s, const signal::TargetList& list) {
+void SignalViews::render(Canvas& c, const signal::Snapshot& s, const signal::TargetList& list,
+                         bool rawAvailable, const char* notice) {
     if (!active()) return;
     updatePosture(s);
-    const auto& p = c.palette();
-    c.clear();
-    c.fillRect(0, 0, Width, 17, p.panel);
-    c.text(8, 5, wantsTargets() ? "WARDRIVE / VISION" :
-           automatic_ ? "VISION / AUTO TILT" : "MANUAL / TAP TAB FOR AUTO", p.secondary);
-    if (!wantsTargets()) {
-        char pose[36] = "REL YAW --  TILT --";
-        if (s.poseFresh)
-            std::snprintf(pose, sizeof(pose), "REL YAW %ld  TILT %ld", std::lround(s.pose.yawDeg),
-                          std::lround(s.pose.pitchDeg));
-        c.text(312 - int(std::strlen(pose)) * 6, 5, pose, p.secondary);
-    }
+    topRail(c, s, wantsTargets(), automatic_);
+    shownChannel_ = !wantsTargets() && rawAvailable && s.hasTarget ? s.target.channel : 0;
     if (wantsTargets()) drawTargets(c, s, list);
-    else drawPlots(c, s, view_ == View::Rad);
+    else drawPlots(c, s, view_ == View::Rad, shownChannel_ != 0, notice);
+}
+
+void SignalViews::renderRaw(Canvas& c, const signal::RawSnapshot& s, const char* captureError) {
+    if (!active()) return;
+    updatePosture(s);
+    const bool radar = view_ == View::Rad;
+    const auto& p = c.palette();
+    topRail(c, s, false, automatic_);
+    theme::drawHeading(c, radar ? "RAD" : "THRU");
+    char label[64];
+    std::snprintf(label, sizeof(label), "CHANNEL I/Q   %d MHz", s.centerMHz);
+    c.text(80, 26, label, p.text);
+    if (s.hasBurst) std::snprintf(label, sizeof(label), "%d MHz SPAN   GAIN %u", s.rateMHz, unsigned(s.gainIndex));
+    else std::snprintf(label, sizeof(label), "%d MHz SPAN", s.rateMHz);
+    c.text(80, 37, label, p.secondary);
+    const bool visible = drawSpatial(c, s, radar, Units::Dbfs);
+    drawRawEvidence(c, s);
+    const char* cue = !s.hasBurst ? "WAITING FOR FIRST RAW I/Q BURST" :
+        !s.fresh ? "LAST BURST HELD / WAITING FOR NEW I/Q" :
+        s.clipped ? "CLIPPED BURST / SPATIAL SAMPLE SKIPPED" :
+        s.gainChanged ? "GAIN CHANGED IN BURST / SPATIAL SAMPLE SKIPPED" :
+        !s.poseFresh ? "HOLD STILL FOR GYRO / BURST FFT AVAILABLE" : orientationCue(s, visible);
+    if (captureError && *captureError) theme::drawMessage(c, 178, captureError);
+    else c.text(8, 180, cue, p.text);
+    drawPlotFooter(c, radar, true);
+}
+
+void SignalViews::choosePlot(View chosen) {
+    automatic_ = !automatic_ && chosen == view_;
+    view_ = lastPlot_ = chosen;
+    candidate_ = View::Closed;
+}
+
+RawAction SignalViews::touchRaw(int x, int y) {
+    if (!active() || x < 0 || x >= Width || y < Footer || y >= Height) return RawAction::None;
+    if (x < 160) {
+        view_ = View::Closed;
+        return x < 80 ? RawAction::Recon : RawAction::Spectrum;
+    }
+    choosePlot(x < 240 ? View::Thru : View::Rad);
+    return RawAction::None;
+}
+
+uint16_t SignalViews::takeRawChannel() {
+    const auto channel = requestedChannel_;
+    requestedChannel_ = 0;
+    return channel;
 }
 
 bool SignalViews::touch(int x, int y, Bssid& selected) {
@@ -314,13 +451,9 @@ bool SignalViews::touch(int x, int y, Bssid& selected) {
     } else if (y >= Footer) {
         if (x < 80) view_ = View::Closed;
         else if (x < 160) { view_ = View::Targets; rows_ = 0; }
-        else {
-            const View chosen = x < 240 ? View::Thru : View::Rad;
-            automatic_ = !automatic_ && chosen == view_;
-            view_ = lastPlot_ = chosen;
-            candidate_ = View::Closed;
-        }
-    }
+        else choosePlot(x < 240 ? View::Thru : View::Rad);
+    } else if (x >= RawX && x < RawX + RawW && y >= RawY && y < RawY + RawH)
+        requestedChannel_ = shownChannel_;
     return false;
 }
 } // namespace warhog::ui

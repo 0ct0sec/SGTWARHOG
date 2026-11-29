@@ -1,10 +1,14 @@
 #include "analyser_boot.hpp"
+#include "vision_handoff.hpp"
+#include "burst_pose.hpp"
 #include "battery_monitor.hpp"
 #include "c5_receiver.h"
 #include "screen_input.hpp"
 #include "warhog/boot_screen.hpp"
 #include "warhog/config.hpp"
 #include "warhog/spectrum_ui.hpp"
+#include "warhog/signal_views.hpp"
+#include "warhog/raw_vision.hpp"
 #include "warhog_board.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -16,17 +20,60 @@
 
 using namespace warhog;
 namespace {
+uint64_t clockMs() { return uint64_t(esp_timer_get_time() / 1000); }
+
+// Keep the uncommitted burst in Instrument::frame until the next fresh IMU
+// read brackets it. Missing pose still permits scalar and FFT measurements.
+struct RawCapture {
+    signal::RawTracker tracker;
+    signal::RawSnapshot displayed;
+    ui::SignalViews views;
+    signal::Pose pose{}, before{};
+    uint32_t epoch = 0;
+    uint64_t start = 0, end = 0, nextPose = 0;
+    bool pending = false, primeGain = false;
+    const char *error = nullptr;
+
+    void reset(const ui::SpectrumSettings& settings) {
+        tracker.reset(settings.centerMHz, settings.rateMHz);
+        pending = false;
+        pose = {};
+        nextPose = 0;
+    }
+    void open(const ui::SpectrumSettings& settings) {
+        reset(settings);
+        views.openRaw();
+        primeGain = settings.autoGain;
+        error = nullptr;
+    }
+    void submit(const spectrum::Frame& frame, const signal::Pose& after) {
+        tracker.ingest(frame, start + (end - start) / 2, burstPose(before, after, start, end));
+        pending = false;
+    }
+    void pollPose(uint64_t now, const spectrum::Frame& frame) {
+        if (now < nextPose) return;
+        nextPose = now + 30;
+        warhog_pose_t reading{};
+        const bool valid = warhog_board_sample_pose(now, &reading) == ESP_OK && reading.valid;
+        if (pose.valid && !valid) tracker.resetDirection();
+        if (valid && !pose.valid) ++epoch;
+        pose = {valid, epoch, reading.yaw_deg, reading.incline_deg, valid ? reading.sample_ms : now};
+        if (pending && (!valid || pose.ms >= end || now - end > 100)) submit(frame, pose);
+    }
+};
+
 struct Instrument {
     ui::SpectrumUi screen;
     spectrum::Processor processor;
     spectrum::Frame frame{};
     spectrum::Sweep::Dwell dwell{};
     uint32_t samples[1024]{};
+    RawCapture raw;
 
-    bool capture(unsigned count, unsigned rateMHz) {
-        return count <= sizeof(samples) / sizeof(samples[0]) &&
-               c5_receiver_capture(samples, count) &&
-               processor.process(samples, count, rateMHz * 1000000U, frame);
+    bool capture(unsigned count, unsigned rateMHz, uint64_t *finished = nullptr) {
+        if (count > sizeof(samples) / sizeof(samples[0]) || !c5_receiver_capture(samples, count)) return false;
+        if (finished) *finished = clockMs();
+        return processor.process(samples, count, rateMHz * 1000000U, frame);
     }
 };
 
@@ -90,6 +137,8 @@ bool armReturnToRecon() {
 extern "C" void app_main() {
     // Set the next boot before touching the PHY. A reset or watchdog during
     // an instrument session should bring the board back to its survey image.
+    ScanObservation entryTarget;
+    const bool fromVision = iqhandoff::take(BootApp::Analyser, entryTarget);
     const bool returnArmed = armReturnToRecon();
     if (warhog_board_init() != ESP_OK) {
         ESP_LOGE("spectrum", "Board initialization failed");
@@ -106,6 +155,10 @@ extern "C" void app_main() {
     }
     auto& instrument = *new(memory) Instrument{};
     auto& screen = instrument.screen;
+    auto& raw = instrument.raw;
+    bool rawMode = fromVision && screen.setInitialCenter(channelFrequency(entryTarget.channel));
+    if (rawMode) raw.open(screen.settings());
+    bool stopImu = false;
     Config preferences;
     std::string error;
     const bool configValid = !warhog_board_sd_ready() || loadConfig(preferences, "/sdcard/warhog.json", error);
@@ -134,6 +187,7 @@ extern "C" void app_main() {
     drawBoot();
 
     const bool receiverReady = returnArmed && c5_receiver_init();
+    if (!receiverReady) raw.error = "RECEIVER UNAVAILABLE";
     if (receiverReady) {
         bootStatus = {"tuning receiver", 50};
         drawBoot();
@@ -149,6 +203,7 @@ extern "C" void app_main() {
     ui::BatteryPage batteryPage;
     int64_t nextCapture = 0;
     int64_t nextSweepPaintMs = 0;
+    int64_t nextRawPaintMs = 0;
     unsigned bursts = 0, misses = 0;
     int64_t observedFrom = 0;
     while (true) {
@@ -163,11 +218,33 @@ extern "C" void app_main() {
         if (tapped && batteryPage.active()) {
             const uint32_t run = batteryPage.touch(input.x(), input.y(), battery.details);
             if (run) battery.confirm(run);
+        } else if (tapped && rawMode) {
+            const auto action = raw.views.touchRaw(input.x(), input.y());
+            if (action == ui::RawAction::Recon) {
+                if (fromVision && !iqhandoff::selectBoot(BootApp::Recon, entryTarget)) {
+                    raw.error = "VISION RETURN FAILED / USE SPECTRUM";
+                } else if (returnArmed || armReturnToRecon()) {
+                    battery.beforeRestart();
+                    esp_restart();
+                } else raw.error = "RECON BOOT FAILED";
+            } else if (action == ui::RawAction::Spectrum) {
+                rawMode = false;
+                raw.pending = false;
+                stopImu = true;
+                configure = receiverReady;
+                screen.markGap();
+            }
         } else if (tapped && ui::BatteryPage::hitHeader(batteryHeader, input.x(), input.y())) {
             batteryPage.open();
         } else if (tapped) {
             const auto action = screen.touch(input.x(), input.y());
-            if (action == ui::SpectrumAction::Exit) {
+            if (action == ui::SpectrumAction::OpenRaw) {
+                rawMode = true;
+                raw.open(screen.settings());
+                if (!receiverReady) raw.error = "RECEIVER UNAVAILABLE";
+                configure = receiverReady;
+                nextRawPaintMs = 0;
+            } else if (action == ui::SpectrumAction::Exit) {
                 if (returnArmed || armReturnToRecon()) {
                     battery.beforeRestart();
                     esp_restart();
@@ -181,6 +258,10 @@ extern "C" void app_main() {
         const bool sleeping = firstPlotShown && input.idle(now, preferences.screenTimeoutSeconds);
         if (sleeping) {
             if (!blanked) {
+                if (rawMode) {
+                    raw.reset(screen.settings());
+                    stopImu = true;
+                }
                 if (!screen.triggerArmed()) screen.markGap();
                 controlsVisible = false;
                 // SLPIN can fail after the backlight has already gone dark.
@@ -188,13 +269,16 @@ extern "C" void app_main() {
                 blanked = warhog_board_set_brightness(0) == ESP_OK;
             }
             // An armed one-shot keeps sampling with the panel off.
-            if (!screen.triggerArmed()) {
+            if (rawMode || !screen.triggerArmed()) {
+                if (stopImu) stopImu = warhog_board_stop_pose() != ESP_OK;
                 vTaskDelay(pdMS_TO_TICKS(20));
                 continue;
             }
         } else {
             blanked = false;
         }
+        if (stopImu) stopImu = warhog_board_stop_pose() != ESP_OK;
+        if (rawMode) raw.pollPose(clockMs(), instrument.frame);
         const auto& settings = screen.settings();
         bool acquiringSweep = false, panoramaChanged = false, traceUpdated = false;
         if (screen.sweeping()) {
@@ -208,37 +292,61 @@ extern "C" void app_main() {
             tuned = c5_receiver_tune(settings.centerMHz, settings.rateMHz,
                                      settings.autoGain ? -1 : settings.gainIndex, settings.filterMHz);
             if (tuned) {
+                if (rawMode) raw.error = nullptr;
                 if (booting) bootStatus = {"awaiting first frame", 75};
                 screen.setGainMax(c5_receiver_gain_max());
                 screen.setStatus(nullptr);
-                nextCapture = now;
+                nextCapture = now + (rawMode ? 20 : 0);
                 bursts = misses = 0;
                 observedFrom = now;
                 ESP_LOGI("spectrum", "RX center=%d MHz rate=%d MS/s filter=%d MHz fft=%d gain=%d",
                          settings.centerMHz, settings.rateMHz, settings.filterMHz, settings.fftSize,
                          settings.autoGain ? -1 : settings.gainIndex);
             } else {
+                if (rawMode) raw.error = "TUNE FAILED / CHECK SPECTRUM";
                 if (booting) bootStatus = {"tune failed", 50, ui::BootResult::Failed};
                 screen.setStatus("TUNE FAILED / CHANGE SETUP");
             }
-        } else if (tuned && !screen.frozen() && now >= nextCapture) {
+        } else if (tuned && (rawMode || !screen.frozen()) && now >= nextCapture) {
             traceUpdated = true;
             const auto count = static_cast<unsigned>(settings.fftSize);
-            if (instrument.capture(count, settings.rateMHz)) {
+            if (rawMode) {
+                if (raw.pending) raw.submit(instrument.frame, {});
+                raw.before = raw.pose;
+                raw.start = clockMs();
+            }
+            if (instrument.capture(count, settings.rateMHz, rawMode ? &raw.end : nullptr)) {
                 const bool armed = screen.triggerArmed();
-                screen.ingest(instrument.frame);
-                if (armed && screen.frozen()) {
+                if (!rawMode) screen.ingest(instrument.frame);
+                else if (raw.primeGain && (instrument.frame.clipped || instrument.frame.gainChanged)) {
+                    raw.submit(instrument.frame, {});
+                    raw.error = instrument.frame.clipped ? "GAIN SETTLING / CLIPPED BURST" : "GAIN SETTLING / MIXED BURST";
+                }
+                else if (raw.primeGain) {
+                    // Freeze the receiver's chosen gain for this field, then discard the settling burst.
+                    tuned = c5_receiver_tune(settings.centerMHz, settings.rateMHz,
+                                             instrument.frame.gainIndex, settings.filterMHz);
+                    raw.primeGain = false;
+                    raw.error = tuned ? nullptr : "GAIN LOCK FAILED / CHECK SPECTRUM";
+                    if (!tuned && booting) bootStatus = {"gain lock failed", 75, ui::BootResult::Failed};
+                } else {
+                    raw.error = nullptr;
+                    raw.pending = true;
+                    if (!raw.before.valid) raw.submit(instrument.frame, {});
+                }
+                if (!rawMode && armed && screen.frozen()) {
                     // A held DISARM or FREEZE contact now sits over ARM or RESUME.
                     if (!batteryPage.active()) input.cancelPendingTap();
                     ESP_LOGI("spectrum", "Single shot center=%d MHz threshold=%d dBFS peak=%.1f dBFS",
                              settings.centerMHz, screen.triggerDbfs(), double(instrument.frame.peakDbfs));
                 }
-                if (booting)
+                if (booting && tuned)
                     bootStatus = configValid ? ui::BootStatus{"first frame captured", 100, ui::BootResult::Ready}
                                              : ui::BootStatus{"using defaults", 100, ui::BootResult::Limited};
                 ++bursts;
                 nextCapture = now + 80;
             } else {
+                if (rawMode) raw.error = "MISSED BURST / RETRYING";
                 screen.setStatus("MISSED CAPTURE / RETRYING");
                 ++misses;
                 if (booting && misses >= 3 && bootStatus.result == ui::BootResult::Working)
@@ -250,6 +358,10 @@ extern "C" void app_main() {
                          bursts, misses, static_cast<long long>(now - observedFrom),
                          double(bursts) * count / settings.rateMHz,
                          unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
+                if (rawMode && raw.displayed.hasBurst)
+                    ESP_LOGI("spectrum", "Vision IQ center=%d MHz AC=%.1f dBFS gain=%u pose=%d samples=%u sectors=%u",
+                             settings.centerMHz, double(raw.displayed.acDbfs), unsigned(raw.displayed.gainIndex),
+                             int(raw.displayed.poseFresh), raw.displayed.sampleCount, raw.displayed.occupiedSectors);
                 observedFrom = now;
                 bursts = misses = 0;
             }
@@ -259,8 +371,14 @@ extern "C" void app_main() {
         // While a later pass fills the hidden bank, only the progress readout needs refreshing.
         const bool sweepProgress = acquiringSweep && now >= nextSweepPaintMs;
         const bool instrumentUpdated = !batteryPage.active() && (traceUpdated || panoramaChanged || sweepProgress);
-        if (!booting && !sleeping && (batteryUpdated || instrumentUpdated || tapped || !controlsVisible)) {
+        if (!booting && !sleeping && (batteryUpdated || instrumentUpdated || tapped || !controlsVisible ||
+                                      (rawMode && now >= nextRawPaintMs))) {
             if (batteryPage.active()) batteryPage.render(canvas, battery.details, true, battery.status, battery.usbHost);
+            else if (rawMode) {
+                raw.tracker.snapshot(clockMs(), raw.pose, raw.displayed);
+                raw.views.renderRaw(canvas, raw.displayed, raw.error);
+                nextRawPaintMs = now + 80;
+            }
             else screen.render(canvas);
             controlsVisible = present();
             if (screen.sweeping()) nextSweepPaintMs = esp_timer_get_time() / 1000 + 100;

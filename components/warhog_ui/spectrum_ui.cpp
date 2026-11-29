@@ -179,6 +179,17 @@ void SpectrumUi::resetCapture() {
     capture_ = Capture::Live;
     gapPending_ = false;
 }
+bool SpectrumUi::setInitialCenter(int centerMHz) {
+    const auto limits = bandLimits(centerMHz);
+    if (centerMHz < limits.minMHz || centerMHz > limits.maxMHz) return false;
+    settings_.centerMHz = centerMHz;
+    if (centerMHz < 3000) lastLowMHz_ = centerMHz;
+    else lastHighMHz_ = centerMHz;
+    setup_ = sweeping_ = iso_ = false;
+    resetCapture();
+    setStatus(nullptr);
+    return true;
+}
 SpectrumAction SpectrumUi::startSweep(bool highBand) {
     setup_ = false;
     sweeping_ = true;
@@ -587,9 +598,11 @@ void SpectrumUi::render(Canvas& c) const {
         drawSetup(c);
         return;
     }
-    std::snprintf(label, sizeof(label), "%s %d MS/s FFT %d", iso_ ? "ISO HISTORY" : "SPECTRUM",
-                  settings_.rateMHz, settings_.fftSize);
-    c.text(theme::Margin, 5, label, p.muted);
+    theme::drawControlSurface(c, 3, 2, 102, 32, true, false);
+    c.text(9, 5, "I/Q VISION", p.secondary);
+    theme::drawChevron(c, 94, 5, p.secondary);
+    std::snprintf(label, sizeof(label), "%dM FFT%d", settings_.rateMHz, settings_.fftSize);
+    c.text(108, 5, label, p.muted);
     std::snprintf(label, sizeof(label), "%d MHz", settings_.centerMHz);
     theme::drawHeading(c, label, 18);
     c.text(theme::Margin, 39, "dBFS", p.secondary);
@@ -637,6 +650,7 @@ SpectrumAction SpectrumUi::touch(int x, int y) {
     }
     if (x >= SweepX && y < ExitH) return startSweep(settings_.centerMHz >= 3000);
     if (!setup_) {
+        if (x >= 3 && x < 105 && y >= 2 && y < 34) return SpectrumAction::OpenRaw;
         if (y >= FootY) {
             switch (int(std::upper_bound(std::begin(Tool), std::end(Tool), x) - std::begin(Tool)) - 1) {
             case 0: setup_ = true; break;

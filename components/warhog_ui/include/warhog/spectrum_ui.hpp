@@ -15,13 +15,14 @@ struct SpectrumSettings {
     bool autoGain = true;
 };
 
-enum class SpectrumAction { None, Reconfigure, Exit };
+enum class SpectrumAction { None, Reconfigure, Exit, OpenRaw };
 
 // One task owns both capture submission and rendering. Allocate the history
 // with the object, outside the task stack. Rows are successful burst captures.
 class SpectrumUi {
 public:
     const SpectrumSettings& settings() const { return settings_; }
+    bool setInitialCenter(int centerMHz);
     bool sweeping() const { return sweeping_; }
     const spectrum::Sweep& sweep() const { return sweep_; }
     void finishSweepDwell(const spectrum::Sweep::Dwell* dwell, uint64_t passElapsedMs);

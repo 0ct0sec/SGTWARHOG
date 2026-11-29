@@ -63,17 +63,26 @@ void check(bool daylight) {
     s.poseFresh = true;
     s.pose = {true, 1, 0.f, 30.f, 5000};
     s.sectors[1] = {4, -43, 25.f, 30.f, 150};
+    s.cellCount = 1;
+    s.cells[0] = {250, 300, -43, 4, 150};
     s.occupiedSectors = 1;
     s.sampleCount = 4;
     s.trendCount = 3;
     s.trend[0] = -72; s.trend[1] = -60; s.trend[2] = -43;
     views.render(c, s, list);
     const auto right = a;
+    views.touch(251, 31, requested);
+    assert(views.takeRawChannel() == 0);
+    views.render(c, s, list, true);
+    views.touch(251, 31, requested);
+    assert(views.takeRawChannel() == s.target.channel && views.takeRawChannel() == 0);
     s.sectors[1].count = 0;
+    s.cellCount = 0;
     views.render(c, s, list);
     const auto emptyThru = a;
     assert(!equalArea(right, emptyThru, 134, 101, 27, 24));
     s.sectors[1].count = 4;
+    s.cellCount = 1;
     s.pose.yawDeg = 50.f; s.pose.pitchDeg = 45.f;
     views.render(c, s, list);
     // Turning right moves the recorded field left. Raising the handset
@@ -98,15 +107,24 @@ void check(bool daylight) {
     s.poseFresh = true;
     s.sectors[1].yawDeg = 180;
     views.render(c, s, list);
-    assert(!equalArea(a, emptyRad, 92, 128, 24, 28)); // rear contact remains on RAD
-    assert(equalArea(a, emptyRad, 92, 72, 24, 26));
+    assert(equalArea(a, emptyRad, 8, 51, 191, 111)); // rear reading only gets an out-of-fan cue
+    assert(!equalArea(a, emptyRad, 8, 164, 91, 11));
+    s.sectors[1].yawDeg = 0;
+    views.render(c, s, list);
+    assert(!equalArea(a, emptyRad, 94, 118, 18, 20)); // measured contact dead ahead
     const auto beforeTilt = a;
     s.pose.pitchDeg = 90;
     views.render(c, s, list);
     assert(equalArea(a, beforeTilt, 8, 51, 191, 125)); // RAD is a plan view
     s.locked = true; s.bestSector = 1;
     views.render(c, s, list);
-    assert(!equalArea(a, beforeTilt, 92, 128, 24, 28));
+    assert(!equalArea(a, beforeTilt, 94, 118, 18, 20));
+    s.sectors[1].yawDeg = -70;
+    views.render(c, s, list);
+    assert(!equalArea(a, emptyRad, 53, 144, 24, 20));
+    s.sectors[1].yawDeg = -70.1f;
+    views.render(c, s, list);
+    assert(equalArea(a, emptyRad, 53, 144, 24, 20));
     views.touch(105, 220, requested);
     views.render(c, s, list);
     assert(views.wantsTargets() && views.touch(12, 58, requested));
@@ -170,10 +188,62 @@ void postureSwitch() {
     assert(sample(4200, 85) && sample(4400, 85) && !sample(4600, 85));
     assert(s.target.bssid == chosen);
 }
+
+void rawField(bool daylight) {
+    SignalViews views;
+    views.openRaw();
+    Frame frame{};
+    frame.front() = frame.back() = 0xBEEF;
+    Canvas c(frame.data() + 1);
+    c.setDaylight(daylight);
+    signal::RawSnapshot s;
+    s.centerMHz = 5180; s.rateMHz = 20;
+    s.poseFresh = true; s.pose = {true, 1, 0, 30, 100};
+    views.touchRaw(201, 220);
+    views.renderRaw(c, s);
+    const Frame empty = frame;
+    s.hasBurst = s.fresh = true;
+    s.acDbfs = -42; s.peakDbfs = -51;
+    s.ageMs = 24; s.gainIndex = 41;
+    s.fft.fill(-80); s.fft[33] = -32;
+    s.cellCount = 2;
+    s.cells[0] = {200, 80, -46, 3, 80};
+    s.cells[1] = {200, 570, -30, 5, 20};
+    s.sampleCount = 8;
+    views.renderRaw(c, s);
+    const Frame live = frame;
+    // The two different measured inclines at the SAME yaw remain separate.
+    assert(!equalArea(empty, live, 131, 72, 18, 17));
+    assert(!equalArea(empty, live, 131, 136, 18, 17));
+    assert(equalArea(empty, live, 132, 106, 13, 15)); // unsupported middle is dark
+    assert(!equalArea(empty, live, 213, 118, 92, 25)); // actual burst FFT
+    s.cells[2] = {50, 570, -34, 3, 40};
+    s.cellCount = 3;
+    views.renderRaw(c, s);
+    assert(!equalArea(live, frame, 111, 75, 9, 7));
+    s.cells[2].ageMs = 26000;
+    const Frame freshCell = frame;
+    views.renderRaw(c, s);
+    assert(!equalArea(freshCell, frame, 101, 69, 20, 17));
+    s.poseFresh = false;
+    views.renderRaw(c, s);
+    assert(equalArea(empty, frame, 8, 51, 191, 125));
+    assert(equalArea(live, frame, 213, 118, 92, 25));
+    s.fresh = false; s.ageMs = 3200;
+    views.renderRaw(c, s);
+    assert(!equalArea(live, frame, 211, 54, 94, 46));
+    assert(!equalArea(live, frame, 213, 118, 92, 25)); // old FFT retained with distinct ink
+    assert(views.touchRaw(115, 221) == RawAction::Spectrum && !views.active());
+    views.openRaw();
+    assert(views.touchRaw(20, 221) == RawAction::Recon && !views.active());
+    assert(frame.front() == 0xBEEF && frame.back() == 0xBEEF);
+}
 }
 
 int main() {
     check(false);
     check(true);
     postureSwitch();
+    rawField(false);
+    rawField(true);
 }

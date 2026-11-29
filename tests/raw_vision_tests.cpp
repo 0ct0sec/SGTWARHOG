@@ -1,0 +1,117 @@
+#include "warhog/raw_vision.hpp"
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <limits>
+
+using namespace warhog;
+
+namespace {
+constexpr unsigned Rate = 20000000;
+uint32_t pack(int i, int q, uint8_t gain) {
+    return (unsigned(i) & 1023u) | ((unsigned(q) & 1023u) << 10) | (uint32_t(gain) << 20);
+}
+signal::Pose pose(uint64_t ms, float yaw = 0, float incline = 10, unsigned epoch = 1) {
+    return {true, epoch, yaw, incline, ms};
+}
+spectrum::Frame tone(spectrum::Processor& dsp, int amplitude, uint8_t gain = 3) {
+    // A quarter-rate complex sinusoid plus a fixed ADC offset. The angle
+    // cycles in exact integer quadrature, so mean AC power is amplitude².
+    const int i[] = {amplitude, 0, -amplitude, 0};
+    const int q[] = {0, amplitude, 0, -amplitude};
+    std::array<uint32_t, 512> words;
+    for (unsigned n = 0; n < words.size(); ++n)
+        words[n] = pack(32 + i[n % 4], -50 + q[n % 4], gain);
+    spectrum::Frame out{};
+    assert(dsp.process(words.data(), words.size(), Rate, out));
+    if (amplitude) assert(std::abs(out.acDbfs - 20 * std::log10(amplitude / 512.0)) < 0.001);
+    else assert(out.acDbfs == spectrum::FloorDbfs);
+    return out;
+}
+} // namespace
+
+int main() {
+    spectrum::Processor dsp;
+    const auto loud = tone(dsp, 256);
+    const auto weak = tone(dsp, 32);
+    const auto silent = tone(dsp, 0);
+    signal::RawTracker raw;
+    assert(!raw.ingest(loud, 1, pose(1)));
+    raw.reset(5180, 20);
+    assert(!raw.snapshot(1, {}).hasBurst && !raw.ingest({}, 1, {}));
+    assert(raw.ingest(loud, 100, pose(100)));
+    assert(!raw.ingest(weak, 100, pose(100)) && !raw.ingest(weak, 99, pose(99)));
+    auto s = raw.snapshot(100, pose(100));
+    assert(s.fresh && s.centerMHz == 5180 && s.rateMHz == 20 && s.gainIndex == 3);
+    assert(s.trendCount == 1 && s.trend[0] == -6 && s.sampleCount == 1 && s.cellCount == 1);
+    assert(s.fft[48] == -6 && s.fft[16] == spectrum::FloorDbfs); // Positive quarter-rate, not mirrored.
+    // Distinct raw frames still update scalar history between 300-ms angular samples.
+    assert(raw.ingest(weak, 110, pose(110, 0, 60)));
+    assert(raw.snapshot(110, pose(110)).sampleCount == 1 && raw.snapshot(110, {}).trendCount == 2);
+    assert(raw.ingest(weak, 400, pose(400, 359.5f, 59)));
+    assert(raw.ingest(weak, 700, pose(700, 1, 59)));
+    s = raw.snapshot(750, pose(750, 90));
+    assert(s.cellCount == 2 && s.cells[0].inclineDegX10 == 100 && s.cells[0].peakDb == -6);
+    assert(s.cells[1].inclineDegX10 == 590 && s.cells[1].count == 2 && s.cells[1].ageMs == 50);
+    assert(s.cells[1].yawDegX10 == 10); // Newest equal reading, same cell across 359/0.
+    auto turned = raw.snapshot(750, pose(750, 140, 70));
+    assert(turned.cells[1].yawDegX10 == s.cells[1].yawDegX10 && turned.pose.yawDeg == 140);
+    raw.snapshot(750, pose(750), turned);
+    assert(turned.cellCount == 2 && turned.cells[1].count == 2); // In-place firmware output starts a new projection.
+    assert(!raw.snapshot(750, pose(750, 0, 10, 2)).cellCount);
+    assert(!raw.snapshot(751, pose(200)).poseFresh);
+    assert(!raw.snapshot(1800, pose(1800)).fresh);
+    assert(!raw.snapshot(30701, pose(30701)).cellCount);
+    assert(raw.ingest(silent, 32000, pose(32000)));
+    s = raw.snapshot(32000, pose(32000));
+    assert(s.fresh && s.trend[s.trendCount - 1] == -120 && !s.sampleCount);
+
+    auto clipped = loud;
+    clipped.clipped = true;
+    raw.ingest(clipped, 32500, pose(32500, 80));
+    assert(raw.snapshot(32500, pose(32500)).clipped);
+    assert(raw.snapshot(32500, {}).trendCount == s.trendCount);
+    auto changing = loud;
+    changing.gainChanged = true;
+    raw.ingest(changing, 33000, pose(33000));
+    s = raw.snapshot(33000, pose(33000));
+    assert(s.hasBurst && s.gainChanged && !s.cellCount && !s.trendCount);
+    raw.ingest(weak, 33500, pose(33500));
+    const auto louderGain = tone(dsp, 256, 4);
+    raw.ingest(louderGain, 34000, pose(34000, 91));
+    s = raw.snapshot(34000, pose(34000));
+    assert(s.gainIndex == 4 && s.trendCount == 1 && s.sampleCount == 1 && s.sectors[3].count == 1);
+    raw.resetDirection();
+    assert(!raw.snapshot(34001, pose(34001)).cellCount && raw.snapshot(34001, {}).hasBurst);
+    raw.reset(2412, 10);
+    raw.snapshot(34002, pose(34002), s);
+    assert(!s.hasBurst && !s.cellCount && !s.trendCount && s.centerMHz == 2412 && s.rateMHz == 10);
+
+    // One LSB of alternating I on a large fixed DC offset, with constant Q.
+    std::array<uint32_t, 1024> words;
+    for (unsigned i = 0; i < words.size(); ++i) words[i] = pack(500 - int(i % 2), 501, 2);
+    spectrum::Frame faint{};
+    assert(dsp.process(words.data(), words.size(), Rate, faint));
+    assert(std::abs(faint.acDbfs - 20 * std::log10(0.5 / 512.0)) < 0.001);
+
+    // Clipping is observable independently of AC power and a mid-burst gain change.
+    words.fill(pack(-512, -512, 1));
+    for (unsigned i = 0; i < words.size(); i += 2) words[i] = pack(511, 511, 2);
+    assert(dsp.process(words.data(), words.size(), Rate, faint));
+    assert(faint.clipped && faint.gainChanged && faint.acDbfs > 3 && faint.acDbfs < 3.02f);
+    faint.acDbfs = std::numeric_limits<float>::quiet_NaN();
+    assert(!raw.ingest(faint, 34500, pose(34500)) && !raw.snapshot(34500, {}).hasBurst);
+
+    raw.reset(2412, 20);
+    for (unsigned i = 0; i < 6; ++i) {
+        constexpr float headings[] = {0, 5, 35, 65, 95, 120};
+        const uint64_t ms = 40000 + i * 500;
+        raw.ingest(i < 2 ? loud : weak, ms, pose(ms, headings[i]));
+    }
+    s = raw.snapshot(42500, pose(42500));
+    assert(s.locked && s.bestSector == 0 && s.sampleCount == 6 && s.coverageDeg == 120);
+    assert(s.sectors[0].peakDb == -6 && !raw.snapshot(74000, pose(74000)).locked);
+    // A matched burst remains scalar only when the caller has no bracketed pose.
+    raw.ingest(loud, 75000, {});
+    assert(raw.snapshot(75000, pose(75000)).fresh && !raw.snapshot(75000, pose(75000)).sampleCount);
+}

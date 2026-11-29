@@ -693,6 +693,14 @@ void emptyAndHeldReadouts() {
 }
 } // namespace
 int main() {
+    {
+        SpectrumUi tuned;
+        assert(!tuned.setInitialCenter(2484) && !tuned.setInitialCenter(5000));
+        assert(tuned.setInitialCenter(5825) && tuned.settings().centerMHz == 5825);
+        assert(tuned.touch(52, 18) == SpectrumAction::OpenRaw);
+        tuned.touch(20, 215);
+        assert(tuned.touch(52, 18) == SpectrumAction::None); // setup title
+    }
     batteryHeader();
     historyAndMarkers();
     waterfallScale();

@@ -675,6 +675,7 @@ bool actionAvailable(Action action, const Model& m) {
         case Action::PauseResume: return m.radioReady;
         case Action::OpenSpectrum: return m.spectrumInstalled;
         case Action::OpenVision: return m.radioReady && m.activity != Activity::Paused;
+        case Action::OpenRawVision: return m.rawVisionInstalled && m.radioReady && m.activity == Activity::Surveying;
         case Action::Sync: return m.radioReady && m.wifiConfigured;
         case Action::Export: return m.storageReady;
         case Action::Reincarnate: return m.storageReady && m.level>=100;

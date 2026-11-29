@@ -73,7 +73,7 @@ int main() {
     dwell(aging, 30501, 8, -41);
     snapshot = aging.snapshot(30501, pose(30501, -90));
     assert(snapshot.locked && snapshot.bestSector == 0 && snapshot.pose.yawDeg == 270);
-    assert(snapshot.sectors[0].peakRssi == -40 && snapshot.sectors[0].ageMs == 29501);
+    assert(snapshot.sectors[0].peakDb == -40 && snapshot.sectors[0].ageMs == 29501);
     assert(!aging.snapshot(30999, pose(30800)).poseFresh);
     assert(!aging.snapshot(31000, pose(31000, 0, 2)).sampleCount);
     assert(!aging.snapshot(31001, pose(31001)).locked); // An expired core cannot silently move to a weaker peak.
@@ -128,4 +128,23 @@ int main() {
     assert(snapshot.trend[0] == -(109 % 80) && snapshot.trend.back() == -(140 % 80));
     wrapped.resetDirection();
     assert(!wrapped.snapshot(141, pose(141)).sampleCount && wrapped.snapshot(141, {}).trendCount == TrendSize);
+
+    Tracker field;
+    field.observe(ap(1), 0);
+    auto lower = pose(100, 12);
+    lower.pitchDeg = 20;
+    field.focus(ap(1, -40), 100, lower);
+    auto upper = pose(200, 14);
+    upper.pitchDeg = 67;
+    field.focus(ap(1, -60), 200, upper);
+    lower.ms = 300;
+    field.focus(ap(1, -70), 300, lower);
+    snapshot = field.snapshot(350, pose(350, 180));
+    assert(snapshot.cellCount == 2 && snapshot.occupiedSectors == 1 && snapshot.pose.yawDeg == 180);
+    assert(snapshot.cells[0].count == 2 && snapshot.cells[0].peakDb == -40 && snapshot.cells[0].ageMs == 250);
+    assert(snapshot.cells[1].inclineDegX10 == 670 && snapshot.cells[1].peakDb == -60);
+    assert(field.snapshot(30201, pose(30201)).cellCount == 1);
+    assert(field.snapshot(30301, pose(30301)).cellCount == 0);
+    field.observe(ap(2), 30302);
+    assert(field.select(ap(2).bssid, 30302) && !field.snapshot(30302, pose(30302)).cellCount);
 }

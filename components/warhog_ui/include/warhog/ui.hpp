@@ -59,7 +59,7 @@ uint8_t fontColumn(unsigned char glyph, int column);
 enum class Page : uint8_t { Survey, Avatar, Journal, Settings };
 enum class Action : uint8_t {
     None, PauseResume, Sync, Export, Reincarnate, NextCosmetic, DismissNotice,
-    Configure, SaveConfig, AddWifi, OpenSpectrum, OpenVision
+    Configure, SaveConfig, AddWifi, OpenSpectrum, OpenVision, OpenRawVision
 };
 enum class FixSource : uint8_t { None, Gnss, Fused, DeadReckoning };
 enum class GpsLink : uint8_t { Starting, Ready, Retrying, TaskFailed };
@@ -68,6 +68,7 @@ struct Model {
     Activity activity = Activity::Starting;
     bool ownerReady = false;
     bool spectrumInstalled = false;
+    bool rawVisionInstalled = false;
     bool radioReady = false;
     bool commandPending = false;
     bool wifiConfigured = false;

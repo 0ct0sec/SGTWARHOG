@@ -226,6 +226,7 @@ void Processor::computePower(const uint32_t *words, unsigned count, Frame *metad
     }
 
     int sumI = 0, sumQ = 0;
+    uint32_t sumSquares = 0;
     bool clipped = false, gainChanged = false;
     const auto gainIndex = static_cast<uint8_t>(words[count / 2] >> 20);
     for (unsigned i = 0; i < count; ++i) {
@@ -235,10 +236,16 @@ void Processor::computePower(const uint32_t *words, unsigned count, Frame *metad
         imag_[i] = quadrature;
         sumI += inPhase;
         sumQ += quadrature;
+        if (metadata) sumSquares += static_cast<unsigned>(inPhase * inPhase + quadrature * quadrature);
         clipped |= inPhase == -512 || inPhase == 511 || quadrature == -512 || quadrature == 511;
         gainChanged |= static_cast<uint8_t>(words[i] >> 20) != gainIndex;
     }
     if (metadata) {
+        // Integer centering preserves a 1-LSB change on a large DC offset.
+        // With <=1024 signed 10-bit samples all three products fit int64.
+        const int64_t ac = int64_t(count) * sumSquares - int64_t(sumI) * sumI - int64_t(sumQ) * sumQ;
+        const float scale = count * FullScale;
+        metadata->acDbfs = dbfs(static_cast<float>(ac) / (scale * scale));
         metadata->clipped = clipped;
         metadata->gainChanged = gainChanged;
         metadata->gainIndex = gainIndex;

@@ -4,6 +4,7 @@
 #include "screen_input.hpp"
 #include "storage.hpp"
 #include "vision_session.hpp"
+#include "vision_handoff.hpp"
 #include "warhog/boot_screen.hpp"
 #include "warhog/signal_views.hpp"
 #include "warhog/ui.hpp"
@@ -36,6 +37,9 @@ QueueHandle_t commands;
 TaskHandle_t uiTaskHandle, surveyTaskHandle; // Written once by app_main for the health report.
 ui::Model model;
 VisionSession vision; // Protected by modelMutex. Radio observations are available even without SD.
+ScanObservation rawRequest; // Protected by modelMutex, for the reserved OpenRawVision command.
+ScanObservation priorVisionTarget; // Initialized before starting the display task.
+bool reopenVision = false;
 BatteryMonitor battery;
 ui::BootStatus bootStatus{"checking GPS link", 0}; // Protected by modelMutex.
 Config config;
@@ -402,6 +406,8 @@ void uiTask(void *) {
         }
     }
     ScreenInput input(nowMs());
+    bool findPriorTarget = reopenVision;
+    if (reopenVision) signalView.open();
     bool controlsVisible = false;
     bool blanked = false;
     ui::BatteryPage batteryPage;
@@ -481,10 +487,19 @@ void uiTask(void *) {
         snapshot.wifiConnected = networkConnected();
         if (tapped) {
             if (signalView.active()) {
+                findPriorTarget = false;
                 signal::Bssid selected{};
                 if (signalView.touch(input.x(), input.y(), selected)) {
                     Lock l(modelMutex);
                     signalView.selectionResult(vision.tracker.select(selected, nowMs()));
+                }
+                const auto channel = signalView.takeRawChannel();
+                if (channel && signalSnapshot.hasTarget && channel == signalSnapshot.target.channel) {
+                    {
+                        Lock l(modelMutex);
+                        rawRequest = signalSnapshot.target;
+                    }
+                    if (!enqueueCommand(ui::Action::OpenRawVision)) status("I/Q BUSY / TRY AGAIN");
                 }
             } else if (batteryPage.active()) {
                 const uint32_t run = batteryPage.touch(input.x(), input.y(), battery.details);
@@ -546,6 +561,10 @@ void uiTask(void *) {
             poseRunning = true;
             {
                 Lock l(modelMutex);
+                if (findPriorTarget && vision.tracker.select(priorVisionTarget.bssid, readAt)) {
+                    signalView.selectionResult(true);
+                    findPriorTarget = false;
+                }
                 vision.setPlotting(!signalView.wantsTargets());
                 if (validPose && !vision.pose.valid) ++poseEpoch;
                 vision.sample({validPose, poseEpoch, reading.yaw_deg, reading.incline_deg,
@@ -555,10 +574,14 @@ void uiTask(void *) {
                 // Keep showing the BSSID the user put their finger on.
                 if (signalView.wantsTargets() && valid && !touch.pressed)
                     targetList = vision.tracker.targets(shownAt);
-                signalSnapshot = vision.tracker.snapshot(shownAt, vision.pose);
+                vision.tracker.snapshot(shownAt, vision.pose, signalSnapshot);
             }
             canvas.setDaylight(daylight);
-            signalView.render(canvas, signalSnapshot, targetList);
+            const bool rawAvailable = signalSnapshot.hasTarget && signalSnapshot.target.channel != 14 &&
+                                      ui::actionAvailable(ui::Action::OpenRawVision, snapshot);
+            const char *launchNotice = snapshot.noticeVisible && strncmp(snapshot.status, "I/Q ", 4) == 0
+                ? snapshot.status : nullptr;
+            signalView.render(canvas, signalSnapshot, targetList, rawAvailable, launchNotice);
         } else if (batteryPage.active()) {
             canvas.setDaylight(daylight);
             batteryPage.render(canvas, battery.details, false, battery.status, battery.usbHost);
@@ -694,6 +717,7 @@ void surveyTask(void *) {
         publishBoot({"checking channels", 85});
     bool paused = consumeSpectrumPause();
     const auto* analyser = installedImage(BootApp::Analyser);
+    const bool rawInstalled = analyser && iqhandoff::available(BootApp::Analyser);
     std::vector<uint8_t> channels;
     wifi_country_t country{};
     if (radioStarted && esp_wifi_get_country(&country) == ESP_OK) {
@@ -719,6 +743,7 @@ void surveyTask(void *) {
         Lock l(modelMutex);
         model.ownerReady = true;
         model.spectrumInstalled = analyser != nullptr;
+        model.rawVisionInstalled = rawInstalled;
         model.channelCount = uint8_t(channels.size());
         if (!radioReady)
             bootStatus = {radioStarted ? "channels unavailable" : "radio unavailable",
@@ -763,12 +788,28 @@ void surveyTask(void *) {
             }
             current.commandPending = false;
             if (!ui::actionAvailable(action, current)) {
-                status("ACTION UNAVAILABLE / TRY AGAIN");
+                status(action == ui::Action::OpenRawVision ? "I/Q UNAVAILABLE / RETRY" : "ACTION UNAVAILABLE / TRY AGAIN");
                 releaseCommand();
                 action = ui::Action::None;
             }
         }
         switch (action) {
+        case ui::Action::OpenRawVision: {
+            ScanObservation requested;
+            bool matches;
+            {
+                Lock l(modelMutex);
+                requested = rawRequest;
+                const auto *selected = vision.tracker.selected();
+                matches = selected && selected->bssid == requested.bssid && selected->channel == requested.channel;
+            }
+            if (matches && iqhandoff::selectBoot(BootApp::Analyser, requested)) {
+                battery.beforeRestart();
+                esp_restart();
+            }
+            status(matches ? "I/Q BOOT FAILED / RETRY" : "I/Q TARGET CHANGED / RETRY");
+            break;
+        }
         case ui::Action::OpenSpectrum:
             if (paused && !rememberSpectrumPause()) {
                 status("CANNOT SAVE SURVEY PAUSE");
@@ -1024,6 +1065,7 @@ void surveyTask(void *) {
 } // namespace
 
 extern "C" void app_main() {
+    reopenVision = iqhandoff::take(BootApp::Recon, priorVisionTarget);
     ESP_LOGI(Tag, "Boot reset_reason=%d", int(esp_reset_reason()));
     modelMutex = xSemaphoreCreateMutex();
     gpsMutex = xSemaphoreCreateMutex();

@@ -14,6 +14,8 @@ struct Peak {
 };
 
 struct Frame {
+    // Mean unwindowed |I+jQ - mean(I+jQ)|², relative to 512² ADC units.
+    float acDbfs;
     // Maximum FFT-bin level in each column, starting at -Fs/2. DC is column 128.
     int8_t dbfs[Columns];
     // Index of that maximum within its column (0..3, lowest index wins ties).
