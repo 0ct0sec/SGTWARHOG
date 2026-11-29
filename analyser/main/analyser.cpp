@@ -169,6 +169,7 @@ extern "C" void app_main() {
     ui::BootStatus bootStatus{"starting receiver", 25};
     bool booting = true, lit = false, firstPlotShown = false;
     ScreenInput input(esp_timer_get_time() / 1000);
+    HandsetMotion rawMotion;
     auto present = [&] {
         if (warhog_board_present(pixels) != ESP_OK) return false;
         if (!lit) lit = warhog_board_set_brightness(preferences.brightness) == ESP_OK;
@@ -278,7 +279,13 @@ extern "C" void app_main() {
             blanked = false;
         }
         if (stopImu) stopImu = warhog_board_stop_pose() != ESP_OK;
-        if (rawMode) raw.pollPose(clockMs(), instrument.frame);
+        if (rawMode) {
+            raw.pollPose(clockMs(), instrument.frame);
+            // Turning the handset is how the field is swept. Without this the screen would
+            // sleep on its timer in the middle of a sweep and take the sweep with it.
+            if (rawMotion.moved(raw.pose.valid, raw.pose.epoch, raw.pose.yawDeg, raw.pose.pitchDeg, raw.pose.ms))
+                input.keepAwake(now);
+        }
         const auto& settings = screen.settings();
         bool acquiringSweep = false, panoramaChanged = false, traceUpdated = false;
         if (screen.sweeping()) {

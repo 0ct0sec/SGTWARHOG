@@ -347,6 +347,7 @@ void uiTask(void *) {
     uint64_t targetListAt = 0;
     uint32_t poseEpoch = 0;
     bool poseRunning = false;
+    HandsetMotion handsetMotion;
     auto stopPose = [&]() {
         if (!poseRunning) return;
         {
@@ -580,6 +581,11 @@ void uiTask(void *) {
                 if (validPose && !vision.pose.valid) ++poseEpoch;
                 vision.sample({validPose, poseEpoch, reading.yaw_deg, reading.incline_deg,
                                validPose ? reading.sample_ms : readAt});
+                // Turning the handset is how a plot is worked. Without this the screen
+                // would sleep on its timer in the middle of a sweep and take the sweep with it.
+                if (handsetMotion.moved(validPose && !signalView.wantsTargets(), poseEpoch, reading.yaw_deg,
+                                        reading.incline_deg, readAt))
+                    input.keepAwake(readAt);
                 const auto shownAt = nowMs();
                 // A survey can replace a row between finger-down and release.
                 // Keep showing the BSSID the user put their finger on.

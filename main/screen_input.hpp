@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 
@@ -41,6 +42,9 @@ public:
         return tapped;
     }
 
+    // Use of the device that is not a touch, such as turning it in a Vision plot.
+    void keepAwake(uint64_t nowMs) { lastActivityMs_ = nowMs; }
+
     int x() const { return startX_; }
     int y() const { return startY_; }
     void cancelPendingTap() {
@@ -51,5 +55,37 @@ private:
     uint64_t lastActivityMs_, pressedMs_ = 0;
     int startX_ = 0, startY_ = 0;
     bool down_ = false, cancelled_ = true;
+};
+
+// A Vision plot is worked by turning the handset, so a deliberate turn or tilt is use of
+// the screen. A resting gyro drifts far more slowly than this asks for and never counts.
+class HandsetMotion {
+public:
+    // Feed every pose reading. True when the pose stands MinDeg from where it stood at most
+    // WindowMs earlier, within one uninterrupted IMU reference.
+    bool moved(bool valid, uint32_t epoch, float yawDeg, float inclineDeg, uint64_t ms) {
+        if (!valid) {
+            held_ = false;
+            return false;
+        }
+        const bool comparable = held_ && epoch == epoch_ && ms >= ms_ && ms - ms_ <= WindowMs;
+        const bool turned = comparable &&
+            (std::fabs(std::remainder(yawDeg - yaw_, 360.0f)) >= MinDeg || std::fabs(inclineDeg - incline_) >= MinDeg);
+        if (comparable && !turned) return false;
+        held_ = true;
+        epoch_ = epoch;
+        yaw_ = yawDeg;
+        incline_ = inclineDeg;
+        ms_ = ms;
+        return turned;
+    }
+
+private:
+    static constexpr float MinDeg = 6;
+    static constexpr uint64_t WindowMs = 2000;
+    bool held_ = false;
+    uint32_t epoch_ = 0;
+    float yaw_ = 0, incline_ = 0;
+    uint64_t ms_ = 0;
 };
 } // namespace warhog
