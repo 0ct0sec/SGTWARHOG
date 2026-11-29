@@ -22,7 +22,7 @@ Sgt. Warhog lives in a window of his own on **RECON** and **WARHOG**. A fan spin
 
 Wardrive and Spectrum show battery-terminal voltage and an estimated charge level in the top bar. A sustained decline can also give a rough time remaining at the recent rate of use. Sampling continues while the screen sleeps. `USB` identifies an active USB data connection, and the onboard charge LED shows charger status. Measuring watts into or out of the cell requires a current sensor. [Battery sensing](docs/HARDWARE.md#battery-level).
 
-**To calibrate time left for your pack**, fully charge the device and disconnect all power cables. Start the chosen mode on battery, or unplug from a computer while already in that mode. Tap the battery readout to check for **Recording to SD**. Use that mode with your usual brightness and screen timeout until the device shuts itself off. On the next powered boot, return to the same mode, tap the battery readout, and choose **Review Run → Use Run**. The firmware then uses your pack’s measured voltage-to-runtime curve for that mode. The ten-second CSV readings are in the card’s `/battery/` folder. [Discharge logs and calibration](docs/HARDWARE.md#discharge-logs-and-calibration)
+**To calibrate time left for your pack**, fully charge the device and disconnect all power cables. Start the chosen mode on battery, or unplug from a computer while already in that mode. Tap the battery readout to check for **Recording to SD**. Use that mode with your usual brightness and screen timeout until the device shuts itself off. On the next powered boot, return to the same mode, tap the battery readout, and choose **Review Run → Use Run**. If that mode already has a profile, the review shows its runtime beside the new run and the choices are **Keep Profile** and **Replace**. The firmware then uses your pack’s measured voltage-to-runtime curve for that mode. The ten-second CSV readings are in the card’s `/battery/` folder. [Discharge logs and calibration](docs/HARDWARE.md#discharge-logs-and-calibration)
 
 By default the screen sleeps after **60 seconds** without touch. Surveying, GPS and SD logging continue. Tap anywhere to wake at the configured brightness. That first tap only wakes the screen, so you can tap over a button or an open keyboard without activating it.
 
@@ -38,7 +38,7 @@ Turn and pause at several angles. Flat opens **RAD**, a 140° forward fan where 
 
 **RECON → SPECTRUM** opens the raw-I/Q instrument. Tap **SWEEP**, choose **2.4 GHz** or **5 GHz**, then tap a peak in the whole-band plot to open its live trace and waterfall. **SWEEP** takes you back to the overview. The instrument takes exclusive control of the C5 radio in a second bootable image. Returning to Recon restores the survey's running or paused state and starts the GPS reader again.
 
-Choose **TUNE → TRIGGER**, then **ARM** to freeze on a burst that reaches the selected level in dBFS. Tap a frozen waterfall row to inspect its frequency bins and compare their levels with that burst's median. Both images are included in the standard build. [Controls and measurement limits](docs/SPECTRUM_ANALYSER.md)
+Choose **TUNE → TRIGGER**, then **ARM** to freeze on a burst that reaches the selected level in dBFS. Tap a frozen waterfall row, or step with **OLDER** and **NEWER**, to inspect a burst's frequency bins and compare their levels with that burst's median. Both images are included in the standard build. [Controls and measurement limits](docs/SPECTRUM_ANALYSER.md)
 
 Wardrive and Spectrum open with **urboarOS** in the panel’s pixel font. The command types in while the hardware starts. The lower panel shows the current operation and its progress. A ready result stays on screen for 320 ms. A warning or failure stays for 1.6 seconds so you can read the reason before the controls appear.
 
@@ -46,7 +46,7 @@ Beside the wordmark, the boar chews its tail and turns in chunky 3×3 pixels. Re
 
 ## One-time configuration
 
-On a new device, **Add Wi-Fi** in **AAR LOG** or **COMMS** opens the first network form. Enter a name and password, then tap **Keep Edits → Back → Save Changes**. With a saved network, **Sync Time** can obtain UTC over Wi-Fi. The button changes to **Sync WiGLE** when the device also has a saved API key and a writable journal.
+On a new device, **Add Wi-Fi** in **AAR LOG** or **COMMS** opens the first network form. Enter a name and password, then tap **Keep Edits → Back → Save Changes**. With a saved network, **Sync Time** can obtain UTC over Wi-Fi. **COMMS** shows the name of the network chosen for sync under its Wi-Fi status. The button changes to **Sync WiGLE** when the device also has a saved API key and a writable journal.
 
 Open **COMMS → Edit Settings** to enter Wi-Fi and WiGLE credentials with Pancetta's touchscreen keyboard. It has lowercase, uppercase and symbol pages; passwords and API tokens are masked until **Show** is tapped. **OK** keeps a field edit, **Cancel** discards it. Add up to five Wi-Fi profiles. **Keep edits** updates the draft; choose **Use for sync** explicitly to change the upload network. Then **Back → Save changes** persists the configuration on SD. An **UNSAVED** indicator marks changed drafts; closing one requires **Discard** or **Keep editing**. The Motion card takes effect after a successful save. Surveying continues while editing; automatic sync waits until the editor closes.
 
@@ -125,7 +125,7 @@ python3 tools/ui_preview.py output/ui
 python3 tools/verify_porkchop.py /path/to/m5porkchop
 ```
 
-Open `output/ui/index.html` to compare Classic and Daylight. The first section replays Wardrive and Spectrum startup with simulated milestone times. A browser set to reduced motion shows the upright, still boot screens. The gallery also includes both boot fault examples, the instrument screens, and the sergeant’s reels, expressions and eight cosmetic looks. The previews use synthetic telemetry, and the routines in the reels and sheets were requested for the preview. `verify_porkchop.py` needs the donor checkout at the pinned revision. Its header says how to check against a newer checkout. [Renderer provenance](components/warhog_ui/PROVENANCE.md)
+Open `output/ui/index.html` to compare Classic and Daylight. The first section replays Wardrive and Spectrum startup with simulated milestone times. A browser set to reduced motion shows the upright, still boot screens. The gallery also includes both boot fault examples, the Vision plots, the instrument screens, and the sergeant’s reels, expressions and eight cosmetic looks. The previews use synthetic telemetry, and the routines in the reels and sheets were requested for the preview. `verify_porkchop.py` needs the donor checkout at the pinned revision. Its header says how to check against a newer checkout. [Renderer provenance](components/warhog_ui/PROVENANCE.md)
 
 ## Delivery boundary
 
