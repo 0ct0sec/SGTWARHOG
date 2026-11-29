@@ -46,7 +46,17 @@ private:
     uint32_t candidateEpoch_ = 0;
     uint64_t candidateSinceMs_ = 0, candidateLastMs_ = 0;
     std::array<Bssid, PageSize> shown_{};
+    // The order the list is shown in, strongest first, and where each of its networks
+    // stands in the list last drawn. The whole of it is put in order when the list opens
+    // and each time a page is turned. Between those a network heard for the first time
+    // takes its place by level, one that has left the list gives its row up, and nothing
+    // else moves: a level that changes leaves its row where a finger expects it.
+    std::array<Bssid, signal::MaxTargets> order_{};
+    std::array<uint8_t, signal::MaxTargets> slot_{};
+    unsigned ordered_ = 0;
+    bool sortDue_ = true;
 
+    void arrange(const signal::TargetList& list);
     void drawTargets(Canvas& canvas, const signal::Snapshot& snapshot, const signal::TargetList& list,
                      const char* notice);
     void updatePosture(const signal::DirectionPlot& plot);

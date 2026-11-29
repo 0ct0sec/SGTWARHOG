@@ -21,6 +21,15 @@ Pose pose(uint64_t ms, float yaw = 0, uint32_t epoch = 1) {
 void dwell(Tracker& t, uint64_t ms, float yaw, int dbm) {
     t.focus(ap(1, dbm), ms, pose(ms, yaw));
 }
+bool listed(const Tracker& t, unsigned id, uint64_t now) {
+    static TargetList list; // Filled in place, as firmware fills it.
+    list.count = 99;
+    t.targets(now, list);
+    assert(list.count <= MaxTargets);
+    for (unsigned i = 0; i < list.count; ++i)
+        if (list.rows[i].bssid == ap(id).bssid) return true;
+    return false;
+}
 void sweep(Tracker& t) {
     t.observe(ap(1), 0);
     dwell(t, 100, 0, -40);
@@ -42,7 +51,7 @@ int main() {
     catalog.observe(ap(1, -30), 1);
     for (unsigned i = 2; i <= MaxTargets; ++i) catalog.observe(ap(i, -60), 1);
     auto shown = catalog.targets(1);
-    catalog.observe(ap(77, -33), 2); // Reuses the oldest unselected slot.
+    catalog.observe(ap(77, -33), 2); // Takes the place of the weakest network that is not selected.
     assert(catalog.selected()->bssid == ap(1).bssid && catalog.targets(2).count == MaxTargets);
     assert(!catalog.select(shown.rows[1].bssid, 2)); // Frozen picker row was evicted.
     assert(catalog.select(ap(77).bssid, 2));
@@ -72,6 +81,52 @@ int main() {
     assert(picker.selected()->channel == 11 && picker.snapshot(8501, {}).targetAgeMs == 1);
     assert(!picker.selectDisplayed(ap(101), originalMs, 130000));
     assert(picker.selected()->bssid == ap(2).bssid);
+
+    // A full catalog keeps its strongest. A network new to it takes the place of the
+    // weakest, and only if it is stronger: one heard a moment ago does not push out a
+    // strong one heard a pass ago.
+    static_assert(MaxTargets == 48);
+    Tracker full;
+    for (unsigned i = 1; i <= MaxTargets; ++i) full.observe(ap(i, -40 - int(i)), 1000 + i);
+    assert(full.targets(2000).count == MaxTargets && full.selected()->bssid == ap(1).bssid);
+    full.observe(ap(100, -88), 2000); // As weak as the weakest, which is network 48 at -88.
+    full.observe(ap(101, -95), 2000);
+    assert(!listed(full, 100, 2000) && !listed(full, 101, 2000) && listed(full, 48, 2000));
+    full.observe(ap(102, -87), 2001);
+    assert(listed(full, 102, 2001) && !listed(full, 48, 2001));
+    assert(listed(full, 1, 2001) && listed(full, 2, 2001) && listed(full, 47, 2001)); // The oldest stay.
+    assert(full.targets(2001).count == MaxTargets);
+    // The selected network keeps its place, however weak. Of equally weak ones the one
+    // heard longest ago goes: network 3, once 2 has been heard again.
+    Tracker held;
+    held.observe(ap(1, -95), 1000);
+    for (unsigned i = 2; i <= MaxTargets; ++i) held.observe(ap(i, -50), 1000 + i);
+    held.observe(ap(2, -50), 1500);
+    held.observe(ap(200, -50), 2000);
+    assert(!listed(held, 200, 2000));
+    held.observe(ap(201, -45), 2000);
+    assert(listed(held, 201, 2000) && listed(held, 1, 2000) && listed(held, 2, 2000) && !listed(held, 3, 2000));
+    assert(listed(held, 4, 2000) && held.targets(2000).count == MaxTargets);
+    assert(held.selected()->bssid == ap(1).bssid && held.selected()->rssi == -95);
+    // A network unheard past the catalog's age is no longer listed, and gives its place to
+    // anything. Network 4 was heard at 1004 and 5 at 1005.
+    assert(held.targets(121005).count == MaxTargets - 1 && !listed(held, 4, 121005) && listed(held, 5, 121005));
+    held.observe(ap(210, -99), 121005);
+    assert(listed(held, 210, 121005) && held.targets(121005).count == MaxTargets);
+    held.observe(ap(211, -99), 121005); // No place has gone stale now, and it is no stronger than the weakest.
+    assert(!listed(held, 211, 121005) && held.targets(121005).count == MaxTargets);
+    // At exactly the catalog's age a network is still listed and still holds its place.
+    Tracker edge;
+    for (unsigned i = 1; i <= MaxTargets; ++i) edge.observe(ap(i, -50), 1000);
+    edge.observe(ap(220, -60), 121000);
+    assert(!listed(edge, 220, 121000) && edge.targets(121000).count == MaxTargets);
+    edge.observe(ap(220, -60), 121001);
+    assert(listed(edge, 220, 121001));
+    // A network dated before the catalog's own entries finds none of them stale.
+    Tracker early;
+    for (unsigned i = 1; i <= MaxTargets; ++i) early.observe(ap(i, -50), 500000);
+    early.observe(ap(230, -60), 1000);
+    assert(!listed(early, 230, 500000) && early.targets(500000).count == MaxTargets);
 
     Tracker t;
     sweep(t); // Second potential lobe is within 1 dB of the peak.

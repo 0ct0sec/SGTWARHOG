@@ -5,7 +5,9 @@
 namespace warhog::signal {
 
 using Bssid = std::array<uint8_t, 6>;
-constexpr unsigned MaxTargets = 12, SectorCount = 12, TrendSize = 32;
+// The catalog holds this many networks. A room can hold more than twelve, and with twelve
+// a row left the list within a second or two of being listed.
+constexpr unsigned MaxTargets = 48, SectorCount = 12, TrendSize = 32;
 // A reading is tied to a pose taken within PoseFreshMs of it. A plot stays on screen
 // against a pose up to PoseHeldMs old, which covers every gap the IMU itself bridges.
 constexpr uint64_t SignalFreshMs = 5000, PoseFreshMs = 150, PoseHeldMs = 1000, SweepWindowMs = 30000;
@@ -116,9 +118,14 @@ struct TargetList {
 // evidence live in RAM. Survey scan completion provides scalar RSSI only.
 class Tracker {
 public:
+    // A network not yet in a full catalog takes the place of one that has gone unheard
+    // past the catalog's age. With none of those it takes the place of the weakest, if it
+    // is stronger. Otherwise it is not kept. The selected network keeps its place.
     void observe(const ScanObservation& ap, uint64_t ms);
     const ScanObservation* selected() const;
     TargetList targets(uint64_t nowMs) const;
+    // As firmware holds the list: off the stack and filled in place.
+    void targets(uint64_t nowMs, TargetList& out) const;
     bool select(const Bssid& bssid, uint64_t nowMs);
     // A tapped row may have left the live catalog while the press was held.
     bool selectDisplayed(const ScanObservation& shown, uint64_t originalMs, uint64_t nowMs);
@@ -145,7 +152,7 @@ private:
     void resetTarget();
     void pushTrend(int16_t rssi);
     bool listed(unsigned i, uint64_t nowMs) const;
-    unsigned replacementSlot(bool keepSelected) const;
+    unsigned replacementSlot(bool keepSelected, uint64_t nowMs, bool& stale) const;
 };
 
 } // namespace warhog::signal

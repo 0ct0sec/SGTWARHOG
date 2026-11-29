@@ -777,7 +777,105 @@ void bothReadings(bool daylight) {
     assert(frame.front() == 0xBEEF && frame.back() == 0xBEEF);
 }
 
+// The target list stands strongest first and keeps still under a finger.
+void listOrder() {
+    SignalViews views;
+    signal::Snapshot s;
+    Frame frame{};
+    Canvas c(frame.data() + 1);
+    static signal::TargetList list;
+    list = {};
+    SignalViews::Bssid picked{};
+    const auto id = [](unsigned i) { return SignalViews::Bssid{0x02, 0x01, 0x02, 0x03, 0x04, uint8_t(i)}; };
+    const auto add = [&](unsigned i, int rssi) {
+        auto& ap = list.rows[list.count];
+        ap = {};
+        ap.bssid = id(i);
+        ap.channel = uint16_t(1 + i % 11);
+        ap.rssi = int16_t(rssi);
+        std::snprintf(ap.ssid.data(), ap.ssid.size(), "NET %u", i);
+        list.agesMs[list.count++] = 100;
+    };
+    const auto at = [&](unsigned i) -> ScanObservation& {
+        for (unsigned k = 0; k < list.count; ++k)
+            if (list.rows[k].bssid == id(i)) return list.rows[k];
+        assert(false);
+        return list.rows[0];
+    };
+    // A network leaves the catalog, and the last slot's network moves into its slot.
+    const auto drop = [&](unsigned i) {
+        auto& gone = at(i);
+        gone = list.rows[list.count - 1];
+        list.rows[--list.count] = {};
+    };
+    // The network painted in a row of the page on show, or -1 for an empty row.
+    const auto row = [&](unsigned r) {
+        SignalViews::Bssid got{};
+        return views.touch(12, 60 + int(r) * 35, got) ? int(got[5]) : -1;
+    };
+    const auto rows = [&](int a, int b, int d, int e) {
+        views.render(c, s, list);
+        return row(0) == a && row(1) == b && row(2) == d && row(3) == e;
+    };
+    const auto marked = [&](unsigned r) { return c.readPixel(11, 49 + int(r) * 35 + 10) == c.palette().accent; };
+
+    // Heard in this order. Networks 1 and 3 are equally strong.
+    const int heard[] = {-80, -50, -70, -50, -90, -40};
+    for (unsigned i = 0; i < 6; ++i) add(i, heard[i]);
+    s.hasTarget = true;
+    s.target = at(3);
+    views.open();
+    assert(rows(5, 1, 3, 2));              // Strongest first, and equals as they stood.
+    assert(marked(2) && !marked(0) && !marked(1) && !marked(3)); // The mark goes with its network.
+    assert(!views.touch(280, 219, picked));
+    assert(rows(0, 4, -1, -1));
+    views.touch(160, 219, picked);
+    assert(rows(5, 1, 3, 2));
+    // A level that changes leaves its row where it is.
+    at(2).rssi = -30;
+    assert(rows(5, 1, 3, 2));
+    // A network heard for the first time goes above the first row weaker than it, and
+    // below one as strong.
+    add(6, -45);
+    assert(rows(5, 6, 1, 3));
+    add(7, -45);
+    assert(rows(5, 6, 7, 1));
+    // One that has left gives its row up, wherever the catalog kept the others.
+    drop(6);
+    assert(rows(5, 7, 1, 3));
+    // Turning a page puts the whole list in order again: 2 has stood at -30 since.
+    views.touch(280, 219, picked);
+    assert(rows(3, 0, 4, -1));
+    views.touch(160, 219, picked);
+    assert(rows(2, 5, 7, 1));
+    // So does opening the list.
+    at(4).rssi = -20;
+    assert(rows(2, 5, 7, 1));
+    views.open();
+    assert(rows(4, 2, 5, 7));
+    // And so does coming back to it from a plot.
+    assert(views.touch(12, 60, picked) && picked == id(4));
+    views.selectionResult(true);
+    assert(views.active() && !views.wantsTargets());
+    at(7).rssi = -10;
+    views.render(c, s, list);
+    views.touch(100, 220, picked);
+    assert(views.wantsTargets() && rows(7, 4, 2, 5));
+
+    // A full catalog is twelve pages, strongest on the first. The catalog's slots run weakest first here.
+    list = {};
+    for (unsigned i = 0; i < signal::MaxTargets; ++i) add(i, -90 + int(i));
+    views.open();
+    assert(rows(47, 46, 45, 44));
+    for (unsigned turn = 1; turn <= 11; ++turn) views.touch(280, 219, picked), views.render(c, s, list);
+    assert(rows(3, 2, 1, 0));
+    views.touch(280, 219, picked); // There is no thirteenth page.
+    assert(rows(3, 2, 1, 0));
+    assert(frame.front() == 0 && frame.back() == 0);
+}
+
 int main() {
+    listOrder();
     check(false);
     check(true);
     plotRail(false);

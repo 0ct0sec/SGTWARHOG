@@ -361,6 +361,7 @@ void uiTask(void *) {
     static ui::Ui view;
     static ui::SignalViews signalView;
     auto &signalSnapshot = *visionPlot;
+    // About 2.6 KB at 48 rows: kept off this task's stack and filled in place.
     static signal::TargetList targetList;
     uint64_t targetListAt = 0;
     bool poseRunning = false;
@@ -619,7 +620,7 @@ void uiTask(void *) {
                 // Keep showing the BSSID the user put their finger on.
                 if (signalView.wantsTargets() && valid && !touch.pressed) {
                     targetListAt = shownAt;
-                    targetList = vision->tracker.targets(shownAt);
+                    vision->tracker.targets(shownAt, targetList);
                 }
                 vision->tracker.snapshot(shownAt, vision->pose, signalSnapshot);
             }

@@ -67,10 +67,11 @@ void Tracker::observe(const ScanObservation& ap, uint64_t ms) {
         return;
     }
 
-    const unsigned slot = replacementSlot(true);
+    bool stale = false;
+    const unsigned slot = replacementSlot(true, ms, stale);
     if (count_ == MaxTargets) {
-        if (ms < entries_[slot].lastMs || (ms == entries_[slot].lastMs && ap.rssi <= entries_[slot].ap.rssi))
-            return;
+        // A full catalog keeps its strongest. One that has gone unheard gives way to anything.
+        if (!stale && ap.rssi <= entries_[slot].ap.rssi) return;
     } else {
         ++count_;
     }
@@ -81,16 +82,23 @@ void Tracker::observe(const ScanObservation& ap, uint64_t ms) {
     }
 }
 
-unsigned Tracker::replacementSlot(bool keepSelected) const {
+// The slot a network new to the catalog takes: a free one, else one whose network has gone
+// unheard past the catalog's age and is no longer listed, else the weakest, and of equally
+// weak ones the one heard longest ago. stale says the second of these was found.
+unsigned Tracker::replacementSlot(bool keepSelected, uint64_t nowMs, bool& stale) const {
+    stale = false;
     if (count_ < MaxTargets) return count_;
-    unsigned slot = keepSelected && selected_ == 0 ? 1u : 0u;
+    int gone = -1, weakest = -1;
     for (unsigned i = 0; i < count_; ++i) {
         if (keepSelected && static_cast<int>(i) == selected_) continue;
-        if (entries_[i].lastMs < entries_[slot].lastMs ||
-            (entries_[i].lastMs == entries_[slot].lastMs && entries_[i].ap.rssi < entries_[slot].ap.rssi))
-            slot = i;
+        const Entry& entry = entries_[i];
+        if (gone < 0 && nowMs > entry.lastMs && nowMs - entry.lastMs > CatalogAgeMs) gone = static_cast<int>(i);
+        if (weakest < 0 || entry.ap.rssi < entries_[weakest].ap.rssi ||
+            (entry.ap.rssi == entries_[weakest].ap.rssi && entry.lastMs < entries_[weakest].lastMs))
+            weakest = static_cast<int>(i);
     }
-    return slot;
+    stale = gone >= 0;
+    return static_cast<unsigned>(stale ? gone : weakest);
 }
 
 bool Tracker::listed(unsigned i, uint64_t nowMs) const {
@@ -100,12 +108,17 @@ bool Tracker::listed(unsigned i, uint64_t nowMs) const {
 
 TargetList Tracker::targets(uint64_t nowMs) const {
     TargetList out;
+    targets(nowMs, out);
+    return out;
+}
+
+void Tracker::targets(uint64_t nowMs, TargetList& out) const {
+    out.count = 0;
     for (unsigned i = 0; i < count_; ++i) {
         if (!listed(i, nowMs)) continue;
         out.rows[out.count] = entries_[i].ap;
         out.agesMs[out.count++] = nowMs - entries_[i].lastMs;
     }
-    return out;
 }
 
 bool Tracker::select(const Bssid& bssid, uint64_t nowMs) {
@@ -125,7 +138,8 @@ bool Tracker::selectDisplayed(const ScanObservation& shown, uint64_t originalMs,
     if (select(shown.bssid, nowMs)) return true; // Prefer the newest channel, RSSI and timestamp.
     if (!shown.valid() || !recent(nowMs, originalMs, CatalogAgeMs)) return false;
 
-    unsigned slot = replacementSlot(false);
+    bool stale = false;
+    unsigned slot = replacementSlot(false, nowMs, stale);
     for (unsigned i = 0; i < count_; ++i) {
         if (entries_[i].ap.bssid != shown.bssid) continue;
         if (originalMs < entries_[i].lastMs) return false;

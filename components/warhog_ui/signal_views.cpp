@@ -631,6 +631,7 @@ void topRail(Canvas& c, const signal::DirectionPlot& s, bool targets, bool autom
 void SignalViews::open() {
     view_ = View::Targets;
     page_ = pages_ = rows_ = 0;
+    sortDue_ = true;
     lastPlot_ = View::Rad;
     automatic_ = true;
     candidate_ = View::Closed;
@@ -676,11 +677,54 @@ void SignalViews::selectionResult(bool accepted) {
     if (accepted) view_ = lastPlot_;
 }
 
+void SignalViews::arrange(const signal::TargetList& list) {
+    const unsigned count = std::min<unsigned>(list.count, list.rows.size());
+    std::array<bool, signal::MaxTargets> placed{};
+    // The networks still listed keep their order, and one that has left gives its row up.
+    unsigned kept = 0;
+    for (unsigned i = 0; i < ordered_; ++i) {
+        for (unsigned j = 0; j < count; ++j) {
+            if (placed[j] || list.rows[j].bssid != order_[i]) continue;
+            placed[j] = true;
+            order_[kept] = order_[i];
+            slot_[kept++] = uint8_t(j);
+            break;
+        }
+    }
+    ordered_ = kept;
+    // One heard for the first time goes above the first row that is weaker than it.
+    for (unsigned j = 0; j < count; ++j) {
+        if (placed[j]) continue;
+        unsigned at = 0;
+        while (at < ordered_ && list.rows[slot_[at]].rssi >= list.rows[j].rssi) ++at;
+        std::move_backward(order_.begin() + at, order_.begin() + ordered_, order_.begin() + ordered_ + 1);
+        std::move_backward(slot_.begin() + at, slot_.begin() + ordered_, slot_.begin() + ordered_ + 1);
+        order_[at] = list.rows[j].bssid;
+        slot_[at] = uint8_t(j);
+        ++ordered_;
+    }
+    if (!sortDue_) return;
+    sortDue_ = false;
+    // Strongest first. Equal levels keep the order they stood in.
+    for (unsigned i = 1; i < ordered_; ++i) {
+        const auto id = order_[i];
+        const auto slot = slot_[i];
+        unsigned at = i;
+        for (; at && list.rows[slot_[at - 1]].rssi < list.rows[slot].rssi; --at) {
+            order_[at] = order_[at - 1];
+            slot_[at] = slot_[at - 1];
+        }
+        order_[at] = id;
+        slot_[at] = slot;
+    }
+}
+
 void SignalViews::drawTargets(Canvas& c, const signal::Snapshot& s, const signal::TargetList& list,
                               const char* notice) {
     const auto& p = c.palette();
     theme::drawHeading(c, "TARGETS");
-    const unsigned count = std::min<unsigned>(list.count, list.rows.size());
+    arrange(list);
+    const unsigned count = ordered_;
     pages_ = (count + PageSize - 1) / PageSize;
     page_ = pages_ ? std::min(page_, pages_ - 1) : 0;
     rows_ = std::min(PageSize, count - page_ * PageSize);
@@ -690,7 +734,7 @@ void SignalViews::drawTargets(Canvas& c, const signal::Snapshot& s, const signal
         c.text(248, 30, text, p.secondary);
     }
     for (unsigned row = 0; row < rows_; ++row) {
-        const unsigned index = page_ * PageSize + row;
+        const unsigned index = slot_[page_ * PageSize + row];
         const auto& ap = list.rows[index];
         const int y = ListY + int(row) * RowStep;
         shown_[row] = ap.bssid;
@@ -823,13 +867,14 @@ bool SignalViews::touch(int x, int y, Bssid& selected) {
             else if (page_ + 1 < pages_) ++page_;
             rows_ = 0;
             expired_ = false;
+            sortDue_ = true;
         } else if (x >= 8 && x < 312 && y >= ListY && (y - ListY) % RowStep < RowHeight) {
             const unsigned row = unsigned(y - ListY) / RowStep;
             if (row < rows_) { selected = shown_[row]; return true; }
         }
     } else if (y >= Footer) {
         if (x < RailSource) view_ = View::Closed;
-        else if (x < RailThru) { view_ = View::Targets; rows_ = 0; }
+        else if (x < RailThru) { view_ = View::Targets; rows_ = 0; sortDue_ = true; }
         else choosePlot(x < RailRad ? View::Thru : View::Rad);
     } else if (x >= RawX && x < RawX + RawW && y >= RawY && y < RawY + RawH)
         requestedChannel_ = shownChannel_;

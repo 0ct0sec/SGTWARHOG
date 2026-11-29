@@ -115,7 +115,11 @@ static void visionPreview(const std::filesystem::path& dir, Canvas& c,
     // A pick goes to the Spectrum image, and the list says so until the unit restarts.
     views.render(c, snapshot, tracker.targets(now), false, "OPENING VISION / SURVEY HELD");
     save("vision-targets-opening");
-    if (!views.touch(20, 60, picked) || !tracker.select(picked, now))
+    // The list stands strongest first, so the network the plots follow is tapped where it stands.
+    bool found = false;
+    for (int row = 0; row < 4 && !found; ++row)
+        found = views.touch(20, 60 + row * 35, picked) && picked == target.bssid;
+    if (!found || !tracker.select(picked, now))
         throw std::runtime_error("Vision preview could not pick its target");
     views.selectionResult(true);
 
