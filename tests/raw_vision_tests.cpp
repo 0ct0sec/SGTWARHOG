@@ -196,4 +196,55 @@ int main() {
     raw.ingest(louderGain, at + 100, pose(at + 100, 30));
     raw.ingest(louderGain, at + 200, pose(at + 200, 30));
     assert(raw.snapshot(at + 200, pose(at + 200)).gainRestarts == 1);
+
+    // Given the top of the gain table, the field takes the table's whole top stage as one
+    // gain. A burst from anywhere in it enters at the level it would have read at the top,
+    // one dB more for each index below. The reading keeps what was measured.
+    const auto top = tone(dsp, 32, 79), oneBelow = tone(dsp, 32, 78), nineBelow = tone(dsp, 32, 70);
+    const auto lastOfStage = tone(dsp, 32, 61), belowStage = tone(dsp, 32, 60), aboveTop = tone(dsp, 32, 80);
+    raw.reset(2442, 20, 8, 79);
+    at += 1000;
+    assert(raw.ingest(top, at, pose(at)));
+    assert(raw.ingest(nineBelow, at + 200, pose(at + 200, 30)));
+    assert(raw.ingest(lastOfStage, at + 400, pose(at + 400, 60)));
+    assert(raw.ingest(oneBelow, at + 600, pose(at + 600, 90)));
+    s = raw.snapshot(at + 600, pose(at + 600));
+    assert(s.cellCount == 4 && s.sampleCount == 4 && s.trendCount == 4 && !s.gainOddBursts && !s.gainRestarts);
+    assert(s.trend[0] == -24 && s.trend[1] == -15 && s.trend[2] == -6 && s.trend[3] == -23);
+    assert(s.sectors[1].peakDb == -15 && s.sectors[2].peakDb == -6 && s.sectors[3].peakDb == -23);
+    assert(s.gainIndex == 78 && std::abs(s.acDbfs - top.acDbfs) < 0.001f);
+    // Only a burst from two or more indices down counts as referred: AGC rests within one.
+    assert(s.gainReferred == 2);
+    // One index past the stage, and one above the top, are other gains: set aside as before.
+    at += 1000;
+    assert(raw.ingest(belowStage, at, pose(at, 120)));
+    assert(raw.ingest(aboveTop, at + 100, pose(at + 100, 120)));
+    s = raw.snapshot(at + 100, pose(at + 100));
+    assert(s.cellCount == 4 && s.trendCount == 4 && s.gainOddBursts == 2 && s.gainReferred == 2);
+    // Eight running below the stage start the field again at that gain, as measured there.
+    for (unsigned i = 1; i <= 8; ++i) {
+        at += 200;
+        assert(raw.ingest(belowStage, at, pose(at, 120)));
+    }
+    s = raw.snapshot(at, pose(at));
+    assert(s.gainRestarts == 1 && s.gainOddBursts == 9 && s.cellCount == 1 && s.trendCount == 1 && s.trend[0] == -24);
+    // Back in the stage, bursts at different indices run as one gain: eight of them, at two
+    // indices turn about, take the field back. It starts from the eighth.
+    for (unsigned i = 1; i <= 8; ++i) {
+        at += 200;
+        assert(raw.ingest(i % 2 ? nineBelow : top, at, pose(at, 150)));
+        assert(raw.snapshot(at, pose(at)).gainRestarts == (i < 8 ? 1u : 2u));
+    }
+    s = raw.snapshot(at, pose(at));
+    assert(s.trendCount == 1 && s.trend[0] == -24 && s.cellCount == 1 && s.gainOddBursts == 16);
+    assert(s.gainReferred == 2); // A burst that was set aside was not referred.
+    at += 200;
+    assert(raw.ingest(nineBelow, at, pose(at, 150)));
+    assert(raw.snapshot(at, {}).trend[1] == -15 && raw.snapshot(at, {}).gainReferred == 3);
+    // With no top given every index is its own gain, in the stage or not.
+    raw.reset(2442, 20, 8);
+    at += 1000;
+    assert(raw.ingest(top, at, pose(at)) && raw.ingest(nineBelow, at + 200, pose(at + 200, 30)));
+    s = raw.snapshot(at + 200, pose(at + 200));
+    assert(s.cellCount == 1 && s.trendCount == 1 && s.gainOddBursts == 1 && !s.gainReferred);
 }

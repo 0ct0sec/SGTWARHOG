@@ -39,6 +39,7 @@ struct RawCapture {
     signal::Pose pose{};
     uint64_t start = 0, end = 0;
     bool pending = false, primeGain = false;
+    unsigned gainTop = 0; // Top index of the gain table at this tuning. Zero until tuned.
     const char *error = nullptr;
 
     // Held at the gain the idle receiver chooses, the MAC on this board decoded nothing
@@ -46,9 +47,16 @@ struct RawCapture {
     // it. So with a network watched the gain stays on hardware AGC. That moves it with
     // every frame, and the raw field takes a new gain as its own only after eight clean
     // bursts running at it. Raw I/Q alone keeps its held gain and its run of two.
+    // On this board the resting level fell one dB for each index below the top of the
+    // table, over its top stage. So under AGC a burst taken anywhere in that stage enters
+    // the field at the level it would have read at the top, and only a burst from below
+    // the stage is set aside.
     bool agc() const { return beacons.watching(); }
+    void resetField(const ui::SpectrumSettings& settings) {
+        tracker.reset(settings.centerMHz, settings.rateMHz, agc() ? 8 : 2, agc() ? gainTop : 0);
+    }
     void reset(const ui::SpectrumSettings& settings) {
-        tracker.reset(settings.centerMHz, settings.rateMHz, agc() ? 8 : 2);
+        resetField(settings);
         beacons.reset();
         feed.clear();
         pending = false;
@@ -59,9 +67,17 @@ struct RawCapture {
     void open(const ui::SpectrumSettings& settings, const ScanObservation* picked) {
         const bool onChannel = picked && settings.centerMHz == channelFrequency(picked->channel);
         beacons.watch(onChannel ? *picked : ScanObservation{});
+        gainTop = 0;
         reset(settings);
         views.openRaw();
         primeGain = settings.autoGain && !agc();
+        error = nullptr;
+    }
+    // The receiver knows the top of its gain table once it is tuned: after open(), and
+    // before the first burst of this tuning.
+    void tuned(const ui::SpectrumSettings& settings, unsigned top) {
+        gainTop = top;
+        resetField(settings);
         error = nullptr;
     }
     void submit(const spectrum::Frame& frame, const signal::Pose& at) {
@@ -349,7 +365,7 @@ extern "C" void app_main() {
             const int gain = settings.autoGain || (rawMode && raw.agc()) ? -1 : settings.gainIndex;
             tuned = c5_receiver_tune(settings.centerMHz, settings.rateMHz, gain, settings.filterMHz);
             if (tuned) {
-                if (rawMode) raw.error = nullptr;
+                if (rawMode) raw.tuned(settings, c5_receiver_gain_max());
                 if (booting) bootStatus = {"awaiting first frame", 75};
                 screen.setGainMax(c5_receiver_gain_max());
                 screen.setStatus(nullptr);
@@ -419,11 +435,14 @@ extern "C" void app_main() {
                 if (rawMode && raw.displayed.hasBurst)
                     // The reference number counts yaw zeros. It should stand still through a sweep.
                     ESP_LOGI("spectrum", "Vision IQ center=%d MHz AC=%.1f dBFS gain=%u pose=%d reference=%u"
-                             " samples=%u sectors=%u cells=%u gain_odd=%u gain_restarts=%u pose_stack_min_bytes=%u",
+                             " samples=%u sectors=%u cells=%u gain_odd=%u gain_restarts=%u gain_referred=%u"
+                             " gain_top=%u pose_stack_min_bytes=%u",
                              settings.centerMHz, double(raw.displayed.acDbfs), unsigned(raw.displayed.gainIndex),
                              int(raw.displayed.poseFresh), unsigned(raw.pose.epoch), raw.displayed.sampleCount,
                              raw.displayed.occupiedSectors, raw.displayed.cellCount, raw.displayed.gainOddBursts,
-                             raw.displayed.gainRestarts, poseSampler.stackFree());
+                             raw.displayed.gainRestarts, raw.displayed.gainReferred,
+                             raw.agc() ? raw.gainTop : 0u,
+                             poseSampler.stackFree());
                 c5_heard_t heard;
                 c5_receiver_heard(&heard);
                 ESP_LOGI("spectrum", "Heard frames=%u %s=%u rssi=%d..%d dBm", unsigned(heard.frames),

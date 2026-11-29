@@ -5,13 +5,14 @@
 
 namespace warhog::signal {
 
-void RawTracker::reset(int centerMHz, int rateMHz, unsigned gainRun) {
+void RawTracker::reset(int centerMHz, int rateMHz, unsigned gainRun, unsigned gainTop) {
     reading_ = {};
     reading_.centerMHz = centerMHz;
     reading_.rateMHz = rateMHz;
     lastMs_ = 0;
     haveFieldGain_ = false;
     gainRun_ = std::max(1u, gainRun); // The first clean burst sets the field's gain and ends any run.
+    gainTop_ = static_cast<uint8_t>(std::min(gainTop, 255u));
     direction_.reset();
 }
 
@@ -38,12 +39,18 @@ bool RawTracker::ingest(const spectrum::Frame& frame, uint64_t ms, const Pose& c
     }
     if (frame.gainChanged) ++reading_.gainOddBursts;
     if (frame.gainChanged || frame.clipped) return true;
+    // Across the top stage of the table a level is stated at the top index, so every index
+    // of that stage is one gain to the field. Anywhere else a level stands at its own index.
+    // With no top given, the top is index zero and the stage reaches no other index.
+    const unsigned below = gainTop_ >= frame.gainIndex ? gainTop_ - frame.gainIndex : UINT32_MAX;
+    const bool topStage = below <= RawGainStageSpan;
+    const uint8_t gain = topStage ? gainTop_ : frame.gainIndex;
     if (!haveFieldGain_) {
-        fieldGain_ = frame.gainIndex;
+        fieldGain_ = gain;
         haveFieldGain_ = true;
-    } else if (frame.gainIndex != fieldGain_) {
-        if (!oddRun_ || frame.gainIndex != oddGain_) {
-            oddGain_ = frame.gainIndex;
+    } else if (gain != fieldGain_) {
+        if (!oddRun_ || gain != oddGain_) {
+            oddGain_ = gain;
             oddRun_ = 0;
         }
         if (++oddRun_ < gainRun_) {
@@ -51,13 +58,14 @@ bool RawTracker::ingest(const spectrum::Frame& frame, uint64_t ms, const Pose& c
             return true;
         }
         // Levels taken at two gains cannot share a history or a field.
-        fieldGain_ = frame.gainIndex;
+        fieldGain_ = gain;
         reading_.trendCount = 0;
         direction_.reset();
         ++reading_.gainRestarts;
     }
     oddRun_ = 0;
-    const auto level = static_cast<int8_t>(std::lround(frame.acDbfs));
+    if (topStage && below >= 2) ++reading_.gainReferred;
+    const auto level = static_cast<int8_t>(std::lround(frame.acDbfs + (topStage ? float(below) : 0.0f)));
     if (reading_.trendCount == TrendSize) {
         std::move(reading_.trend.begin() + 1, reading_.trend.end(), reading_.trend.begin());
         --reading_.trendCount;
