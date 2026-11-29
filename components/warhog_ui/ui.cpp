@@ -41,6 +41,10 @@ void sargeWindow(Canvas& c, Rect frame, int plate, const Sarge& sarge) {
                windowShade(palette, sarge.restyle(palette), WindowFrame));
     sarge.draw(c, scene.x, scene.y, scene.w, scene.h);
 }
+// The survey task is scanning, or will again by itself after a failed dwell.
+bool surveyRunning(const Model& m) {
+    return m.activity == Activity::Surveying || m.activity == Activity::Retrying;
+}
 bool working(const Model& m) {
     return m.commandPending || m.uploadBusy || m.activity == Activity::Exporting ||
            m.activity == Activity::Synchronizing || m.activity == Activity::Saving;
@@ -714,6 +718,13 @@ void Canvas::fillRect(int x, int y, int w, int h, uint16_t color) {
     const int x1 = std::min(x + w, clip_.x1), y1 = std::min(y + h, clip_.y1);
     for (int py = y0; py < y1; ++py) for (int px = x0; px < x1; ++px) pixels_[py * width_ + px] = color;
 }
+void Canvas::shade(int x, int y, int w, int h, uint16_t color) {
+    if (!pixels_ || w <= 0 || h <= 0) return;
+    const int x0 = std::max(x, clip_.x0), y0 = std::max(y, clip_.y0);
+    const int x1 = std::min(x + w, clip_.x1), y1 = std::min(y + h, clip_.y1);
+    for (int py = y0; py < y1; ++py)
+        for (int px = x0 + ((x0 + py) & 1); px < x1; px += 2) pixels_[py * width_ + px] = color;
+}
 void Canvas::drawRect(int x, int y, int w, int h, uint16_t color) {
     fillRect(x, y, w, 1, color); fillRect(x, y + h - 1, w, 1, color);
     fillRect(x, y, 1, h, color); fillRect(x + w - 1, y, 1, h, color);
@@ -762,6 +773,8 @@ void Ui::render(Canvas& c, const Model& m, uint32_t now) {
         case Page::Journal: journal(c,m); break;
         case Page::Settings: settings(c,m); break;
     }
+    // The page goes on updating under the sheet: the survey runs until the answer.
+    question_.render(c, actionAvailable(asked_,m));
 }
 Action Ui::touch(int x, int y, const Model& m) {
     if (x<0 || y<0 || x>=Width || y>=Height) return Action::None;
@@ -792,11 +805,22 @@ Action Ui::touch(int x, int y, const Model& m) {
         }
         return Action::None;
     }
+    if (question_.active()) {
+        // Availability is read again at the answer. The sheet may have stood a while.
+        if (question_.touch(x,y,actionAvailable(asked_,m)) == Modal::Answer::Proceed) return asked_;
+        return Action::None;
+    }
     if (y>=NavY) { setPage(static_cast<Page>(x/80)); return Action::None; }
     switch (page_) {
         case Page::Survey:
             if (Vision.contains(x,y) && actionAvailable(Action::OpenVision,m)) return Action::OpenVision;
-            if (Spectrum.contains(x,y) && actionAvailable(Action::OpenSpectrum,m)) return Action::OpenSpectrum;
+            if (Spectrum.contains(x,y) && actionAvailable(Action::OpenSpectrum,m)) {
+                // A paused or stopped survey has nothing to lose to the instrument.
+                if (!surveyRunning(m)) return Action::OpenSpectrum;
+                asked_ = Action::OpenSpectrum;
+                question_.ask(questions::OpenSpectrum);
+                return Action::None;
+            }
             if (Pause.contains(x,y) && actionAvailable(Action::PauseResume,m)) return Action::PauseResume;
             if (ReconWindow.contains(x,y)) sarge_.poke(x - sceneIn(ReconWindow, 0).x);
             break;

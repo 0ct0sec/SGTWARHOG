@@ -1,5 +1,5 @@
 if(WARHOG_HOST)
-  add_library(warhog_ui ui.cpp signal_views.cpp battery_page.cpp boot_screen.cpp urboar_logo.cpp spectrum_ui.cpp porkchop.cpp sarge.cpp sarge_scene.cpp sarge_lines.cpp keyboard.cpp settings.cpp wifi_qr.cpp donor/qr/qrcodegen.c)
+  add_library(warhog_ui ui.cpp modal.cpp signal_views.cpp battery_page.cpp boot_screen.cpp urboar_logo.cpp spectrum_ui.cpp porkchop.cpp sarge.cpp sarge_scene.cpp sarge_lines.cpp keyboard.cpp settings.cpp wifi_qr.cpp donor/qr/qrcodegen.c)
   set_source_files_properties(donor/qr/qrcodegen.c PROPERTIES LANGUAGE CXX)
   target_include_directories(warhog_ui PUBLIC include ../warhog_board/include)
   target_link_libraries(warhog_ui PUBLIC warhog_core)
@@ -14,7 +14,7 @@ if(WARHOG_HOST)
   target_link_libraries(spectrum_preview PRIVATE warhog_ui)
   target_compile_options(spectrum_preview PRIVATE -Wall -Wextra -Wpedantic)
 else()
-  idf_component_register(SRCS "ui.cpp" "signal_views.cpp" "battery_page.cpp" "boot_screen.cpp" "urboar_logo.cpp" "spectrum_ui.cpp" "porkchop.cpp" "sarge.cpp" "sarge_scene.cpp" "sarge_lines.cpp" "keyboard.cpp" "settings.cpp" "wifi_qr.cpp" "donor/qr/qrcodegen.c"
+  idf_component_register(SRCS "ui.cpp" "modal.cpp" "signal_views.cpp" "battery_page.cpp" "boot_screen.cpp" "urboar_logo.cpp" "spectrum_ui.cpp" "porkchop.cpp" "sarge.cpp" "sarge_scene.cpp" "sarge_lines.cpp" "keyboard.cpp" "settings.cpp" "wifi_qr.cpp" "donor/qr/qrcodegen.c"
     INCLUDE_DIRS "include" REQUIRES warhog_core warhog_board)
   target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_17)
 endif()

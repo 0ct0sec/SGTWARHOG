@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <utility>
 
 using namespace warhog::ui;
 using Frame = std::array<uint16_t, Width * Height + 2>;
@@ -252,6 +253,98 @@ static void checkSpectrumCell() {
     assert(canvas.readPixel(134,180)==Classic.background);
 }
 
+// SPECTRUM restarts the unit into an image that runs no survey. A running survey is
+// asked about first, on the shared question sheet.
+static void checkSpectrumQuestion() {
+    Model m;
+    m.ownerReady=m.radioReady=m.storageReady=m.journalCountsValid=m.spectrumInstalled=true;
+    m.scanning=true; m.activity=Activity::Surveying;
+    // A still companion makes two frames of one moment comparable.
+    m.reducedMotion=true;
+    for (bool daylight : {false, true}) {
+        Ui ui;
+        Frame frame{}, page{};
+        Canvas canvas(frame.data()+1), beneath(page.data()+1);
+        canvas.setDaylight(daylight);
+        beneath.setDaylight(daylight);
+        const auto& p = canvas.palette();
+        ui.render(beneath,m,2100);
+        const Frame before = page;
+        assert(!ui.asking());
+        assert(ui.touch(154,180,m)==Action::None && ui.asking());
+        // The frame is RECON as it stands, with the sheet drawn over it.
+        ui.render(canvas,m,2100);
+        Modal sheet;
+        sheet.ask(questions::OpenSpectrum);
+        sheet.render(beneath);
+        assert(frame == page && frame != before);
+        assert(canvas.readPixel(8+4,196+20) == p.accent);
+        // The page goes on under the sheet: a changed reading shows in its shaded part.
+        Model later = m;
+        later.networks24 = 77;
+        ui.render(canvas,later,2100);
+        assert(frame != page);
+        sameRegion(frame,page,0,sheet.top(),Width,Height-sheet.top());
+
+        // Nothing on the page answers: not the control that raised it, VISION, PAUSE,
+        // his window, the gutter between the answers or the tabs under them.
+        const std::pair<int,int> inert[] = {{154,180},{151,34},{275,180},{240,90},{160,215},{40,238},{200,238},{300,195}};
+        for (auto [x,y] : inert) {
+            assert(ui.touch(x,y,m)==Action::None);
+            assert(ui.asking() && ui.page()==Page::Survey);
+        }
+        // The filled answer changes nothing and gives the page back as it was.
+        assert(ui.touch(40,215,m)==Action::None && !ui.asking() && ui.page()==Page::Survey);
+        ui.render(canvas,m,2100);
+        assert(frame == before);
+        assert(ui.touch(275,180,m)==Action::PauseResume);
+        // The outlined answer issues the action, once.
+        assert(ui.touch(154,180,m)==Action::None && ui.asking());
+        assert(ui.touch(240,215,m)==Action::OpenSpectrum && !ui.asking());
+        // With the sheet gone the same place is a tab again.
+        assert(ui.touch(240,215,m)==Action::None && ui.page()==Page::Settings);
+        ui.setPage(Page::Survey);
+
+        // Work that starts by itself while the sheet is up holds the way ahead, and the
+        // answer is taken again once it is done.
+        assert(ui.touch(154,180,m)==Action::None && ui.asking());
+        Model busy = m;
+        busy.commandPending = true;
+        busy.activity = Activity::Exporting;
+        ui.render(canvas,busy,2100);
+        assert(canvas.readPixel(164+4,196+20) == p.background);
+        assert(ui.touch(240,215,busy)==Action::None && ui.asking());
+        ui.render(canvas,m,2100);
+        assert(canvas.readPixel(164+4,196+20) == p.panel);
+        assert(ui.touch(240,215,m)==Action::OpenSpectrum);
+
+        // Leaving the page withdraws the question.
+        assert(ui.touch(154,180,m)==Action::None && ui.asking());
+        ui.setPage(Page::Journal);
+        assert(!ui.asking());
+        ui.setPage(Page::Survey);
+        assert(!ui.asking());
+    }
+    // Only a survey that is running has anything to lose. A failed dwell that retries
+    // counts as running. A paused or stopped survey opens the instrument at once.
+    Ui ui;
+    for (Activity running : {Activity::Surveying, Activity::Retrying}) {
+        m.activity = running;
+        assert(ui.touch(154,180,m)==Action::None && ui.asking());
+        assert(ui.touch(40,215,m)==Action::None && !ui.asking());
+    }
+    m.activity = Activity::Paused; m.scanning = false;
+    assert(ui.touch(154,180,m)==Action::OpenSpectrum && !ui.asking());
+    m.activity = Activity::RadioError; m.radioReady = false;
+    assert(ui.touch(154,180,m)==Action::OpenSpectrum && !ui.asking());
+    // The other tabs raise no question.
+    m.activity = Activity::Surveying; m.radioReady = m.scanning = true;
+    for (Page other : {Page::Avatar, Page::Journal, Page::Settings}) {
+        ui.setPage(other);
+        ui.touch(154,180,m);
+        assert(!ui.asking());
+    }
+}
 static void checkSyncControl() {
     Frame actual{}, expected{};
     Canvas canvas(actual.data()+1), reference(expected.data()+1);
@@ -648,6 +741,7 @@ int main() {
     checkReviewReminder();
     checkBandShare();
     checkSpectrumCell();
+    checkSpectrumQuestion();
     checkCompanionWindows();
     checkRestyleStaysInTheFrame();
     checkCompanionStaysInWindow();
@@ -709,9 +803,11 @@ int main() {
     m.activity=Activity::Surveying;
     assert(ui.touch(154,180,m)==Action::None);
     m.spectrumInstalled=true;
-    assert(ui.touch(154,180,m)==Action::OpenSpectrum);
+    // A running survey is asked about first. checkSpectrumQuestion follows the sheet.
+    assert(ui.touch(154,180,m)==Action::None && ui.asking());
+    assert(ui.touch(240,215,m)==Action::OpenSpectrum && !ui.asking());
     m.commandPending=true;
-    assert(ui.touch(154,180,m)==Action::None);
+    assert(ui.touch(154,180,m)==Action::None && !ui.asking());
     m.commandPending=false;
     assert(ui.touch(231,180,m)==Action::None);
     assert(ui.touch(312,180,m)==Action::None);

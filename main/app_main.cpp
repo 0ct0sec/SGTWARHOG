@@ -547,8 +547,9 @@ void uiTask(void *) {
             } else if (batteryPage.active()) {
                 const uint32_t run = batteryPage.touch(input.x(), input.y(), battery.details);
                 if (run) battery.confirm(run);
-            } else if (!editor.active() && ui::BatteryPage::hitHeader(ui::BatteryPage::Header::Wardrive,
-                                                                       input.x(), input.y())) {
+            } else if (!editor.active() && !view.asking() &&
+                       ui::BatteryPage::hitHeader(ui::BatteryPage::Header::Wardrive, input.x(), input.y())) {
+                // A question on the page takes every tap, the rail above it included.
                 batteryPage.open();
             } else if (editor.active()) {
                 const auto result = editor.touch(input.x(), input.y());

@@ -320,6 +320,21 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
         for (uint32_t at = 0; at < 5000; at += 40) quiet.render(c, m, at);
         ppm(dir / "survey-quiet.ppm", data.data(), Width, Height);
     }
+    {
+        // What RECON asks before SPECTRUM takes the radio from a running survey.
+        Ui asking;
+        for (uint32_t at = 0; at < 5000; at += 40) asking.render(c, m, at);
+        asking.touch(154, 180, m);
+        asking.render(c, m, 5000);
+        ppm(dir / "ask-spectrum.ppm", data.data(), Width, Height);
+        // An export that starts by itself holds the way ahead until it is done.
+        Model exporting = m;
+        exporting.commandPending = true;
+        exporting.activity = Activity::Exporting;
+        exporting.scanning = false;
+        asking.render(c, exporting, 5040);
+        ppm(dir / "ask-spectrum-held.ppm", data.data(), Width, Height);
+    }
     const char* names[] = {"survey", "avatar", "journal", "settings"};
     show(m, 14000);
     for (unsigned page = 0; page < 4; ++page) {

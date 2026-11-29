@@ -1,5 +1,6 @@
 #pragma once
 #include "warhog_battery.h"
+#include "warhog/modal.hpp"
 #include "warhog/palette.hpp"
 #include "warhog/sarge.hpp"
 #include <cstdint>
@@ -24,6 +25,9 @@ public:
     void drawPixel(int x, int y, uint16_t color);
     void fillRect(int x, int y, int w, int h, uint16_t color);
     void drawRect(int x, int y, int w, int h, uint16_t color);
+    // Every other pixel of a rectangle, in a checkerboard fixed to the panel. What was
+    // drawn there shows through at half strength.
+    void shade(int x, int y, int w, int h, uint16_t color);
     void drawLine(int x0, int y0, int x1, int y1, uint16_t color);
     void text(int x, int y, const char* value) { text(x, y, value, palette().text); }
     void text(int x, int y, const char* value, uint16_t color, int scale = 1);
@@ -134,10 +138,16 @@ bool actionAvailable(Action action, const Model& model);
 class Ui {
 public:
     Page page() const { return page_; }
-    void setPage(Page page) { page_ = page; rebirthConfirmation_ = false; recordView_ = RecordView::Closed; }
+    void setPage(Page page) {
+        page_ = page; rebirthConfirmation_ = false; recordView_ = RecordView::Closed;
+        question_.close();
+    }
     void render(Canvas& canvas, const Model& model, uint32_t nowMs);
     // Call once on touch release; touch controller handles contact/drag rejection.
     Action touch(int x, int y, const Model& model);
+    // A question is up over the page. It takes every tap until it is answered, so the
+    // caller leaves its own tap targets on the page alone meanwhile.
+    bool asking() const { return question_.active(); }
     // The companion shown on the survey and companion pages.
     Sarge& sarge() { return sarge_; }
     const Sarge& sarge() const { return sarge_; }
@@ -147,6 +157,9 @@ private:
     enum class RecordView : uint8_t { Closed, List, Award };
     RecordView recordView_ = RecordView::Closed;
     uint8_t selectedAward_ = 0;
+    // The action a yes to the open question issues.
+    Modal question_;
+    Action asked_ = Action::None;
     Sarge sarge_;
 };
 
