@@ -41,8 +41,14 @@ struct RawCapture {
     bool pending = false, primeGain = false;
     const char *error = nullptr;
 
+    // Held at the gain the idle receiver chooses, the MAC on this board decoded nothing
+    // stronger than about -71 dBm: a network would fall silent as the handset closed on
+    // it. So with a network watched the gain stays on hardware AGC. That moves it with
+    // every frame, and the raw field takes a new gain as its own only after eight clean
+    // bursts running at it. Raw I/Q alone keeps its held gain and its run of two.
+    bool agc() const { return beacons.watching(); }
     void reset(const ui::SpectrumSettings& settings) {
-        tracker.reset(settings.centerMHz, settings.rateMHz);
+        tracker.reset(settings.centerMHz, settings.rateMHz, agc() ? 8 : 2);
         beacons.reset();
         feed.clear();
         pending = false;
@@ -55,7 +61,7 @@ struct RawCapture {
         beacons.watch(onChannel ? *picked : ScanObservation{});
         reset(settings);
         views.openRaw();
-        primeGain = settings.autoGain;
+        primeGain = settings.autoGain && !agc();
         error = nullptr;
     }
     void submit(const spectrum::Frame& frame, const signal::Pose& at) {
@@ -339,8 +345,9 @@ extern "C" void app_main() {
         } else if (configure) {
             traceUpdated = true;
             configure = false;
-            tuned = c5_receiver_tune(settings.centerMHz, settings.rateMHz,
-                                     settings.autoGain ? -1 : settings.gainIndex, settings.filterMHz);
+            // A fixed gain set in Spectrum gives way to AGC while a network is watched.
+            const int gain = settings.autoGain || (rawMode && raw.agc()) ? -1 : settings.gainIndex;
+            tuned = c5_receiver_tune(settings.centerMHz, settings.rateMHz, gain, settings.filterMHz);
             if (tuned) {
                 if (rawMode) raw.error = nullptr;
                 if (booting) bootStatus = {"awaiting first frame", 75};
@@ -350,8 +357,7 @@ extern "C" void app_main() {
                 bursts = misses = 0;
                 observedFrom = now;
                 ESP_LOGI("spectrum", "RX center=%d MHz rate=%d MS/s filter=%d MHz fft=%d gain=%d",
-                         settings.centerMHz, settings.rateMHz, settings.filterMHz, settings.fftSize,
-                         settings.autoGain ? -1 : settings.gainIndex);
+                         settings.centerMHz, settings.rateMHz, settings.filterMHz, settings.fftSize, gain);
             } else {
                 if (rawMode) raw.error = "TUNE FAILED / CHECK SPECTRUM";
                 if (booting) bootStatus = {"tune failed", 50, ui::BootResult::Failed};

@@ -155,4 +155,45 @@ int main() {
     // A matched burst remains scalar only when the caller has no bracketed pose.
     raw.ingest(loud, 75000, {});
     assert(raw.snapshot(75000, pose(75000)).fresh && !raw.snapshot(75000, pose(75000)).sampleCount);
+
+    // Under hardware AGC the gain moves with every frame that arrives. A field opened with
+    // a run of eight takes a new gain as its own only after eight clean bursts running at
+    // it. Seven are set aside, and the field and the history stand.
+    raw.reset(2412, 20, 8);
+    uint64_t at = 80000;
+    assert(raw.ingest(weak, at, pose(at)));
+    for (unsigned i = 1; i <= 7; ++i) {
+        at += 100;
+        assert(raw.ingest(louderGain, at, pose(at, 30)));
+    }
+    s = raw.snapshot(at, pose(at));
+    assert(s.cellCount == 1 && s.gainOddBursts == 7 && !s.gainRestarts && s.trendCount == 1 && s.gainIndex == 4);
+    // A burst at the field's gain starts the count again, and so does one at a third gain.
+    at += 100;
+    assert(raw.ingest(weak, at, pose(at, 60)));
+    const auto thirdGain = tone(dsp, 256, 5);
+    for (unsigned i = 1; i <= 7; ++i) {
+        at += 100;
+        assert(raw.ingest(i == 4 ? thirdGain : louderGain, at, pose(at, 30)));
+    }
+    s = raw.snapshot(at, pose(at));
+    assert(s.cellCount == 2 && s.gainOddBursts == 14 && !s.gainRestarts && s.trendCount == 2);
+    // Three stand since the third gain. Four more make seven, and the eighth starts the field again.
+    for (unsigned i = 1; i <= 4; ++i) {
+        at += 100;
+        assert(raw.ingest(louderGain, at, pose(at, 30)));
+    }
+    s = raw.snapshot(at, pose(at));
+    assert(s.cellCount == 2 && s.gainOddBursts == 18 && !s.gainRestarts);
+    at += 100;
+    assert(raw.ingest(louderGain, at, pose(at, 30)));
+    s = raw.snapshot(at, pose(at));
+    assert(s.cellCount == 1 && s.gainOddBursts == 18 && s.gainRestarts == 1 && s.trendCount == 1);
+    // A plain reset goes back to a run of two.
+    raw.reset(2412, 20);
+    at += 100;
+    assert(raw.ingest(weak, at, pose(at)));
+    raw.ingest(louderGain, at + 100, pose(at + 100, 30));
+    raw.ingest(louderGain, at + 200, pose(at + 200, 30));
+    assert(raw.snapshot(at + 200, pose(at + 200)).gainRestarts == 1);
 }

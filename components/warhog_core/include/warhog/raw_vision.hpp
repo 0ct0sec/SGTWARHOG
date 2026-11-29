@@ -30,12 +30,15 @@ class RawTracker {
 public:
     // Begin an empty segment whenever center, rate, filter or gain changes,
     // and after sleep/reentry. No input is accepted until the center/rate are set.
-    void reset(int centerMHz, int rateMHz);
+    // gainRun is how many clean bursts running at one new gain make that gain the
+    // field's: two where the receiver's gain is held, and more where hardware AGC moves
+    // it with every frame that arrives.
+    void reset(int centerMHz, int rateMHz, unsigned gainRun = 2);
     void resetDirection() { direction_.reset(); }
     // The field holds one gain. A burst that mixes gains, or a lone burst at another gain,
     // is shown as a reading and set aside: the receiver's gain can twitch for one burst
     // while a frame arrives. Two clean bursts in a row at a new gain are a real change,
-    // and the field starts again from the second.
+    // and the field starts again from the second. Under AGC that run is longer: see reset().
     // Submit each completed burst once. Use its capture time, and a pose
     // bracketed around that capture. A missing pose leaves all scalar data live.
     bool ingest(const spectrum::Frame& frame, uint64_t ms, const Pose& capturePose);
@@ -45,7 +48,8 @@ private:
     RawReading reading_;
     uint64_t lastMs_ = 0;
     uint8_t fieldGain_ = 0, oddGain_ = 0;
-    bool haveFieldGain_ = false, haveOddGain_ = false;
+    bool haveFieldGain_ = false;
+    unsigned gainRun_ = 2, oddRun_ = 0; // Bursts running at oddGain_, up to gainRun_.
     DirectionSweep direction_;
 };
 

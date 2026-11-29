@@ -5,12 +5,13 @@
 
 namespace warhog::signal {
 
-void RawTracker::reset(int centerMHz, int rateMHz) {
+void RawTracker::reset(int centerMHz, int rateMHz, unsigned gainRun) {
     reading_ = {};
     reading_.centerMHz = centerMHz;
     reading_.rateMHz = rateMHz;
     lastMs_ = 0;
-    haveFieldGain_ = haveOddGain_ = false;
+    haveFieldGain_ = false;
+    gainRun_ = std::max(1u, gainRun); // The first clean burst sets the field's gain and ends any run.
     direction_.reset();
 }
 
@@ -41,9 +42,11 @@ bool RawTracker::ingest(const spectrum::Frame& frame, uint64_t ms, const Pose& c
         fieldGain_ = frame.gainIndex;
         haveFieldGain_ = true;
     } else if (frame.gainIndex != fieldGain_) {
-        if (!haveOddGain_ || frame.gainIndex != oddGain_) {
+        if (!oddRun_ || frame.gainIndex != oddGain_) {
             oddGain_ = frame.gainIndex;
-            haveOddGain_ = true;
+            oddRun_ = 0;
+        }
+        if (++oddRun_ < gainRun_) {
             ++reading_.gainOddBursts;
             return true;
         }
@@ -53,7 +56,7 @@ bool RawTracker::ingest(const spectrum::Frame& frame, uint64_t ms, const Pose& c
         direction_.reset();
         ++reading_.gainRestarts;
     }
-    haveOddGain_ = false;
+    oddRun_ = 0;
     const auto level = static_cast<int8_t>(std::lround(frame.acDbfs));
     if (reading_.trendCount == TrendSize) {
         std::move(reading_.trend.begin() + 1, reading_.trend.end(), reading_.trend.begin());
