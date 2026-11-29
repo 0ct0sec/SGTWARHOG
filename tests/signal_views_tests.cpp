@@ -1153,9 +1153,10 @@ void listOrder() {
     views.open();
     assert(rows(5, 1, 3, 2));              // Strongest first, and equals as they stood.
     assert(marked(2) && !marked(0) && !marked(1) && !marked(3)); // The mark goes with its network.
-    assert(!views.touch(280, 219, picked));
+    // The rail is halved between the two turns: NEXT from x=160, PREV up to x=159.
+    assert(!views.touch(160, 219, picked));
     assert(rows(0, 4, -1, -1));
-    views.touch(80, 219, picked);
+    views.touch(159, 219, picked);
     assert(rows(5, 1, 3, 2));
     // A level that changes leaves its row where it is.
     at(2).rssi = -30;

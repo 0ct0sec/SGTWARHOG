@@ -842,6 +842,15 @@ void modeSheet() {
     s.touch(40, 220); // 2.4 GHz
     row("PLOT 2437 MHz AS YOU TURN");
     assert(pickMode(s, VisionRowY) == SpectrumAction::OpenRaw && s.settings().centerMHz == 2437 && !s.sweeping());
+    // A trace stepped off its band's last sweep is still the one its own band's sweep plots.
+    SpectrumUi stepped;
+    stepped.touch(32, 220); // RF setup
+    assert(stepped.touch(280, 70) == SpectrumAction::Reconfigure && stepped.settings().centerMHz == 2417);
+    stepped.touch(210, 15);
+    assert(stepped.sweeping());
+    stepped.touch(KeyX, KeyY);
+    expectLabel(render(stepped), 18, 166 + 22, "PLOT 2417 MHz AS YOU TURN", ui::Classic.secondary, ui::Classic.panel);
+    assert(stepped.touch(ModeRowX, VisionRowY) == SpectrumAction::OpenRaw && stepped.settings().centerMHz == 2417);
     // The sheet is put away by nothing but its own taps: a burst arriving leaves it up.
     s.touch(KeyX, KeyY);
     s.ingest(signal(100, 30));

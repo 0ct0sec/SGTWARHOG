@@ -345,9 +345,11 @@ static void checkModeSheet() {
             if (tab==0) assert(ui.touch(275,180,m)==Action::PauseResume);
             assert(ui.touch(ModeRowX,SpectrumRowY,m)==Action::None && ui.page()==Page::Journal);
             ui.setPage(static_cast<Page>(tab));
-            // VISION opens the target list, once.
+            // VISION opens the target list, once. WARDRIVE on the list's own sheet reads
+            // BACK TO RECON, so RECON is the tab left under the list.
             assert(pickMode(ui,m,VisionRowY)==Action::OpenVision && !ui.choosingMode() && !ui.asking());
-            assert(ui.page()==static_cast<Page>(tab));
+            assert(ui.page()==Page::Survey);
+            ui.setPage(static_cast<Page>(tab));
             // Leaving the tab puts the sheet away.
             assert(ui.touch(KeyX,KeyY,m)==Action::None && ui.choosingMode());
             ui.setPage(Page::Journal);

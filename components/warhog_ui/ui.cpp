@@ -831,7 +831,10 @@ Action Ui::touch(int x, int y, const Model& m) {
     surveyModes(m, Mode::Wardrive, rows);
     switch (modes_.touch(x, y, Mode::Wardrive, rows)) {
         case ModeMenu::Pick::None: break;
-        case ModeMenu::Pick::Vision: return Action::OpenVision;
+        case ModeMenu::Pick::Vision:
+            // The list's way back says RECON, from whichever tab it was opened.
+            setPage(Page::Survey);
+            return Action::OpenVision;
         case ModeMenu::Pick::Spectrum:
             // A paused or stopped survey has nothing to lose to the instrument.
             if (!spectrumAsks(m)) return Action::OpenSpectrum;

@@ -86,6 +86,13 @@ void status(const char *s) {
     model.noticeVisible = s && *s;
     noticeUntilMs = model.noticeVisible ? nowMs() + 8000 : 0;
 }
+// The owner's word on a way out of Wardrive that the list or a plot asked for. Those
+// pages show it in their caption row. Any other notice waits for RECON.
+bool launchStatus(const char *s) {
+    return strncmp(s, "VISION ", 7) == 0 || strcmp(s, "ANALYSER IMAGE UNAVAILABLE") == 0 ||
+           strcmp(s, "CANNOT SAVE SURVEY PAUSE") == 0 || strcmp(s, "BUSY / TRY AGAIN") == 0 ||
+           strcmp(s, "ACTION UNAVAILABLE / TRY AGAIN") == 0;
+}
 void activity(ui::Activity value) {
     Lock l(modelMutex);
     model.activity = value;
@@ -367,8 +374,9 @@ void uiTask(void *) {
     static signal::TargetList targetList;
     uint64_t targetListAt = 0;
     bool poseRunning = false;
-    // A pick was handed to the survey owner, which restarts into the Spectrum image.
-    bool openingVision = false;
+    // A pick was handed to the survey owner, which restarts into the Spectrum image. So
+    // was SPECTRUM from the list's mode sheet.
+    bool openingVision = false, openingSpectrum = false;
     HandsetMotion handsetMotion;
     auto stopPose = [&]() {
         if (!poseRunning) return;
@@ -547,8 +555,10 @@ void uiTask(void *) {
                     if (!enqueueCommand(ui::Action::OpenRawVision)) status("VISION BUSY / TRY AGAIN");
                 }
                 // SPECTRUM on the list's mode sheet, asked about first while the survey runs.
-                if (signalView.takeSpectrum() && !enqueueCommand(ui::Action::OpenSpectrum))
-                    status("BUSY / TRY AGAIN");
+                if (signalView.takeSpectrum()) {
+                    if (enqueueCommand(ui::Action::OpenSpectrum)) openingSpectrum = true;
+                    else status("BUSY / TRY AGAIN");
+                }
             } else if (batteryPage.active()) {
                 const uint32_t run = batteryPage.touch(input.x(), input.y(), battery.details);
                 if (run) battery.confirm(run);
@@ -634,9 +644,10 @@ void uiTask(void *) {
             const bool rawAvailable = signalSnapshot.hasTarget && signalSnapshot.target.channel != 14 &&
                                       ui::actionAvailable(ui::Action::OpenRawVision, snapshot);
             // The request stands until the owner restarts the unit or says why it cannot.
-            if (!snapshot.commandPending) openingVision = false;
-            const char *launchNotice = snapshot.noticeVisible && strncmp(snapshot.status, "VISION ", 7) == 0
-                ? snapshot.status : openingVision ? "OPENING VISION / SURVEY HELD" : nullptr;
+            if (!snapshot.commandPending) openingVision = openingSpectrum = false;
+            const char *launchNotice = snapshot.noticeVisible && launchStatus(snapshot.status) ? snapshot.status :
+                openingVision ? "OPENING VISION / SURVEY HELD" :
+                openingSpectrum ? "OPENING SPECTRUM / SURVEY HELD" : nullptr;
             signalView.setReducedMotion(reducedMotion);
             // A pick restarts the unit into the Spectrum image whenever that image can take it.
             signalView.setHandoff(ui::actionAvailable(ui::Action::OpenRawVision, snapshot),
