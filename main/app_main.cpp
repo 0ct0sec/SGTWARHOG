@@ -633,6 +633,8 @@ void uiTask(void *) {
             const char *launchNotice = snapshot.noticeVisible && strncmp(snapshot.status, "VISION ", 7) == 0
                 ? snapshot.status : openingVision ? "OPENING VISION / SURVEY HELD" : nullptr;
             signalView.setReducedMotion(reducedMotion);
+            // A pick restarts the unit into the Spectrum image whenever that image can take it.
+            signalView.setHandoff(ui::actionAvailable(ui::Action::OpenRawVision, snapshot));
             signalView.render(canvas, signalSnapshot, targetList, rawAvailable, launchNotice);
         } else if (batteryPage.active()) {
             canvas.setDaylight(daylight);

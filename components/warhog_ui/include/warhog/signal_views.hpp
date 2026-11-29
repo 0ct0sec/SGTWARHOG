@@ -16,6 +16,11 @@ public:
     void open();
     void openRaw();
     void setReducedMotion(bool enabled) { reducedMotion_ = enabled; }
+    // Whether a pick restarts the unit into the Spectrum image, where no survey runs.
+    // While it does, the list asks before it takes a pick. Set it before each render.
+    void setHandoff(bool available) { handoff_ = available; }
+    // A question is up over the list or a plot. It takes every tap until it is answered.
+    bool asking() const { return question_.active(); }
     bool active() const { return view_ != View::Closed; }
     bool wantsTargets() const { return view_ == View::Targets; }
     // rawAvailable puts the way into the Spectrum image's Vision beside a plot drawn here.
@@ -30,7 +35,8 @@ public:
                    const signal::BeaconSnapshot* network = nullptr);
     RawAction touchRaw(int x, int y);
     uint16_t takeRawChannel();
-    // A target tap returns the identity from the last rendered list.
+    // A target tap returns the identity from the last rendered list. One that would leave
+    // Wardrive returns it only once the question it raises has been answered with a yes.
     bool touch(int x, int y, Bssid& selected);
     void selectionResult(bool accepted);
 
@@ -43,9 +49,14 @@ private:
     // Which of the two readings is plotted, and whether the last page drawn offered the choice.
     bool plotNetwork_ = true, bothShown_ = false;
     uint16_t shownChannel_ = 0, requestedChannel_ = 0;
+    // The question before a network goes to the Spectrum image, the network it is about
+    // and whether it was raised from SPECTRUM VISION beside a plot or from a row.
+    Modal question_;
+    ScanObservation asked_{}, plotted_{};
+    bool askedFromPlot_ = false, handoff_ = false;
     uint32_t candidateEpoch_ = 0;
     uint64_t candidateSinceMs_ = 0, candidateLastMs_ = 0;
-    std::array<Bssid, PageSize> shown_{};
+    std::array<ScanObservation, PageSize> shown_{};
     // The order the list is shown in, strongest first, and where each of its networks
     // stands in the list last drawn. The whole of it is put in order when the list opens
     // and each time a page is turned. Between those a network heard for the first time
@@ -61,6 +72,8 @@ private:
                      const char* notice);
     void updatePosture(const signal::DirectionPlot& plot);
     void choosePlot(View chosen);
+    void ask(const ScanObservation& network, bool fromPlot);
+    bool canHandOff() const;
 };
 
 } // namespace warhog::ui

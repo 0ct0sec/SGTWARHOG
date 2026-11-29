@@ -113,6 +113,17 @@ static void visionPreview(const std::filesystem::path& dir, Canvas& c,
     tracker.snapshot(now, {}, snapshot);
     views.render(c, snapshot, tracker.targets(now));
     save("vision-targets");
+    {
+        // With the Spectrum image ready to take a pick, the list asks before the survey stops.
+        SignalViews asking;
+        SignalViews::Bssid unanswered{};
+        asking.open();
+        asking.setHandoff(true);
+        asking.render(c, snapshot, tracker.targets(now));
+        asking.touch(20, 60, unanswered);
+        asking.render(c, snapshot, tracker.targets(now));
+        save("ask-vision");
+    }
     // The list stands strongest first, so the network the plots follow is tapped where it stands.
     bool found = false;
     for (int row = 0; row < 4 && !found; ++row)

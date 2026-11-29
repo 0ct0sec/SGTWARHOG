@@ -637,6 +637,7 @@ void SignalViews::open() {
     candidate_ = View::Closed;
     expired_ = false;
     shownChannel_ = requestedChannel_ = 0;
+    question_.close();
 }
 
 void SignalViews::openRaw() {
@@ -737,7 +738,7 @@ void SignalViews::drawTargets(Canvas& c, const signal::Snapshot& s, const signal
         const unsigned index = slot_[page_ * PageSize + row];
         const auto& ap = list.rows[index];
         const int y = ListY + int(row) * RowStep;
-        shown_[row] = ap.bssid;
+        shown_[row] = ap;
         theme::drawControlSurface(c, 8, y, 304, RowHeight, true, false);
         if (s.hasTarget && ap.bssid == s.target.bssid) c.fillRect(10, y + 4, 3, RowHeight - 8, p.accent);
         theme::drawText(c, 16, y + 5, name(ap), 34, p.text);
@@ -772,8 +773,27 @@ void SignalViews::render(Canvas& c, const signal::Snapshot& s, const signal::Tar
     updatePosture(s);
     topRail(c, s, wantsTargets(), automatic_);
     shownChannel_ = !wantsTargets() && rawAvailable && s.hasTarget ? s.target.channel : 0;
+    if (shownChannel_) plotted_ = s.target;
     if (wantsTargets()) drawTargets(c, s, list, notice);
     else drawPlots(c, s, view_ == View::Rad, shownChannel_ != 0, notice, reducedMotion_);
+    // The list and the plot go on under the sheet: the survey runs until the answer.
+    question_.render(c, canHandOff());
+}
+
+void SignalViews::ask(const ScanObservation& network, bool fromPlot) {
+    asked_ = network;
+    askedFromPlot_ = fromPlot;
+    // The sheet names the network as its row does. The name is display data.
+    char subject[48];
+    const auto ssid = name(network);
+    std::snprintf(subject, sizeof(subject), "%.*s  CH%u", int(ssid.size()), ssid.data(),
+                  unsigned(network.channel));
+    question_.ask(questions::OpenVision, subject);
+}
+
+// The way to the Spectrum image can close while the sheet is up, as when an export starts.
+bool SignalViews::canHandOff() const {
+    return askedFromPlot_ ? shownChannel_ != 0 && shownChannel_ == asked_.channel : handoff_;
 }
 
 void SignalViews::renderRaw(Canvas& c, const signal::RawSnapshot& s, const char* captureError,
@@ -860,6 +880,15 @@ uint16_t SignalViews::takeRawChannel() {
 
 bool SignalViews::touch(int x, int y, Bssid& selected) {
     if (!active() || x < 0 || x >= Width || y < 0 || y >= Height) return false;
+    if (question_.active()) {
+        if (question_.touch(x, y, canHandOff()) != Modal::Answer::Proceed) return false;
+        if (askedFromPlot_) {
+            requestedChannel_ = asked_.channel;
+            return false;
+        }
+        selected = asked_.bssid;
+        return true;
+    }
     if (wantsTargets()) {
         if (y >= Footer) {
             const unsigned stood = page_;
@@ -872,14 +901,26 @@ bool SignalViews::touch(int x, int y, Bssid& selected) {
             if (page_ != stood) sortDue_ = true;
         } else if (x >= 8 && x < 312 && y >= ListY && (y - ListY) % RowStep < RowHeight) {
             const unsigned row = unsigned(y - ListY) / RowStep;
-            if (row < rows_) { selected = shown_[row]; return true; }
+            if (row < rows_) {
+                // A pick the Spectrum image takes ends the survey until RECON is tapped
+                // there. The instrument does not tune channel 14, so a network on it is
+                // plotted here with the survey running.
+                if (handoff_ && shown_[row].channel != 14) {
+                    ask(shown_[row], false);
+                    return false;
+                }
+                selected = shown_[row].bssid;
+                return true;
+            }
         }
     } else if (y >= Footer) {
         if (x < RailSource) view_ = View::Closed;
         else if (x < RailThru) { view_ = View::Targets; rows_ = 0; sortDue_ = true; }
         else choosePlot(x < RailRad ? View::Thru : View::Rad);
-    } else if (x >= RawX && x < RawX + RawW && y >= RawY && y < RawY + RawH)
-        requestedChannel_ = shownChannel_;
+    } else if (x >= RawX && x < RawX + RawW && y >= RawY && y < RawY + RawH) {
+        // The button is drawn only while the Spectrum image can take the plot.
+        if (shownChannel_) ask(plotted_, true);
+    }
     return false;
 }
 } // namespace warhog::ui

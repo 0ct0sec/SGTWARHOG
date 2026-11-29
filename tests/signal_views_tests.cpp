@@ -5,6 +5,8 @@
 #include <array>
 #include <cassert>
 #include <cstdio>
+#include <initializer_list>
+#include <utility>
 
 using namespace warhog;
 using namespace warhog::ui;
@@ -102,8 +104,11 @@ void check(bool daylight) {
         theme::drawButton(reference, 210, 20, 102, 27, "SPECTRUM VISION", true, false, true);
         assert(!equalArea(a, right, 210, 20, 102, 27) && equalArea(a, b, 210, 20, 102, 27));
     }
+    // The way there leaves Wardrive, so the button asks first. leavingWardrive follows the sheet.
     views.touch(251, 31, requested);
-    assert(views.takeRawChannel() == s.target.channel && views.takeRawChannel() == 0);
+    assert(views.asking() && views.takeRawChannel() == 0);
+    views.touch(240, 215, requested);
+    assert(!views.asking() && views.takeRawChannel() == s.target.channel && views.takeRawChannel() == 0);
     s.sectors[1].count = 0;
     s.cellCount = 0;
     views.render(c, s, list);
@@ -880,8 +885,165 @@ void listOrder() {
     assert(frame.front() == 0 && frame.back() == 0);
 }
 
+// A pick the Spectrum image takes restarts the unit, and no survey runs there. The list
+// asks first, on the shared question sheet, and so does SPECTRUM VISION beside a plot.
+void leavingWardrive(bool daylight) {
+    SignalViews views;
+    SignalViews::Bssid picked{};
+    const SignalViews::Bssid none{};
+    signal::Snapshot s;
+    auto list = targets();
+    std::snprintf(list.rows[0].ssid.data(), list.rows[0].ssid.size(), "COFFEE_AND_POOR_DECISIONS");
+    list.rows[1].ssid = {};
+    list.rows[2].channel = 14;
+    Frame a{}, b{};
+    a.front() = a.back() = b.front() = b.back() = 0xBEEF;
+    Canvas c(a.data() + 1), under(b.data() + 1);
+    c.setDaylight(daylight);
+    under.setDaylight(daylight);
+    const auto& p = c.palette();
+    const auto rowY = [](int row) { return 60 + row * 35; };
+    constexpr int KeepX = 40, ProceedX = 240, AnswerY = 215;
+    // A second list in the same state, and the sheet as the shared component draws it.
+    const auto expectSheet = [&](const char* subject, bool canProceed = true) {
+        SignalViews same;
+        same.open();
+        same.render(under, s, list);
+        Modal sheet;
+        sheet.ask(questions::OpenVision, subject);
+        sheet.render(under, canProceed);
+        return a == b;
+    };
+
+    views.open();
+    // With no way to the Spectrum image a pick is plotted here, and nothing is asked.
+    views.render(c, s, list);
+    assert(views.touch(12, rowY(0), picked) && picked == list.rows[0].bssid && !views.asking());
+    views.open();
+    views.setHandoff(true);
+    views.render(c, s, list);
+    const auto plain = a;
+    picked = none;
+    assert(!views.touch(12, rowY(0), picked) && views.asking() && picked == none);
+    // The frame is the list as it stands under the sheet, which names the network.
+    views.render(c, s, list);
+    assert(a != plain && expectSheet("COFFEE_AND_POOR_DECISIONS  CH1"));
+    // Nothing under the sheet answers: not the row again, another row, or the rail.
+    for (auto [x, y] : std::initializer_list<std::pair<int, int>>{
+             {12, rowY(0)}, {12, rowY(1)}, {30, 238}, {160, 238}, {280, 238}, {160, 215}}) {
+        assert(!views.touch(x, y, picked) && views.asking() && views.wantsTargets() && picked == none);
+    }
+    // The filled answer changes nothing.
+    assert(!views.touch(KeepX, AnswerY, picked) && !views.asking() && views.wantsTargets() && picked == none);
+    views.render(c, s, list);
+    assert(a == plain);
+    // The outlined one hands over the network that was tapped, once.
+    assert(!views.touch(12, rowY(0), picked) && views.asking());
+    assert(views.touch(ProceedX, AnswerY, picked) && picked == list.rows[0].bssid && !views.asking());
+
+    // The survey goes on under the sheet, and a network heard for the first time can take
+    // the row that was tapped. The question stays about the network that was tapped.
+    views.open();
+    views.render(c, s, list);
+    assert(!views.touch(12, rowY(0), picked) && views.asking());
+    auto moved = list;
+    auto& louder = moved.rows[moved.count];
+    louder = list.rows[5];
+    louder.bssid[5] = 0x77;
+    louder.rssi = -10;
+    moved.agesMs[moved.count++] = 0;
+    views.render(c, s, moved);
+    picked = none;
+    assert(views.touch(ProceedX, AnswerY, picked) && picked == list.rows[0].bssid);
+    // With the sheet gone the same row is the newcomer's.
+    views.setHandoff(false);
+    views.render(c, s, moved);
+    assert(views.touch(12, rowY(0), picked) && picked == louder.bssid);
+    views.setHandoff(true);
+
+    // A hidden network is named as its row names it.
+    views.open();
+    views.render(c, s, list);
+    assert(!views.touch(12, rowY(1), picked) && views.asking());
+    views.render(c, s, list);
+    assert(expectSheet("<hidden>  CH2"));
+    assert(!views.touch(KeepX, AnswerY, picked));
+
+    // The instrument does not tune channel 14. That pick stays in Wardrive and is not asked.
+    views.render(c, s, list);
+    assert(views.touch(12, rowY(2), picked) && picked == list.rows[2].bssid && !views.asking());
+
+    // The way there can close while the sheet is up, as when an export starts by itself.
+    // The answer waits for it.
+    views.open();
+    views.render(c, s, list);
+    assert(!views.touch(12, rowY(0), picked) && views.asking());
+    views.setHandoff(false);
+    views.render(c, s, list);
+    assert(expectSheet("COFFEE_AND_POOR_DECISIONS  CH1", false));
+    assert(c.readPixel(164 + 4, 196 + 20) == p.background);
+    picked = none;
+    assert(!views.touch(ProceedX, AnswerY, picked) && views.asking() && picked == none);
+    views.setHandoff(true);
+    views.render(c, s, list);
+    assert(c.readPixel(164 + 4, 196 + 20) == p.panel);
+    assert(views.touch(ProceedX, AnswerY, picked) && picked == list.rows[0].bssid);
+
+    // Opening the list again withdraws a question left standing.
+    views.render(c, s, list);
+    assert(!views.touch(12, rowY(0), picked) && views.asking());
+    views.open();
+    assert(!views.asking());
+
+    // SPECTRUM VISION beside a plot drawn here goes the same way and asks the same thing.
+    views.setHandoff(false);
+    views.render(c, s, list);
+    assert(views.touch(12, rowY(0), picked));
+    views.selectionResult(true);
+    s.hasTarget = true;
+    s.target = list.rows[0];
+    views.render(c, s, list, true);
+    const auto plot = a;
+    views.touch(251, 31, picked);
+    assert(views.asking() && views.takeRawChannel() == 0);
+    views.render(c, s, list, true);
+    {
+        b = plot;
+        Modal sheet;
+        sheet.ask(questions::OpenVision, "COFFEE_AND_POOR_DECISIONS  CH1");
+        sheet.render(under);
+        assert(a == b && a != plot);
+    }
+    // The rail under the sheet neither closes the plot nor changes it.
+    for (int x : {30, 100, 200, 280}) {
+        views.touch(x, 238, picked);
+        assert(views.asking() && views.active() && !views.wantsTargets());
+    }
+    views.touch(KeepX, AnswerY, picked);
+    assert(!views.asking() && views.takeRawChannel() == 0);
+    views.render(c, s, list, true);
+    assert(a == plot);
+    // The button goes while the Spectrum image cannot take the plot, and the answer with it.
+    views.touch(251, 31, picked);
+    assert(views.asking());
+    views.render(c, s, list, false);
+    assert(c.readPixel(164 + 4, 196 + 20) == p.background);
+    views.touch(ProceedX, AnswerY, picked);
+    assert(views.asking() && views.takeRawChannel() == 0);
+    views.render(c, s, list, true);
+    views.touch(ProceedX, AnswerY, picked);
+    assert(!views.asking() && views.takeRawChannel() == list.rows[0].channel && views.takeRawChannel() == 0);
+    // No button, no question.
+    views.render(c, s, list, false);
+    views.touch(251, 31, picked);
+    assert(!views.asking() && views.takeRawChannel() == 0);
+    assert(a.front() == 0xBEEF && a.back() == 0xBEEF && b.front() == 0xBEEF && b.back() == 0xBEEF);
+}
+
 int main() {
     listOrder();
+    leavingWardrive(false);
+    leavingWardrive(true);
     check(false);
     check(true);
     plotRail(false);
