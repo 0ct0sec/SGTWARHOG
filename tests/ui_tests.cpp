@@ -103,7 +103,7 @@ static void checkCommsWifiProfile() {
             ui.render(canvas, model, 0);
             reference.clear();
             theme::drawLabel(reference, 98, ssid ? 54 : 59, status, colors.text);
-            if (ssid) reference.text(98, 71, ssid, colors.secondary);
+            if (ssid) reference.text(98, 70, ssid, colors.secondary);
             sameRegion(frame, expected, 96, 52, 216, 28);
         };
         model.wifiConfigured = true;

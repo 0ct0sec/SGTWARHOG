@@ -379,7 +379,7 @@ void commsRow(Canvas& c, int y, const char* title, const char* value, const uint
     }
     c.text(32, y+11, title, colors.secondary);
     drawLabel(c, 98, y + (detail.empty() ? 7 : 2), value, colors.text);
-    if (!detail.empty()) drawText(c, 98, y+19, detail, 32, colors.secondary);
+    if (!detail.empty()) drawText(c, 98, y+18, detail, 32, colors.secondary);
     c.fillRect(96, y+28, 216, 1, colors.edge);
 }
 void settings(Canvas& c, const Model& m) {
