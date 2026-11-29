@@ -387,6 +387,22 @@ void inspectFrozenWaterfall() {
         s.ingest(f);
     }
     s.touch(195, 226); // Freeze the ring after wraparound.
+    for (bool daylight : {false, true}) {
+        const auto& p = daylight ? ui::Daylight : ui::Classic;
+        const auto newest = render(s, daylight);
+        expectMeasurement(newest, "PEAK", "2412.859", "-8.7", p);
+        expectLabel(newest, 8, 177, "LATEST  AGC G39", p.secondary, p.background);
+        s.touch(275, 192); // NEWER is disabled on the latest burst.
+        assert(render(s, daylight) == newest);
+        s.touch(195, 192); // Step directly from the automatic peak readout.
+        const auto previous = render(s, daylight);
+        expectMeasurement(previous, "PEAK", "2412.781", "-8.7", p);
+        expectLabel(previous, 8, 177, "1 BURST AGO  AGC G38", p.secondary, p.background);
+        expectLabel(previous, 133, 39, "CLIP", p.onAccent, p.accent);
+        assert(pixelAt(previous, 294, 115) == p.text);
+        s.touch(275, 192);
+        assert(render(s, daylight) == newest);
+    }
     s.touch(37 + 138, 115); // Pick the spike one burst before the newest.
     const auto& p = ui::Classic;
     const auto earlier = render(s);
@@ -484,6 +500,14 @@ void singleShot() {
     expectLabel(hit, 44, 39, "TRIGGERED", p.onAccent, p.accent);
     expectMeasurement(hit, "PEAK", "2415.281", "-60.0", p);
     s.ingest(signal(80, 33));
+    assert(render(s) == hit);
+    s.touch(195, 192); // Step back from the trigger hit in automatic peak mode.
+    s.touch(195, 192); // This captured burst had no measurable peak.
+    const auto quiet = render(s);
+    expectEmpty(quiet, "NO MEASURABLE PEAK", p);
+    expectLabel(quiet, 8, 177, "2 BURSTS AGO", p.secondary);
+    s.touch(275, 192);
+    s.touch(275, 192);
     assert(render(s) == hit);
     s.touch(170, 115);
     expectLabel(render(s), 8, 177, "1 BURST AGO", p.secondary);

@@ -175,7 +175,7 @@ void SpectrumUi::setStatus(const char* error) {
 void SpectrumUi::resetCapture() {
     next_ = rows_ = 0;
     marker_ = -1;
-    markerAge_ = 0;
+    historyAge_ = 0;
     capture_ = Capture::Live;
     gapPending_ = false;
 }
@@ -237,7 +237,7 @@ void SpectrumUi::ingest(const spectrum::Frame& frame) {
     if (triggerArmed() && frame.hasPeak && frame.peakDbfs >= triggerDbfs_) {
         capture_ = Capture::Triggered;
         marker_ = -1;
-        markerAge_ = 0;
+        historyAge_ = 0;
         markGap();
     }
 }
@@ -261,7 +261,7 @@ void SpectrumUi::drawTrace(Canvas& c) const {
     c.fillRect(X, TraceTop, spectrum::Columns, h + 1, lerp565(p.background, p.panel, 4));
     std::array<uint8_t, spectrum::Columns> ridge;
     if (rows_) {
-        const auto& frame = row(markerAge_);
+        const auto& frame = row(historyAge_);
         for (int i = 0; i < spectrum::Columns; ++i)
             ridge[i] = TraceBottom - level(frame.dbfs[i], h);
         fillSpectrum(c, ridge, X, TraceTop, TraceBottom);
@@ -272,7 +272,7 @@ void SpectrumUi::drawTrace(Canvas& c) const {
         for (int x = X; x < LastX; x += 6) c.drawLine(x, y, x + 2, y, p.muted);
     }
     if (rows_) {
-        const auto& frame = row(markerAge_);
+        const auto& frame = row(historyAge_);
         if (hold_) {
             int previous = TraceBottom - level(maximum_[0], h);
             for (int i = 1; i < spectrum::Columns; ++i) {
@@ -315,13 +315,11 @@ void SpectrumUi::drawTrace(Canvas& c) const {
     if (marker_ >= 0 && rows_) {
         for (int y = TraceTop; y < WaterY + Depth; y += 4)
             c.drawPixel(X + marker_, y, p.text);
-        c.drawRect(X + marker_ - 2, TraceBottom - level(row(markerAge_).dbfs[marker_], h) - 2, 5, 5, p.text);
-        if (frozen()) {
-            const int selectedY = WaterY + markerAge_;
-            c.drawRect(X + marker_ - 2, selectedY - 2, 5, 5, p.text);
-            c.drawLine(LastX + 2, selectedY, LastX + 6, selectedY, p.text);
-        }
+        c.drawRect(X + marker_ - 2, TraceBottom - level(row(historyAge_).dbfs[marker_], h) - 2, 5, 5, p.text);
+        if (frozen()) c.drawRect(X + marker_ - 2, WaterY + historyAge_ - 2, 5, 5, p.text);
     }
+    if (frozen() && rows_)
+        c.fillRect(LastX + 2, WaterY + historyAge_, 5, 1, p.text);
     axis(c, X, spectrum::Columns - 1, settings_.centerMHz, settings_.rateMHz);
 }
 
@@ -397,7 +395,7 @@ void SpectrumUi::drawHistory(Canvas& c) const {
 void SpectrumUi::drawReadouts(Canvas& c) const {
     char label[64];
     const auto& p = c.palette();
-    const auto& frame = row(markerAge_);
+    const auto& frame = row(historyAge_);
     readoutSurface(c);
     if (!rows_) {
         const char* empty = "WAITING FOR FIRST I/Q BURST";
@@ -420,11 +418,11 @@ void SpectrumUi::drawReadouts(Canvas& c) const {
 
     const char* mode = settings_.autoGain ? "AGC" : "FIX";
     // Stepping through a frozen history: the readouts keep to the left of the two steps.
-    const bool browse = rows_ && frozen() && !iso_ && marker_ >= 0;
+    const bool browse = rows_ && frozen() && !iso_;
     if (browse) {
         char age[20] = "LATEST";
-        if (markerAge_)
-            std::snprintf(age, sizeof(age), "%d BURST%s AGO", markerAge_, markerAge_ == 1 ? "" : "S");
+        if (historyAge_)
+            std::snprintf(age, sizeof(age), "%d BURST%s AGO", historyAge_, historyAge_ == 1 ? "" : "S");
         std::snprintf(label, sizeof(label), "%s  %s G%u%s", age, mode, unsigned(frame.gainIndex),
                       frame.gainChanged ? " VAR" : "");
         c.text(theme::Margin, 177, label, p.secondary);
@@ -432,11 +430,14 @@ void SpectrumUi::drawReadouts(Canvas& c) const {
             theme::drawMessage(c, StatusY, error_);
             return;
         }
-        std::snprintf(label, sizeof(label), "MED %.1f  %+.0f dB VS MED",
-                      double(frame.medianDbfs), double(frame.dbfs[marker_]) - frame.medianDbfs);
+        if (marker_ >= 0 || frame.hasPeak) {
+            const double levelDbfs = marker_ >= 0 ? frame.dbfs[marker_] : frame.peakDbfs;
+            std::snprintf(label, sizeof(label), "MED %.1f  %+.0f dB VS MED",
+                          double(frame.medianDbfs), levelDbfs - frame.medianDbfs);
+        } else std::snprintf(label, sizeof(label), "MED %.1f dBFS", double(frame.medianDbfs));
         c.text(theme::Margin, 187, label, p.secondary);
-        button(c, OlderX, BrowseY, NewerX - OlderX, FootY - BrowseY, "OLDER", false, markerAge_ + 1 < rows_);
-        button(c, NewerX, BrowseY, Width - NewerX, FootY - BrowseY, "NEWER", false, markerAge_ > 0);
+        button(c, OlderX, BrowseY, NewerX - OlderX, FootY - BrowseY, "OLDER", false, historyAge_ + 1 < rows_);
+        button(c, NewerX, BrowseY, Width - NewerX, FootY - BrowseY, "NEWER", false, historyAge_ > 0);
         return;
     }
     if (marker_ >= 0 && rows_) {
@@ -611,7 +612,7 @@ void SpectrumUi::render(Canvas& c) const {
     else if (triggerArmed()) theme::drawBadge(c, 76, 37, "ARMED");
     else if (error_[0]) c.text(44, 39, rows_ ? "LAST BURST" : "RX STATUS", p.accent);
     else c.text(44, 39, rows_ ? "LIVE BURSTS" : "WAITING", p.secondary);
-    if (rows_ && row(markerAge_).clipped) theme::drawBadge(c, 159, 37, "CLIP");
+    if (rows_ && row(historyAge_).clipped) theme::drawBadge(c, 159, 37, "CLIP");
     if (hold_) c.text(174, 39, "MAX", p.secondary);
     if (triggerDbfs_) {
         std::snprintf(label, sizeof(label), "TRIG %d dBFS", triggerDbfs_);
@@ -654,17 +655,17 @@ SpectrumAction SpectrumUi::touch(int x, int y) {
         if (y >= FootY) {
             switch (int(std::upper_bound(std::begin(Tool), std::end(Tool), x) - std::begin(Tool)) - 1) {
             case 0: setup_ = true; break;
-            case 1: iso_ = !iso_; markerAge_ = 0; break;
+            case 1: iso_ = !iso_; historyAge_ = 0; break;
             case 2:
                 capture_ = frozen() ? Capture::Live : Capture::Frozen;
-                markerAge_ = 0;
+                historyAge_ = 0;
                 if (frozen()) markGap();
                 break;
             case 3:
                 if (triggerDbfs_ && x >= ArmX) {
                     if (!rows_) break; // Wait for the receiver to deliver its first valid burst.
                     capture_ = triggerArmed() ? Capture::Live : Capture::Armed;
-                    markerAge_ = 0;
+                    historyAge_ = 0;
                     marker_ = -1;
                     break;
                 }
@@ -684,17 +685,17 @@ SpectrumAction SpectrumUi::touch(int x, int y) {
                 if (y >= WaterY) {
                     const int age = y - WaterY;
                     if (age >= rows_) return SpectrumAction::None;
-                    if (frozen()) markerAge_ = age;
+                    if (frozen()) historyAge_ = age;
                 } else if (y > TraceBottom) return SpectrumAction::None;
                 marker_ = x - X;
             }
-        } else if (rows_ && frozen() && !iso_ && marker_ >= 0 && !error_[0] &&
+        } else if (rows_ && frozen() && !iso_ && !error_[0] &&
                    y >= BrowseY && x >= OlderX) {
-            markerAge_ = std::clamp(markerAge_ + (x < NewerX ? 1 : -1), 0, rows_ - 1);
+            historyAge_ = std::clamp(historyAge_ + (x < NewerX ? 1 : -1), 0, rows_ - 1);
         } else if (rows_ && marker_ >= 0 && x >= AutoPeakX && x < AutoPeakX + AutoPeakWidth &&
                    y >= AutoPeakY && y < AutoPeakY + AutoPeakHeight) {
             marker_ = -1;
-            markerAge_ = 0;
+            historyAge_ = 0;
         }
         return SpectrumAction::None;
     }

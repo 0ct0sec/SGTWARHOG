@@ -50,7 +50,7 @@ private:
     std::array<spectrum::Frame, Depth> history_{};
     std::array<bool, Depth> gapBefore_{};
     std::array<int8_t, spectrum::Columns> maximum_{};
-    int next_ = 0, rows_ = 0, marker_ = -1, markerAge_ = 0;
+    int next_ = 0, rows_ = 0, marker_ = -1, historyAge_ = 0;
     int floorDb_ = -90, stepMHz_ = 5, gainMax_ = 0;
     int lastLowMHz_ = 2412, lastHighMHz_ = 5180;
     enum class Capture { Live, Frozen, Armed, Triggered };
