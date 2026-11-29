@@ -1,0 +1,126 @@
+#include "warhog/beacon_vision.hpp"
+#include <cassert>
+#include <cstdio>
+
+using namespace warhog;
+
+namespace {
+signal::Pose pose(uint64_t ms, float yaw = 0, float incline = 10, unsigned epoch = 1) {
+    return {true, epoch, yaw, incline, ms};
+}
+ScanObservation network(uint8_t id, uint16_t channel) {
+    ScanObservation ap;
+    ap.bssid = {0x02, 0x01, 0x02, 0x03, 0x04, id};
+    std::snprintf(ap.ssid.data(), ap.ssid.size(), "NET %u", unsigned(id));
+    ap.channel = channel;
+    ap.rssi = -70;
+    ap.auth = Auth::Wpa2;
+    return ap;
+}
+} // namespace
+
+int main() {
+    static signal::BeaconTracker beacons;
+    static signal::BeaconSnapshot s; // As firmware holds it: off the stack and filled in place.
+
+    // Nothing is taken until a network is watched, and an observation that is not valid
+    // watches nothing.
+    assert(!beacons.ingest(-60, 100, pose(100)));
+    beacons.snapshot(100, pose(100), s);
+    assert(!s.watching && !s.heard && !s.cellCount);
+    beacons.watch({});
+    assert(!beacons.ingest(-60, 100, pose(100)));
+    beacons.snapshot(100, pose(100), s);
+    assert(!s.watching);
+
+    // A watched network has not been heard here until its first beacon arrives. The level
+    // it was picked at belongs to the survey and is not shown as a reading.
+    const auto ap = network(7, 44);
+    beacons.watch(ap);
+    beacons.snapshot(1000, pose(1000), s);
+    assert(s.watching && !s.heard && !s.fresh && s.network.bssid == ap.bssid && s.network.channel == 44);
+    assert(s.levelDbm == -127 && !s.perSecond && !s.sampleCount);
+
+    assert(beacons.ingest(-60, 1000, pose(1000)));
+    beacons.snapshot(1000, pose(1000), s);
+    assert(s.heard && s.fresh && s.levelDbm == -60 && s.ageMs == 0 && s.perSecond == 1);
+    assert(s.sampleCount == 1 && s.cellCount == 1 && s.cells[0].peakDb == -60);
+    // Each beacon once: the same time again, or an earlier one, is turned away.
+    assert(!beacons.ingest(-40, 1000, pose(1000)) && !beacons.ingest(-40, 999, pose(999)));
+    // The bounds of a survey observation. A level above zero is not a reading.
+    assert(!beacons.ingest(1, 1050, pose(1050)) && !beacons.ingest(-128, 1050, pose(1050)));
+    beacons.snapshot(1050, pose(1050), s);
+    assert(s.levelDbm == -60 && s.sampleCount == 1);
+    // A beacon dated after the frame being drawn is not shown in it.
+    beacons.snapshot(999, pose(999), s);
+    assert(s.watching && !s.heard);
+
+    // Beacons 102 ms apart. Every one enters the field, and the level is their mean over
+    // the last second. The sector ring takes one in 120 ms, so every other one.
+    for (unsigned i = 1; i <= 9; ++i) {
+        const uint64_t ms = 1000 + i * 102;
+        assert(beacons.ingest(i % 2 ? -64 : -60, ms, pose(ms, 0, 10 + 5 * i)));
+    }
+    beacons.snapshot(1918, pose(1918), s);
+    assert(s.cellCount == 10 && s.sampleCount == 5);
+    assert(s.levelDbm == -62 && s.perSecond == 5 && s.fresh && s.ageMs == 0);
+    // The rate is counted over two seconds, so it stands still between beacons.
+    for (unsigned i = 10; i <= 29; ++i) {
+        const uint64_t ms = 1000 + i * 102;
+        assert(beacons.ingest(-70, ms, pose(ms, 40)));
+    }
+    beacons.snapshot(3958, pose(3958), s);
+    assert(s.perSecond == 10 && s.levelDbm == -70);
+    beacons.snapshot(4050, pose(4050), s);
+    assert(s.perSecond == 10 && s.fresh && s.ageMs == 92);
+
+    // The newest beacon holds its level once the last second is empty. The rate still
+    // counts the ten of the last two seconds, and is nothing a second after that.
+    assert(beacons.ingest(-55, 4060, pose(4060, 40)));
+    beacons.snapshot(5060, pose(5060), s);
+    assert(s.fresh && s.levelDbm == -55 && s.perSecond == 5);
+    beacons.snapshot(5061, pose(5061), s);
+    assert(s.heard && !s.fresh && s.levelDbm == -55 && s.ageMs == 1001 && s.perSecond == 5);
+    beacons.snapshot(6061, pose(6061), s);
+    assert(s.heard && !s.fresh && s.levelDbm == -55 && !s.perSecond);
+
+    // A beacon with no bracketed pose keeps the level and the rate live and adds no direction.
+    const auto cells = s.cellCount;
+    assert(beacons.ingest(-58, 7000, {}));
+    beacons.snapshot(7000, pose(7000, 40), s);
+    assert(s.fresh && s.levelDbm == -58 && s.perSecond == 1 && s.cellCount == cells);
+    // Without a live pose the field cannot be read back. The level stands.
+    beacons.snapshot(7000, {}, s);
+    assert(!s.poseFresh && !s.cellCount && s.fresh && s.levelDbm == -58);
+
+    // After sleep the readings go and the watch stays.
+    beacons.reset();
+    beacons.snapshot(7100, pose(7100), s);
+    assert(s.watching && !s.heard && !s.cellCount && s.network.bssid == ap.bssid);
+    // The same clock value is a new beacon after a reset.
+    assert(beacons.ingest(-61, 7000, pose(7000)));
+
+    // A turn past the network locks on the sector it was strongest in, by the rules the
+    // other sweeps use.
+    beacons.reset();
+    for (unsigned i = 0; i < 6; ++i) {
+        constexpr float headings[] = {0, 5, 35, 65, 95, 120};
+        const uint64_t ms = 40000 + i * 500;
+        assert(beacons.ingest(i < 2 ? -48 : -66, ms, pose(ms, headings[i])));
+    }
+    beacons.snapshot(42500, pose(42500), s);
+    assert(s.locked && s.bestSector == 0 && s.sampleCount == 6 && s.coverageDeg == 120);
+    assert(s.sectors[0].peakDb == -48);
+    beacons.snapshot(74000, pose(74000), s);
+    assert(!s.locked && s.cellCount == 6); // The field outlives the 30-second ring.
+    // A new IMU reference cannot be compared with the old one.
+    beacons.resetDirection();
+    beacons.snapshot(74000, pose(74000), s);
+    assert(!s.cellCount && s.heard);
+
+    // Another network starts from nothing.
+    const auto other = network(9, 1);
+    beacons.watch(other);
+    beacons.snapshot(74100, pose(74100), s);
+    assert(s.watching && !s.heard && s.network.bssid == other.bssid && s.network.channel == 1);
+}
