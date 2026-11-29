@@ -13,13 +13,19 @@ namespace {
 // The linker places the IDF custom descriptor immediately after esp_app_desc.
 // Its address field lets images refuse a handoff if their RTC layouts differ.
 // The loader preserves RTC noinit across esp_restart().
-RTC_NOINIT_ATTR volatile uint32_t cookie;
+// The gyro offset shares the cookie's record, so the capability check below covers both.
+struct Carried {
+    uint32_t cookie, gyroSeal;
+    float gyroBias[3];
+};
+RTC_NOINIT_ATTR volatile Carried carried;
+volatile uint32_t& cookie = carried.cookie;
 struct Capability {
     char version[8];
     volatile uint32_t* cookieAddress;
 };
 const Capability capability __attribute__((used, retain, section(".rodata_custom_desc"))) = {
-    {'W', 'H', 'I', 'Q', '0', '0', '0', '1'}, &cookie
+    {'W', 'H', 'I', 'Q', '0', '0', '0', '1'}, &carried.cookie
 };
 constexpr size_t DescriptorOffset = sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t)
                                   + sizeof(esp_app_desc_t);
@@ -88,6 +94,29 @@ bool selectBoot(BootApp destination, const ScanObservation& target) {
     else clear(handle);
     nvs_close(handle);
     return ok;
+}
+
+namespace {
+uint32_t sealGyro(const float bias[3]) {
+    const auto crc = crc32(reinterpret_cast<const uint8_t*>(bias), 3 * sizeof(float));
+    return crc ? crc : 1;
+}
+} // namespace
+
+void keepGyroBias(const float degreesPerSecond[3]) {
+    for (unsigned i = 0; i < 3; ++i) carried.gyroBias[i] = degreesPerSecond[i];
+    carried.gyroSeal = sealGyro(degreesPerSecond);
+}
+
+bool takeGyroBias(float degreesPerSecond[3]) {
+    const uint32_t seal = carried.gyroSeal;
+    carried.gyroSeal = 0; // One restart only. A later one carries what that session measured.
+    float bias[3];
+    for (unsigned i = 0; i < 3; ++i) bias[i] = carried.gyroBias[i];
+    // Power-on leaves this memory undefined, and after a fault the board may have cooled.
+    if (!seal || esp_reset_reason() != ESP_RST_SW || sealGyro(bias) != seal) return false;
+    for (unsigned i = 0; i < 3; ++i) degreesPerSecond[i] = bias[i];
+    return true;
 }
 
 bool take(BootApp running, ScanObservation& target) {

@@ -1,6 +1,7 @@
 #include "network.hpp"
 #include "analyser_boot.hpp"
 #include "battery_monitor.hpp"
+#include "pose_sampler.hpp"
 #include "screen_input.hpp"
 #include "storage.hpp"
 #include "vision_session.hpp"
@@ -37,6 +38,7 @@ QueueHandle_t commands;
 TaskHandle_t uiTaskHandle, surveyTaskHandle; // Written once by app_main for the health report.
 ui::Model model;
 VisionSession vision; // Protected by modelMutex. Radio observations are available even without SD.
+PoseSampler poseSampler; // Feeds vision under modelMutex from its own task.
 ScanObservation rawRequest; // Protected by modelMutex, for the reserved OpenRawVision command.
 ScanObservation priorVisionTarget; // Initialized before starting the display task.
 bool reopenVision = false;
@@ -237,6 +239,17 @@ void publishGpsLink(ui::GpsLink state) {
     Lock l(modelMutex);
     model.gpsLink = state;
 }
+void feedVision(const signal::Pose& pose, void*) {
+    Lock l(modelMutex);
+    vision.sample(pose);
+}
+// The other image takes over the IMU. Hand it the gyro offset this session measured.
+void restartIntoOtherImage() {
+    float bias[3];
+    if (poseSampler.bias(bias)) iqhandoff::keepGyroBias(bias);
+    battery.beforeRestart();
+    esp_restart();
+}
 void gpsTask(void *) {
     uint8_t bytes[256];
     uint64_t lastUtc = UINT64_MAX;
@@ -265,7 +278,7 @@ void gpsTask(void *) {
             ESP_LOGI(Tag, "Health uptime=%" PRIu64 "s gps=%s ready=%d bytes=%" PRIu64
                      " valid=%" PRIu32 " rejected=%" PRIu32 " read_errors=%" PRIu32
                      " init_errors=%" PRIu32 " internal_free=%u internal_min=%u gps_stack_min_bytes=%u"
-                     " ui_stack_min_bytes=%u survey_stack_min_bytes=%u psram_free=%u",
+                     " ui_stack_min_bytes=%u survey_stack_min_bytes=%u pose_stack_min_bytes=%u psram_free=%u",
                      now / 1000, hardwareConfig.ddc ? "ddc" : "uart", int(transportReady), receivedBytes,
                      valid, rejected, readErrors, initErrors,
                      unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
@@ -273,7 +286,7 @@ void gpsTask(void *) {
                      unsigned(uxTaskGetStackHighWaterMark(nullptr)),
                      unsigned(uiTaskHandle ? uxTaskGetStackHighWaterMark(uiTaskHandle) : 0),
                      unsigned(surveyTaskHandle ? uxTaskGetStackHighWaterMark(surveyTaskHandle) : 0),
-                     unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
+                     poseSampler.stackFree(), unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
         }
         if (!transportReady) {
             transportReady = (hardwareConfig.ddc ? warhog_board_gps_ddc_init(0x42)
@@ -345,17 +358,15 @@ void uiTask(void *) {
     static signal::Snapshot signalSnapshot;
     static signal::TargetList targetList;
     uint64_t targetListAt = 0;
-    uint32_t poseEpoch = 0;
     bool poseRunning = false;
     HandsetMotion handsetMotion;
     auto stopPose = [&]() {
         if (!poseRunning) return;
-        {
-            Lock l(modelMutex);
-            vision.setPlotting(false);
-            vision.sample({});
-        }
-        poseRunning = warhog_board_stop_pose() != ESP_OK;
+        poseRunning = false;
+        poseSampler.run(false);
+        Lock l(modelMutex);
+        vision.setPlotting(false);
+        vision.sample({});
     };
     // A different life each boot.
     view.sarge().seed(esp_random());
@@ -567,9 +578,8 @@ void uiTask(void *) {
         }
         if (!signalView.active()) stopPose();
         if (signalView.active()) {
-            warhog_pose_t reading{};
             const auto readAt = nowMs();
-            const bool validPose = warhog_board_sample_pose(readAt, &reading) == ESP_OK && reading.valid;
+            poseSampler.run(true);
             poseRunning = true;
             {
                 Lock l(modelMutex);
@@ -578,13 +588,12 @@ void uiTask(void *) {
                     findPriorTarget = false;
                 }
                 vision.setPlotting(!signalView.wantsTargets());
-                if (validPose && !vision.pose.valid) ++poseEpoch;
-                vision.sample({validPose, poseEpoch, reading.yaw_deg, reading.incline_deg,
-                               validPose ? reading.sample_ms : readAt});
+                // The sampler task keeps vision.pose current, whatever this frame costs.
+                const auto& pose = vision.pose;
                 // Turning the handset is how a plot is worked. Without this the screen
                 // would sleep on its timer in the middle of a sweep and take the sweep with it.
-                if (handsetMotion.moved(validPose && !signalView.wantsTargets(), poseEpoch, reading.yaw_deg,
-                                        reading.incline_deg, readAt))
+                if (handsetMotion.moved(pose.valid && !signalView.wantsTargets(), pose.epoch, pose.yawDeg,
+                                        pose.pitchDeg, pose.ms))
                     input.keepAwake(readAt);
                 const auto shownAt = nowMs();
                 // A survey can replace a row between finger-down and release.
@@ -823,10 +832,8 @@ void surveyTask(void *) {
                 const auto *selected = vision.tracker.selected();
                 matches = selected && selected->bssid == requested.bssid && selected->channel == requested.channel;
             }
-            if (matches && iqhandoff::selectBoot(BootApp::Analyser, requested)) {
-                battery.beforeRestart();
-                esp_restart();
-            }
+            if (matches && iqhandoff::selectBoot(BootApp::Analyser, requested))
+                restartIntoOtherImage();
             status(matches ? "I/Q BOOT FAILED / RETRY" : "I/Q TARGET CHANGED / RETRY");
             break;
         }
@@ -835,10 +842,8 @@ void surveyTask(void *) {
                 status("CANNOT SAVE SURVEY PAUSE");
                 break;
             }
-            if (analyser && esp_ota_set_boot_partition(analyser) == ESP_OK) {
-                battery.beforeRestart();
-                esp_restart();
-            }
+            if (analyser && esp_ota_set_boot_partition(analyser) == ESP_OK)
+                restartIntoOtherImage();
             if (paused)
                 consumeSpectrumPause();
             status("ANALYSER IMAGE UNAVAILABLE");
@@ -1099,6 +1104,14 @@ extern "C" void app_main() {
         ESP_LOGE(Tag, "Board initialization failed");
         return;
     }
+    // The analyser may have measured the gyro's resting offset moments ago.
+    float gyroBias[3];
+    if (iqhandoff::takeGyroBias(gyroBias)) {
+        warhog_board_set_pose_bias(gyroBias);
+        poseSampler.seedBias(gyroBias);
+    }
+    if (!poseSampler.begin(feedVision))
+        ESP_LOGE(Tag, "Pose task allocation failed");
     battery.start(BatteryMode::Wardrive);
     std::string configError;
     if (!loadConfig(config, "/sdcard/warhog.json", configError)) {

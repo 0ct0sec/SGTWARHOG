@@ -11,4 +11,9 @@ bool available(BootApp destination);
 bool selectBoot(BootApp destination, const ScanObservation& target);
 // Consume exactly once at the start of either image, before board/radio init.
 bool take(BootApp running, ScanObservation& target);
+// The gyro's resting offset, measured flat and still once in a power session, rides with
+// every restart from one image into the other. Keep it just before restarting and take
+// it once at boot. Only a software restart delivers it.
+void keepGyroBias(const float degreesPerSecond[3]);
+bool takeGyroBias(float degreesPerSecond[3]);
 }

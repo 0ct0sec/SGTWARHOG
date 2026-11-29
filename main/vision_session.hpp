@@ -13,13 +13,13 @@ public:
     signal::Tracker tracker;
     signal::Pose pose;
 
+    // The IMU reference outlives a visit to the target list, so the pose is left as it is.
     void setPlotting(bool enabled) {
         if (enabled == plotting_) return;
         plotting_ = enabled;
         ++generation_;
         pending_ = collecting_ = false;
         tracker.resetDirection();
-        pose = {};
     }
 
     struct Focus {

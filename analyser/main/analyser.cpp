@@ -3,6 +3,7 @@
 #include "burst_pose.hpp"
 #include "battery_monitor.hpp"
 #include "c5_receiver.h"
+#include "pose_sampler.hpp"
 #include "screen_input.hpp"
 #include "warhog/boot_screen.hpp"
 #include "warhog/config.hpp"
@@ -29,8 +30,7 @@ struct RawCapture {
     signal::RawSnapshot displayed;
     ui::SignalViews views;
     signal::Pose pose{}, before{};
-    uint32_t epoch = 0;
-    uint64_t start = 0, end = 0, nextPose = 0;
+    uint64_t start = 0, end = 0;
     bool pending = false, primeGain = false;
     const char *error = nullptr;
 
@@ -38,7 +38,6 @@ struct RawCapture {
         tracker.reset(settings.centerMHz, settings.rateMHz);
         pending = false;
         pose = {};
-        nextPose = 0;
     }
     void open(const ui::SpectrumSettings& settings) {
         reset(settings);
@@ -50,15 +49,11 @@ struct RawCapture {
         tracker.ingest(frame, start + (end - start) / 2, burstPose(before, after, start, end));
         pending = false;
     }
-    void pollPose(uint64_t now, const spectrum::Frame& frame) {
-        if (now < nextPose) return;
-        nextPose = now + 30;
-        warhog_pose_t reading{};
-        const bool valid = warhog_board_sample_pose(now, &reading) == ESP_OK && reading.valid;
-        if (pose.valid && !valid) tracker.resetDirection();
-        if (valid && !pose.valid) ++epoch;
-        pose = {valid, epoch, reading.yaw_deg, reading.incline_deg, valid ? reading.sample_ms : now};
-        if (pending && (!valid || pose.ms >= end || now - end > 100)) submit(frame, pose);
+    // The sampler task's newest reading. A burst waits for the first one taken after it.
+    void takePose(const signal::Pose& reading, uint64_t now, const spectrum::Frame& frame) {
+        if (pose.valid && (!reading.valid || reading.epoch != pose.epoch)) tracker.resetDirection();
+        pose = reading;
+        if (pending && (!pose.valid || pose.ms >= end || now - end > 100)) submit(frame, pose);
     }
 };
 
@@ -158,7 +153,14 @@ extern "C" void app_main() {
     auto& raw = instrument.raw;
     bool rawMode = fromVision && screen.setInitialCenter(channelFrequency(entryTarget.channel));
     if (rawMode) raw.open(screen.settings());
-    bool stopImu = false;
+    // Recon may have measured the gyro's resting offset moments ago.
+    static PoseSampler poseSampler;
+    float gyroBias[3];
+    if (iqhandoff::takeGyroBias(gyroBias)) {
+        warhog_board_set_pose_bias(gyroBias);
+        poseSampler.seedBias(gyroBias);
+    }
+    if (!poseSampler.begin()) ESP_LOGE("spectrum", "Pose task allocation failed");
     Config preferences;
     std::string error;
     const bool configValid = !warhog_board_sd_ready() || loadConfig(preferences, "/sdcard/warhog.json", error);
@@ -201,6 +203,13 @@ extern "C" void app_main() {
     bool controlsVisible = false, blanked = false;
     static BatteryMonitor battery;
     battery.start(BatteryMode::Spectrum);
+    // Recon takes over the IMU. Hand it the gyro offset this session measured.
+    auto restartIntoRecon = [&] {
+        float bias[3];
+        if (poseSampler.bias(bias)) iqhandoff::keepGyroBias(bias);
+        battery.beforeRestart();
+        esp_restart();
+    };
     ui::BatteryPage batteryPage;
     int64_t nextCapture = 0;
     int64_t nextSweepPaintMs = 0;
@@ -225,13 +234,11 @@ extern "C" void app_main() {
                 if (fromVision && !iqhandoff::selectBoot(BootApp::Recon, entryTarget)) {
                     raw.error = "VISION RETURN FAILED / USE SPECTRUM";
                 } else if (returnArmed || armReturnToRecon()) {
-                    battery.beforeRestart();
-                    esp_restart();
+                    restartIntoRecon();
                 } else raw.error = "RECON BOOT FAILED";
             } else if (action == ui::RawAction::Spectrum) {
                 rawMode = false;
                 raw.pending = false;
-                stopImu = true;
                 configure = receiverReady;
                 screen.markGap();
             }
@@ -246,10 +253,7 @@ extern "C" void app_main() {
                 configure = receiverReady;
                 nextRawPaintMs = 0;
             } else if (action == ui::SpectrumAction::Exit) {
-                if (returnArmed || armReturnToRecon()) {
-                    battery.beforeRestart();
-                    esp_restart();
-                }
+                if (returnArmed || armReturnToRecon()) restartIntoRecon();
                 screen.setStatus("RECON BOOT FAILED");
             } else if (action == ui::SpectrumAction::Reconfigure && receiverReady) {
                 sweepRx = {};
@@ -257,12 +261,11 @@ extern "C" void app_main() {
             }
         }
         const bool sleeping = firstPlotShown && input.idle(now, preferences.screenTimeoutSeconds);
+        // The IMU runs for a Vision plot that is on screen and for nothing else.
+        poseSampler.run(rawMode && !sleeping);
         if (sleeping) {
             if (!blanked) {
-                if (rawMode) {
-                    raw.reset(screen.settings());
-                    stopImu = true;
-                }
+                if (rawMode) raw.reset(screen.settings());
                 if (!screen.triggerArmed()) screen.markGap();
                 controlsVisible = false;
                 // SLPIN can fail after the backlight has already gone dark.
@@ -271,16 +274,14 @@ extern "C" void app_main() {
             }
             // An armed one-shot keeps sampling with the panel off.
             if (rawMode || !screen.triggerArmed()) {
-                if (stopImu) stopImu = warhog_board_stop_pose() != ESP_OK;
                 vTaskDelay(pdMS_TO_TICKS(20));
                 continue;
             }
         } else {
             blanked = false;
         }
-        if (stopImu) stopImu = warhog_board_stop_pose() != ESP_OK;
         if (rawMode) {
-            raw.pollPose(clockMs(), instrument.frame);
+            raw.takePose(poseSampler.latest(), clockMs(), instrument.frame);
             // Turning the handset is how the field is swept. Without this the screen would
             // sleep on its timer in the middle of a sweep and take the sweep with it.
             if (rawMotion.moved(raw.pose.valid, raw.pose.epoch, raw.pose.yawDeg, raw.pose.pitchDeg, raw.pose.ms))
@@ -319,7 +320,7 @@ extern "C" void app_main() {
             const auto count = static_cast<unsigned>(settings.fftSize);
             if (rawMode) {
                 if (raw.pending) raw.submit(instrument.frame, {});
-                raw.before = raw.pose;
+                raw.before = poseSampler.latest();
                 raw.start = clockMs();
             }
             if (instrument.capture(count, settings.rateMHz, rawMode ? &raw.end : nullptr)) {
@@ -366,9 +367,12 @@ extern "C" void app_main() {
                          double(bursts) * count / settings.rateMHz,
                          unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
                 if (rawMode && raw.displayed.hasBurst)
-                    ESP_LOGI("spectrum", "Vision IQ center=%d MHz AC=%.1f dBFS gain=%u pose=%d samples=%u sectors=%u",
+                    // The reference number counts yaw zeros. It should stand still through a sweep.
+                    ESP_LOGI("spectrum", "Vision IQ center=%d MHz AC=%.1f dBFS gain=%u pose=%d reference=%u"
+                             " samples=%u sectors=%u cells=%u pose_stack_min_bytes=%u",
                              settings.centerMHz, double(raw.displayed.acDbfs), unsigned(raw.displayed.gainIndex),
-                             int(raw.displayed.poseFresh), raw.displayed.sampleCount, raw.displayed.occupiedSectors);
+                             int(raw.displayed.poseFresh), unsigned(raw.pose.epoch), raw.displayed.sampleCount,
+                             raw.displayed.occupiedSectors, raw.displayed.cellCount, poseSampler.stackFree());
                 observedFrom = now;
                 bursts = misses = 0;
             }

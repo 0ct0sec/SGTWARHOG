@@ -107,4 +107,26 @@ int main() {
     assert(!selectBoot(BootApp::Analyser, ap));
     ap.channel = 2; ap.bssid[0] = 1;
     assert(!selectBoot(BootApp::Analyser, ap));
+
+    // The gyro offset crosses one software restart and no other kind of boot.
+    const float measured[3] = {10.2f, 6.2f, -0.7f};
+    float got[3] = {1, 2, 3};
+    carried.gyroSeal = 0x1234; // Whatever power-on left in this memory.
+    assert(!takeGyroBias(got) && got[0] == 1 && !carried.gyroSeal);
+    keepGyroBias(measured);
+    assert(takeGyroBias(got) && got[0] == 10.2f && got[1] == 6.2f && got[2] == -0.7f);
+    assert(!takeGyroBias(got)); // Once.
+    keepGyroBias(measured);
+    reset = ESP_RST_WDT;
+    assert(!takeGyroBias(got));
+    reset = ESP_RST_SW;
+    assert(!takeGyroBias(got)); // The fault consumed it.
+    keepGyroBias(measured);
+    carried.gyroBias[1] = 6.3f;
+    assert(!takeGyroBias(got));
+    // It leaves the target handoff alone, and that handoff leaves it alone.
+    ap.channel = 100; ap.bssid[0] = 2;
+    keepGyroBias(measured);
+    launch();
+    assert(take(BootApp::Analyser, out) && takeGyroBias(got) && got[2] == -0.7f);
 }
