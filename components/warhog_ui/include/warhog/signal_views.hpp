@@ -18,6 +18,8 @@ public:
     void setReducedMotion(bool enabled) { reducedMotion_ = enabled; }
     bool active() const { return view_ != View::Closed; }
     bool wantsTargets() const { return view_ == View::Targets; }
+    // rawAvailable puts the way into the Spectrum image's Vision beside a plot drawn here.
+    // The notice stands in the caption row of the list or of the plot.
     void render(Canvas& canvas, const signal::Snapshot& snapshot, const signal::TargetList& list,
                 bool rawAvailable = false, const char* notice = nullptr);
     // The Spectrum image's Vision. With a watched network it is one page for two readings
@@ -45,7 +47,8 @@ private:
     uint64_t candidateSinceMs_ = 0, candidateLastMs_ = 0;
     std::array<Bssid, PageSize> shown_{};
 
-    void drawTargets(Canvas& canvas, const signal::Snapshot& snapshot, const signal::TargetList& list);
+    void drawTargets(Canvas& canvas, const signal::Snapshot& snapshot, const signal::TargetList& list,
+                     const char* notice);
     void updatePosture(const signal::DirectionPlot& plot);
     void choosePlot(View chosen);
 };

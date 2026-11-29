@@ -526,7 +526,7 @@ void drawPlots(Canvas& c, const signal::Snapshot& s, bool radar, bool rawAvailab
         c.text(80, 37, address, p.secondary);
     }
     if (rawAvailable) {
-        theme::drawButton(c, RawX, RawY, RawW, RawH, "CHANNEL I/Q", true, false, true);
+        theme::drawButton(c, RawX, RawY, RawW, RawH, "SPECTRUM VISION", true, false, true);
     }
     const bool visible = drawSpatial(c, {s, Survey}, radar, reducedMotion).readings;
     drawEvidence(c, s);
@@ -676,7 +676,8 @@ void SignalViews::selectionResult(bool accepted) {
     if (accepted) view_ = lastPlot_;
 }
 
-void SignalViews::drawTargets(Canvas& c, const signal::Snapshot& s, const signal::TargetList& list) {
+void SignalViews::drawTargets(Canvas& c, const signal::Snapshot& s, const signal::TargetList& list,
+                              const char* notice) {
     const auto& p = c.palette();
     theme::drawHeading(c, "TARGETS");
     const unsigned count = std::min<unsigned>(list.count, list.rows.size());
@@ -712,7 +713,10 @@ void SignalViews::drawTargets(Canvas& c, const signal::Snapshot& s, const signal
         theme::drawLabel(c, 16, 85, "NO NETWORKS YET", p.text);
         c.text(16, 111, "Targets appear as the survey hears them.", p.secondary);
     }
+    // A pick that could not be taken says so first. Otherwise the owner's word on the
+    // one that was: opening, or why it did not.
     if (expired_) theme::drawMessage(c, 189, "TARGET EXPIRED / CHOOSE ANOTHER");
+    else if (notice && *notice) theme::drawMessage(c, 189, notice);
     const theme::RailItem rail[] = {{0, "RECON"}, {107, "PREV", false, page_ > 0},
                                     {214, "NEXT", false, page_ + 1 < pages_}};
     theme::drawRail(c, Footer, rail, 3);
@@ -724,7 +728,7 @@ void SignalViews::render(Canvas& c, const signal::Snapshot& s, const signal::Tar
     updatePosture(s);
     topRail(c, s, wantsTargets(), automatic_);
     shownChannel_ = !wantsTargets() && rawAvailable && s.hasTarget ? s.target.channel : 0;
-    if (wantsTargets()) drawTargets(c, s, list);
+    if (wantsTargets()) drawTargets(c, s, list, notice);
     else drawPlots(c, s, view_ == View::Rad, shownChannel_ != 0, notice, reducedMotion_);
 }
 

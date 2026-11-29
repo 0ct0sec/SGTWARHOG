@@ -364,6 +364,8 @@ void uiTask(void *) {
     static signal::TargetList targetList;
     uint64_t targetListAt = 0;
     bool poseRunning = false;
+    // A pick was handed to the survey owner, which restarts into the Spectrum image.
+    bool openingVision = false;
     HandsetMotion handsetMotion;
     auto stopPose = [&]() {
         if (!poseRunning) return;
@@ -510,16 +512,28 @@ void uiTask(void *) {
                 findPriorTarget = false;
                 signal::Bssid selected{};
                 if (signalView.touch(input.x(), input.y(), selected)) {
-                    Lock l(modelMutex);
-                    bool accepted = false;
-                    for (unsigned i = 0; i < targetList.count; ++i) {
-                        if (targetList.rows[i].bssid == selected) {
-                            accepted = vision->tracker.selectDisplayed(targetList.rows[i],
-                                targetListAt - targetList.agesMs[i], nowMs());
-                            break;
+                    bool accepted = false, handOff = false;
+                    {
+                        Lock l(modelMutex);
+                        for (unsigned i = 0; i < targetList.count; ++i) {
+                            if (targetList.rows[i].bssid == selected) {
+                                accepted = vision->tracker.selectDisplayed(targetList.rows[i],
+                                    targetListAt - targetList.agesMs[i], nowMs());
+                                break;
+                            }
                         }
+                        // There is one Vision, and it lives in the Spectrum image, where the
+                        // network's beacons and the raw power of its channel are measured
+                        // together. A pick goes straight there when that image can take it
+                        // now. Otherwise it is plotted here, from the survey's own listens.
+                        const auto *picked = accepted ? vision->tracker.selected() : nullptr;
+                        handOff = picked && picked->channel != 14 &&
+                                  ui::actionAvailable(ui::Action::OpenRawVision, snapshot);
+                        if (handOff) rawRequest = *picked;
                     }
-                    signalView.selectionResult(accepted);
+                    if (!handOff) signalView.selectionResult(accepted);
+                    else if (enqueueCommand(ui::Action::OpenRawVision)) openingVision = true;
+                    else status("VISION BUSY / TRY AGAIN");
                 }
                 const auto channel = signalView.takeRawChannel();
                 if (channel && signalSnapshot.hasTarget && channel == signalSnapshot.target.channel) {
@@ -527,7 +541,7 @@ void uiTask(void *) {
                         Lock l(modelMutex);
                         rawRequest = signalSnapshot.target;
                     }
-                    if (!enqueueCommand(ui::Action::OpenRawVision)) status("I/Q BUSY / TRY AGAIN");
+                    if (!enqueueCommand(ui::Action::OpenRawVision)) status("VISION BUSY / TRY AGAIN");
                 }
             } else if (batteryPage.active()) {
                 const uint32_t run = batteryPage.touch(input.x(), input.y(), battery.details);
@@ -588,10 +602,10 @@ void uiTask(void *) {
             poseRunning = true;
             {
                 Lock l(modelMutex);
-                if (findPriorTarget && vision->tracker.select(priorVisionTarget.bssid, readAt)) {
-                    signalView.selectionResult(true);
+                // Back from the Spectrum image, the list opens with the network it plotted
+                // marked as soon as the survey hears it again.
+                if (findPriorTarget && vision->tracker.select(priorVisionTarget.bssid, readAt))
                     findPriorTarget = false;
-                }
                 vision->setPlotting(!signalView.wantsTargets());
                 // The sampler task keeps vision->pose current, whatever this frame costs.
                 const auto& pose = vision->pose;
@@ -612,8 +626,10 @@ void uiTask(void *) {
             canvas.setDaylight(daylight);
             const bool rawAvailable = signalSnapshot.hasTarget && signalSnapshot.target.channel != 14 &&
                                       ui::actionAvailable(ui::Action::OpenRawVision, snapshot);
-            const char *launchNotice = snapshot.noticeVisible && strncmp(snapshot.status, "I/Q ", 4) == 0
-                ? snapshot.status : nullptr;
+            // The request stands until the owner restarts the unit or says why it cannot.
+            if (!snapshot.commandPending) openingVision = false;
+            const char *launchNotice = snapshot.noticeVisible && strncmp(snapshot.status, "VISION ", 7) == 0
+                ? snapshot.status : openingVision ? "OPENING VISION / SURVEY HELD" : nullptr;
             signalView.setReducedMotion(reducedMotion);
             signalView.render(canvas, signalSnapshot, targetList, rawAvailable, launchNotice);
         } else if (batteryPage.active()) {
@@ -822,7 +838,7 @@ void surveyTask(void *) {
             }
             current.commandPending = false;
             if (!ui::actionAvailable(action, current)) {
-                status(action == ui::Action::OpenRawVision ? "I/Q UNAVAILABLE / RETRY" : "ACTION UNAVAILABLE / TRY AGAIN");
+                status(action == ui::Action::OpenRawVision ? "VISION UNAVAILABLE / RETRY" : "ACTION UNAVAILABLE / TRY AGAIN");
                 releaseCommand();
                 action = ui::Action::None;
             }
@@ -839,7 +855,7 @@ void surveyTask(void *) {
             }
             if (matches && iqhandoff::selectBoot(BootApp::Analyser, requested))
                 restartIntoOtherImage();
-            status(matches ? "I/Q BOOT FAILED / RETRY" : "I/Q TARGET CHANGED / RETRY");
+            status(matches ? "VISION BOOT FAILED / RETRY" : "VISION TARGET CHANGED / RETRY");
             break;
         }
         case ui::Action::OpenSpectrum:

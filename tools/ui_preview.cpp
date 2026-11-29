@@ -112,6 +112,9 @@ static void visionPreview(const std::filesystem::path& dir, Canvas& c,
     tracker.snapshot(now, {}, snapshot);
     views.render(c, snapshot, tracker.targets(now));
     save("vision-targets");
+    // A pick goes to the Spectrum image, and the list says so until the unit restarts.
+    views.render(c, snapshot, tracker.targets(now), false, "OPENING VISION / SURVEY HELD");
+    save("vision-targets-opening");
     if (!views.touch(20, 60, picked) || !tracker.select(picked, now))
         throw std::runtime_error("Vision preview could not pick its target");
     views.selectionResult(true);
@@ -123,7 +126,8 @@ static void visionPreview(const std::filesystem::path& dir, Canvas& c,
     };
     const auto shoot = [&](const char* name, const signal::Pose& live) {
         tracker.snapshot(now, live, snapshot);
-        // The standard build flashes both images, so the channel's raw I/Q is on offer.
+        // A pick is plotted here only while the Spectrum image cannot take it, as during an
+        // export. Once it can, the way there is on offer beside the plot.
         views.render(c, snapshot, tracker.targets(now), true);
         save(name);
     };

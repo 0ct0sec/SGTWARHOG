@@ -49,6 +49,24 @@ void check(bool daylight) {
     assert(views.touch(12, 85, requested) && requested == list.rows[1].bssid);
     views.selectionResult(false);
     assert(views.wantsTargets());
+    // The list carries the owner's notice in its caption row: a pick on its way to the
+    // Spectrum image, or why it could not go. A pick that expired says so first.
+    views.render(c, s, list);
+    const auto expired = a;
+    views.render(c, s, list, false, "OPENING VISION / SURVEY HELD");
+    assert(a == expired);
+    {
+        SignalViews fresh;
+        fresh.open();
+        fresh.render(c, s, list);
+        const auto plain = a;
+        assert(!equalArea(plain, expired, 8, 189, 304, 12));
+        fresh.render(c, s, list, false, "OPENING VISION / SURVEY HELD");
+        assert(!equalArea(plain, a, 8, 189, 304, 12) && !equalArea(expired, a, 16, 189, 296, 12));
+        assert(equalArea(plain, a, 0, 0, 320, 189) && equalArea(plain, a, 0, 204, 320, 36));
+        fresh.render(c, s, list, false, "");
+        assert(a == plain);
+    }
     assert(!views.touch(280, 219, requested)); // next page, before its first paint
     assert(!views.touch(12, 58, requested));
     views.render(c, s, list);
