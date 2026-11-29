@@ -21,7 +21,9 @@ constexpr int RowX = 8, RowWidth = 304, RowHeight = 33, RowY[] = {131, 166, 201}
 constexpr int Top = 99, Heading = 109;
 constexpr Mode Modes[] = {Mode::Wardrive, Mode::Vision, Mode::Spectrum};
 constexpr Pick Picks[] = {Pick::Wardrive, Pick::Vision, Pick::Spectrum};
-static const ModeRow Open[] = {{"FIRST LINE"}, {"SECOND LINE"}, {"THIRD LINE"}};
+// A fourth entry no mode owns. The space under the last row would fall to it, and a
+// sheet that read it would take that tap for a pick.
+static const ModeRow Open[] = {{"FIRST LINE"}, {"SECOND LINE"}, {"THIRD LINE"}, {"NO SUCH MODE"}};
 
 static uint16_t at(const Frame& f, int x, int y) { return f[y * Width + x]; }
 static void sameRegion(const Frame& a, const Frame& b, int x, int y, int w, int h) {
