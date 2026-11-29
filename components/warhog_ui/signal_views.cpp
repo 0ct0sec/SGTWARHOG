@@ -66,6 +66,7 @@ void drawRad(Canvas& c, const signal::Snapshot& s) {
     c.drawLine(CenterX - 3, CenterY + 2, CenterX, CenterY - 3, p.text);
     c.drawLine(CenterX, CenterY - 3, CenterX + 3, CenterY + 2, p.text);
     if (!s.poseFresh) return;
+    int peakX = -1, peakY = -1;
     for (unsigned i = 0; i < s.sectors.size(); ++i) {
         const auto& v = s.sectors[i];
         if (!v.count) continue;
@@ -74,8 +75,9 @@ void drawRad(Canvas& c, const signal::Snapshot& s) {
         const int x = CenterX + int(std::lround(radius * std::sin(angle)));
         const int y = CenterY - int(std::lround(radius * std::cos(angle)));
         c.fillRect(x - 2, y - 2, 5, 5, lerp565<15>(p.panel, p.accent, inkLevel(v)));
-        if (s.locked && int(i) == s.bestSector) cross(c, x, y, p.text);
+        if (s.locked && int(i) == s.bestSector) { peakX = x; peakY = y; }
     }
+    if (peakX >= 0) cross(c, peakX, peakY, p.text);
 }
 
 void wisp(Canvas& c, int x, int y, const signal::Sector& sector) {
@@ -94,19 +96,19 @@ void wisp(Canvas& c, int x, int y, const signal::Sector& sector) {
     }
 }
 
-void drawThru(Canvas& c, const signal::Snapshot& s) {
+bool drawThru(Canvas& c, const signal::Snapshot& s) {
     const auto& p = c.palette();
     c.text(PlotX + 5, PlotY + 4, "RF FIELD", p.secondary);
     for (int x = PlotX + 4; x < PlotX + PlotW - 2; x += 5) c.drawPixel(x, CenterY, p.edge);
     for (int y = PlotY + 5; y < PlotY + PlotH - 2; y += 5) c.drawPixel(CenterX, y, p.edge);
     cross(c, CenterX, CenterY, p.muted);
-    if (!s.poseFresh) return;
+    if (!s.poseFresh) return false;
 
     // Horizontal is relative yaw with a 90-degree field. Vertical compares
     // handset inclines. The IMU reports 0 flat to 90 upright, which supplies
     // no signed elevation for an emitter or for a through-screen camera.
     int peakX = 0, peakY = 0;
-    bool peakVisible = false;
+    bool visible = false, peakVisible = false;
     for (unsigned i = 0; i < s.sectors.size(); ++i) {
         const auto& v = s.sectors[i];
         if (!v.count) continue;
@@ -120,9 +122,11 @@ void drawThru(Canvas& c, const signal::Snapshot& s) {
         const int x = CenterX + int(std::lround(focal * side));
         const int y = CenterY - int(std::lround(PlotH * inclineDelta / 90.f));
         wisp(c, x, y, v);
+        visible = true;
         if (s.locked && int(i) == s.bestSector) { peakX = x; peakY = y; peakVisible = true; }
     }
     if (peakVisible) cross(c, peakX, peakY, p.text);
+    return visible;
 }
 
 void drawEvidence(Canvas& c, const signal::Snapshot& s) {
@@ -171,16 +175,18 @@ void drawPlots(Canvas& c, const signal::Snapshot& s, bool radar) {
         c.text(80, 37, address, p.secondary);
     }
     c.fillRect(PlotX, PlotY, PlotW, PlotH, p.panel);
+    bool visible = true;
     {
         Clipped clip(c, PlotX + 1, PlotY + 1, PlotW - 2, PlotH - 2);
         if (radar) drawRad(c, s);
-        else drawThru(c, s);
+        else visible = drawThru(c, s);
     }
     c.drawRect(PlotX, PlotY, PlotW, PlotH, p.edge);
     drawEvidence(c, s);
     const char* state = !s.hasTarget ? "PICK A NETWORK IN TARGETS" :
         !s.poseFresh ? "HOLD STILL FOR GYRO / RSSI HISTORY AVAILABLE" :
         !s.sampleCount ? "PAUSE TO RECORD SIGNAL AT THIS ORIENTATION" :
+        !visible ? "READINGS OUT OF VIEW / TURN OR CHANGE TILT" :
         s.locked ? "CROSS = STRONGEST SUPPORTED SWEEP SECTOR" :
                    "TURN, THEN PAUSE TO SAMPLE MORE DIRECTIONS";
     c.text(8, 180, state, p.text);
