@@ -129,4 +129,28 @@ int main() {
     keepGyroBias(measured);
     launch();
     assert(take(BootApp::Analyser, out) && takeGyroBias(got) && got[2] == -0.7f);
+
+    // A request for the target list crosses one software restart and no other kind of boot.
+    carried.listSeal = 0x1234; // Whatever power-on left in this memory.
+    assert(!takeListRequest() && !carried.listSeal);
+    keepListRequest();
+    assert(takeListRequest());
+    assert(!takeListRequest()); // Once.
+    keepListRequest();
+    reset = ESP_RST_WDT;
+    assert(!takeListRequest());
+    reset = ESP_RST_SW;
+    assert(!takeListRequest()); // The fault consumed it.
+    // It rides beside a target ticket and the gyro offset, and none of them disturbs another.
+    keepListRequest();
+    keepGyroBias(measured);
+    launch();
+    assert(take(BootApp::Analyser, out) && takeGyroBias(got) && takeListRequest() && !takeListRequest());
+    // A ticket that fails to write leaves a request made after it standing.
+    failCommit = true;
+    current = &recon;
+    assert(!selectBoot(BootApp::Analyser, ap));
+    failCommit = false;
+    keepListRequest();
+    assert(!take(BootApp::Recon, out) && takeListRequest());
 }

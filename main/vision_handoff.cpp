@@ -13,11 +13,14 @@ namespace {
 // The linker places the IDF custom descriptor immediately after esp_app_desc.
 // Its address field lets images refuse a handoff if their RTC layouts differ.
 // The loader preserves RTC noinit across esp_restart().
-// The gyro offset shares the cookie's record, so the capability check below covers both.
+// The gyro offset and the list request share the cookie's record, so the capability
+// check below covers all three. Version 0002 added the list request.
 struct Carried {
     uint32_t cookie, gyroSeal;
     float gyroBias[3];
+    uint32_t listSeal;
 };
+constexpr uint32_t ListAsked = 0x5453494C;
 RTC_NOINIT_ATTR volatile Carried carried;
 volatile uint32_t& cookie = carried.cookie;
 struct Capability {
@@ -25,7 +28,7 @@ struct Capability {
     volatile uint32_t* cookieAddress;
 };
 const Capability capability __attribute__((used, retain, section(".rodata_custom_desc"))) = {
-    {'W', 'H', 'I', 'Q', '0', '0', '0', '1'}, &carried.cookie
+    {'W', 'H', 'I', 'Q', '0', '0', '0', '2'}, &carried.cookie
 };
 constexpr size_t DescriptorOffset = sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t)
                                   + sizeof(esp_app_desc_t);
@@ -117,6 +120,14 @@ bool takeGyroBias(float degreesPerSecond[3]) {
     if (!seal || esp_reset_reason() != ESP_RST_SW || sealGyro(bias) != seal) return false;
     for (unsigned i = 0; i < 3; ++i) degreesPerSecond[i] = bias[i];
     return true;
+}
+
+void keepListRequest() { carried.listSeal = ListAsked; }
+
+bool takeListRequest() {
+    const uint32_t seal = carried.listSeal;
+    carried.listSeal = 0; // One restart only. Power-on leaves this memory undefined.
+    return seal == ListAsked && esp_reset_reason() == ESP_RST_SW;
 }
 
 bool take(BootApp running, ScanObservation& target) {

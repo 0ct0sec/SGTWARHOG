@@ -124,6 +124,23 @@ static void visionPreview(const std::filesystem::path& dir, Canvas& c,
         asking.render(c, snapshot, tracker.targets(now));
         save("ask-vision");
     }
+    {
+        // The list belongs to Vision. Its mode sheet leads back to RECON or on to Spectrum,
+        // in the words the survey image gives a running survey.
+        Model surveying;
+        surveying.ownerReady = surveying.radioReady = surveying.spectrumInstalled = true;
+        surveying.activity = Activity::Surveying;
+        ModeRow rows[ModeCount];
+        surveyModes(surveying, Mode::Vision, rows);
+        SignalViews choosing;
+        SignalViews::Bssid none{};
+        choosing.open();
+        choosing.setModes(rows, spectrumAsks(surveying));
+        choosing.render(c, snapshot, tracker.targets(now));
+        choosing.touch(292, 33, none);
+        choosing.render(c, snapshot, tracker.targets(now));
+        save("modes-targets");
+    }
     // The list stands strongest first, so the network the plots follow is tapped where it stands.
     bool found = false;
     for (int row = 0; row < 4 && !found; ++row)
@@ -237,6 +254,11 @@ static void visionPreview(const std::filesystem::path& dir, Canvas& c,
     }
     now -= 300;
     shootBoth("vision-both-rad", {true, 1, 0.f, 24.f, now});
+    // The mode sheet over the instrument image's plot: the survey is a restart away and
+    // the trace a tap.
+    both.touchRaw(292, 33);
+    shootBoth("modes-vision", {true, 1, 0.f, 24.f, now});
+    both.touchRaw(292, 33);
     both.touchRaw(250, 30); // PLOT RAW I/Q
     shootBoth("vision-both-raw-rad", {true, 1, 0.f, 24.f, now});
     both.touchRaw(250, 30); // PLOT NETWORK

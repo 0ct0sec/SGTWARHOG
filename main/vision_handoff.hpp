@@ -16,4 +16,9 @@ bool take(BootApp running, ScanObservation& target);
 // it once at boot. Only a software restart delivers it.
 void keepGyroBias(const float degreesPerSecond[3]);
 bool takeGyroBias(float degreesPerSecond[3]);
+// The instrument image asks the survey image to open on its target list. The request
+// rides one software restart, as the gyro offset does. Keep it just before restarting and
+// take it once at boot in either image.
+void keepListRequest();
+bool takeListRequest();
 }

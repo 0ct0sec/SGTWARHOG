@@ -10,13 +10,16 @@
 namespace warhog::ui {
 namespace {
 constexpr int Footer = 204, ListY = 49, RowStep = 35, RowHeight = 33;
-// Plot rail cells. The second is wide enough for SPECTRUM at rail size, and
-// THRU and RAD keep the half of the rail they share with nothing else.
-constexpr int RailSource = 64, RailThru = 160, RailRad = 240;
+// Plot rail cells: TARGETS, then the two plots. The list's own rail is PREV and NEXT.
+constexpr int RailThru = 107, RailRad = 214, RailNext = 160;
 constexpr int PlotX = 8, PlotY = 51, PlotW = 191, PlotH = 125;
 constexpr int CenterX = PlotX + PlotW / 2, CenterY = PlotY + PlotH / 2;
 constexpr float Radians = 0.01745329252f;
-constexpr int RawX = 210, RawY = 20, RawW = 102, RawH = 27;
+// The button beside a plot's heading ends four columns short of the mode key, and the
+// network's name and address end four short of the button.
+constexpr int RawX = 186, RawY = 20, RawW = 82, RawH = 27;
+constexpr int NameX = 80, NameCells = (RawX - 4 - NameX) / 6, LoneNameCells = (ModeMenu::BesideKey - NameX) / 6;
+static_assert(RawX + RawW + 4 == ModeMenu::KeyX && NameCells == 17 && LoneNameCells == 30);
 // The level key in the caption row: fifteen blocks between LO and HI.
 constexpr int KeyX = 252, KeyStep = 3;
 enum class Units { Rssi, Dbfs };
@@ -502,7 +505,7 @@ const char* orientationCue(const signal::DirectionPlot& s, bool visible) {
     return "TURN, THEN PAUSE TO SAMPLE MORE DIRECTIONS";
 }
 
-void drawPlotFooter(Canvas& c, bool radar, bool raw) {
+void drawPlotFooter(Canvas& c, bool radar) {
     const auto& p = c.palette();
     c.text(8, 193, radar ? "RELATIVE YAW / STRONGER PLOTS CLOSER" : "RELATIVE YAW / TILT CHANGE", p.secondary);
     // The key the heat is read against, a block for each step above the floor.
@@ -511,22 +514,23 @@ void drawPlotFooter(Canvas& c, bool radar, bool raw) {
     for (int step = 1; step < int(heat.size()); ++step)
         c.fillRect(KeyX + (step - 1) * KeyStep, 193, KeyStep, 7, heat[step]);
     c.text(KeyX + 15 * KeyStep + 3, 193, "HI", p.secondary);
-    const theme::RailItem rail[] = {{0, "RECON"}, {RailSource, raw ? "SPECTRUM" : "TARGETS"},
-                                    {RailThru, "THRU", !radar}, {RailRad, "RAD", radar}};
-    theme::drawRail(c, Footer, rail, 4);
+    // The rail holds Vision's own pages. The mode key leads everywhere else.
+    const theme::RailItem rail[] = {{0, "TARGETS"}, {RailThru, "THRU", !radar}, {RailRad, "RAD", radar}};
+    theme::drawRail(c, Footer, rail, 3);
 }
 
 void drawPlots(Canvas& c, const signal::Snapshot& s, bool radar, bool rawAvailable, const char* notice, bool reducedMotion) {
     const auto& p = c.palette();
     theme::drawHeading(c, radar ? "RAD" : "THRU");
     if (s.hasTarget) {
-        theme::drawText(c, 80, 26, name(s.target), rawAvailable ? 21 : 38, p.text);
+        theme::drawText(c, NameX, 26, name(s.target), rawAvailable ? NameCells : LoneNameCells, p.text);
         char address[18];
         formatBssid(address, s.target.bssid);
-        c.text(80, 37, address, p.secondary);
+        c.text(NameX, 37, address, p.secondary);
     }
     if (rawAvailable) {
-        theme::drawButton(c, RawX, RawY, RawW, RawH, "SPECTRUM VISION", true, false, true);
+        // The instrument image plots this network with the raw power of its channel.
+        theme::drawButton(c, RawX, RawY, RawW, RawH, "ADD RAW I/Q", true, false, true);
     }
     const bool visible = drawSpatial(c, {s, Survey}, radar, reducedMotion).readings;
     drawEvidence(c, s);
@@ -535,7 +539,7 @@ void drawPlots(Canvas& c, const signal::Snapshot& s, bool radar, bool rawAvailab
         orientationCue(s, visible);
     if (notice && *notice) theme::drawMessage(c, 178, notice);
     else c.text(8, 180, state, p.text);
-    drawPlotFooter(c, radar, false);
+    drawPlotFooter(c, radar);
 }
 
 void drawRawEvidence(Canvas& c, const signal::RawSnapshot& s) {
@@ -638,6 +642,19 @@ void SignalViews::open() {
     expired_ = false;
     shownChannel_ = requestedChannel_ = 0;
     question_.close();
+    modes_.close();
+    spectrumChosen_ = false;
+}
+
+void SignalViews::setModes(const ModeRow* rows, bool spectrumAsks) {
+    for (unsigned i = 0; i < ModeCount; ++i) modeRows_[i] = rows[i];
+    spectrumAsks_ = spectrumAsks;
+}
+
+bool SignalViews::takeSpectrum() {
+    const bool chosen = spectrumChosen_;
+    spectrumChosen_ = false;
+    return chosen;
 }
 
 void SignalViews::openRaw() {
@@ -732,7 +749,7 @@ void SignalViews::drawTargets(Canvas& c, const signal::Snapshot& s, const signal
     char text[40];
     if (pages_) {
         std::snprintf(text, sizeof(text), "PAGE %u/%u", page_ + 1, pages_);
-        c.text(248, 30, text, p.secondary);
+        c.text(ModeMenu::BesideKey - int(std::strlen(text)) * 6, 30, text, p.secondary);
     }
     for (unsigned row = 0; row < rows_; ++row) {
         const unsigned index = slot_[page_ * PageSize + row];
@@ -762,9 +779,8 @@ void SignalViews::drawTargets(Canvas& c, const signal::Snapshot& s, const signal
     // one that was: opening, or why it did not.
     if (expired_) theme::drawMessage(c, 189, "TARGET EXPIRED / CHOOSE ANOTHER");
     else if (notice && *notice) theme::drawMessage(c, 189, notice);
-    const theme::RailItem rail[] = {{0, "RECON"}, {107, "PREV", false, page_ > 0},
-                                    {214, "NEXT", false, page_ + 1 < pages_}};
-    theme::drawRail(c, Footer, rail, 3);
+    const theme::RailItem rail[] = {{0, "PREV", false, page_ > 0}, {RailNext, "NEXT", false, page_ + 1 < pages_}};
+    theme::drawRail(c, Footer, rail, 2);
 }
 
 void SignalViews::render(Canvas& c, const signal::Snapshot& s, const signal::TargetList& list,
@@ -776,13 +792,15 @@ void SignalViews::render(Canvas& c, const signal::Snapshot& s, const signal::Tar
     if (shownChannel_) plotted_ = s.target;
     if (wantsTargets()) drawTargets(c, s, list, notice);
     else drawPlots(c, s, view_ == View::Rad, shownChannel_ != 0, notice, reducedMotion_);
-    // The list and the plot go on under the sheet: the survey runs until the answer.
+    modes_.drawKey(c);
+    // The list and the plot go on under a sheet: the survey runs until the answer.
+    modes_.render(c, Mode::Vision, modeRows_);
     question_.render(c, canHandOff(), activity_);
 }
 
 void SignalViews::ask(const ScanObservation& network, bool fromPlot) {
     asked_ = network;
-    askedFromPlot_ = fromPlot;
+    askedOf_ = fromPlot ? Asked::Plot : Asked::Row;
     // The sheet names the network as its row does. The name is display data.
     char subject[48];
     const auto ssid = name(network);
@@ -793,7 +811,12 @@ void SignalViews::ask(const ScanObservation& network, bool fromPlot) {
 
 // The way to the Spectrum image can close while the sheet is up, as when an export starts.
 bool SignalViews::canHandOff() const {
-    return askedFromPlot_ ? shownChannel_ != 0 && shownChannel_ == asked_.channel : handoff_;
+    switch (askedOf_) {
+        case Asked::Plot: return shownChannel_ != 0 && shownChannel_ == asked_.channel;
+        case Asked::Spectrum: return modeRows_[unsigned(Mode::Spectrum)].open;
+        case Asked::Row: break;
+    }
+    return handoff_;
 }
 
 void SignalViews::renderRaw(Canvas& c, const signal::RawSnapshot& s, const char* captureError,
@@ -811,10 +834,10 @@ void SignalViews::renderRaw(Canvas& c, const signal::RawSnapshot& s, const char*
     if (bothShown_) {
         // The network keeps the place it has beside the heading in Recon, and the button
         // says which reading a tap would plot.
-        theme::drawText(c, 80, 26, name(network->network), 21, p.text);
+        theme::drawText(c, NameX, 26, name(network->network), NameCells, p.text);
         char address[18];
         formatBssid(address, network->network.bssid);
-        c.text(80, 37, address, p.secondary);
+        c.text(NameX, 37, address, p.secondary);
         theme::drawButton(c, RawX, RawY, RawW, RawH, networkPlotted ? "PLOT RAW I/Q" : "PLOT NETWORK",
                           true, false, true);
         const Layer beacons{*network, Beacons}, power{s, Raw};
@@ -823,10 +846,10 @@ void SignalViews::renderRaw(Canvas& c, const signal::RawSnapshot& s, const char*
         drawBothEvidence(c, s, *network, networkPlotted);
     } else {
         std::snprintf(label, sizeof(label), "RAW I/Q   %d MHz", s.centerMHz);
-        c.text(80, 26, label, p.text);
+        c.text(NameX, 26, label, p.text);
         if (s.hasBurst) std::snprintf(label, sizeof(label), "%d MHz SPAN   GAIN %u", s.rateMHz, unsigned(s.gainIndex));
         else std::snprintf(label, sizeof(label), "%d MHz SPAN", s.rateMHz);
-        c.text(80, 37, label, p.secondary);
+        c.text(NameX, 37, label, p.secondary);
         drawn = drawSpatial(c, {s, Raw}, radar, reducedMotion_);
         drawRawEvidence(c, s);
     }
@@ -847,7 +870,12 @@ void SignalViews::renderRaw(Canvas& c, const signal::RawSnapshot& s, const char*
         !s.poseFresh ? "HOLD STILL / FIRST ZERO FLAT, SCREEN UP FOR 1 SEC" : sweepCue;
     if (captureError && *captureError) theme::drawMessage(c, 178, captureError);
     else c.text(8, 180, cue, p.text);
-    drawPlotFooter(c, radar, true);
+    drawPlotFooter(c, radar);
+    modes_.drawKey(c);
+    // Both other modes are a tap away from here: the survey by a restart, the trace at once.
+    std::snprintf(traceLine_, sizeof(traceLine_), "TRACE THE BAND AT %d MHz", s.centerMHz);
+    const ModeRow rows[ModeCount] = {{"RESTART INTO THE SURVEY"}, {"PLOTS ONE SIGNAL AS YOU TURN"}, {traceLine_}};
+    modes_.render(c, Mode::Vision, rows);
 }
 
 void SignalViews::choosePlot(View chosen) {
@@ -858,16 +886,24 @@ void SignalViews::choosePlot(View chosen) {
 
 RawAction SignalViews::touchRaw(int x, int y) {
     if (!active() || x < 0 || x >= Width || y < 0 || y >= Height) return RawAction::None;
+    const ModeRow open[ModeCount]{};
+    switch (modes_.touch(x, y, Mode::Vision, open)) {
+        case ModeMenu::Pick::None: break;
+        // The plot stays up until the unit restarts, so a restart that fails can say so.
+        case ModeMenu::Pick::Wardrive: return RawAction::Recon;
+        case ModeMenu::Pick::Spectrum:
+            view_ = View::Closed;
+            return RawAction::Spectrum;
+        default: return RawAction::None;
+    }
     if (y < Footer) {
         // The button is there to tap only on a page that drew it.
         if (bothShown_ && x >= RawX && x < RawX + RawW && y >= RawY && y < RawY + RawH)
             plotNetwork_ = !plotNetwork_;
         return RawAction::None;
     }
-    if (x < RailThru) {
-        view_ = View::Closed;
-        return x < RailSource ? RawAction::Recon : RawAction::Spectrum;
-    }
+    // The list is the survey image's. The plot stays up until the unit restarts into it.
+    if (x < RailThru) return RawAction::Targets;
     choosePlot(x < RailRad ? View::Thru : View::Rad);
     return RawAction::None;
 }
@@ -882,18 +918,33 @@ bool SignalViews::touch(int x, int y, Bssid& selected) {
     if (!active() || x < 0 || x >= Width || y < 0 || y >= Height) return false;
     if (question_.active()) {
         if (question_.touch(x, y, canHandOff()) != Modal::Answer::Proceed) return false;
-        if (askedFromPlot_) {
-            requestedChannel_ = asked_.channel;
-            return false;
+        switch (askedOf_) {
+            case Asked::Spectrum: spectrumChosen_ = true; return false;
+            case Asked::Plot: requestedChannel_ = asked_.channel; return false;
+            case Asked::Row: break;
         }
         selected = asked_.bssid;
         return true;
     }
+    switch (modes_.touch(x, y, Mode::Vision, modeRows_)) {
+        case ModeMenu::Pick::None: break;
+        case ModeMenu::Pick::Wardrive:
+            view_ = View::Closed;
+            return false;
+        case ModeMenu::Pick::Spectrum:
+            // A paused or stopped survey has nothing to lose to the instrument.
+            if (!spectrumAsks_) spectrumChosen_ = true;
+            else {
+                askedOf_ = Asked::Spectrum;
+                question_.ask(questions::OpenSpectrum);
+            }
+            return false;
+        default: return false;
+    }
     if (wantsTargets()) {
         if (y >= Footer) {
             const unsigned stood = page_;
-            if (x < 107) view_ = View::Closed;
-            else if (x < 214) { if (page_) --page_; }
+            if (x < RailNext) { if (page_) --page_; }
             else if (page_ + 1 < pages_) ++page_;
             rows_ = 0;
             expired_ = false;
@@ -914,8 +965,7 @@ bool SignalViews::touch(int x, int y, Bssid& selected) {
             }
         }
     } else if (y >= Footer) {
-        if (x < RailSource) view_ = View::Closed;
-        else if (x < RailThru) { view_ = View::Targets; rows_ = 0; sortDue_ = true; }
+        if (x < RailThru) { view_ = View::Targets; rows_ = 0; sortDue_ = true; }
         else choosePlot(x < RailRad ? View::Thru : View::Rad);
     } else if (x >= RawX && x < RawX + RawW && y >= RawY && y < RawY + RawH) {
         // The button is drawn only while the Spectrum image can take the plot.

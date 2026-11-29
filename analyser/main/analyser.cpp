@@ -186,6 +186,9 @@ extern "C" void app_main() {
     // an instrument session should bring the board back to its survey image.
     ScanObservation entryTarget;
     const bool fromVision = iqhandoff::take(BootApp::Analyser, entryTarget);
+    // A request for the survey image's list is that image's to take. One left over here
+    // must not ride a later restart.
+    iqhandoff::takeListRequest();
     const bool returnArmed = armReturnToRecon();
     if (warhog_board_init() != ESP_OK) {
         ESP_LOGE("spectrum", "Board initialization failed");
@@ -292,12 +295,16 @@ extern "C" void app_main() {
             if (run) battery.confirm(run);
         } else if (tapped && rawMode) {
             const auto action = raw.views.touchRaw(input.x(), input.y());
-            if (action == ui::RawAction::Recon) {
-                if (fromVision && !iqhandoff::selectBoot(BootApp::Recon, entryTarget)) {
-                    raw.error = "VISION RETURN FAILED / USE SPECTRUM";
-                } else if (returnArmed || armReturnToRecon()) {
+            if (action == ui::RawAction::Recon || action == ui::RawAction::Targets) {
+                // WARDRIVE on the mode sheet restarts into the survey's pages. TARGETS in
+                // the rail restarts into its list. A ticket names the network plotted here
+                // so the list can mark it. Without one the list opens unmarked.
+                if (returnArmed || armReturnToRecon()) {
+                    if (action == ui::RawAction::Targets &&
+                        !(fromVision && iqhandoff::selectBoot(BootApp::Recon, entryTarget)))
+                        iqhandoff::keepListRequest();
                     restartIntoRecon();
-                } else raw.error = "RECON BOOT FAILED";
+                } else raw.error = "WARDRIVE BOOT FAILED";
             } else if (action == ui::RawAction::Spectrum) {
                 rawMode = false;
                 raw.pending = false;

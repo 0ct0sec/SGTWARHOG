@@ -47,6 +47,8 @@ PoseSampler poseSampler; // Feeds the session under modelMutex from its own task
 ScanObservation rawRequest; // Protected by modelMutex, for the reserved OpenRawVision command.
 ScanObservation priorVisionTarget; // Initialized before starting the display task.
 bool reopenVision = false;
+// TARGETS in the instrument image asked for the list with no network to mark in it.
+bool listAsked = false;
 BatteryMonitor battery;
 ui::BootStatus bootStatus{"checking GPS link", 0}; // Protected by modelMutex.
 Config config;
@@ -430,7 +432,7 @@ void uiTask(void *) {
     }
     ScreenInput input(nowMs());
     bool findPriorTarget = reopenVision;
-    if (reopenVision) signalView.open();
+    if (reopenVision || listAsked) signalView.open();
     bool controlsVisible = false;
     bool blanked = false;
     ui::BatteryPage batteryPage;
@@ -544,12 +546,15 @@ void uiTask(void *) {
                     }
                     if (!enqueueCommand(ui::Action::OpenRawVision)) status("VISION BUSY / TRY AGAIN");
                 }
+                // SPECTRUM on the list's mode sheet, asked about first while the survey runs.
+                if (signalView.takeSpectrum() && !enqueueCommand(ui::Action::OpenSpectrum))
+                    status("BUSY / TRY AGAIN");
             } else if (batteryPage.active()) {
                 const uint32_t run = batteryPage.touch(input.x(), input.y(), battery.details);
                 if (run) battery.confirm(run);
-            } else if (!editor.active() && !view.asking() &&
+            } else if (!editor.active() && !view.asking() && !view.choosingMode() &&
                        ui::BatteryPage::hitHeader(ui::BatteryPage::Header::Wardrive, input.x(), input.y())) {
-                // A question on the page takes every tap, the rail above it included.
+                // A question or the mode sheet takes every tap, the rail above it included.
                 batteryPage.open();
             } else if (editor.active()) {
                 const auto result = editor.touch(input.x(), input.y());
@@ -636,6 +641,11 @@ void uiTask(void *) {
             // A pick restarts the unit into the Spectrum image whenever that image can take it.
             signalView.setHandoff(ui::actionAvailable(ui::Action::OpenRawVision, snapshot),
                                   ui::activityLabel(snapshot));
+            // The list and a plot drawn here belong to Vision. Their mode sheet leads back
+            // to RECON or on to Spectrum, in the survey's own words.
+            ui::ModeRow modeRows[ui::ModeCount];
+            ui::surveyModes(snapshot, ui::Mode::Vision, modeRows);
+            signalView.setModes(modeRows, ui::spectrumAsks(snapshot));
             signalView.render(canvas, signalSnapshot, targetList, rawAvailable, launchNotice);
         } else if (batteryPage.active()) {
             canvas.setDaylight(daylight);
@@ -1119,6 +1129,7 @@ void surveyTask(void *) {
 
 extern "C" void app_main() {
     reopenVision = iqhandoff::take(BootApp::Recon, priorVisionTarget);
+    listAsked = iqhandoff::takeListRequest();
     ESP_LOGI(Tag, "Boot reset_reason=%d", int(esp_reset_reason()));
     modelMutex = xSemaphoreCreateMutex();
     gpsMutex = xSemaphoreCreateMutex();

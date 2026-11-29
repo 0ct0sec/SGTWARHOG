@@ -21,6 +21,10 @@ bool equalArea(const Frame& a, const Frame& b, int x, int y, int w, int h) {
     return true;
 }
 
+// The mode key in the heading row's corner, the rows of its sheet and a question's answers.
+constexpr int KeyX = 292, KeyY = 33, ModeRowX = 160, WardriveRowY = 147, VisionRowY = 182, SpectrumRowY = 217;
+constexpr int KeepX = 40, ProceedX = 240, AnswerY = 215;
+
 signal::TargetList targets() {
     signal::TargetList list;
     list.count = 6;
@@ -97,12 +101,13 @@ void check(bool daylight) {
     assert(views.takeRawChannel() == 0);
     views.render(c, s, list, true);
     {
-        // The button beside a Recon plot names the page it opens.
+        // The button beside a Recon plot names what the instrument image adds to it. It
+        // ends four columns short of the mode key.
         Frame b = right;
         Canvas reference(b.data() + 1);
         reference.setDaylight(daylight);
-        theme::drawButton(reference, 210, 20, 102, 27, "SPECTRUM VISION", true, false, true);
-        assert(!equalArea(a, right, 210, 20, 102, 27) && equalArea(a, b, 210, 20, 102, 27));
+        theme::drawButton(reference, 186, 20, 82, 27, "ADD RAW I/Q", true, false, true);
+        assert(!equalArea(a, right, 186, 20, 82, 27) && equalArea(a, b, 186, 20, 86, 27));
     }
     // The way there leaves Wardrive, so the button asks first. leavingWardrive follows the sheet.
     views.touch(251, 31, requested);
@@ -167,8 +172,13 @@ void check(bool daylight) {
     views.selectionResult(true);
     views.render(c, s, list);
     assert(!equalArea(a, right, 8, 51, 191, 125)); // returns to the user's last plot
+    // The rail holds Vision's own pages. WARDRIVE on the mode sheet is the way out.
     views.touch(30, 220, requested);
-    assert(!views.active());
+    assert(views.wantsTargets());
+    views.touch(KeyX, KeyY, requested);
+    assert(views.choosingMode() && views.active());
+    views.touch(ModeRowX, WardriveRowY, requested);
+    assert(!views.active() && !views.choosingMode());
     assert(a.front() == 0xBEEF && a.back() == 0xBEEF);
 }
 
@@ -218,7 +228,9 @@ void postureSwitch() {
     assert(!sample(3400, 10) && sample(3600, 10));
     views.touch(275, 220, chosen); // pin RAD, then leave and reopen
     assert(sample(3700, 85) && sample(3900, 85) && sample(4100, 85));
-    views.touch(35, 220, chosen);
+    views.touch(KeyX, KeyY, chosen);
+    views.touch(ModeRowX, WardriveRowY, chosen);
+    assert(!views.active());
     views.open();
     select();
     assert(sample(4200, 85) && sample(4400, 85) && !sample(4600, 85));
@@ -269,9 +281,8 @@ void rawField(bool daylight) {
     views.renderRaw(c, s);
     assert(!equalArea(live, frame, 211, 54, 94, 46));
     assert(!equalArea(live, frame, 213, 118, 92, 25)); // old FFT retained with distinct ink
-    assert(views.touchRaw(115, 221) == RawAction::Spectrum && !views.active());
-    views.openRaw();
-    assert(views.touchRaw(20, 221) == RawAction::Recon && !views.active());
+    // rawModes follows the ways out of this page.
+    assert(views.touchRaw(115, 221) == RawAction::None && views.active());
     assert(frame.front() == 0xBEEF && frame.back() == 0xBEEF);
 }
 
@@ -530,23 +541,42 @@ void plotRail(bool daylight) {
         views.render(c, s, list);
     };
     views.open();
+    views.render(c, s, list);
+    // The list's rail is its two page turns. NEXT is lettered at rail size.
+    assert(large(220, 260));
+    // PREV is greyed on the first page: a broken-edged tab in the left half, three columns in.
+    assert(c.readPixel(150, 222) == c.palette().background && c.readPixel(165, 222) == c.palette().panel);
     pick();
-    // Columns well inside each cell: a divider or a neighbour's label is not counted.
-    assert(large(10, 50) && large(84, 140)); // RECON and TARGETS
-    views.touch(64, 220, chosen);
+    // Three cells for Vision's own pages. Columns well inside a cell: a divider or a
+    // neighbour's label is not counted.
+    assert(large(18, 90) && large(140, 180)); // TARGETS and THRU
+    assert(c.readPixel(230, 222) == c.palette().accent); // RAD is on show
+    views.touch(106, 220, chosen);
     assert(views.wantsTargets());
     pick();
-    views.touch(63, 220, chosen);
-    assert(!views.active());
+    views.touch(107, 220, chosen); // THRU's first column
+    assert(views.active() && !views.wantsTargets());
+    views.render(c, s, list);
+    assert(c.readPixel(120, 222) == c.palette().accent && c.readPixel(230, 222) == c.palette().panel);
+    views.touch(213, 220, chosen); // its last: the same tab again hands the choice back to the tilt
+    views.touch(214, 220, chosen); // RAD's first
+    views.render(c, s, list);
+    assert(c.readPixel(120, 222) == c.palette().panel && c.readPixel(230, 222) == c.palette().accent);
+    // No cell of either rail leaves Vision.
+    for (int x : {0, 30, 63, 64, 106}) {
+        views.touch(x, 220, chosen);
+        assert(views.wantsTargets());
+        pick();
+    }
 
     signal::RawSnapshot burst;
     burst.centerMHz = 2437; burst.rateMHz = 20;
     views.openRaw();
     views.renderRaw(c, burst);
-    assert(large(10, 50) && large(84, 140)); // RECON and SPECTRUM
-    assert(views.touchRaw(64, 220) == RawAction::Spectrum);
-    views.openRaw();
-    assert(views.touchRaw(63, 220) == RawAction::Recon);
+    assert(large(18, 90) && large(140, 180)); // The instrument image's plot has the same rail.
+    assert(views.touchRaw(106, 220) == RawAction::Targets && views.active());
+    assert(views.touchRaw(107, 220) == RawAction::None && views.active());
+    assert(views.touchRaw(0, 239) == RawAction::Targets && views.touchRaw(319, 204) == RawAction::None);
 }
 
 // A sweep is read back against the live pose. Without one its totals are unknown, which the
@@ -649,14 +679,22 @@ void bothReadings(bool daylight) {
     views.touchRaw(250, 30);
     views.renderRaw(c, raw, nullptr, &net);
     assert(c.readPixel(208, 70) == p.panel && c.readPixel(208, 115) == p.accent);
-    assert(!equalArea(waiting, frame, 210, 20, 102, 27)); // the button names the reading a tap would plot
+    assert(!equalArea(waiting, frame, 186, 20, 82, 27));  // the button names the reading a tap would plot
+    assert(equalArea(waiting, frame, 268, 18, 52, 31));   // beside the mode key, which stays as it was
     assert(!equalArea(waiting, frame, 12, 55, 60, 9));    // and the scope names the one that is
     assert(!equalArea(waiting, frame, 8, 180, 304, 8));   // each reading has its own caption
-    views.touchRaw(209, 30); // beside the button
+    views.touchRaw(185, 30); // beside the button
+    views.touchRaw(268, 30); // between it and the mode key
     views.touchRaw(250, 48); // below it
     views.renderRaw(c, raw, nullptr, &net);
     assert(c.readPixel(208, 115) == p.accent);
-    views.touchRaw(210, 20); // its first corner
+    views.touchRaw(267, 46); // its last corner
+    views.renderRaw(c, raw, nullptr, &net);
+    assert(c.readPixel(208, 70) == p.accent);
+    views.touchRaw(186, 20); // its first corner
+    views.renderRaw(c, raw, nullptr, &net);
+    assert(c.readPixel(208, 115) == p.accent);
+    views.touchRaw(186, 20);
     views.renderRaw(c, raw, nullptr, &net);
     assert(frame == waiting);
 
@@ -772,14 +810,297 @@ void bothReadings(bool daylight) {
     assert(c.readPixel(180, 110) == p.secondary && c.readPixel(183, 113) == p.background);
     assert(!equalArea(field, frame, 164, 108, 15, 11) && equalArea(field, frame, 188, 100, 10, 30));
 
-    // The rail is the raw page's. Opening the page again plots the network.
+    // Opening the page again plots the network.
     views.touchRaw(250, 30);
-    assert(views.touchRaw(115, 221) == RawAction::Spectrum && !views.active());
+    views.renderRaw(c, raw, nullptr, &net);
+    assert(c.readPixel(208, 115) == p.accent);
     views.openRaw();
     views.renderRaw(c, raw, nullptr, &net);
     assert(c.readPixel(208, 70) == p.accent);
-    assert(views.touchRaw(20, 221) == RawAction::Recon && !views.active());
     assert(frame.front() == 0xBEEF && frame.back() == 0xBEEF);
+}
+
+// The Spectrum image's Vision leaves by the mode key in its heading row: WARDRIVE restarts
+// the unit into the survey, SPECTRUM goes to the trace. TARGETS in the rail restarts into
+// the survey's list.
+void rawModes(bool daylight) {
+    Frame frame{}, page{};
+    frame.front() = frame.back() = page.front() = page.back() = 0xBEEF;
+    Canvas c(frame.data() + 1), under(page.data() + 1);
+    c.setDaylight(daylight);
+    under.setDaylight(daylight);
+    const auto& p = c.palette();
+    signal::RawSnapshot raw;
+    signal::BeaconSnapshot net;
+    raw.centerMHz = 5220; raw.rateMHz = 20;
+    raw.poseFresh = net.poseFresh = true;
+    raw.pose = net.pose = {true, 1, 0, 20, 100};
+    net.watching = true;
+    net.network = targets().rows[2];
+    std::snprintf(net.network.ssid.data(), net.network.ssid.size(), "COFFEE_AND_POOR_DECISIONS");
+    const signal::BeaconSnapshot* const pages[] = {nullptr, &net};
+    for (const signal::BeaconSnapshot* network : pages) {
+        SignalViews views;
+        views.openRaw();
+        views.touchRaw(280, 220); // hold RAD
+        views.renderRaw(c, raw, nullptr, network);
+        const Frame plain = frame;
+        // The key: an outlined face at x=272-311, y=19-47 with three bars of text ink,
+        // four clear columns after the button and the page margin after it.
+        Frame expected{};
+        Canvas reference(expected.data() + 1);
+        reference.setDaylight(daylight);
+        reference.clear();
+        theme::drawControlSurface(reference, 272, 19, 40, 29, true, false);
+        for (int bar = 0; bar < 3; ++bar) reference.fillRect(284, 27 + bar * 5, 16, 2, p.text);
+        assert(equalArea(frame, expected, 268, 18, 52, 31));
+        if (network) {
+            // A long name is cut four columns short of the button, as the address ends.
+            reference.clear();
+            reference.text(80, 26, "COFFEE_AND_POOR..", p.text);
+            reference.text(80, 37, "02:01:02:03:04:02", p.secondary);
+            assert(equalArea(frame, expected, 80, 19, 106, 29));
+        }
+        assert(!views.choosingMode());
+        assert(views.touchRaw(KeyX, KeyY) == RawAction::None && views.choosingMode() && views.active());
+        views.renderRaw(c, raw, nullptr, network);
+        {
+            // The frame is the plot as it stands, with the sheet drawn over it.
+            page = plain;
+            const ModeRow rows[ModeCount] = {{"RESTART INTO THE SURVEY"}, {"PLOTS ONE SIGNAL AS YOU TURN"},
+                                             {"TRACE THE BAND AT 5220 MHz"}};
+            ModeMenu sheet;
+            assert(sheet.touch(KeyX, KeyY, Mode::Vision, rows) == ModeMenu::Pick::Taken);
+            sheet.render(under, Mode::Vision, rows);
+            assert(frame == page && frame != plain);
+            assert(c.readPixel(12, VisionRowY) == p.accent && c.readPixel(12, WardriveRowY) == p.panel);
+            assert(c.readPixel(12, SpectrumRowY) == p.panel);
+        }
+        // Nothing else answers: the button above the sheet, the rail under it, or its gaps.
+        for (auto [x, y] : std::initializer_list<std::pair<int, int>>{{250, 30}, {20, 238}, {160, 238}, {300, 238}, {160, 125}, {160, 164}}) {
+            assert(views.touchRaw(x, y) == RawAction::None && views.choosingMode() && views.active());
+        }
+        views.renderRaw(c, raw, nullptr, network);
+        assert(equalArea(frame, page, 0, ModeMenu::Top, Width, Height - ModeMenu::Top));
+        if (network) assert(c.readPixel(208, 70) != p.panel); // the network is still the one plotted
+        // The filled row changes nothing and gives the plot back.
+        assert(views.touchRaw(ModeRowX, VisionRowY) == RawAction::None && !views.choosingMode() && views.active());
+        views.renderRaw(c, raw, nullptr, network);
+        assert(frame == plain);
+        // So does a second tap on the key.
+        views.touchRaw(KeyX, KeyY);
+        assert(views.touchRaw(KeyX, KeyY) == RawAction::None && !views.choosingMode());
+        // WARDRIVE asks its owner for a restart. The plot stays up, so a restart that
+        // fails can say so on it.
+        views.touchRaw(KeyX, KeyY);
+        assert(views.touchRaw(ModeRowX, WardriveRowY) == RawAction::Recon && views.active() && !views.choosingMode());
+        views.renderRaw(c, raw, "WARDRIVE BOOT FAILED", network);
+        assert(!equalArea(frame, plain, 8, 178, 304, 12) && equalArea(frame, plain, 0, 204, Width, 36));
+        // TARGETS asks for the list, and stays up the same way.
+        assert(views.touchRaw(20, 221) == RawAction::Targets && views.active());
+        // SPECTRUM goes to the trace at once.
+        views.touchRaw(KeyX, KeyY);
+        assert(views.touchRaw(ModeRowX, SpectrumRowY) == RawAction::Spectrum && !views.active() && !views.choosingMode());
+        // Opening the page again finds no sheet left up.
+        views.openRaw();
+        views.touchRaw(KeyX, KeyY);
+        assert(views.choosingMode());
+        views.openRaw();
+        assert(!views.choosingMode());
+    }
+    // The trace row names the frequency the plot was last drawn at.
+    SignalViews views;
+    views.openRaw();
+    views.touchRaw(KeyX, KeyY);
+    raw.centerMHz = 2412;
+    views.renderRaw(c, raw);
+    {
+        Frame expected{};
+        Canvas reference(expected.data() + 1);
+        reference.setDaylight(daylight);
+        reference.fillRect(18, 201 + 22, 200, 8, p.panel);
+        reference.text(18, 201 + 22, "TRACE THE BAND AT 2412 MHz", p.secondary);
+        assert(equalArea(frame, expected, 18, 201 + 22, 200, 8));
+    }
+    assert(frame.front() == 0xBEEF && frame.back() == 0xBEEF && page.front() == 0xBEEF && page.back() == 0xBEEF);
+}
+
+// The target list and a plot drawn in the survey image belong to Vision. Their mode sheet
+// leads back to RECON or on to Spectrum, which asks first while a survey runs.
+void listModes(bool daylight) {
+    signal::Snapshot s;
+    auto list = targets();
+    Frame a{}, b{};
+    a.front() = a.back() = b.front() = b.back() = 0xBEEF;
+    Canvas c(a.data() + 1), under(b.data() + 1);
+    c.setDaylight(daylight);
+    under.setDaylight(daylight);
+    const auto& p = c.palette();
+    SignalViews::Bssid picked{};
+    const SignalViews::Bssid none{};
+    const ModeRow open[ModeCount] = {{"BACK TO RECON"}, {"PLOTS ONE SIGNAL AS YOU TURN"}, {"SWEEP THE BAND / WARDRIVE STOPS"}};
+    const ModeRow closed[ModeCount] = {{"BACK TO RECON"}, {"PLOTS ONE SIGNAL AS YOU TURN"}, {"BUSY / TRY AGAIN WHEN THE WORK ENDS", false}};
+
+    SignalViews views;
+    views.open();
+    views.setModes(open, true);
+    views.render(c, s, list);
+    const Frame plain = a;
+    {
+        // The key stands in the heading row's corner, and the page count ends eight
+        // columns short of it.
+        Frame expected{};
+        Canvas reference(expected.data() + 1);
+        reference.setDaylight(daylight);
+        reference.clear();
+        theme::drawControlSurface(reference, 272, 19, 40, 29, true, false);
+        for (int bar = 0; bar < 3; ++bar) reference.fillRect(284, 27 + bar * 5, 16, 2, p.text);
+        reference.text(264 - 48, 30, "PAGE 1/2", p.secondary);
+        assert(equalArea(a, expected, 120, 18, 200, 31));
+    }
+    assert(!views.touch(KeyX, KeyY, picked) && views.choosingMode() && !views.asking() && views.wantsTargets());
+    views.render(c, s, list);
+    {
+        // The frame is the list as it stands under the sheet, with VISION filled.
+        b = plain;
+        ModeMenu sheet;
+        assert(sheet.touch(KeyX, KeyY, Mode::Vision, open) == ModeMenu::Pick::Taken);
+        sheet.render(under, Mode::Vision, open);
+        assert(a == b && a != plain);
+        assert(c.readPixel(12, VisionRowY) == p.accent && c.readPixel(12, WardriveRowY) == p.panel);
+    }
+    // Nothing else answers: not a row of the list above the sheet, or the rail under it.
+    for (auto [x, y] : std::initializer_list<std::pair<int, int>>{{12, 60}, {12, 95}, {80, 238}, {280, 238}, {160, 125}}) {
+        assert(!views.touch(x, y, picked) && views.choosingMode() && views.wantsTargets() && picked == none);
+    }
+    // The filled row changes nothing and gives the list back as it was.
+    assert(!views.touch(ModeRowX, VisionRowY, picked) && !views.choosingMode() && views.wantsTargets());
+    views.render(c, s, list);
+    assert(a == plain);
+    // WARDRIVE closes the list.
+    views.touch(KeyX, KeyY, picked);
+    assert(!views.touch(ModeRowX, WardriveRowY, picked) && !views.active() && !views.choosingMode());
+    assert(!views.takeSpectrum());
+
+    // SPECTRUM asks before it takes the radio from a running survey.
+    views.open();
+    views.render(c, s, list);
+    views.touch(KeyX, KeyY, picked);
+    assert(!views.touch(ModeRowX, SpectrumRowY, picked) && views.asking() && !views.choosingMode());
+    assert(!views.takeSpectrum());
+    views.render(c, s, list);
+    {
+        b = plain;
+        Modal sheet;
+        sheet.ask(questions::OpenSpectrum);
+        sheet.render(under);
+        assert(a == b);
+    }
+    // The key under the question takes no tap, and the filled answer changes nothing.
+    assert(!views.touch(KeyX, KeyY, picked) && views.asking() && !views.choosingMode());
+    assert(!views.touch(KeepX, AnswerY, picked) && !views.asking() && views.wantsTargets() && !views.takeSpectrum());
+    // The outlined one is taken once, and names no network.
+    views.touch(KeyX, KeyY, picked);
+    views.touch(ModeRowX, SpectrumRowY, picked);
+    picked = none;
+    assert(!views.touch(ProceedX, AnswerY, picked) && !views.asking() && picked == none);
+    assert(views.takeSpectrum() && !views.takeSpectrum() && views.takeRawChannel() == 0 && views.wantsTargets());
+    // Work that starts by itself while the question is up holds the answer, and says so.
+    views.touch(KeyX, KeyY, picked);
+    views.touch(ModeRowX, SpectrumRowY, picked);
+    views.setModes(closed, true);
+    views.setHandoff(false, "EXPORTING");
+    views.render(c, s, list);
+    assert(c.readPixel(164 + 4, 196 + 20) == p.background);
+    {
+        Frame expected = a;
+        Canvas reference(expected.data() + 1);
+        reference.setDaylight(daylight);
+        Modal sheet;
+        sheet.ask(questions::OpenSpectrum);
+        reference.fillRect(312 - 54, sheet.top() + 14, 54, 8, p.background);
+        reference.text(312 - 54, sheet.top() + 14, "EXPORTING", p.secondary);
+        assert(equalArea(a, expected, 312 - 54, sheet.top() + 14, 54, 8));
+    }
+    assert(!views.touch(ProceedX, AnswerY, picked) && views.asking() && !views.takeSpectrum());
+    views.setModes(open, true);
+    views.render(c, s, list);
+    assert(c.readPixel(164 + 4, 196 + 20) == p.panel);
+    assert(!views.touch(ProceedX, AnswerY, picked) && !views.asking() && views.takeSpectrum());
+
+    // A paused or stopped survey has nothing to lose: SPECTRUM goes at once.
+    views.setModes(open, false);
+    views.touch(KeyX, KeyY, picked);
+    assert(!views.touch(ModeRowX, SpectrumRowY, picked) && !views.asking() && !views.choosingMode());
+    assert(views.takeSpectrum() && !views.takeSpectrum());
+    // A closed way takes no tap, and the sheet stays up.
+    views.setModes(closed, true);
+    views.touch(KeyX, KeyY, picked);
+    assert(!views.touch(ModeRowX, SpectrumRowY, picked) && views.choosingMode() && !views.asking() && !views.takeSpectrum());
+    // Opening the list again withdraws the sheet, a question left standing and an answer not yet taken.
+    views.open();
+    assert(!views.choosingMode());
+    views.setModes(open, false);
+    views.touch(KeyX, KeyY, picked);
+    views.touch(ModeRowX, SpectrumRowY, picked);
+    views.open();
+    assert(!views.takeSpectrum());
+    // Until its owner has said otherwise, the way to Spectrum is closed.
+    SignalViews fresh;
+    fresh.open();
+    fresh.touch(KeyX, KeyY, picked);
+    assert(!fresh.touch(ModeRowX, SpectrumRowY, picked) && fresh.choosingMode() && !fresh.takeSpectrum());
+    assert(!fresh.touch(ModeRowX, WardriveRowY, picked) && !fresh.active());
+
+    // A plot drawn here has the same key and the same sheet.
+    views.setModes(open, true);
+    views.render(c, s, list);
+    assert(views.touch(12, 60, picked));
+    views.selectionResult(true);
+    s.hasTarget = true;
+    s.target = list.rows[0];
+    std::snprintf(s.target.ssid.data(), s.target.ssid.size(), "0123456789ABCDEFGHIJKLMNOPQRSTUV");
+    views.render(c, s, list);
+    const Frame plot = a;
+    {
+        // With no button the name runs to eight columns short of the key.
+        Frame expected{};
+        Canvas reference(expected.data() + 1);
+        reference.setDaylight(daylight);
+        reference.clear();
+        reference.text(80, 26, "0123456789ABCDEFGHIJKLMNOPQR..", p.text);
+        theme::drawControlSurface(reference, 272, 19, 40, 29, true, false);
+        for (int bar = 0; bar < 3; ++bar) reference.fillRect(284, 27 + bar * 5, 16, 2, p.text);
+        assert(equalArea(a, expected, 80, 19, 240, 17));
+        // With it the name ends four columns short of the button.
+        views.render(c, s, list, true);
+        reference.clear();
+        reference.text(80, 26, "0123456789ABCDE..", p.text);
+        assert(equalArea(a, expected, 80, 26, 106, 8));
+    }
+    views.touch(KeyX, KeyY, picked);
+    assert(views.choosingMode() && !views.wantsTargets());
+    views.render(c, s, list);
+    {
+        b = plot;
+        ModeMenu sheet;
+        sheet.touch(KeyX, KeyY, Mode::Vision, open);
+        sheet.render(under, Mode::Vision, open);
+        assert(a == b);
+    }
+    // The rail under the sheet neither closes the plot nor changes it.
+    for (int x : {30, 150, 280}) {
+        views.touch(x, 238, picked);
+        assert(views.choosingMode() && views.active() && !views.wantsTargets());
+    }
+    views.touch(ModeRowX, SpectrumRowY, picked);
+    assert(views.asking() && !views.wantsTargets());
+    views.touch(ProceedX, AnswerY, picked);
+    assert(views.takeSpectrum() && views.active() && !views.wantsTargets());
+    views.touch(KeyX, KeyY, picked);
+    views.touch(ModeRowX, WardriveRowY, picked);
+    assert(!views.active());
+    assert(a.front() == 0xBEEF && a.back() == 0xBEEF && b.front() == 0xBEEF && b.back() == 0xBEEF);
 }
 
 // The target list stands strongest first and keeps still under a finger.
@@ -834,13 +1155,13 @@ void listOrder() {
     assert(marked(2) && !marked(0) && !marked(1) && !marked(3)); // The mark goes with its network.
     assert(!views.touch(280, 219, picked));
     assert(rows(0, 4, -1, -1));
-    views.touch(160, 219, picked);
+    views.touch(80, 219, picked);
     assert(rows(5, 1, 3, 2));
     // A level that changes leaves its row where it is.
     at(2).rssi = -30;
     assert(rows(5, 1, 3, 2));
     // A greyed button turns no page, so it puts nothing in order either.
-    views.touch(160, 219, picked);
+    views.touch(80, 219, picked);
     assert(rows(5, 1, 3, 2));
     // A network heard for the first time goes above the first row weaker than it, and
     // below one as strong.
@@ -857,7 +1178,7 @@ void listOrder() {
     at(4).rssi = -35; // On the last page NEXT is the greyed one, and a page back is a turn.
     views.touch(280, 219, picked);
     assert(rows(3, 0, 4, -1));
-    views.touch(160, 219, picked);
+    views.touch(80, 219, picked);
     assert(rows(2, 4, 5, 7));
     // So does opening the list.
     at(4).rssi = -20;
@@ -886,7 +1207,7 @@ void listOrder() {
 }
 
 // A pick the Spectrum image takes restarts the unit, and no survey runs there. The list
-// asks first, on the shared question sheet, and so does SPECTRUM VISION beside a plot.
+// asks first, on the shared question sheet, and so does ADD RAW I/Q beside a plot.
 void leavingWardrive(bool daylight) {
     SignalViews views;
     SignalViews::Bssid picked{};
@@ -903,7 +1224,6 @@ void leavingWardrive(bool daylight) {
     under.setDaylight(daylight);
     const auto& p = c.palette();
     const auto rowY = [](int row) { return 60 + row * 35; };
-    constexpr int KeepX = 40, ProceedX = 240, AnswerY = 215;
     // A second list in the same state, and the sheet as the shared component draws it.
     const auto expectSheet = [&](const char* subject, bool canProceed = true) {
         SignalViews same;
@@ -997,7 +1317,7 @@ void leavingWardrive(bool daylight) {
     views.open();
     assert(!views.asking());
 
-    // SPECTRUM VISION beside a plot drawn here goes the same way and asks the same thing.
+    // ADD RAW I/Q beside a plot drawn here goes the same way and asks the same thing.
     views.setHandoff(false);
     views.render(c, s, list);
     assert(views.touch(12, rowY(0), picked));
@@ -1046,6 +1366,10 @@ int main() {
     listOrder();
     leavingWardrive(false);
     leavingWardrive(true);
+    listModes(false);
+    listModes(true);
+    rawModes(false);
+    rawModes(true);
     check(false);
     check(true);
     plotRail(false);

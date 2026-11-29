@@ -7,7 +7,9 @@
 
 namespace warhog::ui {
 
-enum class RawAction { None, Spectrum, Recon };
+// What a tap on the Spectrum image's Vision asks of its owner: the trace, a restart into
+// the survey image, or a restart into the survey image's target list.
+enum class RawAction { None, Spectrum, Recon, Targets };
 
 class SignalViews {
 public:
@@ -23,15 +25,26 @@ public:
         handoff_ = available;
         activity_ = activity;
     }
+    // The mode sheet's rows as the survey image words them for a Vision page, and whether
+    // SPECTRUM on it has a running survey to ask about first. Set them before each render
+    // of the list or of a plot drawn here. Until then the way to Spectrum is closed.
+    void setModes(const ModeRow* rows, bool spectrumAsks);
+    // True once after SPECTRUM was chosen on the mode sheet of the list or of a plot drawn
+    // here, and answered with a yes where a running survey was asked about.
+    bool takeSpectrum();
     // A question is up over the list or a plot. It takes every tap until it is answered.
     bool asking() const { return question_.active(); }
+    // The mode sheet is up over the page, and takes every tap as a question does.
+    bool choosingMode() const { return modes_.active(); }
     bool active() const { return view_ != View::Closed; }
     bool wantsTargets() const { return view_ == View::Targets; }
     // rawAvailable puts the way into the Spectrum image's Vision beside a plot drawn here.
     // The notice stands in the caption row of the list or of the plot.
     void render(Canvas& canvas, const signal::Snapshot& snapshot, const signal::TargetList& list,
                 bool rawAvailable = false, const char* notice = nullptr);
-    // The Spectrum image's Vision. With a watched network it is one page for two readings
+    // The Spectrum image's Vision. Its mode sheet leads back to the survey image or on to
+    // the trace, and TARGETS in its rail to the survey image's list.
+    // With a watched network it is one page for two readings
     // taken in the same sweep: that network's beacons and the raw power of its channel.
     // One of them is the heat and the marks, the other keeps its lock on the plot as an
     // open box, and the panel reads both. Without a network the page is raw I/Q alone.
@@ -53,11 +66,20 @@ private:
     // Which of the two readings is plotted, and whether the last page drawn offered the choice.
     bool plotNetwork_ = true, bothShown_ = false;
     uint16_t shownChannel_ = 0, requestedChannel_ = 0;
-    // The question before a network goes to the Spectrum image, the network it is about
-    // and whether it was raised from SPECTRUM VISION beside a plot or from a row.
+    // The question before the unit restarts into the Spectrum image, what raised it and
+    // the network it is about: a row of the list, the button beside a plot drawn here, or
+    // SPECTRUM on the mode sheet, which is about no network.
     Modal question_;
+    enum class Asked : uint8_t { Row, Plot, Spectrum };
+    Asked askedOf_ = Asked::Row;
     ScanObservation asked_{}, plotted_{};
-    bool askedFromPlot_ = false, handoff_ = false;
+    bool handoff_ = false;
+    // The way between modes, with the survey image's rows for it. The instrument image's
+    // rows never close, and its trace row names the frequency last drawn.
+    ModeMenu modes_;
+    ModeRow modeRows_[ModeCount] = {{"BACK TO RECON"}, {"PLOTS ONE SIGNAL AS YOU TURN"}, {"", false}};
+    bool spectrumAsks_ = false, spectrumChosen_ = false;
+    char traceLine_[32] = "";
     const char* activity_ = nullptr;
     uint32_t candidateEpoch_ = 0;
     uint64_t candidateSinceMs_ = 0, candidateLastMs_ = 0;
