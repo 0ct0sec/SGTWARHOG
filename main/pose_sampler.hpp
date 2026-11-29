@@ -24,7 +24,7 @@ public:
         context_ = context;
         lock_ = xSemaphoreCreateMutex();
         return lock_ && xTaskCreate([](void* self) { static_cast<PoseSampler*>(self)->loop(); },
-                                    "pose", 3072, this, Priority, &task_) == pdPASS;
+                                    "pose", StackBytes, this, Priority, &task_) == pdPASS;
     }
 
     // Start or stop the IMU. A stop ends the reference. The offset measured so far is kept.
@@ -69,6 +69,9 @@ private:
     // The sensor converts every 17 ms. A shorter period reads each conversion once.
     static constexpr TickType_t Period = pdMS_TO_TICKS(16);
     static constexpr UBaseType_t Priority = 6;
+    // Room for the listener and for an error line from the I2C driver, which formats on the
+    // calling task. The console's pose_stack_min_bytes says how much was left over.
+    static constexpr uint32_t StackBytes = 4096;
     Listener listener_ = nullptr;
     void* context_ = nullptr;
     SemaphoreHandle_t lock_ = nullptr;
