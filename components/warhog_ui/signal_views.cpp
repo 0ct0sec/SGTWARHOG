@@ -257,7 +257,14 @@ void drawRadGraticule(Canvas& c, const signal::DirectionPlot& s, const Source& s
     const int mid = (PlotY + RadOrigin) / 2;
     c.text(PlotX + 4, mid - 3, "<", p.accent);
     c.text(PlotX + PlotW - 9, mid - 3, ">", p.accent);
-    c.text(RadCx - 2, RadOrigin - 1, s.poseFresh ? "^" : "?", p.accent);
+    if (s.poseFresh) c.text(RadCx - 2, RadOrigin - 1, "^", p.accent);
+    else {
+        // Without a pose the apex asks which way is ahead. The mark is seven rows tall where
+        // the caret is three, so it stands higher, on a plate of the page color: clear of
+        // the spokes that meet there and four rows above the readout under the fan.
+        c.fillRect(RadCx - 4, RadOrigin - 7, 9, 10, p.background);
+        c.text(RadCx - 2, RadOrigin - 5, "?", p.accent);
+    }
 }
 
 // The inverse tag that reads a return out: which reading, the angle off the heading, the

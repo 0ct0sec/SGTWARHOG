@@ -651,6 +651,22 @@ void unknownSweep(bool daylight) {
     s.poseFresh = false;
     views.render(c, s, list);
     const Frame unknown = frame;
+    {
+        // With a pose the apex of the fan is a caret over the point the spokes leave from.
+        // Without one it asks. The question mark is as tall as a line of text, so it stands
+        // on a plate of the page color, clear of the spokes and of the readout row beneath.
+        const auto& p = c.palette();
+        assert(counted[1 + 159 * Width + 103] == p.accent && counted[1 + 160 * Width + 103] == p.edge);
+        Frame marked = counted;
+        Canvas reference(marked.data() + 1);
+        reference.setDaylight(daylight);
+        reference.fillRect(99, 153, 9, 10, p.background);
+        reference.text(101, 155, "?", p.accent);
+        assert(equalArea(marked, unknown, 90, 140, 30, 26));
+        assert(c.readPixel(103, 155) == p.accent && c.readPixel(103, 161) == p.accent);
+        for (int y = 162; y < 166; ++y) for (int x = 60; x < 150; ++x) assert(c.readPixel(x, y) == p.background);
+        assert(c.readPixel(103, 152) == p.edge); // the middle spoke goes on above the plate
+    }
     assert(!equalArea(counted, unknown, 12, 166, 48, 8));  // READS
     assert(!equalArea(counted, unknown, 213, 148, 92, 22)); // SECTORS and ARC
     s.sampleCount = 7; s.occupiedSectors = 3; s.coverageDeg = 90;
