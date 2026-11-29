@@ -5,6 +5,7 @@
 #include <array>
 #include <cassert>
 #include <cstdio>
+#include <cstring>
 #include <initializer_list>
 #include <utility>
 
@@ -701,6 +702,89 @@ void unknownSweep(bool daylight) {
     raw.poseFresh = false;
     burst.renderRaw(c, raw);
     assert(!equalArea(rawCounted, frame, 212, 144, 94, 30));
+}
+
+// A silence reads in seconds to 99, then in minutes to 99, then in hours. A picked network
+// is kept however long it has been silent, and counted in seconds alone its line ran past
+// the edge of the panel beside the plot.
+void silences(bool daylight) {
+    static Frame frame;
+    frame = {};
+    Canvas c(frame.data() + 1);
+    c.setDaylight(daylight);
+    const auto& p = c.palette();
+    // The line as it should read on its panel, with nothing lettered after it up to `until`.
+    const auto reads = [&](int x, int y, const char* text, int until) {
+        std::array<uint16_t, Width * 8> line;
+        line.fill(p.panel);
+        Canvas expected(line.data(), Width, 8);
+        expected.text(0, 0, text, p.secondary);
+        for (int row = 0; row < 8; ++row)
+            for (int px = x; px < until; ++px)
+                if (c.readPixel(px, y + row) != line[row * Width + px - x]) return false;
+        return true;
+    };
+    const struct { uint64_t ms; const char* text; } steps[] = {
+        {0, "0s AGO"}, {99999, "99s AGO"}, {100000, "1m AGO"}, {5999999, "99m AGO"}, {6000000, "1h AGO"},
+        {99999000, "27h AGO"}, {UINT64_MAX, "999h AGO"},
+    };
+    auto list = targets();
+    list.rows[0].channel = 165;
+    {
+        // A row of the list: the age ends where the level above it ends.
+        SignalViews views;
+        signal::Snapshot s;
+        views.open();
+        for (const auto& step : steps) {
+            list.agesMs[0] = step.ms;
+            views.render(c, s, list);
+            const int x = 288 - int(std::strlen(step.text)) * 6;
+            assert(reads(x, 68, step.text, 288) && reads(x - 18, 68, "", x));
+        }
+        // The panel beside a plot drawn here: channel, two spaces and the silence.
+        SignalViews::Bssid chosen{};
+        assert(views.touch(15, 60, chosen));
+        views.selectionResult(true);
+        s.hasTarget = true;
+        s.target = list.rows[0];
+        for (const auto& step : steps) {
+            s.targetAgeMs = step.ms;
+            views.render(c, s, list);
+            char line[32];
+            std::snprintf(line, sizeof(line), "CH165  %s", step.text);
+            assert(reads(213, 87, line, 312));
+            for (int y = 87; y < 95; ++y) for (int x = 312; x < Width; ++x) assert(c.readPixel(x, y) == p.background);
+        }
+    }
+    static signal::RawSnapshot raw;
+    static signal::BeaconSnapshot net;
+    raw = {};
+    net = {};
+    raw.centerMHz = 5825; raw.rateMHz = 20;
+    raw.hasBurst = true;
+    SignalViews views;
+    views.openRaw();
+    // A burst alone: milliseconds under a second, then the same steps.
+    raw.ageMs = 999;
+    views.renderRaw(c, raw);
+    assert(reads(212, 87, "999ms AGO", 306));
+    for (const auto& step : steps) {
+        if (step.ms < 1000) continue;
+        raw.ageMs = step.ms;
+        views.renderRaw(c, raw);
+        assert(reads(212, 87, step.text, 306));
+    }
+    // A watched network gone quiet: channel, one space and the silence.
+    net.watching = net.heard = true;
+    net.network = list.rows[0];
+    net.levelDbm = -70;
+    for (const auto& step : steps) {
+        net.ageMs = step.ms;
+        views.renderRaw(c, raw, nullptr, &net);
+        char line[32];
+        std::snprintf(line, sizeof(line), "CH165 %s", step.text);
+        assert(reads(213, 85, line, 312));
+    }
 }
 
 // The Spectrum image's one Vision: the picked network's beacons and the raw power of its
@@ -1444,6 +1528,8 @@ int main() {
     spectrumHeat(true);
     unknownSweep(false);
     unknownSweep(true);
+    silences(false);
+    silences(true);
     postureSwitch();
     rawField(false);
     rawField(true);

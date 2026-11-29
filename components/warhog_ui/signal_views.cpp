@@ -200,6 +200,19 @@ const signal::Sector* lockedSector(const signal::DirectionPlot& s) {
     return sector.count ? &sector : nullptr;
 }
 
+// How long ago, in the largest unit that keeps it to three digits: seconds to 99, minutes
+// to 99, then hours. A picked network is kept however long it has been silent, and its
+// plot may stand for hours. Counted in seconds alone the line reached five digits and
+// ran past the edge of the panel that holds it.
+using Since = char[12];
+const char* since(Since& out, uint64_t ms) {
+    const uint64_t seconds = ms / 1000;
+    if (seconds < 100) std::snprintf(out, sizeof(out), "%us AGO", unsigned(seconds));
+    else if (seconds < 6000) std::snprintf(out, sizeof(out), "%um AGO", unsigned(seconds / 60));
+    else std::snprintf(out, sizeof(out), "%uh AGO", unsigned(std::min<uint64_t>(999, seconds / 3600)));
+    return out;
+}
+
 // A sweep is read back against the live pose. Without one its totals are
 // unknown, which is not the same reading as none.
 const char* sweepCount(char (&out)[8], const signal::DirectionPlot& s, unsigned value) {
@@ -491,8 +504,8 @@ void drawEvidence(Canvas& c, const signal::Snapshot& s) {
     else std::snprintf(text, sizeof(text), "-- dBm");
     theme::drawLabel(c, left, PlotY + 17, text, fresh ? p.text : p.muted);
     if (s.hasTarget) {
-        const unsigned age = unsigned(std::min<uint64_t>(99999, s.targetAgeMs / 1000));
-        std::snprintf(text, sizeof(text), "CH%u  %us AGO", unsigned(s.target.channel), age);
+        Since age;
+        std::snprintf(text, sizeof(text), "CH%u  %s", unsigned(s.target.channel), since(age, s.targetAgeMs));
         c.text(left, PlotY + 36, text, p.secondary);
     }
     c.fillRect(left, 99, right - left + 1, 1, p.edge);
@@ -585,8 +598,10 @@ void drawRawEvidence(Canvas& c, const signal::RawSnapshot& s) {
     if (s.hasBurst) std::snprintf(label, sizeof(label), "%.0f dBFS", double(s.acDbfs));
     theme::drawLabel(c, 212, 67, label, ink);
     if (s.hasBurst) {
+        // A burst is read in milliseconds while it is under a second old.
+        Since age;
         if (s.ageMs < 1000) std::snprintf(label, sizeof(label), "%ums AGO", unsigned(s.ageMs));
-        else std::snprintf(label, sizeof(label), "%us AGO", unsigned(std::min<uint64_t>(99999, s.ageMs / 1000)));
+        else std::snprintf(label, sizeof(label), "%s", since(age, s.ageMs));
         c.text(212, 87, label, p.secondary);
     }
     c.fillRect(212, 100, 94, 1, p.edge);
@@ -629,10 +644,10 @@ void drawBothEvidence(Canvas& c, const signal::RawSnapshot& raw, const signal::B
     theme::drawLabel(c, left, 66, text, net.fresh ? p.text : p.muted);
     // Heard: how many beacons a second make up that level. Lost: how long ago the last one came.
     const unsigned channel = unsigned(net.network.channel);
+    Since age;
     if (!net.heard) std::snprintf(text, sizeof(text), "CH%u NO BEACON", channel);
     else if (net.fresh) std::snprintf(text, sizeof(text), "CH%u %u BCN/S", channel, net.perSecond);
-    else std::snprintf(text, sizeof(text), "CH%u %us AGO", channel,
-                       unsigned(std::min<uint64_t>(99999, net.ageMs / 1000)));
+    else std::snprintf(text, sizeof(text), "CH%u %s", channel, since(age, net.ageMs));
     c.text(left, 85, text, p.secondary);
     c.fillRect(left, 97, right - left + 1, 1, p.edge);
     c.text(left, 102, raw.hasBurst && !raw.fresh ? "RAW I/Q / OLD" : "RAW I/Q", p.secondary);
@@ -799,9 +814,9 @@ void SignalViews::drawTargets(Canvas& c, const signal::Snapshot& s, const signal
         c.text(16, y + 19, text, p.secondary);
         std::snprintf(text, sizeof(text), "%d dBm", int(ap.rssi));
         c.text(288 - int(std::strlen(text)) * 6, y + 5, text, p.text);
-        const unsigned age = unsigned(std::min<uint64_t>(99999, list.agesMs[index] / 1000));
-        std::snprintf(text, sizeof(text), "%us AGO", age);
-        c.text(288 - int(std::strlen(text)) * 6, y + 19, text, p.secondary);
+        Since age;
+        since(age, list.agesMs[index]);
+        c.text(288 - int(std::strlen(age)) * 6, y + 19, age, p.secondary);
         theme::drawChevron(c, 297, y + 12, p.secondary);
     }
     if (!rows_) {
