@@ -21,6 +21,7 @@ struct Rect {
 };
 constexpr Rect Pause{232, ActionY, 80, 32};
 constexpr Rect Spectrum{134, ActionY, 90, 32};
+constexpr Rect Vision{96, 19, 110, 29};
 constexpr Rect Left{8, ActionY, 148, 32}, Right{164, ActionY, 148, 32};
 constexpr Rect Record{8, ActionY, 96, 32}, Look{112, ActionY, 96, 32}, Rebirth{216, ActionY, 96, 32};
 constexpr Rect FooterLeft{8, 196, 148, 40}, FooterRight{164, 196, 148, 40};
@@ -177,6 +178,7 @@ Caption surveyCaption(const Model& m) {
 }
 void survey(Canvas& c, const Model& m, const Sarge& sarge) {
     const auto& colors = c.palette();
+    button(c, Vision, "VISION", actionAvailable(Action::OpenVision,m));
     char line[64];
     const bool countsReady = m.journalCountsValid;
     c.fillRect(8, 52, 156, 73, colors.panel);
@@ -672,6 +674,7 @@ bool actionAvailable(Action action, const Model& m) {
     switch (action) {
         case Action::PauseResume: return m.radioReady;
         case Action::OpenSpectrum: return m.spectrumInstalled;
+        case Action::OpenVision: return m.radioReady && m.activity != Activity::Paused;
         case Action::Sync: return m.radioReady && m.wifiConfigured;
         case Action::Export: return m.storageReady;
         case Action::Reincarnate: return m.storageReady && m.level>=100;
@@ -787,6 +790,7 @@ Action Ui::touch(int x, int y, const Model& m) {
     if (y>=NavY) { setPage(static_cast<Page>(x/80)); return Action::None; }
     switch (page_) {
         case Page::Survey:
+            if (Vision.contains(x,y) && actionAvailable(Action::OpenVision,m)) return Action::OpenVision;
             if (Spectrum.contains(x,y) && actionAvailable(Action::OpenSpectrum,m)) return Action::OpenSpectrum;
             if (Pause.contains(x,y) && actionAvailable(Action::PauseResume,m)) return Action::PauseResume;
             if (ReconWindow.contains(x,y)) sarge_.poke(x - sceneIn(ReconWindow, 0).x);

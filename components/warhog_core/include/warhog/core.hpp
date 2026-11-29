@@ -80,6 +80,7 @@ struct ScanObservation {
     uint16_t channel = 0;
     int16_t rssi = -127;
     Auth auth = Auth::Unknown;
+    bool valid() const;
 };
 
 struct Record {

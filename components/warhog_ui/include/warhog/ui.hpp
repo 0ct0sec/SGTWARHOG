@@ -59,7 +59,7 @@ uint8_t fontColumn(unsigned char glyph, int column);
 enum class Page : uint8_t { Survey, Avatar, Journal, Settings };
 enum class Action : uint8_t {
     None, PauseResume, Sync, Export, Reincarnate, NextCosmetic, DismissNotice,
-    Configure, SaveConfig, AddWifi, OpenSpectrum
+    Configure, SaveConfig, AddWifi, OpenSpectrum, OpenVision
 };
 enum class FixSource : uint8_t { None, Gnss, Fused, DeadReckoning };
 enum class GpsLink : uint8_t { Starting, Ready, Retrying, TaskFailed };

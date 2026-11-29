@@ -30,6 +30,8 @@ The sergeant keeps himself busy in his window. He patrols, sniffs, peeks around 
 
 He talks in a balloon, a beat at a time, about what the survey is doing: a line or two a minute. The captions and notices still carry the facts. None of this limits scanning or rewards, there is no offline neglect penalty, and **Reduced motion** parks him in one still pose and keeps him quiet.
 
+**RECON → VISION** opens Pancetta’s signal plots. Pick a Wi-Fi access point, hold the panel still for gyro calibration, then slowly turn and pause at several angles. Hold the screen flat for **RAD**, a top-down view, or upright for **THRU**, a forward view. Tap either view to hold it, then tap the same view again to restore automatic switching. A cross marks the orientation where repeated listens measured a stronger signal. The regular survey continues, and **RECON** takes you back. [Sensors and measurement limits](docs/HARDWARE.md#vision-orientation)
+
 **RECON → SPECTRUM** opens the raw-I/Q instrument. Tap **SWEEP**, choose **2.4 GHz** or **5 GHz**, then tap a peak in the whole-band plot to open its live trace and waterfall. **SWEEP** takes you back to the overview. The instrument takes exclusive control of the C5 radio in a second bootable image. Returning to Recon restores the survey's running or paused state and starts the GPS reader again.
 
 Choose **TUNE → TRIGGER**, then **ARM** to freeze on a burst that reaches the selected level in dBFS. Tap a frozen waterfall row to inspect its frequency bins and compare their levels with that burst's median. Both images are included in the standard build. [Controls and measurement limits](docs/SPECTRUM_ANALYSER.md)

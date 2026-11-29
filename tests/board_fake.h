@@ -109,6 +109,10 @@ static uint16_t fake_i2c_available;
 static uint16_t fake_battery_adc[8];
 static unsigned fake_battery_reads;
 static esp_err_t fake_battery_result;
+static uint8_t fake_imu_registers[0x41], fake_imu_fail_write, fake_imu_writes[16][2];
+static esp_err_t fake_imu_read_result;
+static unsigned fake_imu_write_count, fake_imu_read_count;
+static bool fake_imu_torn_read;
 static i2c_master_dev_handle_t fake_battery_device;
 static esp_err_t fake_i2c_probe_result, fake_i2c_count_result, fake_i2c_stream_result;
 static inline esp_err_t i2c_new_master_bus(const i2c_master_bus_config_t *c, i2c_master_bus_handle_t *b) {
@@ -119,7 +123,9 @@ static inline esp_err_t i2c_master_bus_reset(i2c_master_bus_handle_t b) {
 }
 static inline esp_err_t i2c_master_bus_add_device(i2c_master_bus_handle_t b, const i2c_device_config_t *c,
                                                 i2c_master_dev_handle_t *d) {
-    (void)b; (void)c; ++fake_i2c_add_count; *d = (void *)4; return ESP_OK;
+    (void)b; ++fake_i2c_add_count;
+    *d = c->device_address == 0x6b ? (void *)0x6b : (void *)4;
+    return ESP_OK;
 }
 static inline esp_err_t i2c_master_probe(i2c_master_bus_handle_t b, uint8_t a, int timeout) {
     (void)b; (void)timeout; ++fake_i2c_probe_count;
@@ -131,6 +137,13 @@ static inline esp_err_t i2c_master_probe(i2c_master_bus_handle_t b, uint8_t a, i
 static inline esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t d, const uint8_t *tx,
                          size_t tx_len, uint8_t *rx, size_t rx_len, int timeout) {
     (void)d; (void)tx_len; (void)timeout;
+    if (d == (void *)0x6b) {
+        ++fake_imu_read_count;
+        assert(tx_len == 1 && (size_t)*tx + rx_len <= sizeof(fake_imu_registers));
+        memcpy(rx, fake_imu_registers + *tx, rx_len);
+        if (*tx == 0x30 && rx_len == 3 && fake_imu_torn_read) rx[0]++;
+        return fake_imu_read_result;
+    }
     if (tx_len == 1 && *tx == 0x06 && rx_len == 2) {
         uint16_t raw = fake_battery_adc[fake_battery_reads++ % 8];
         rx[0] = (uint8_t)raw;
@@ -150,6 +163,13 @@ static uint8_t fake_backlight;
 static esp_err_t fake_backlight_result;
 static inline esp_err_t i2c_master_transmit(i2c_master_dev_handle_t d, const uint8_t *tx, size_t n, int t) {
     (void)d; (void)t;
+    if (d == (void *)0x6b) {
+        assert(n == 2 && tx[0] < sizeof(fake_imu_registers));
+        if (tx[0] == fake_imu_fail_write) return ESP_FAIL;
+        memcpy(fake_imu_writes[fake_imu_write_count++ % 16], tx, 2);
+        fake_imu_registers[tx[0]] = tx[1];
+        return ESP_OK;
+    }
     if (n == 2 && tx[0] == 0x05) {
         if (fake_backlight_result == ESP_OK) fake_backlight = tx[1];
         return fake_backlight_result;

@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include "board_fake.h"
 #include "../components/warhog_board/warhog_board.c"
+#include "../components/warhog_board/qmi8658.c"
 
 static void reset_fake(void) {
     free(dma_strip); dma_strip = NULL;
@@ -465,6 +466,77 @@ static void battery_filter_settles(void) {
     }
 }
 
+static void imu_i16(unsigned reg, int value) {
+    fake_imu_registers[reg] = (uint8_t)value;
+    fake_imu_registers[reg + 1] = (uint8_t)((uint16_t)value >> 8);
+}
+
+static warhog_pose_t imu_tick(uint64_t ms) {
+    warhog_pose_t pose;
+    /* Timestamp rolls past 0xff during the sequence. */
+    uint32_t count = 249 + (uint32_t)(ms / 16);
+    fake_imu_registers[0x30] = (uint8_t)count;
+    fake_imu_registers[0x31] = (uint8_t)(count >> 8);
+    assert(warhog_board_sample_pose(ms, &pose) == ESP_OK);
+    return pose;
+}
+
+static void pose_contracts(void) {
+    reset_fake();
+    warhog_pose_t pose;
+    assert(warhog_board_sample_pose(0, NULL) == ESP_ERR_INVALID_ARG);
+    assert(warhog_board_sample_pose(0, &pose) == ESP_ERR_INVALID_RESPONSE);
+    assert(!pose.valid && fake_imu_write_count == 0);
+    const unsigned before_retry = fake_imu_read_count;
+    assert(warhog_board_sample_pose(999, &pose) == ESP_ERR_INVALID_RESPONSE);
+    assert(fake_imu_read_count == before_retry);
+
+    fake_imu_registers[0] = 5;
+    const uint8_t setup[][2] = {{8,0}, {2,0x40}, {3,0x17}, {4,0x57}, {8,3}};
+    assert(!imu_tick(1000).valid);
+    assert(fake_imu_write_count == 5 && !memcmp(fake_imu_writes, setup, sizeof(setup)));
+    fake_imu_registers[0x2e] = 3;
+    imu_i16(0x39, -8192); /* Back-mounted sensor, screen horizontal. */
+    imu_i16(0x3f, 64);    /* Constant +1 degree/s zero offset. */
+    for (unsigned ms = 1040; ms < 1720; ms += 40) assert(!imu_tick(ms).valid);
+    pose = imu_tick(1720);
+    assert(pose.valid && pose.yaw_deg == 0 && pose.incline_deg < 0.01f);
+    imu_i16(0x3f, 91*64);
+    for (unsigned ms = 1760; ms <= 2720; ms += 40) pose = imu_tick(ms);
+    assert(fabsf(pose.yaw_deg - 90) < 0.02f && pose.sample_ms == 2720);
+    fake_imu_registers[0x2e] = 1; /* Accel-only availability. */
+    assert(imu_tick(2760).sample_ms == 2720);
+    fake_imu_registers[0x2e] = 3;
+    fake_imu_torn_read = true;
+    assert(imu_tick(2800).sample_ms == 2720);
+    fake_imu_torn_read = false;
+    fake_mutex_busy = true;
+    assert(imu_tick(2960).valid && !imu_tick(3000).valid);
+    fake_mutex_busy = false;
+    assert(!imu_tick(3040).valid); /* Still rotating, cannot establish a bias. */
+    assert(warhog_board_stop_pose() == ESP_OK && fake_imu_registers[8] == 0);
+
+    /* Upright, the horizontal sensor axis is now vertical in the world. */
+    imu_i16(0x39, 0); imu_i16(0x35, 8192); imu_i16(0x3f, 0);
+    for (unsigned ms = 4000; ms <= 4720; ms += 40) pose = imu_tick(ms);
+    assert(pose.valid && pose.yaw_deg == 0 && fabsf(pose.incline_deg - 90) < 0.01f);
+    imu_i16(0x3b, 100*64);
+    for (unsigned ms = 4760; ms <= 5720; ms += 40) pose = imu_tick(ms);
+    assert(fabsf(pose.yaw_deg - 260) < 0.02f);
+    /* Repeated sensor timestamps do not refresh or integrate pose. */
+    assert(warhog_board_sample_pose(5800, &pose) == ESP_OK && pose.sample_ms == 5720);
+    assert(warhog_board_sample_pose(6000, &pose) == ESP_OK && !pose.valid);
+    assert(warhog_board_sample_pose(6800, &pose) == ESP_ERR_TIMEOUT && !pose.valid);
+    assert(!imu_tick(7800).valid);
+    fake_imu_read_result = ESP_FAIL;
+    assert(warhog_board_sample_pose(8000, &pose) == ESP_FAIL && !pose.valid);
+    fake_imu_read_result = ESP_OK;
+    fake_imu_fail_write = 8;
+    assert(warhog_board_stop_pose() == ESP_FAIL);
+    fake_imu_fail_write = 0;
+    assert(warhog_board_stop_pose() == ESP_OK && fake_imu_registers[8] == 0);
+}
+
 int main(void) {
     onboard_probe_contracts();
     display_power_contracts();
@@ -475,6 +547,7 @@ int main(void) {
     battery_contracts();
     battery_gauge_contracts();
     battery_filter_settles();
-    puts("Board transport, display power and battery contracts passed");
+    pose_contracts();
+    puts("Board transport, display power, battery and IMU pose contracts passed");
     return 0;
 }

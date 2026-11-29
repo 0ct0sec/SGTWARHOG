@@ -26,6 +26,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "sdmmc_cmd.h"
+#include "qmi8658.h"
 
 enum {
     PIN_SDA = 0, PIN_SCL = 1, PIN_TOUCH_INT = 5,
@@ -411,6 +412,19 @@ esp_err_t warhog_board_touch_read(warhog_touch_t *sample)
 
 esp_err_t warhog_board_sd_mount(void) { return sd_status; }
 bool warhog_board_sd_ready(void) { return sd_status == ESP_OK && sd_card != NULL; }
+
+esp_err_t warhog_board_sample_pose(uint64_t now_ms, warhog_pose_t *pose)
+{
+    if (!pose) return ESP_ERR_INVALID_ARG;
+    *pose = (warhog_pose_t){0};
+    if (init_status != ESP_OK) return ESP_ERR_INVALID_STATE;
+    return qmi8658_sample(i2c_bus, i2c_mutex, now_ms, pose);
+}
+
+esp_err_t warhog_board_stop_pose(void)
+{
+    return qmi8658_stop(i2c_mutex);
+}
 
 esp_err_t warhog_board_gps_uart_init(uint32_t baud)
 {

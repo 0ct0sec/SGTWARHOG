@@ -3,7 +3,9 @@
 #include "battery_monitor.hpp"
 #include "screen_input.hpp"
 #include "storage.hpp"
+#include "vision_session.hpp"
 #include "warhog/boot_screen.hpp"
+#include "warhog/signal_views.hpp"
 #include "warhog/ui.hpp"
 #include "warhog/settings.hpp"
 #include "warhog_board.h"
@@ -33,6 +35,7 @@ SemaphoreHandle_t modelMutex, gpsMutex, configMutex;
 QueueHandle_t commands;
 TaskHandle_t uiTaskHandle, surveyTaskHandle; // Written once by app_main for the health report.
 ui::Model model;
+VisionSession vision; // Protected by modelMutex. Radio observations are available even without SD.
 BatteryMonitor battery;
 ui::BootStatus bootStatus{"checking GPS link", 0}; // Protected by modelMutex.
 Config config;
@@ -332,6 +335,20 @@ void uiTask(void *) {
     ui::Canvas canvas(pixels);
     // The companion's state lives in the view. Keep it off this task's stack.
     static ui::Ui view;
+    static ui::SignalViews signalView;
+    static signal::Snapshot signalSnapshot;
+    static signal::TargetList targetList;
+    uint32_t poseEpoch = 0;
+    bool poseRunning = false;
+    auto stopPose = [&]() {
+        if (!poseRunning) return;
+        {
+            Lock l(modelMutex);
+            vision.setPlotting(false);
+            vision.sample({});
+        }
+        poseRunning = warhog_board_stop_pose() != ESP_OK;
+    };
     // A different life each boot.
     view.sarge().seed(esp_random());
     ui::SettingsEditor editor;
@@ -411,6 +428,7 @@ void uiTask(void *) {
             }
         }
         if (!handoffLine && input.idle(now, timeoutSeconds)) {
+            stopPose();
             if (!blanked) {
                 controlsVisible = false;
                 appliedBrightness = 0;
@@ -462,7 +480,13 @@ void uiTask(void *) {
         }
         snapshot.wifiConnected = networkConnected();
         if (tapped) {
-            if (batteryPage.active()) {
+            if (signalView.active()) {
+                signal::Bssid selected{};
+                if (signalView.touch(input.x(), input.y(), selected)) {
+                    Lock l(modelMutex);
+                    signalView.selectionResult(vision.tracker.select(selected, nowMs()));
+                }
+            } else if (batteryPage.active()) {
                 const uint32_t run = batteryPage.touch(input.x(), input.y(), battery.details);
                 if (run) battery.confirm(run);
             } else if (!editor.active() && ui::BatteryPage::hitHeader(ui::BatteryPage::Header::Wardrive,
@@ -490,7 +514,9 @@ void uiTask(void *) {
                 }
             } else {
                 auto action = view.touch(input.x(), input.y(), snapshot);
-                if (action == ui::Action::Configure || action == ui::Action::AddWifi) {
+                if (action == ui::Action::OpenVision) {
+                    signalView.open();
+                } else if (action == ui::Action::Configure || action == ui::Action::AddWifi) {
                     Lock l(configMutex);
                     bool available;
                     {
@@ -512,7 +538,28 @@ void uiTask(void *) {
             Lock l(modelMutex);
             snapshot.commandPending = model.commandPending;
         }
-        if (batteryPage.active()) {
+        if (!signalView.active()) stopPose();
+        if (signalView.active()) {
+            warhog_pose_t reading{};
+            const auto readAt = nowMs();
+            const bool validPose = warhog_board_sample_pose(readAt, &reading) == ESP_OK && reading.valid;
+            poseRunning = true;
+            {
+                Lock l(modelMutex);
+                vision.setPlotting(!signalView.wantsTargets());
+                if (validPose && !vision.pose.valid) ++poseEpoch;
+                vision.sample({validPose, poseEpoch, reading.yaw_deg, reading.incline_deg,
+                               validPose ? reading.sample_ms : readAt});
+                const auto shownAt = nowMs();
+                // A survey can replace a row between finger-down and release.
+                // Keep showing the BSSID the user put their finger on.
+                if (signalView.wantsTargets() && valid && !touch.pressed)
+                    targetList = vision.tracker.targets(shownAt);
+                signalSnapshot = vision.tracker.snapshot(shownAt, vision.pose);
+            }
+            canvas.setDaylight(daylight);
+            signalView.render(canvas, signalSnapshot, targetList);
+        } else if (batteryPage.active()) {
             canvas.setDaylight(daylight);
             batteryPage.render(canvas, battery.details, false, battery.status, battery.usbHost);
         } else if (editor.active()) {
@@ -552,6 +599,45 @@ Auth convertAuth(wifi_auth_mode_t mode) {
     default:
         return Auth::Unknown;
     }
+}
+ScanObservation scanObservation(const wifi_ap_record_t& ap) {
+    ScanObservation observation;
+    std::copy_n(ap.bssid, observation.bssid.size(), observation.bssid.begin());
+    memcpy(observation.ssid.data(), ap.ssid, 32);
+    observation.channel = ap.primary;
+    observation.rssi = ap.rssi;
+    observation.auth = convertAuth(ap.authmode);
+    return observation;
+}
+
+// One passive beacon dwell between ordinary survey channels. Only the survey
+// task owns the radio, and these extra measurements never enter the journal.
+void scanVisionTarget() {
+    VisionSession::Focus focus;
+    {
+        Lock l(modelMutex);
+        if (!vision.begin(nowMs(), focus)) return;
+    }
+    wifi_scan_config_t scan{};
+    scan.channel = uint8_t(focus.target.channel);
+    scan.bssid = focus.target.bssid.data();
+    scan.show_hidden = true;
+    scan.scan_type = WIFI_SCAN_TYPE_PASSIVE;
+    scan.scan_time.passive = 130;
+    const auto result = esp_wifi_scan_start(&scan, true);
+    const auto end = nowMs();
+    ScanObservation observation;
+    bool received = false;
+    if (result == ESP_OK) {
+        wifi_ap_record_t ap{};
+        if (esp_wifi_scan_get_ap_record(&ap) == ESP_OK) {
+            observation = scanObservation(ap);
+            received = true;
+        }
+        esp_wifi_clear_ap_list();
+    }
+    Lock l(modelMutex);
+    vision.end(focus, end, received ? &observation : nullptr);
 }
 // A reboot between the two images would otherwise release a user-requested
 // pause. Only a paused handoff writes a marker. Recon consumes it on return.
@@ -867,13 +953,7 @@ void surveyTask(void *) {
                 wifi_ap_record_t ap{};
                 if (esp_wifi_scan_get_ap_record(&ap) != ESP_OK)
                     break;
-                ScanObservation obs;
-                std::copy(ap.bssid, ap.bssid + 6, obs.bssid.begin());
-                memcpy(obs.ssid.data(), ap.ssid, 32);
-                obs.ssid[32] = 0;
-                obs.channel = ap.primary;
-                obs.rssi = ap.rssi;
-                obs.auth = convertAuth(ap.authmode);
+                const auto obs = scanObservation(ap);
                 if (config.wifi() && config.wifi()->ssid == obs.ssid.data())
                     homeSeen = true;
                 const auto networksBefore = engine.progress().totalNetworks;
@@ -881,6 +961,7 @@ void surveyTask(void *) {
                 auto result = engine.observe(obs, position, clock, captured, Store::append, &store);
                 {
                     Lock l(modelMutex);
+                    vision.tracker.observe(obs, captured);
                     copy(model.lastSsid, obs.ssid[0] ? obs.ssid.data() : "<HIDDEN>");
                     model.lastSeen = true;
                     model.lastSaved = result == ObserveResult::Stored;
@@ -896,6 +977,7 @@ void surveyTask(void *) {
                     status("RECORD NOT SAVED / CHECK SD");
             }
             esp_wifi_clear_ap_list();
+            scanVisionTarget();
         } else if (scanned == ESP_ERR_INVALID_ARG) {
             // A zero country mask delegates 5GHz regulatory filtering to the
             // driver. Remove rejected candidates from this boot's sweep.

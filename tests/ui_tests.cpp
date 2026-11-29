@@ -654,6 +654,10 @@ int main() {
     m.ownerReady=m.radioReady=m.storageReady=m.journalCountsValid=m.wifiConfigured=true;
     m.scanning=true; m.activity=Activity::Surveying;
     assert(ui.touch(275,180,m)==Action::PauseResume);
+    assert(ui.touch(151,34,m)==Action::OpenVision);
+    m.activity=Activity::Paused;
+    assert(ui.touch(151,34,m)==Action::None);
+    m.activity=Activity::Surveying;
     assert(ui.touch(154,180,m)==Action::None);
     m.spectrumInstalled=true;
     assert(ui.touch(154,180,m)==Action::OpenSpectrum);

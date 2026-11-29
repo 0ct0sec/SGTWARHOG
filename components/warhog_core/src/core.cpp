@@ -16,11 +16,6 @@ uint64_t bssidKey(const ScanObservation& s) {
     for (auto byte : s.bssid) key = (key << 8) | byte;
     return key;
 }
-bool radioValid(const ScanObservation& s) {
-    return bssidKey(s) != 0 && !(s.bssid[0] & 1) && s.ssid[32] == '\0' &&
-           channelFrequency(s.channel) != 0 && s.rssi >= -127 && s.rssi <= 0 &&
-           static_cast<unsigned>(s.auth) <= static_cast<unsigned>(Auth::Unknown);
-}
 // BSSIDs share vendor prefixes and count upward. Spread them across the index.
 size_t identitySlot(uint64_t key, size_t mask) {
     key ^= key >> 33;
@@ -116,6 +111,12 @@ template <typename T> T getReal(const uint8_t* p) {
 }
 } // namespace
 
+bool ScanObservation::valid() const {
+    return bssidKey(*this) != 0 && !(bssid[0] & 1) && ssid[32] == '\0' &&
+           channelFrequency(channel) != 0 && rssi >= -127 && rssi <= 0 &&
+           static_cast<unsigned>(auth) <= static_cast<unsigned>(Auth::Unknown);
+}
+
 bool Position::usable(uint64_t nowMs) const {
     return valid && source != PositionSource::None &&
            static_cast<unsigned>(source) <= static_cast<unsigned>(PositionSource::DeadReckoning) &&
@@ -148,7 +149,7 @@ int64_t TrustedClock::utc(uint64_t nowMs) const {
 TimeSource TrustedClock::source(uint64_t nowMs) const { return utc(nowMs) ? source_ : TimeSource::None; }
 
 bool Record::exportable() const {
-    return radioValid(radio) && position.usable(capturedMs) && utc >= kMinEpoch &&
+    return radio.valid() && position.usable(capturedMs) && utc >= kMinEpoch &&
            utc < kMaxEpoch && timeSource != TimeSource::None && frequencyMhz == channelFrequency(radio.channel);
 }
 
@@ -239,7 +240,7 @@ size_t SurveyEngine::findIdentity(uint64_t key) const {
 ObserveResult SurveyEngine::observe(const ScanObservation& scan, const Position& position,
                                    const TrustedClock& clock, uint64_t nowMs,
                                    JournalWriter writer, void* context) {
-    if (!radioValid(scan) || sequence_ == UINT64_MAX) return ObserveResult::Invalid;
+    if (!scan.valid() || sequence_ == UINT64_MAX) return ObserveResult::Invalid;
     const uint64_t key = bssidKey(scan);
     const size_t index = findIdentity(key);
     const bool existing = index != kNoIdentity;
@@ -276,7 +277,7 @@ bool SurveyEngine::validEvent(const JournalEvent& e) const {
     if (sequence_ == UINT64_MAX || e.sequence != sequence_ + 1) return false;
     if (e.type == EventType::Reincarnation) return progress_.level() == 100 && progress_.reincarnations < UINT32_MAX;
     if (e.type == EventType::Cosmetic) return e.cosmetic < 8 && (progress_.cosmetics & (1u << e.cosmetic));
-    if (e.type != EventType::Observation || !radioValid(e.record.radio) ||
+    if (e.type != EventType::Observation || !e.record.radio.valid() ||
         e.record.frequencyMhz != channelFrequency(e.record.radio.channel) ||
         static_cast<unsigned>(e.record.timeSource) > static_cast<unsigned>(TimeSource::Gnss)) return false;
     if (e.record.utc && (e.record.utc < kMinEpoch || e.record.utc >= kMaxEpoch || e.record.timeSource == TimeSource::None)) return false;
