@@ -1293,6 +1293,19 @@ void listOrder() {
         return row(0) == a && row(1) == b && row(2) == d && row(3) == e;
     };
     const auto marked = [&](unsigned r) { return c.readPixel(11, 49 + int(r) * 35 + 10) == c.palette().accent; };
+    // What the band between the rows and the rail holds: one line on the page color, from
+    // the page's left margin, or nothing for an empty text.
+    const auto says = [&](const char* text) {
+        const auto& p = c.palette();
+        std::array<uint16_t, Width * 8> line;
+        line.fill(p.background);
+        Canvas expected(line.data(), Width, 8);
+        expected.text(8, 0, text, p.secondary);
+        for (int y = 188; y < 204; ++y)
+            for (int x = 0; x < Width; ++x)
+                if (c.readPixel(x, y) != (y >= 191 && y < 199 ? line[(y - 191) * Width + x] : p.background)) return false;
+        return true;
+    };
 
     // Heard in this order. Networks 1 and 3 are equally strong.
     const int heard[] = {-80, -50, -70, -50, -90, -40};
@@ -1302,11 +1315,32 @@ void listOrder() {
     views.open();
     assert(rows(5, 1, 3, 2));              // Strongest first, and equals as they stood.
     assert(marked(2) && !marked(0) && !marked(1) && !marked(3)); // The mark goes with its network.
+    assert(says(""));                      // With the mark on show there is nothing to add.
     // The rail is halved between the two turns: NEXT from x=160, PREV up to x=159.
     assert(!views.touch(160, 219, picked));
     assert(rows(0, 4, -1, -1));
+    // A page without the mark says where the picked network stands. No row moves to say it.
+    assert(says("PICKED NETWORK IS ON PAGE 1") && !marked(0) && !marked(1));
+    // A notice has the same band, and stands there alone: the strip is as it is drawn
+    // with nothing picked.
+    views.render(c, s, list, false, "OPENING VISION / SURVEY HELD");
+    assert(!says("PICKED NETWORK IS ON PAGE 1") && !says("") && c.readPixel(8, 189) == c.palette().accent);
+    const Frame noticed = frame;
+    s.hasTarget = false;
+    views.render(c, s, list, false, "OPENING VISION / SURVEY HELD");
+    assert(equalArea(noticed, frame, 0, 188, Width, 16));
+    // With nothing picked there is nothing to find.
+    views.render(c, s, list);
+    assert(says(""));
+    s.hasTarget = true;
+    // A pick that has left the list is on no page.
+    s.target.bssid = id(40);
+    views.render(c, s, list);
+    assert(says(""));
+    s.target = at(3);
     views.touch(159, 219, picked);
     assert(rows(5, 1, 3, 2));
+    assert(says(""));
     // A level that changes leaves its row where it is.
     at(2).rssi = -30;
     assert(rows(5, 1, 3, 2));
@@ -1347,10 +1381,15 @@ void listOrder() {
     // A full catalog is twelve pages, strongest on the first. The catalog's slots run weakest first here.
     list = {};
     for (unsigned i = 0; i < signal::MaxTargets; ++i) add(i, -90 + int(i));
+    s.target = at(0); // The weakest of them is the pick: the last row of the last page.
     views.open();
     assert(rows(47, 46, 45, 44));
-    for (unsigned turn = 1; turn <= 11; ++turn) views.touch(280, 219, picked), views.render(c, s, list);
+    assert(says("PICKED NETWORK IS ON PAGE 12"));
+    for (unsigned turn = 1; turn <= 10; ++turn) views.touch(280, 219, picked), views.render(c, s, list);
+    assert(says("PICKED NETWORK IS ON PAGE 12")); // still a page short of it
+    views.touch(280, 219, picked);
     assert(rows(3, 2, 1, 0));
+    assert(says("") && marked(3));
     views.touch(280, 219, picked); // There is no thirteenth page.
     assert(rows(3, 2, 1, 0));
     assert(frame.front() == 0 && frame.back() == 0);

@@ -828,6 +828,20 @@ void SignalViews::drawTargets(Canvas& c, const signal::Snapshot& s, const signal
     // one that was: opening, or why it did not.
     if (expired_) theme::drawMessage(c, 189, "TARGET EXPIRED / CHOOSE ANOTHER");
     else if (notice && *notice) theme::drawMessage(c, 189, notice);
+    else if (s.hasTarget) {
+        // The picked network keeps its mark wherever it stands, and the list opens on its
+        // first page, strongest first. With the mark on another page the line under the
+        // rows says which, lettered where a notice is: nothing else would show that the
+        // pick is still held, and no row moves to say it.
+        for (unsigned i = 0; i < count; ++i) {
+            if (order_[i] != s.target.bssid) continue;
+            if (i / PageSize != page_) {
+                std::snprintf(text, sizeof(text), "PICKED NETWORK IS ON PAGE %u", i / PageSize + 1);
+                c.text(8, 191, text, p.secondary);
+            }
+            break;
+        }
+    }
     const theme::RailItem rail[] = {{0, "PREV", false, page_ > 0}, {RailNext, "NEXT", false, page_ + 1 < pages_}};
     theme::drawRail(c, Footer, rail, 2);
 }
