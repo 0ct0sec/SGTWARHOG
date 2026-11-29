@@ -366,8 +366,10 @@ void SettingsEditor::render(Canvas& c) const {
             drawControlSurface(c,8,y,236,ProfileHeight,true,false);
             const auto& profile = draft_.wifiNetworks[i];
             const bool selected = i == draft_.activeWifi;
+            // The name starts level with the sync mark and the detail ends level with it:
+            // two clear rows under the row's top edge and two above its bottom one.
             if (selected) c.fillRect(11,y+3,2,ProfileHeight-6,colors.accent);
-            text(c,17,y+2,profile.ssid,34);
+            text(c,17,y+3,profile.ssid,34);
             const char* access = profile.password.empty() ? "OPEN" : "PASSWORD";
             char detail[48];
             std::snprintf(detail,sizeof(detail),"%s%s%s",selected ? "SYNC NETWORK / " : "",

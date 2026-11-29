@@ -442,5 +442,28 @@ int main() {
     tap(editor, 0, 0);
     tap(editor, 275, 86);
     assertQr(editor, source.wifiNetworks[1]); // disclosure follows the tapped QR row
+    // A profile row holds a name over a line of detail. Both stand between the ends of the
+    // sync mark: two clear rows under the row's top edge and two above its bottom edge.
+    for (const bool daylight : {false, true}) {
+        const auto& p = daylight ? Daylight : Classic;
+        Config rows;
+        rows.daylight = daylight;
+        rows.wifiNetworks = {{"TALL NAME", "password1", false}, {"gypsy quay", "", true}};
+        SettingsEditor list;
+        list.start(rows);
+        wifi(list);
+        const auto shown = frame(list);
+        const auto at = [&](int x, int y) { return shown[1 + y * Width + x]; };
+        for (int row = 0; row < 2; ++row) {
+            const int y = 52 + row * 25;
+            expectText(list, 17, y + 3, row ? "gypsy quay" : "TALL NAME", p.text, p.panel);
+            expectText(list, 17, y + 13, row ? "HIDDEN / OPEN" : "SYNC NETWORK / PASSWORD", p.secondary, p.panel);
+            assert(at(14, y) == p.edge && at(14, y + 22) == p.edge);
+            for (int x = 14; x < 226; ++x)
+                assert(at(x, y + 1) == p.panel && at(x, y + 2) == p.panel && at(x, y + 21) == p.panel);
+            assert(at(11, y + 3) == (row ? p.panel : p.accent) && at(11, y + 19) == (row ? p.panel : p.accent));
+            assert(at(11, y + 2) == p.panel && at(11, y + 20) == p.panel);
+        }
+    }
     std::cout << "Settings checks passed: transactional field/profile/global edits, profile capacity/selection/removal, durable QR identity, save retry and touch exclusion\n";
 }
