@@ -46,6 +46,14 @@ int inkLevel(int db, uint32_t ageMs, Units units) {
     return std::clamp(8 + strength(db, units) / 10 - int(ageMs / 5000), 3, 15);
 }
 
+// A sweep is read back against the live pose. Without one its totals are
+// unknown, which is not the same reading as none.
+const char* sweepCount(char (&out)[8], const signal::DirectionPlot& s, unsigned value) {
+    if (s.poseFresh) std::snprintf(out, sizeof(out), "%u", value);
+    else std::snprintf(out, sizeof(out), "--");
+    return out;
+}
+
 constexpr int RadX = 8, RadY = 51, RadW = 213, RadH = 125;
 constexpr int RadCx = RadX + RadW / 2, RadOrigin = RadY + RadH - 16;
 constexpr int RadRadius = 92;
@@ -170,9 +178,10 @@ bool drawRad(Canvas& c, const signal::DirectionPlot& s, Units units, bool reduce
         cross(c, lock->point.x, lock->point.y, ink);
     }
     if (oldLock && live) drawFreshReturn(c, *live);
-    char status[48];
-    std::snprintf(status, sizeof(status), "%u READ%s   %u OUT OF FAN%s", s.sampleCount,
-                  s.sampleCount == 1 ? "" : "S", outside, oldLock && live ? "   OLD LOCK" : "");
+    char status[48], reads[8], beyond[8];
+    std::snprintf(status, sizeof(status), "%s READ%s   %s OUT OF FAN%s", sweepCount(reads, s, s.sampleCount),
+                  s.poseFresh && s.sampleCount == 1 ? "" : "S", sweepCount(beyond, s, outside),
+                  oldLock && live ? "   OLD LOCK" : "");
     c.text(RadX + 4, RadY + RadH - 10, status, p.secondary);
     return shown != 0 || lock.has_value();
 }
@@ -238,7 +247,7 @@ void drawEvidence(Canvas& c, const signal::Snapshot& s) {
     constexpr int x = 206, left = 213, right = 304, trendY = 122;
     c.fillRect(x, PlotY, 106, PlotH, p.panel);
     const bool fresh = s.hasTarget && s.targetAgeMs <= signal::SignalFreshMs;
-    c.text(left, PlotY + 5, fresh ? "LAST RX" : "LAST RX / OLD", p.secondary);
+    c.text(left, PlotY + 5, fresh || !s.hasTarget ? "LAST RX" : "LAST RX / OLD", p.secondary);
     char text[40];
     if (s.hasTarget) std::snprintf(text, sizeof(text), "%d dBm", int(s.target.rssi));
     else std::snprintf(text, sizeof(text), "-- dBm");
@@ -263,9 +272,10 @@ void drawEvidence(Canvas& c, const signal::Snapshot& s) {
         else c.drawPixel(xx, yy, p.accent);
         previousX = xx; previousY = yy;
     }
-    std::snprintf(text, sizeof(text), "SECTORS  %u/12", s.occupiedSectors);
+    char total[8];
+    std::snprintf(text, sizeof(text), "SECTORS  %s/12", sweepCount(total, s, s.occupiedSectors));
     c.text(left, 148, text, p.secondary);
-    std::snprintf(text, sizeof(text), "ARC  %u DEG", s.coverageDeg);
+    std::snprintf(text, sizeof(text), "ARC  %s DEG", sweepCount(total, s, s.coverageDeg));
     c.text(left, 162, text, p.secondary);
 }
 
@@ -285,9 +295,10 @@ void drawRadStack(Canvas& c, const signal::DirectionPlot& s, const char* reading
     else if (ageMs < 1000) std::snprintf(label, sizeof(label), "AGE %ums", unsigned(ageMs));
     else std::snprintf(label, sizeof(label), "AGE %us", unsigned(std::min<uint64_t>(99999, ageMs / 1000)));
     c.text(left, 88, label, p.secondary);
-    std::snprintf(label, sizeof(label), "SEC %u/12", s.occupiedSectors);
+    char total[8];
+    std::snprintf(label, sizeof(label), "SEC %s/12", sweepCount(total, s, s.occupiedSectors));
     c.text(left, 99, label, p.secondary);
-    std::snprintf(label, sizeof(label), "ARC %u DEG", s.coverageDeg);
+    std::snprintf(label, sizeof(label), "ARC %s DEG", sweepCount(total, s, s.coverageDeg));
     c.text(left, 110, label, p.secondary);
     c.text(left, 126, units == Units::Rssi ? "RSSI HISTORY" : "FFT -90..0", p.secondary);
     constexpr int top = 139, bottom = 166;
@@ -393,7 +404,9 @@ void drawRawEvidence(Canvas& c, const signal::RawSnapshot& s) {
         std::snprintf(label, sizeof(label), "PK %.0f dBFS", double(s.peakDbfs));
         c.text(212, 149, label, ink);
     }
-    std::snprintf(label, sizeof(label), "%u/12    %u DEG", s.occupiedSectors, s.coverageDeg);
+    char sectors[8], arc[8];
+    std::snprintf(label, sizeof(label), "%s/12    %s DEG", sweepCount(sectors, s, s.occupiedSectors),
+                  sweepCount(arc, s, s.coverageDeg));
     c.text(212, 163, label, p.secondary);
 }
 

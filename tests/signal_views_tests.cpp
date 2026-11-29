@@ -96,7 +96,8 @@ void check(bool daylight) {
     s.poseFresh = false;
     views.render(c, s, list);
     assert(equalArea(a, emptyThru, 8, 51, 191, 125));
-    assert(equalArea(a, right, 206, 51, 106, 125)); // scalar RSSI survives missing pose
+    assert(equalArea(a, right, 206, 51, 106, 96)); // scalar RSSI and its history survive a missing pose
+    assert(!equalArea(a, right, 213, 148, 92, 22)); // the sweep totals below them are unknown
     s.targetAgeMs = signal::SignalFreshMs + 1;
     views.render(c, s, list);
     assert(!equalArea(a, right, 206, 51, 106, 51));
@@ -392,11 +393,72 @@ void plotRail(bool daylight) {
     assert(views.touchRaw(63, 220) == RawAction::Recon);
 }
 
+// A sweep is read back against the live pose. Without one its totals are unknown, which the
+// panels show apart from a counted zero. A reading that was never taken is not an old one.
+void unknownSweep(bool daylight) {
+    Frame frame{};
+    Canvas c(frame.data() + 1);
+    c.setDaylight(daylight);
+    SignalViews views;
+    SignalViews::Bssid chosen{};
+    signal::Snapshot s;
+    auto list = targets();
+    views.open();
+    views.render(c, s, list);
+    assert(views.touch(15, 60, chosen));
+    views.selectionResult(true);
+    s.hasTarget = true;
+    s.target = list.rows[0];
+    s.poseFresh = true;
+    s.pose = {true, 1, 0, 20, 0};
+    views.render(c, s, list);
+    const Frame counted = frame; // RAD with a live pose and no readings: 0, 0/12, 0 DEG
+    s.poseFresh = false;
+    views.render(c, s, list);
+    const Frame unknown = frame;
+    assert(!equalArea(counted, unknown, 12, 166, 48, 8));  // READS
+    assert(!equalArea(counted, unknown, 229, 99, 78, 19)); // SEC and ARC
+    s.sampleCount = 7; s.occupiedSectors = 3; s.coverageDeg = 90;
+    views.render(c, s, list); // totals left over from an earlier pose are not shown either
+    assert(equalArea(unknown, frame, 12, 166, 204, 8) && equalArea(unknown, frame, 229, 99, 78, 19));
+
+    s.sampleCount = s.occupiedSectors = s.coverageDeg = 0;
+    s.poseFresh = true;
+    views.touch(200, 220, chosen); // THRU
+    views.render(c, s, list);
+    const Frame fresh = frame;
+    s.poseFresh = false;
+    views.render(c, s, list);
+    assert(!equalArea(fresh, frame, 213, 148, 92, 22)); // SECTORS and ARC
+    s.targetAgeMs = signal::SignalFreshMs + 1;
+    views.render(c, s, list);
+    assert(!equalArea(fresh, frame, 213, 56, 92, 8)); // LAST RX / OLD
+    s.hasTarget = false;
+    s.targetAgeMs = 0;
+    views.render(c, s, list);
+    assert(equalArea(fresh, frame, 213, 56, 92, 8)); // no network picked: plain LAST RX
+
+    signal::RawSnapshot raw;
+    raw.centerMHz = 2437; raw.rateMHz = 20;
+    raw.poseFresh = true;
+    raw.pose = {true, 1, 0, 60, 0};
+    SignalViews burst;
+    burst.openRaw();
+    burst.touchRaw(200, 220); // THRU
+    burst.renderRaw(c, raw);
+    const Frame rawCounted = frame;
+    raw.poseFresh = false;
+    burst.renderRaw(c, raw);
+    assert(!equalArea(rawCounted, frame, 212, 144, 94, 30));
+}
+
 int main() {
     check(false);
     check(true);
     plotRail(false);
     plotRail(true);
+    unknownSweep(false);
+    unknownSweep(true);
     postureSwitch();
     rawField(false);
     rawField(true);
