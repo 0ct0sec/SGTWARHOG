@@ -665,7 +665,22 @@ void bothReadings(bool daylight) {
     assert(!equalArea(network, frame, 213, 56, 92, 8) && !equalArea(network, frame, 213, 66, 92, 16));
     assert(!equalArea(network, frame, 213, 85, 92, 8) && !equalArea(network, frame, 8, 180, 304, 8));
     assert(equalArea(network, frame, 213, 102, 92, 37)); // the raw reading is as live as it was
-    net.fresh = true; net.ageMs = 0;
+    static Frame quiet;
+    quiet = frame;
+    net.heard = false;
+    views.renderRaw(c, raw, nullptr, &net);
+    assert(!equalArea(quiet, frame, 8, 180, 304, 8)); // never heard here is not the same as gone quiet
+    assert(equalArea(waiting, frame, 213, 66, 92, 16)); // and shows no level, whatever the snapshot holds
+    net.heard = net.fresh = true; net.ageMs = 0;
+
+    // A return is fresh for the second a beacon is. Older, it shrinks to one muted pixel.
+    net.sectors[0] = {4, -45, 0.f, 20.f, 150};
+    views.renderRaw(c, raw, nullptr, &net);
+    assert(c.readPixel(103, 104) == p.accent && c.readPixel(104, 105) == p.accent);
+    net.sectors[0].ageMs = signal::BeaconFreshMs + 1;
+    views.renderRaw(c, raw, nullptr, &net);
+    assert(c.readPixel(103, 104) == p.muted && c.readPixel(104, 105) == p.background);
+    net.sectors[0] = {};
 
     // The reading that is not plotted keeps its lock on the plot: an open box in secondary
     // ink on the page color, with that reading's tag beside it.
@@ -696,11 +711,11 @@ void bothReadings(bool daylight) {
     assert(c.readPixel(140, 117) == p.accent && c.readPixel(143, 120) == p.text);
     assert(c.readPixel(100, 101) == p.secondary && c.readPixel(103, 104) == p.background);
     assert(!equalArea(twoLocks, frame, 8, 180, 304, 8));
-    // A lock that was withdrawn leaves no box.
-    net.locked = false; net.bestSector = -1;
+    // A lock that was withdrawn leaves no box, whatever sector it last named.
+    net.locked = false;
     views.renderRaw(c, raw, nullptr, &net);
     assert(c.readPixel(100, 101) == p.background);
-    net.locked = true; net.bestSector = 0;
+    net.locked = true;
     views.touchRaw(250, 30);
 
     // THRU titles the field for its reading and draws the same two marks.
@@ -719,6 +734,11 @@ void bothReadings(bool daylight) {
     raw.sectors[1].yawDeg = 45;
     views.renderRaw(c, raw, nullptr, &net);
     assert(equalArea(field, frame, 160, 100, 38, 30) && !equalArea(field, frame, 8, 180, 304, 8));
+    // Near the right edge of the frame the tag stands to the left of its box.
+    raw.sectors[1].yawDeg = 40;
+    views.renderRaw(c, raw, nullptr, &net);
+    assert(c.readPixel(180, 110) == p.secondary && c.readPixel(183, 113) == p.background);
+    assert(!equalArea(field, frame, 164, 108, 15, 11) && equalArea(field, frame, 188, 100, 10, 30));
 
     // The rail is the raw page's. Opening the page again plots the network.
     views.touchRaw(250, 30);
