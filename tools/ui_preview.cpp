@@ -3,16 +3,19 @@
 #include "warhog/boot_screen.hpp"
 #include "warhog/urboar_logo.hpp"
 #include "warhog/settings.hpp"
+#include "warhog/signal_views.hpp"
 #include "warhog/core.hpp"
 #include "preview_reel.hpp"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -63,6 +66,127 @@ static void bootPreview(const std::filesystem::path& dir, Canvas& canvas,
     still.render(canvas, fault, 0, true);
     ppm(dir / (name + "-fault.ppm"), pixels.data(), Width, Height);
 }
+// Vision draws what the trackers hold. The fixtures give the production trackers one slow
+// turn past a single lobe, and the raw frames are the production FFT of fixture I/Q.
+static void visionPreview(const std::filesystem::path& dir, Canvas& c,
+                          const std::array<uint16_t, Width * Height>& pixels) {
+    namespace signal = warhog::signal;
+    const auto save = [&](const char* name) {
+        ppm(dir / (std::string(name) + ".ppm"), pixels.data(), Width, Height);
+    };
+    const auto network = [](uint8_t id, const char* ssid, uint16_t channel, int16_t rssi) {
+        warhog::ScanObservation ap;
+        ap.bssid = {0x3C, 0x84, 0x6A, 0x10, 0x20, id};
+        std::snprintf(ap.ssid.data(), ap.ssid.size(), "%s", ssid);
+        ap.channel = channel;
+        ap.rssi = rssi;
+        ap.auth = warhog::Auth::Wpa2;
+        return ap;
+    };
+    // How far a heading is off the lobe, from 0 on it to 1 well clear. The lobe sits
+    // 20 degrees right of the heading the turn started from.
+    const auto offLobe = [](float yaw) {
+        const float off = (yaw - 20.f) / 35.f;
+        return std::min(1.f, off * off);
+    };
+    const auto incline = [](int step) { return 24.f + 3.f * std::sin(step * 0.7f); };
+    constexpr int steps = 20;
+    const auto heading = [](int step) { return -80.f + step * 5.f; };
+
+    SignalViews views;
+    SignalViews::Bssid picked{};
+    signal::Tracker tracker;
+    signal::Snapshot snapshot;
+    views.open();
+    views.render(c, snapshot, {});
+    save("vision-targets-empty");
+    const struct { const char* ssid; uint16_t channel; int16_t rssi; } heard[] = {
+        {"COFFEE_AND_POOR_DECISIONS", 44, -62}, {"", 1, -91},
+        {"0123456789ABCDEFGHIJKLMNOPQRSTUV", 165, -100}, {"Guest WiFi", 6, -38},
+        {"Hidden Lab", 11, -77}, {"Guest Annex", 36, -55},
+    };
+    uint64_t now = 1000;
+    for (uint8_t i = 0; i < std::size(heard); ++i, now += 2500)
+        tracker.observe(network(i, heard[i].ssid, heard[i].channel, heard[i].rssi), now);
+    const auto target = network(0, heard[0].ssid, heard[0].channel, heard[0].rssi);
+    tracker.snapshot(now, {}, snapshot);
+    views.render(c, snapshot, tracker.targets(now));
+    save("vision-targets");
+    if (!views.touch(20, 60, picked) || !tracker.select(picked, now))
+        throw std::runtime_error("Vision preview could not pick its target");
+    views.selectionResult(true);
+
+    const auto listen = [&](float yaw, float tilt) {
+        auto reading = target;
+        reading.rssi = int16_t(std::lround(-48.f - 26.f * offLobe(yaw)));
+        tracker.focus(reading, now, {true, 1, yaw, tilt, now});
+    };
+    const auto shoot = [&](const char* name, const signal::Pose& live) {
+        tracker.snapshot(now, live, snapshot);
+        // The standard build flashes both images, so the channel's raw I/Q is on offer.
+        views.render(c, snapshot, tracker.targets(now), true);
+        save(name);
+    };
+    for (int step = 0; step <= steps; ++step, now += 700) listen(heading(step), incline(step));
+    now -= 400;
+    shoot("vision-rad", {true, 1, 0.f, 24.f, now});
+    shoot("vision-rad-no-pose", {});
+    // Six seconds on, the lock has aged and a weaker reading arrives from further right.
+    now += 6000;
+    listen(52.f, 24.f);
+    now += 300;
+    shoot("vision-rad-old-lock", {true, 1, 30.f, 24.f, now});
+    views.touch(200, 220, picked); // THRU, held
+    views.touch(200, 220, picked); // and back to following the tilt
+    shoot("vision-thru", {true, 1, 30.f, 50.f, now});
+    shoot("vision-thru-out-of-view", {true, 1, 200.f, 50.f, now});
+
+    warhog::spectrum::Processor fft;
+    std::mt19937 generator(1129);
+    std::uniform_real_distribution<double> phase(0.0, 6.283185307179586);
+    std::uniform_int_distribution<int> noise(-2, 2);
+    std::array<uint32_t, 512> iq{};
+    // A 20 MHz OFDM-shaped burst: 52 carriers eight FFT bins apart, around an empty centre.
+    const auto burstAt = [&](double dbfs) {
+        const double amplitude = 512.0 * std::pow(10.0, dbfs / 20.0) / std::sqrt(52.0);
+        std::array<double, 53> phases;
+        for (auto& value : phases) value = phase(generator);
+        for (unsigned i = 0; i < iq.size(); ++i) {
+            double real = noise(generator), imag = noise(generator);
+            for (int carrier = -26; carrier <= 26; ++carrier) {
+                if (!carrier) continue;
+                const double angle = 6.283185307179586 * 8 * carrier * i / iq.size() + phases[carrier + 26];
+                real += amplitude * std::cos(angle);
+                imag += amplitude * std::sin(angle);
+            }
+            const auto code = [](double v) { return uint32_t(std::clamp(int(std::lround(v)), -512, 511)) & 1023; };
+            iq[i] = code(real) | (code(imag) << 10) | (18u << 20);
+        }
+        warhog::spectrum::Frame frame{};
+        if (!fft.process(iq.data(), iq.size(), 20000000u, frame)) throw std::runtime_error("Invalid Vision fixture");
+        return frame;
+    };
+    signal::RawTracker raw;
+    signal::RawSnapshot burst;
+    SignalViews iq_views;
+    iq_views.openRaw();
+    raw.reset(5220, 20);
+    const auto shootRaw = [&](const char* name, const signal::Pose& live) {
+        raw.snapshot(now, live, burst);
+        iq_views.renderRaw(c, burst);
+        save(name);
+    };
+    shootRaw("vision-iq-waiting", {true, 1, 0.f, 24.f, now});
+    for (int step = 0; step <= steps; ++step, now += 400) {
+        const float yaw = heading(step);
+        raw.ingest(burstAt(-24.0 - 28.0 * offLobe(yaw)), now, {true, 1, yaw, incline(step), now});
+    }
+    now -= 300;
+    shootRaw("vision-iq-rad", {true, 1, 0.f, 24.f, now});
+    iq_views.touchRaw(200, 220);
+    iq_views.touchRaw(200, 220);
+    shootRaw("vision-iq-thru", {true, 1, 30.f, 50.f, now});
+}
 static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     std::filesystem::create_directories(dir);
     std::array<uint16_t, Width * Height> data{};
@@ -70,6 +194,7 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     c.setDaylight(daylight);
     bootPreview(dir, c, data, BootMode::Wardrive);
     bootPreview(dir, c, data, BootMode::Spectrum);
+    visionPreview(dir, c, data);
     constexpr int logoCell = UrboarLogoSize + 8;
     std::array<uint16_t, logoCell * logoCell * UrboarLogoFrameCount> logoPixels{};
     Canvas logos(logoPixels.data(), logoCell * UrboarLogoFrameCount, logoCell);

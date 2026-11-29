@@ -85,6 +85,9 @@ groups = {
                            'survey-sd-error', 'survey-radio-error', 'survey-retrying',
                            'journal-notice', 'journal-loading', 'journal-exporting',
                            'journal-max-counters', 'journal-unavailable-counts', 'journal-no-sd'],
+    'Vision': ['vision-targets', 'vision-targets-empty', 'vision-rad', 'vision-rad-old-lock',
+               'vision-rad-no-pose', 'vision-thru', 'vision-thru-out-of-view',
+               'vision-iq-waiting', 'vision-iq-rad', 'vision-iq-thru'],
     # Rendered by sarge_preview into the same directory. Each routine was requested for its sheet.
     'Sarge in motion': ['reel-recon', 'reel-warhog'],
     'Sarge, frame by frame': ['sarge-enter', 'sarge-stroll', 'sarge-find', 'sarge-find-near', 'sarge-find-faint',
