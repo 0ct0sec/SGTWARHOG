@@ -196,6 +196,9 @@ extern "C" void app_main() {
 
     const bool receiverReady = returnArmed && c5_receiver_init();
     if (!receiverReady) raw.error = "RECEIVER UNAVAILABLE";
+    // Does the MAC still decode the picked network's frames around the raw captures? The
+    // console says how many it heard. Without a pick it counts every beacon.
+    if (receiverReady && fromVision) c5_receiver_watch(entryTarget.bssid.data());
     if (receiverReady) {
         bootStatus = {"tuning receiver", 50};
         drawBoot();
@@ -378,6 +381,11 @@ extern "C" void app_main() {
                              settings.centerMHz, double(raw.displayed.acDbfs), unsigned(raw.displayed.gainIndex),
                              int(raw.displayed.poseFresh), unsigned(raw.pose.epoch), raw.displayed.sampleCount,
                              raw.displayed.occupiedSectors, raw.displayed.cellCount, poseSampler.stackFree());
+                c5_heard_t heard;
+                c5_receiver_heard(&heard);
+                ESP_LOGI("spectrum", "Heard frames=%u %s=%u rssi=%d..%d dBm", unsigned(heard.frames),
+                         fromVision ? "target" : "beacons", unsigned(heard.matches),
+                         heard.matches ? int(heard.weakest) : 0, heard.matches ? int(heard.strongest) : 0);
                 observedFrom = now;
                 bursts = misses = 0;
             }

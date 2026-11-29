@@ -39,9 +39,28 @@ int esp_wifi_set_ps(int mode) {
     assert(mode == WIFI_PS_NONE);
     return ESP_OK;
 }
-int esp_wifi_set_promiscuous(bool enable) {
-    assert(enable);
+static wifi_promiscuous_cb_t on_frame;
+int esp_wifi_set_promiscuous_rx_cb(wifi_promiscuous_cb_t callback) {
+    on_frame = callback;
     return ESP_OK;
+}
+int esp_wifi_set_promiscuous(bool enable) {
+    assert(enable && on_frame); // The counter is in place before the first frame can arrive.
+    return ESP_OK;
+}
+// One received frame: its first byte, its transmitter's last byte, its level and length.
+static void hear(uint8_t first, uint8_t sender, int rssi, unsigned length) {
+    static union {
+        wifi_promiscuous_pkt_t packet;
+        uint8_t bytes[sizeof(wifi_promiscuous_pkt_t) + 32];
+    } frame;
+    memset(&frame, 0, sizeof(frame));
+    frame.packet.rx_ctrl.rssi = rssi;
+    frame.packet.rx_ctrl.sig_len = length;
+    frame.packet.payload[0] = first;
+    const uint8_t address[6] = {2, 1, 2, 3, 4, sender};
+    memcpy(frame.packet.payload + 10, address, sizeof(address));
+    on_frame(&frame, 0);
 }
 int esp_wifi_set_channel(int channel, int secondary) {
     assert(channel == 1 && secondary == WIFI_SECOND_CHAN_NONE);
@@ -150,6 +169,38 @@ int main(void) {
     assert(!c5_receiver_init() && stopped && deinitialized && !warm_start);
     reject_startup = false;
     assert(c5_receiver_init() && warm_start && phy_log_quiet);
+
+    // With nothing watched the matches are beacons. A frame too short to carry a
+    // transmitter counts as a frame and no more.
+    c5_heard_t heard;
+    c5_receiver_heard(&heard);
+    assert(!heard.frames && !heard.matches);
+    hear(0x80, 7, -61, 120);
+    hear(0x08, 7, -30, 400);
+    hear(0x80, 9, -74, 120);
+    hear(0x80, 9, -20, 14);
+    c5_receiver_heard(&heard);
+    assert(heard.frames == 4 && heard.matches == 2 && heard.weakest == -74 && heard.strongest == -61);
+    c5_receiver_heard(&heard);
+    assert(!heard.frames && !heard.matches); // Each call starts the count again.
+    // Watching one transmitter counts whatever it sends, and starts the count again too.
+    hear(0x80, 9, -74, 120);
+    const uint8_t target[6] = {2, 1, 2, 3, 4, 7};
+    c5_receiver_watch(target);
+    hear(0x80, 9, -40, 120);
+    hear(0x08, 7, -55, 400);
+    hear(0x80, 7, -52, 120);
+    c5_receiver_heard(&heard);
+    assert(heard.frames == 3 && heard.matches == 2 && heard.weakest == -55 && heard.strongest == -52);
+    c5_receiver_watch(NULL);
+    hear(0x08, 7, -55, 400);
+    hear(0x80, 9, -40, 120);
+    c5_receiver_heard(NULL);
+    c5_receiver_heard(&heard);
+    assert(!heard.frames);
+    hear(0x80, 9, -40, 120);
+    c5_receiver_heard(&heard);
+    assert(heard.frames == 1 && heard.matches == 1 && heard.strongest == -40);
     assert(c5_receiver_frequency_valid(2400) && c5_receiver_frequency_valid(2483));
     assert(c5_receiver_frequency_valid(5150) && c5_receiver_frequency_valid(5895));
     assert(!c5_receiver_tune(2484, 40, -1, 0) && !c5_receiver_tune(5149, 40, -1, 0));

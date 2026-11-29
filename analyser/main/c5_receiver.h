@@ -21,6 +21,17 @@ unsigned c5_receiver_gain_max(void);
 // relative to simple conjugation.
 bool c5_receiver_capture(uint32_t *out, unsigned count);
 
+// What the Wi-Fi MAC went on decoding around the captures, counted since the last call.
+// The counts are kept by the Wi-Fi task and read here without a lock: good to a frame.
+typedef struct {
+    uint32_t frames;           // Frames delivered whole.
+    uint32_t matches;          // Of those, the ones the watched address sent.
+    int8_t weakest, strongest; // RSSI of the matches in dBm. Unset while there are none.
+} c5_heard_t;
+// Count the frames one transmitter sends, or every beacon when address is NULL.
+void c5_receiver_watch(const uint8_t address[6]);
+void c5_receiver_heard(c5_heard_t *out);
+
 #ifdef __cplusplus
 }
 #endif

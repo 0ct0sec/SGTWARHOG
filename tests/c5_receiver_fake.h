@@ -35,6 +35,17 @@ int esp_wifi_set_mode(int mode);
 int esp_wifi_start(void);
 int esp_wifi_set_ps(int mode);
 int esp_wifi_set_promiscuous(bool enable);
+typedef struct {
+    signed rssi : 8;
+    unsigned sig_len : 14;
+} wifi_pkt_rx_ctrl_t;
+typedef struct {
+    wifi_pkt_rx_ctrl_t rx_ctrl;
+    uint8_t payload[];
+} wifi_promiscuous_pkt_t;
+typedef int wifi_promiscuous_pkt_type_t;
+typedef void (*wifi_promiscuous_cb_t)(void *buffer, wifi_promiscuous_pkt_type_t type);
+int esp_wifi_set_promiscuous_rx_cb(wifi_promiscuous_cb_t callback);
 int esp_wifi_set_channel(int channel, int secondary);
 int esp_wifi_stop(void);
 int esp_wifi_deinit(void);

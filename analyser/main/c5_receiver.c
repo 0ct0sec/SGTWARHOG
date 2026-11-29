@@ -9,6 +9,7 @@
 #include "heap_memory_layout.h"
 #include "nvs_flash.h"
 #include "soc/soc.h"
+#include <string.h>
 
 #if !CONFIG_IDF_TARGET_ESP32C5 || !CONFIG_ESP_PHY_ENABLE_CERT_TEST
 #error "C5 analyser requires the ESP32-C5 RF certification library"
@@ -86,6 +87,49 @@ static const analog_filter_t *active_filter;
 static bool radio_ready;
 static unsigned tuned_mhz;
 
+static volatile c5_heard_t heard;
+static uint8_t watched[6];
+static volatile bool watching;
+
+// Runs in the Wi-Fi task for every frame the MAC decodes while this receiver holds the
+// PHY. A frame's transmitter is its second address, ten bytes in. A beacon starts 0x80.
+static void frame_heard(void *buffer, wifi_promiscuous_pkt_type_t type) {
+    (void)type;
+    const wifi_promiscuous_pkt_t *packet = buffer;
+    ++heard.frames;
+    if (packet->rx_ctrl.sig_len < 16)
+        return;
+    const uint8_t *frame = packet->payload;
+    if (watching ? memcmp(frame + 10, watched, sizeof(watched)) != 0 : frame[0] != 0x80)
+        return;
+    const int8_t rssi = (int8_t)packet->rx_ctrl.rssi;
+    if (!heard.matches || rssi < heard.weakest)
+        heard.weakest = rssi;
+    if (!heard.matches || rssi > heard.strongest)
+        heard.strongest = rssi;
+    ++heard.matches;
+}
+
+void c5_receiver_watch(const uint8_t address[6]) {
+    watching = false;
+    if (address) {
+        memcpy(watched, address, sizeof(watched));
+        watching = true;
+    }
+    c5_heard_t discard;
+    c5_receiver_heard(&discard);
+}
+
+void c5_receiver_heard(c5_heard_t *out) {
+    if (out) {
+        out->frames = heard.frames;
+        out->matches = heard.matches;
+        out->weakest = heard.weakest;
+        out->strongest = heard.strongest;
+    }
+    heard.frames = heard.matches = 0;
+}
+
 static bool succeeded(esp_err_t err, const char *operation) {
     if (err == ESP_OK)
         return true;
@@ -109,6 +153,7 @@ bool c5_receiver_init(void) {
         !succeeded(esp_wifi_set_mode(WIFI_MODE_NULL), "null radio mode") ||
         !succeeded(esp_wifi_start(), "radio startup") ||
         !succeeded(esp_wifi_set_ps(WIFI_PS_NONE), "receive clock") ||
+        !succeeded(esp_wifi_set_promiscuous_rx_cb(frame_heard), "frame counter") ||
         !succeeded(esp_wifi_set_promiscuous(true), "receive enable") ||
         !succeeded(esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE), "initial channel")) {
         esp_wifi_stop();
