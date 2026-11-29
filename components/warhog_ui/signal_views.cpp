@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 
 namespace warhog::ui {
 namespace {
@@ -104,58 +105,73 @@ void radarCallout(Canvas& c, RadPoint point, int yaw, int peak, Units units, boo
     c.text(x + 3, y + 1, tag, p.onAccent);
 }
 
+struct RadReturn {
+    RadPoint point;
+    float bearing;
+    int db;
+    uint32_t ageMs;
+    unsigned count;
+    bool inFan() const { return std::abs(bearing) <= 70.f; }
+};
+
+RadReturn projectReturn(float observerYaw, float measuredYaw, int db, uint32_t ageMs,
+                        unsigned count, Units units) {
+    const float bearing = std::remainder(measuredYaw - observerYaw, 360.f);
+    // Unitless, square-root signal depth from Pancetta's Geiger fan.
+    const float depth = 1.f - 0.98f * strength(db, units) / 75.f;
+    const int radius = 4 + int(std::lround((RadRadius - 4) * std::sqrt(depth)));
+    return {radialPoint(bearing, radius), bearing, db, ageMs, count};
+}
+
+void drawFreshReturn(Canvas& c, const RadReturn& r) {
+    const auto ink = c.palette().accent;
+    if (r.count > 1) c.drawRect(r.point.x - 2, r.point.y - 2, 5, 5, ink);
+    c.fillRect(r.point.x, r.point.y, 2, 2, ink);
+}
+
 bool drawRad(Canvas& c, const signal::DirectionPlot& s, Units units, bool reducedMotion) {
     const auto& p = c.palette();
     c.fillRect(RadX, RadY, RadW, RadH, p.background);
     c.drawRect(RadX, RadY, RadW, RadH, p.edge);
     drawRadGraticule(c, s, units, reducedMotion);
-    RadPoint tagged{};
-    const signal::Sector* contact = nullptr;
-    int taggedYaw = 0;
-    unsigned outside = 0, shown = 0;
-    bool taggedLock = false;
     const auto freshMs = units == Units::Rssi ? signal::SignalFreshMs : signal::RawFreshMs;
+    std::optional<RadReturn> lock, live;
+    unsigned outside = 0, shown = 0;
     if (s.poseFresh) for (unsigned i = 0; i < s.sectors.size(); ++i) {
-        const auto& v = s.sectors[i];
-        if (!v.count) continue;
-        const float bearing = std::remainder(v.yawDeg - s.pose.yawDeg, 360.f);
-        if (std::abs(bearing) > 70.f) { ++outside; continue; }
-        // Signal strength controls unitless display depth. The radius is the
-        // square-root projection used by the Geiger fan.
-        const float depth = 1.f - 0.98f * strength(v.peakDb, units) / 75.f;
-        const auto point = radialPoint(bearing, 4 + int(std::lround((RadRadius - 4) * std::sqrt(depth))));
+        const auto& sector = s.sectors[i];
+        if (!sector.count) continue;
+        auto r = projectReturn(s.pose.yawDeg, sector.yawDeg, sector.peakDb, sector.ageMs, sector.count, units);
+        if (s.locked && int(i) == s.bestSector && r.inFan()) lock = r;
+        // Each timestamp stays bound to its own measured heading and power.
+        // A weaker new return cannot renew the old peak or inherit its lock.
+        if (sector.ageMs > freshMs && sector.latestAgeMs <= freshMs)
+            r = projectReturn(s.pose.yawDeg, sector.latestYawDeg, sector.latestDb, sector.latestAgeMs, sector.count, units);
+        if (!r.inFan()) { ++outside; continue; }
         ++shown;
-        const bool lock = s.locked && int(i) == s.bestSector;
-        const bool fresh = v.ageMs <= freshMs;
-        // A single listen can label the pose where we heard it. Only a
-        // qualified sweep earns the larger boxed cross.
-        if (lock || (!taggedLock && fresh && (!contact || v.peakDb > contact->peakDb ||
-                   (v.peakDb == contact->peakDb && v.ageMs < contact->ageMs)))) {
-            contact = &v;
-            tagged = point;
-            taggedYaw = int(std::lround(bearing));
-            taggedLock = lock;
+        if (r.ageMs > freshMs) {
+            c.drawPixel(r.point.x, r.point.y, p.muted);
+            continue;
         }
-        if (fresh) {
-            if (v.count > 1) c.drawRect(point.x - 2, point.y - 2, 5, 5, p.accent);
-            c.fillRect(point.x, point.y, 2, 2, p.accent);
-        } else c.drawPixel(point.x, point.y, p.muted);
+        drawFreshReturn(c, r);
+        if (!live || r.db > live->db || (r.db == live->db && r.ageMs < live->ageMs)) live = r;
     }
-    if (contact) {
-        const bool old = contact->ageMs > freshMs;
-        radarCallout(c, tagged, taggedYaw, contact->peakDb, units, old);
-        if (taggedLock) {
-            const auto ink = old ? p.muted : p.accent;
-            c.drawRect(tagged.x - 3, tagged.y - 3, 7, 7, ink);
-            c.fillRect(tagged.x - 1, tagged.y - 1, 3, 3, p.text);
-            cross(c, tagged.x, tagged.y, ink);
-        }
+    const bool oldLock = lock && lock->ageMs > freshMs;
+    // Label an active return in preference to an old lock. The old lock
+    // keeps its own symbol at the original peak. Both can occupy one pixel.
+    const auto& tag = lock && (!oldLock || !live) ? lock : live;
+    if (tag) radarCallout(c, tag->point, int(std::lround(tag->bearing)), tag->db, units, tag->ageMs > freshMs);
+    if (lock) {
+        const auto ink = oldLock ? p.muted : p.accent;
+        c.drawRect(lock->point.x - 3, lock->point.y - 3, 7, 7, ink);
+        c.fillRect(lock->point.x - 1, lock->point.y - 1, 3, 3, oldLock ? p.muted : p.text);
+        cross(c, lock->point.x, lock->point.y, ink);
     }
-    char status[40];
-    std::snprintf(status, sizeof(status), "%u READ%s   %u OUT OF FAN", s.sampleCount,
-                  s.sampleCount == 1 ? "" : "S", outside);
+    if (oldLock && live) drawFreshReturn(c, *live);
+    char status[48];
+    std::snprintf(status, sizeof(status), "%u READ%s   %u OUT OF FAN%s", s.sampleCount,
+                  s.sampleCount == 1 ? "" : "S", outside, oldLock && live ? "   OLD LOCK" : "");
     c.text(RadX + 4, RadY + RadH - 10, status, p.secondary);
-    return shown != 0;
+    return shown != 0 || lock.has_value();
 }
 
 void wisp(Canvas& c, int x, int y, const signal::FieldCell& cell, Units units) {

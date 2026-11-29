@@ -51,6 +51,9 @@ int main() {
     assert(raw.ingest(weak, 400, pose(400, 359.5f, 59)));
     assert(raw.ingest(weak, 700, pose(700, 1, 59)));
     s = raw.snapshot(750, pose(750, 90));
+    assert(s.sectors[0].peakDb == -6 && s.sectors[0].yawDeg == 0 && s.sectors[0].ageMs == 650);
+    assert(s.sectors[0].latestDb == -24 && s.sectors[0].latestYawDeg == 1 && s.sectors[0].latestAgeMs == 50);
+    assert(s.sectors[1].latestAgeMs == UINT32_MAX);
     assert(s.cellCount == 2 && s.cells[0].inclineDegX10 == 100 && s.cells[0].peakDb == -6);
     assert(s.cells[1].inclineDegX10 == 590 && s.cells[1].count == 2 && s.cells[1].ageMs == 50);
     assert(s.cells[1].yawDegX10 == 10); // Newest equal reading, same cell across 359/0.
@@ -62,6 +65,7 @@ int main() {
     assert(!raw.snapshot(751, pose(200)).poseFresh);
     assert(!raw.snapshot(1800, pose(1800)).fresh);
     assert(!raw.snapshot(30701, pose(30701)).cellCount);
+    assert(raw.snapshot(30701, pose(30701)).sectors[0].latestAgeMs == UINT32_MAX);
     assert(raw.ingest(silent, 32000, pose(32000)));
     s = raw.snapshot(32000, pose(32000));
     assert(s.fresh && s.trend[s.trendCount - 1] == -120 && !s.sampleCount);

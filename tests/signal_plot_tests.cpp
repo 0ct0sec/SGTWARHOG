@@ -157,11 +157,15 @@ int main() {
     upper.pitchDeg = 67;
     field.focus(ap(1, -60), 200, upper);
     lower.ms = 300;
+    lower.yawDeg = 15;
     field.focus(ap(1, -70), 300, lower);
     snapshot = field.snapshot(350, pose(350, 180));
     assert(snapshot.cellCount == 2 && snapshot.occupiedSectors == 1 && snapshot.pose.yawDeg == 180);
     assert(snapshot.cells[0].count == 2 && snapshot.cells[0].peakDb == -40 && snapshot.cells[0].ageMs == 250);
     assert(snapshot.cells[1].inclineDegX10 == 670 && snapshot.cells[1].peakDb == -60);
+    assert(snapshot.sectors[0].peakDb == -40 && snapshot.sectors[0].yawDeg == 12 && snapshot.sectors[0].ageMs == 250);
+    const auto& latest = snapshot.sectors[0];
+    assert(latest.latestDb == -70 && latest.latestYawDeg == 15 && latest.latestAgeMs == 50);
     assert(field.snapshot(30201, pose(30201)).cellCount == 1);
     assert(field.snapshot(30301, pose(30301)).cellCount == 0);
     field.observe(ap(2), 30302);

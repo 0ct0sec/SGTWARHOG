@@ -177,6 +177,11 @@ int DirectionSweep::summarizeSweep(uint64_t nowMs, SweepStats& out) const {
         unsigned index = sectorIndex(sample.yaw);
         Sector& sector = out.sectors[index];
         uint32_t age = static_cast<uint32_t>(nowMs - sample.ms);
+        if (age < sector.latestAgeMs) {
+            sector.latestDb = sample.levelDb;
+            sector.latestYawDeg = sample.yaw;
+            sector.latestAgeMs = age;
+        }
         sums[index] += sample.levelDb;
         if (!sector.count) ++out.occupiedSectors;
         if (!sector.count || sample.levelDb > sector.peakDb || (sample.levelDb == sector.peakDb && age < sector.ageMs)) {

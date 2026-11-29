@@ -22,6 +22,10 @@ struct Sector {
     int peakDb = -127; // dBm for beacon RSSI, dBFS for raw receiver power.
     float yawDeg = 0, pitchDeg = 0;
     uint32_t ageMs = 0;
+    // Most recent pose-tagged reading, independent of the strongest reading above.
+    int latestDb = -127;
+    float latestYawDeg = 0;
+    uint32_t latestAgeMs = UINT32_MAX;
 };
 
 struct SweepStats {

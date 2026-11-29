@@ -298,6 +298,56 @@ void fanPalette(bool daylight, bool raw) {
     assert(c.readPixel(114, 104) == p.muted); // retained observation shrinks to one pixel
     assert(c.readPixel(115, 105) == p.background);
     assert(c.readPixel(12, 66) == p.background); // stale-only unqualified observation loses its tag
+
+    // The resting receiver has dozens of readings in one sector. An older
+    // stronger sample must not silence a weaker, freshly pose-tagged return.
+    plot.sampleCount = 52;
+    plot.occupiedSectors = 1;
+    burst.hasBurst = burst.fresh = true;
+    burst.centerMHz = 2417; burst.rateMHz = 20; burst.ageMs = 105;
+    burst.acDbfs = -50; burst.peakDbfs = -61;
+    ap.hasTarget = true; ap.target = list.rows[0]; ap.targetAgeMs = 105;
+    ap.target.rssi = -65;
+    auto& sector = plot.sectors[0];
+    sector.count = 52;
+    sector.latestDb = raw ? -50 : -65;
+    sector.latestYawDeg = 12;
+    sector.latestAgeMs = 105;
+    const auto olderPeak = sector;
+    render();
+    const Frame live = frame;
+    const int liveY = raw ? 92 : 89;
+    assert(c.readPixel(129, liveY) == p.accent);
+    assert(c.readPixel(127, liveY - 2) == p.accent); // sector support gets the small box
+    assert(c.readPixel(12, 66) == p.accent);
+    sector.peakDb = sector.latestDb;
+    sector.yawDeg = sector.latestYawDeg;
+    sector.ageMs = sector.latestAgeMs;
+    render();
+    assert(frame == live); // entire tag, leader and marker equal that actual weaker sample
+
+    sector = olderPeak;
+    plot.bestSector = 0; plot.locked = true;
+    render();
+    assert(equalArea(frame, live, 12, 66, 155, 10)); // live leader keeps the latest level and yaw
+    assert(c.readPixel(129, liveY) == p.accent);
+    assert(c.readPixel(111, 101) == p.muted && c.readPixel(114, 104) == p.muted); // original lock
+    assert(!equalArea(frame, live, 12, 166, 200, 8)); // explicitly identified OLD LOCK
+    sector.latestAgeMs = sector.ageMs + 20;
+    render();
+    const Frame held = frame;
+    assert(!equalArea(held, live, 12, 66, 155, 10)); // OLD tag on qualified peak only
+    sector.latestAgeMs = UINT32_MAX;
+    render();
+    assert(frame == held); // a stale or absent later return cannot create a live contact
+    plot.bestSector = -1; plot.locked = false;
+    sector = olderPeak;
+    sector.ageMs = 240;
+    render();
+    const Frame freshPeak = frame;
+    sector.latestAgeMs = UINT32_MAX;
+    render();
+    assert(frame == freshPeak); // still-fresh peak consistently represents its sector
 }
 }
 
