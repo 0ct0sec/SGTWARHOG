@@ -758,7 +758,7 @@ void SignalViews::renderRaw(Canvas& c, const signal::RawSnapshot& s, const char*
                                : drawSpatial(c, power, radar, reducedMotion_, &beacons, "RAW I/Q FIELD");
         drawBothEvidence(c, s, *network, networkPlotted);
     } else {
-        std::snprintf(label, sizeof(label), "CHANNEL I/Q   %d MHz", s.centerMHz);
+        std::snprintf(label, sizeof(label), "RAW I/Q   %d MHz", s.centerMHz);
         c.text(80, 26, label, p.text);
         if (s.hasBurst) std::snprintf(label, sizeof(label), "%d MHz SPAN   GAIN %u", s.rateMHz, unsigned(s.gainIndex));
         else std::snprintf(label, sizeof(label), "%d MHz SPAN", s.rateMHz);
