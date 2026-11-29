@@ -88,6 +88,8 @@ groups = {
     'Vision': ['vision-targets', 'vision-targets-empty', 'vision-rad', 'vision-rad-old-lock',
                'vision-rad-no-pose', 'vision-thru', 'vision-thru-out-of-view',
                'vision-iq-waiting', 'vision-iq-rad', 'vision-iq-thru'],
+    # What the operator is asked before something ends: the same sheet over four pages.
+    'Questions': ['ask-spectrum', 'ask-spectrum-held', 'ask-vision', 'config-discard', 'wifi-forget'],
     # Rendered by sarge_preview into the same directory. Each routine was requested for its sheet.
     'Sarge in motion': ['reel-recon', 'reel-warhog'],
     'Sarge, frame by frame': ['sarge-enter', 'sarge-stroll', 'sarge-find', 'sarge-find-near', 'sarge-find-faint',
@@ -104,9 +106,9 @@ groups = {
                   'porkchop-walk', 'porkchop-cosmetics', 'porkchop-atlas'],
     'Settings': ['comms-add-wifi', 'comms-time-sync', 'comms-config-error', 'config-editor', 'display',
                  'display-minimum', 'display-maximum', 'wigle-edit',
-                 'settings-sync-error', 'config-dirty', 'config-discard', 'config-saving', 'config-save-failure'],
+                 'settings-sync-error', 'config-dirty', 'config-saving', 'config-save-failure'],
     'Wi-Fi profiles': ['wifi-profiles', 'wifi-empty', 'wifi-full', 'wifi-kept', 'wifi-add', 'wifi-add-invalid',
-                       'wifi-edit', 'wifi-forget', 'wifi-qr'],
+                       'wifi-edit', 'wifi-qr'],
     'Keyboard': ['keyboard-ssid', 'keyboard-upper', 'keyboard-symbols', 'keyboard-password-masked',
                  'keyboard-password-shown', 'keyboard-api-token', 'keyboard-full'],
     # Rendered by spectrum_preview into the same directory.
