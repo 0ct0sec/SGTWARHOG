@@ -1,6 +1,7 @@
 #include "warhog/signal_views.hpp"
 #include "ui_theme.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -16,6 +17,8 @@ constexpr int PlotX = 8, PlotY = 51, PlotW = 191, PlotH = 125;
 constexpr int CenterX = PlotX + PlotW / 2, CenterY = PlotY + PlotH / 2;
 constexpr float Radians = 0.01745329252f;
 constexpr int RawX = 210, RawY = 20, RawW = 102, RawH = 27;
+// The level key in the caption row: fifteen blocks between LO and HI.
+constexpr int KeyX = 252, KeyStep = 3;
 enum class Units { Rssi, Dbfs };
 
 std::string_view name(const ScanObservation& ap) {
@@ -30,20 +33,106 @@ void formatBssid(char (&out)[18], const signal::Bssid& mac) {
                   unsigned(mac[3]), unsigned(mac[4]), unsigned(mac[5]));
 }
 
-void cross(Canvas& c, int x, int y, uint16_t color) {
-    c.drawLine(x - 6, y, x - 2, y, color);
-    c.drawLine(x + 2, y, x + 6, y, color);
-    c.drawLine(x, y - 6, x, y - 2, color);
-    c.drawLine(x, y + 2, x, y + 6, color);
+// The Spectrum instrument's sixteen-step level key, floor first: cool shadows, coral
+// shoulders and a pale hot end, with lightness reversed in Daylight. The field and the
+// fan take their heat from these steps. signal_views_contracts reads the instrument's
+// own key and holds the two together.
+using HeatRamp = std::array<uint16_t, 16>;
+constexpr HeatRamp heatRamp(uint16_t floor, uint16_t cool, uint16_t warm, uint16_t hot) {
+    HeatRamp ramp{};
+    for (int i = 0; i <= 5; ++i) {
+        ramp[i] = lerp565<5>(floor, cool, i);
+        ramp[5 + i] = lerp565<5>(cool, warm, i);
+        ramp[10 + i] = lerp565<5>(warm, hot, i);
+    }
+    return ramp;
+}
+constexpr auto ClassicHeat = heatRamp(Classic.panel, 0x2392, 0xEBEF, 0xFF72);
+constexpr auto DaylightHeat = heatRamp(Daylight.panel, 0x7D37, 0xA2F0, 0x5847);
+const HeatRamp& heatColors(const Canvas& c) {
+    return &c.palette() == &Daylight ? DaylightHeat : ClassicHeat;
 }
 
 int strength(int db, Units units) {
     return units == Units::Rssi ? std::clamp(db + 95, 0, 75) :
                                   std::clamp(db + 90, 0, 90) * 75 / 90;
 }
+// A level's step on the key, from 1 at the floor of the scale to 15.
+int heatLevel(int db, Units units) { return 1 + strength(db, units) * 14 / 75; }
+// How far a reading's heat reaches around the pose it was measured at. The reach draws
+// in by two pixels for every five seconds the reading has aged, until the sweep lets it
+// go. Its color stays the level it was measured at.
+int heatReach(int db, uint32_t ageMs, Units units) {
+    return std::max(6, 14 + strength(db, units) / 8 - 2 * int(ageMs / 5000));
+}
 
-int inkLevel(int db, uint32_t ageMs, Units units) {
-    return std::clamp(8 + strength(db, units) / 10 - int(ageMs / 5000), 3, 15);
+// Heat is drawn in square blocks, coarse enough to read as pixels of its own. The grid
+// covers the inside of the plot frame, which THRU and RAD share. The one UI task draws
+// one plot at a time, so the grid is kept off its stack.
+constexpr int HeatBlock = 6;
+constexpr int HeatLeft = PlotX + 1, HeatTop = PlotY + 1, HeatWidth = PlotW - 2, HeatHeight = PlotH - 2;
+constexpr int HeatCols = (HeatWidth + HeatBlock - 1) / HeatBlock, HeatRows = (HeatHeight + HeatBlock - 1) / HeatBlock;
+std::array<uint8_t, HeatCols * HeatRows> heatGrid;
+
+void clearHeat() { heatGrid.fill(0); }
+
+// Raise every block whose center the reading reaches. Its step is whole at the reading
+// and falls with the square of the distance, down to step 1 at the rim. Where readings
+// overlap, the hotter one decides the block.
+void addHeat(int x, int y, int reach, int level) {
+    const int rr = reach * reach;
+    const int first = std::max(0, (y - reach - HeatTop) / HeatBlock);
+    const int last = std::min(HeatRows - 1, (y + reach - HeatTop) / HeatBlock);
+    const int left = std::max(0, (x - reach - HeatLeft) / HeatBlock);
+    const int right = std::min(HeatCols - 1, (x + reach - HeatLeft) / HeatBlock);
+    for (int row = first; row <= last; ++row) {
+        const int dy = HeatTop + row * HeatBlock + HeatBlock / 2 - y;
+        for (int col = left; col <= right; ++col) {
+            const int dx = HeatLeft + col * HeatBlock + HeatBlock / 2 - x;
+            const int dd = dx * dx + dy * dy;
+            if (dd >= rr) continue;
+            auto& block = heatGrid[row * HeatCols + col];
+            block = std::max<uint8_t>(block, uint8_t((level * (rr - dd) + rr - 1) / rr));
+        }
+    }
+}
+
+// Paint the raised blocks whose center the plot admits. The rest keep the page color.
+template<typename Admits>
+void paintHeat(Canvas& c, Admits admits) {
+    const auto& heat = heatColors(c);
+    for (int row = 0; row < HeatRows; ++row) {
+        for (int col = 0; col < HeatCols; ++col) {
+            const int level = heatGrid[row * HeatCols + col];
+            const int x = HeatLeft + col * HeatBlock, y = HeatTop + row * HeatBlock;
+            if (!level || !admits(x + HeatBlock / 2, y + HeatBlock / 2)) continue;
+            c.fillRect(x, y, std::min(HeatBlock, HeatLeft + HeatWidth - x),
+                       std::min(HeatBlock, HeatTop + HeatHeight - y), heat[level]);
+        }
+    }
+}
+
+// A mark can stand on heat of any step, so each is drawn in its ink over a surround of
+// the page color one pixel wide.
+void cross(Canvas& c, int x, int y, uint16_t color) {
+    const auto page = c.palette().background;
+    c.fillRect(x - 7, y - 1, 6, 3, page);
+    c.fillRect(x + 2, y - 1, 6, 3, page);
+    c.fillRect(x - 1, y - 7, 3, 6, page);
+    c.fillRect(x - 1, y + 2, 3, 6, page);
+    c.drawLine(x - 6, y, x - 2, y, color);
+    c.drawLine(x + 2, y, x + 6, y, color);
+    c.drawLine(x, y - 6, x, y - 2, color);
+    c.drawLine(x, y + 2, x, y + 6, color);
+}
+
+void leader(Canvas& c, int x0, int y0, int x1, int y1, uint16_t ink) {
+    const auto page = c.palette().background;
+    c.drawLine(x0 - 1, y0, x1 - 1, y1, page);
+    c.drawLine(x0 + 1, y0, x1 + 1, y1, page);
+    c.drawLine(x0, y0 - 1, x1, y1 - 1, page);
+    c.drawLine(x0, y0 + 1, x1, y1 + 1, page);
+    c.drawLine(x0, y0, x1, y1, ink);
 }
 
 // A sweep is read back against the live pose. Without one its totals are
@@ -54,8 +143,8 @@ const char* sweepCount(char (&out)[8], const signal::DirectionPlot& s, unsigned 
     return out;
 }
 
-constexpr int RadX = 8, RadY = 51, RadW = 213, RadH = 125;
-constexpr int RadCx = RadX + RadW / 2, RadOrigin = RadY + RadH - 16;
+// The fan stands in the frame THRU uses, so the reading panel beside either plot is the same.
+constexpr int RadCx = CenterX, RadOrigin = PlotY + PlotH - 16;
 constexpr int RadRadius = 92;
 
 struct RadPoint { int x, y; };
@@ -93,12 +182,12 @@ void drawRadGraticule(Canvas& c, const signal::DirectionPlot& s, Units units, bo
         }
     }
     const char* scope = units == Units::Rssi ? "WIFI" : "RAW I/Q";
-    c.text(RadX + 5, RadY + 5, scope, p.accent);
-    for (int x = RadX + 8 + int(std::strlen(scope)) * 6; x < RadX + RadW - 4; x += 3)
-        c.drawPixel(x, RadY + 6, p.edge);
-    const int mid = (RadY + RadOrigin) / 2;
-    c.text(RadX + 4, mid - 3, "<", p.accent);
-    c.text(RadX + RadW - 9, mid - 3, ">", p.accent);
+    c.text(PlotX + 5, PlotY + 5, scope, p.accent);
+    for (int x = PlotX + 8 + int(std::strlen(scope)) * 6; x < PlotX + PlotW - 4; x += 3)
+        c.drawPixel(x, PlotY + 6, p.edge);
+    const int mid = (PlotY + RadOrigin) / 2;
+    c.text(PlotX + 4, mid - 3, "<", p.accent);
+    c.text(PlotX + PlotW - 9, mid - 3, ">", p.accent);
     c.text(RadCx - 2, RadOrigin - 1, s.poseFresh ? "^" : "?", p.accent);
 }
 
@@ -110,10 +199,10 @@ void radarCallout(Canvas& c, RadPoint point, int yaw, int peak, Units units, boo
     std::snprintf(tag, sizeof(tag), "%s%s %s  %d %s", old ? "OLD " : "",
                   units == Units::Rssi ? "RX" : "IQ", angle, peak, units == Units::Rssi ? "dBm" : "dBFS");
     const int w = 6 + 6 * int(std::strlen(tag));
-    const int x = point.x < RadCx ? RadX + RadW - w - 4 : RadX + 4;
-    const int y = RadY + 15;
+    const int x = point.x < RadCx ? PlotX + PlotW - w - 4 : PlotX + 4;
+    const int y = PlotY + 15;
     const int attach = std::clamp(point.x, x + 1, x + w - 2);
-    c.drawLine(attach, y + 9, point.x, point.y, p.accent);
+    leader(c, attach, y + 9, point.x, point.y, p.accent);
     c.fillRect(x, y, w, 10, p.accent);
     c.text(x + 3, y + 1, tag, p.onAccent);
 }
@@ -137,18 +226,40 @@ RadReturn projectReturn(float observerYaw, float measuredYaw, int db, uint32_t a
 }
 
 void drawFreshReturn(Canvas& c, const RadReturn& r) {
-    const auto ink = c.palette().accent;
-    if (r.count > 1) c.drawRect(r.point.x - 2, r.point.y - 2, 5, 5, ink);
-    c.fillRect(r.point.x, r.point.y, 2, 2, ink);
+    const auto& p = c.palette();
+    if (r.count > 1) {
+        c.fillRect(r.point.x - 3, r.point.y - 3, 7, 7, p.background);
+        c.drawRect(r.point.x - 2, r.point.y - 2, 5, 5, p.accent);
+    } else c.fillRect(r.point.x - 1, r.point.y - 1, 4, 4, p.background);
+    c.fillRect(r.point.x, r.point.y, 2, 2, p.accent);
+}
+
+// Heat belongs inside the fan: within two degrees of its edge spokes and three pixels of its rim.
+bool inFanWedge(int x, int y) {
+    const int dx = x - RadCx, up = RadOrigin - y;
+    constexpr int rim = RadRadius + 3;
+    // tan(72 degrees) is 3.078.
+    return up > 0 && dx * dx + up * up <= rim * rim && std::abs(dx) * 1000 <= up * 3078;
 }
 
 bool drawRad(Canvas& c, const signal::DirectionPlot& s, Units units, bool reducedMotion) {
     const auto& p = c.palette();
-    c.fillRect(RadX, RadY, RadW, RadH, p.background);
-    c.drawRect(RadX, RadY, RadW, RadH, p.edge);
+    c.fillRect(PlotX, PlotY, PlotW, PlotH, p.background);
+    // The same measured patches THRU shows, seen from above: bearing across and level as depth.
+    clearHeat();
+    if (s.poseFresh) for (unsigned i = 0; i < std::min<unsigned>(s.cellCount, s.cells.size()); ++i) {
+        const auto& cell = s.cells[i];
+        if (!cell.count) continue;
+        const auto r = projectReturn(s.pose.yawDeg, cell.yawDegX10 * 0.1f, cell.peakDb, cell.ageMs, cell.count, units);
+        if (r.inFan())
+            addHeat(r.point.x, r.point.y, heatReach(cell.peakDb, cell.ageMs, units), heatLevel(cell.peakDb, units));
+    }
+    paintHeat(c, inFanWedge);
+    c.drawRect(PlotX, PlotY, PlotW, PlotH, p.edge);
     drawRadGraticule(c, s, units, reducedMotion);
     const auto freshMs = units == Units::Rssi ? signal::SignalFreshMs : signal::RawFreshMs;
     std::optional<RadReturn> lock, live;
+    std::array<RadReturn, signal::SectorCount> returns;
     unsigned outside = 0, shown = 0;
     if (s.poseFresh) for (unsigned i = 0; i < s.sectors.size(); ++i) {
         const auto& sector = s.sectors[i];
@@ -160,51 +271,48 @@ bool drawRad(Canvas& c, const signal::DirectionPlot& s, Units units, bool reduce
         if (sector.ageMs > freshMs && sector.latestAgeMs <= freshMs)
             r = projectReturn(s.pose.yawDeg, sector.latestYawDeg, sector.latestDb, sector.latestAgeMs, sector.count, units);
         if (!r.inFan()) { ++outside; continue; }
-        ++shown;
-        if (r.ageMs > freshMs) {
-            c.drawPixel(r.point.x, r.point.y, p.muted);
-            continue;
-        }
-        drawFreshReturn(c, r);
-        if (!live || r.db > live->db || (r.db == live->db && r.ageMs < live->ageMs)) live = r;
+        returns[shown++] = r;
+        if (r.ageMs <= freshMs && (!live || r.db > live->db || (r.db == live->db && r.ageMs < live->ageMs)))
+            live = r;
     }
     const bool oldLock = lock && lock->ageMs > freshMs;
     // Label an active return in preference to an old lock. The old lock
     // keeps its own symbol at the original peak. Both can occupy one pixel.
     const auto& tag = lock && (!oldLock || !live) ? lock : live;
     if (tag) radarCallout(c, tag->point, int(std::lround(tag->bearing)), tag->db, units, tag->ageMs > freshMs);
-    if (lock) {
-        const auto ink = oldLock ? p.muted : p.accent;
-        c.drawRect(lock->point.x - 3, lock->point.y - 3, 7, 7, ink);
-        c.fillRect(lock->point.x - 1, lock->point.y - 1, 3, 3, oldLock ? p.muted : p.text);
-        cross(c, lock->point.x, lock->point.y, ink);
-    }
-    if (oldLock && live) drawFreshReturn(c, *live);
-    char status[48], reads[8], beyond[8];
-    std::snprintf(status, sizeof(status), "%s READ%s   %s OUT OF FAN%s", sweepCount(reads, s, s.sampleCount),
-                  s.poseFresh && s.sampleCount == 1 ? "" : "S", sweepCount(beyond, s, outside),
-                  oldLock && live ? "   OLD LOCK" : "");
-    c.text(RadX + 4, RadY + RadH - 10, status, p.secondary);
-    return shown != 0 || lock.has_value();
-}
-
-void wisp(Canvas& c, int x, int y, const signal::FieldCell& cell, Units units) {
-    // Compact support across adjacent 15-degree cells. The falloff is zero
-    // beyond the patch radius. Repeated support strengthens ink at its center.
-    const int radius = 14 + strength(cell.peakDb, units) / 8;
-    const int rr = radius * radius;
-    const int level = std::clamp(inkLevel(cell.peakDb, cell.ageMs, units)
-                                 + std::min<int>(cell.count, 4) - 3, 2, 15);
-    const auto ink = c.palette().accent;
-    // Anchor every patch to the same two-pixel raster so overlapping
-    // observations accumulate consistently regardless of insertion order.
-    for (int py = std::max(PlotY + 1, (y - radius) & ~1); py <= std::min(PlotY + PlotH - 2, y + radius); py += 2) {
-        for (int px = std::max(PlotX + 2, (x - radius) & ~1); px <= std::min(PlotX + PlotW - 2, x + radius); px += 2) {
-            const int dx = px - x, dy = py - y;
-            const int weight = (rr - dx * dx - dy * dy) * level / rr;
-            if (weight > 0) c.fillRect(px, py, 2, 2, lerp565<15>(c.readPixel(px, py), ink, weight));
+    // The marks go on after the leader, whose surround would otherwise cut into the one it ends at.
+    for (unsigned i = 0; i < shown; ++i) {
+        const auto& r = returns[i];
+        if (r.ageMs <= freshMs) drawFreshReturn(c, r);
+        else {
+            c.fillRect(r.point.x - 1, r.point.y - 1, 3, 3, p.background);
+            c.drawPixel(r.point.x, r.point.y, p.muted);
         }
     }
+    if (lock) {
+        const auto ink = oldLock ? p.muted : p.accent;
+        const int x = lock->point.x, y = lock->point.y;
+        cross(c, x, y, ink);
+        c.fillRect(x - 4, y - 4, 9, 9, p.background);
+        c.drawRect(x - 3, y - 3, 7, 7, ink);
+        c.fillRect(x - 1, y - 1, 3, 3, oldLock ? p.muted : p.text);
+        c.drawLine(x - 4, y, x - 2, y, ink);
+        c.drawLine(x + 2, y, x + 4, y, ink);
+        c.drawLine(x, y - 4, x, y - 2, ink);
+        c.drawLine(x, y + 2, x, y + 4, ink);
+    }
+    if (oldLock && live) {
+        drawFreshReturn(c, *live);
+        // The aged peak is named where the scope's own title row ends.
+        constexpr int noteX = PlotX + PlotW - 4 - 8 * 6;
+        c.fillRect(noteX - 3, PlotY + 3, 8 * 6 + 5, 10, p.background);
+        c.text(noteX, PlotY + 5, "OLD LOCK", p.secondary);
+    }
+    char status[40], reads[8], beyond[8];
+    std::snprintf(status, sizeof(status), "%s READ%s  %s OUT OF FAN", sweepCount(reads, s, s.sampleCount),
+                  s.poseFresh && s.sampleCount == 1 ? "" : "S", sweepCount(beyond, s, outside));
+    c.text(PlotX + 4, PlotY + PlotH - 10, status, p.secondary);
+    return shown != 0 || lock.has_value();
 }
 
 bool project(float yawDeg, float inclineDeg, const signal::Pose& live, int& x, int& y) {
@@ -212,7 +320,7 @@ bool project(float yawDeg, float inclineDeg, const signal::Pose& live, int& x, i
     const float forward = std::cos(angle);
     if (forward <= 0) return false;
     const float side = std::sin(angle) / forward, inclineDelta = inclineDeg - live.pitchDeg;
-    // Include kernels whose edge can still intersect the 90-degree field.
+    // Include readings whose heat can still reach into the 90-degree field.
     if (std::abs(side) > 1.26f || std::abs(inclineDelta) > 64.f) return false;
     x = CenterX + int(std::lround(PlotW * 0.5f * side));
     y = CenterY - int(std::lround(PlotH * inclineDelta / 90.f));
@@ -222,24 +330,30 @@ bool project(float yawDeg, float inclineDeg, const signal::Pose& live, int& x, i
 bool drawThru(Canvas& c, const signal::DirectionPlot& s, Units units) {
     const auto& p = c.palette();
     bool visible = false;
+    // One reading per measured 15-degree patch of yaw and incline. Unsampled
+    // directions raise no block and stay the page color.
+    clearHeat();
     if (s.poseFresh) {
         for (unsigned i = 0; i < std::min<unsigned>(s.cellCount, s.cells.size()); ++i) {
             const auto& cell = s.cells[i];
             int x, y;
             if (!cell.count || !project(cell.yawDegX10 * 0.1f, cell.inclineDegX10 * 0.1f, s.pose, x, y)) continue;
-            wisp(c, x, y, cell, units);
-            const int reach = 14 + strength(cell.peakDb, units) / 8;
+            const int reach = heatReach(cell.peakDb, cell.ageMs, units);
+            addHeat(x, y, reach, heatLevel(cell.peakDb, units));
             const int dx = x - std::clamp(x, PlotX + 1, PlotX + PlotW - 2);
             const int dy = y - std::clamp(y, PlotY + 1, PlotY + PlotH - 2);
             if (dx * dx + dy * dy < reach * reach) visible = true;
         }
     }
+    paintHeat(c, [](int, int) { return true; });
     cross(c, CenterX, CenterY, p.muted);
     if (s.poseFresh && s.locked && s.bestSector >= 0 && unsigned(s.bestSector) < s.sectors.size()) {
         const auto& peak = s.sectors[s.bestSector];
         int x, y;
         if (peak.count && project(peak.yawDeg, peak.pitchDeg, s.pose, x, y)) cross(c, x, y, p.text);
     }
+    // The title keeps a plate of the page color over whatever heat lies behind it.
+    c.fillRect(PlotX + 1, PlotY + 1, 4 + 8 * 6 + 2, 12, p.background);
     c.text(PlotX + 5, PlotY + 4, "RF FIELD", p.secondary);
     return visible;
 }
@@ -281,41 +395,6 @@ void drawEvidence(Canvas& c, const signal::Snapshot& s) {
     c.text(left, 162, text, p.secondary);
 }
 
-// The donor's wide layout puts a boxed instrument stack beside the scope.
-// Keep the source units and the selected receiver's actual trace in that stack.
-void drawRadStack(Canvas& c, const signal::DirectionPlot& s, const char* reading,
-                  const char* receiver, bool measured, bool fresh, uint64_t ageMs,
-                  const int8_t* values, unsigned count, unsigned capacity, Units units) {
-    constexpr int left = 229, right = 306;
-    const auto& p = c.palette();
-    c.drawRect(225, RadY, 87, RadH, p.edge);
-    char label[40];
-    c.text(left, 55, units == Units::Rssi ? "BEACON RSSI" : "AC BURST PWR", p.secondary);
-    c.text(left, 66, reading, fresh ? p.text : p.muted);
-    c.text(left, 77, receiver, p.secondary);
-    if (!measured) std::snprintf(label, sizeof(label), "AGE --");
-    else if (ageMs < 1000) std::snprintf(label, sizeof(label), "AGE %ums", unsigned(ageMs));
-    else std::snprintf(label, sizeof(label), "AGE %us", unsigned(std::min<uint64_t>(99999, ageMs / 1000)));
-    c.text(left, 88, label, p.secondary);
-    char total[8];
-    std::snprintf(label, sizeof(label), "SEC %s/12", sweepCount(total, s, s.occupiedSectors));
-    c.text(left, 99, label, p.secondary);
-    std::snprintf(label, sizeof(label), "ARC %s DEG", sweepCount(total, s, s.coverageDeg));
-    c.text(left, 110, label, p.secondary);
-    c.text(left, 126, units == Units::Rssi ? "RSSI HISTORY" : "FFT -90..0", p.secondary);
-    constexpr int top = 139, bottom = 166;
-    c.drawRect(left, top, right - left + 1, bottom - top + 1, p.edge);
-    int lastX = 0, lastY = 0;
-    for (unsigned i = 0; i < count; ++i) {
-        const int x = left + 1 + (capacity - count + i) * (right - left - 2) / (capacity - 1);
-        const int db = strength(values[i], units);
-        const int y = bottom - 1 - db * (bottom - top - 2) / 75;
-        if (i) c.drawLine(lastX, lastY, x, y, fresh ? p.accent : p.muted);
-        else c.drawPixel(x, y, fresh ? p.accent : p.muted);
-        lastX = x; lastY = y;
-    }
-}
-
 bool drawSpatial(Canvas& c, const signal::DirectionPlot& s, bool radar, Units units, bool reducedMotion) {
     const auto& p = c.palette();
     if (radar) return drawRad(c, s, units, reducedMotion);
@@ -337,8 +416,14 @@ const char* orientationCue(const signal::DirectionPlot& s, bool visible) {
 }
 
 void drawPlotFooter(Canvas& c, bool radar, bool raw) {
-    c.text(8, 193, radar ? "RELATIVE YAW / STRONGER SIGNAL PLOTS CLOSER"
-                          : "RELATIVE YAW / TILT CHANGE / WIDER = STRONGER", c.palette().secondary);
+    const auto& p = c.palette();
+    c.text(8, 193, radar ? "RELATIVE YAW / STRONGER PLOTS CLOSER" : "RELATIVE YAW / TILT CHANGE", p.secondary);
+    // The key the heat is read against, a block for each step above the floor.
+    const auto& heat = heatColors(c);
+    c.text(KeyX - 15, 193, "LO", p.secondary);
+    for (int step = 1; step < int(heat.size()); ++step)
+        c.fillRect(KeyX + (step - 1) * KeyStep, 193, KeyStep, 7, heat[step]);
+    c.text(KeyX + 15 * KeyStep + 3, 193, "HI", p.secondary);
     const theme::RailItem rail[] = {{0, "RECON"}, {RailSource, raw ? "SPECTRUM" : "TARGETS"},
                                     {RailThru, "THRU", !radar}, {RailRad, "RAD", radar}};
     theme::drawRail(c, Footer, rail, 4);
@@ -357,16 +442,7 @@ void drawPlots(Canvas& c, const signal::Snapshot& s, bool radar, bool rawAvailab
         theme::drawButton(c, RawX, RawY, RawW, RawH, "CHANNEL I/Q", true, false, true);
     }
     const bool visible = drawSpatial(c, s, radar, Units::Rssi, reducedMotion);
-    if (radar) {
-        char reading[24] = "-- dBm", receiver[24] = "CH --";
-        if (s.hasTarget) {
-            std::snprintf(reading, sizeof(reading), "%d dBm", int(s.target.rssi));
-            std::snprintf(receiver, sizeof(receiver), "CH %u", unsigned(s.target.channel));
-        }
-        drawRadStack(c, s, reading, receiver, s.hasTarget, s.hasTarget && s.targetAgeMs <= signal::SignalFreshMs,
-                     s.targetAgeMs, s.trend.data(), std::min<unsigned>(s.trendCount, s.trend.size()),
-                     s.trend.size(), Units::Rssi);
-    } else drawEvidence(c, s);
+    drawEvidence(c, s);
     const char* state = !s.hasTarget ? "PICK A NETWORK IN TARGETS" :
         !s.poseFresh ? "HOLD STILL / FIRST ZERO FLAT, SCREEN UP FOR 1 SEC" :
         orientationCue(s, visible);
@@ -540,15 +616,7 @@ void SignalViews::renderRaw(Canvas& c, const signal::RawSnapshot& s, const char*
     else std::snprintf(label, sizeof(label), "%d MHz SPAN", s.rateMHz);
     c.text(80, 37, label, p.secondary);
     const bool visible = drawSpatial(c, s, radar, Units::Dbfs, reducedMotion_);
-    if (radar) {
-        char reading[24] = "-- dBFS", receiver[24] = "FFT PK --";
-        if (s.hasBurst) {
-            std::snprintf(reading, sizeof(reading), "%.0f dBFS", double(s.acDbfs));
-            std::snprintf(receiver, sizeof(receiver), "PK %.0f dBFS", double(s.peakDbfs));
-        }
-        drawRadStack(c, s, reading, receiver, s.hasBurst, s.fresh, s.ageMs, s.fft.data(),
-                     s.hasBurst ? s.fft.size() : 0, s.fft.size(), Units::Dbfs);
-    } else drawRawEvidence(c, s);
+    drawRawEvidence(c, s);
     const char* cue = !s.hasBurst ? "WAITING FOR FIRST RAW I/Q BURST" :
         !s.fresh ? "LAST BURST HELD / WAITING FOR NEW I/Q" :
         s.clipped ? "CLIPPED BURST / SPATIAL SAMPLE SKIPPED" :

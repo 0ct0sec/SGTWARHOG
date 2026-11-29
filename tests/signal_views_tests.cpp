@@ -1,4 +1,5 @@
 #include "warhog/signal_views.hpp"
+#include "warhog/spectrum_ui.hpp"
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -110,24 +111,24 @@ void check(bool daylight) {
     s.sectors[1].count = 4;
     s.sectors[1].yawDeg = 180;
     views.render(c, s, list);
-    assert(equalArea(a, emptyRad, 8, 51, 213, 114)); // rear reading only gets an out-of-fan cue
+    assert(equalArea(a, emptyRad, 8, 51, 191, 114)); // rear reading only gets an out-of-fan cue
     assert(!equalArea(a, emptyRad, 8, 166, 150, 8));
     s.sectors[1].yawDeg = 0;
     views.render(c, s, list);
-    assert(!equalArea(a, emptyRad, 107, 98, 16, 17)); // measured contact dead ahead
+    assert(!equalArea(a, emptyRad, 96, 98, 16, 17)); // measured contact dead ahead
     const auto beforeTilt = a;
     s.pose.pitchDeg = 90;
     views.render(c, s, list);
-    assert(equalArea(a, beforeTilt, 8, 51, 213, 125)); // RAD is a plan view
+    assert(equalArea(a, beforeTilt, 8, 51, 304, 125)); // RAD is a plan view, and so is its panel
     s.locked = true; s.bestSector = 1;
     views.render(c, s, list);
-    assert(!equalArea(a, beforeTilt, 107, 98, 16, 17));
+    assert(!equalArea(a, beforeTilt, 96, 98, 16, 17));
     s.sectors[1].yawDeg = -70;
     views.render(c, s, list);
-    assert(!equalArea(a, emptyRad, 55, 134, 18, 18));
+    assert(!equalArea(a, emptyRad, 44, 134, 18, 18));
     s.sectors[1].yawDeg = -70.1f;
     views.render(c, s, list);
-    assert(equalArea(a, emptyRad, 55, 134, 18, 18));
+    assert(equalArea(a, emptyRad, 44, 134, 18, 18));
     views.touch(105, 220, requested);
     views.render(c, s, list);
     assert(views.wantsTargets() && views.touch(12, 58, requested));
@@ -267,9 +268,9 @@ void fanPalette(bool daylight, bool raw) {
     plot.poseFresh = true;
     plot.pose = {true, 1, 0, 0, 5000};
     render();
-    assert(c.readPixel(114, 142) == p.accent); // expanding ping at t=200 ms
-    assert(c.readPixel(114, 124) == p.edge && c.readPixel(114, 125) == p.background); // dotted spoke
-    for (int y = 51; y < 176; ++y) for (int x = 8; x < 221; ++x) {
+    assert(c.readPixel(103, 142) == p.accent); // expanding ping at t=200 ms
+    assert(c.readPixel(103, 124) == p.edge && c.readPixel(103, 125) == p.background); // dotted spoke
+    for (int y = 51; y < 176; ++y) for (int x = 8; x < 199; ++x) {
         const auto color = c.readPixel(x, y);
         assert(color == p.background || color == p.edge || color == p.accent || color == p.secondary);
     }
@@ -278,16 +279,16 @@ void fanPalette(bool daylight, bool raw) {
     render();
     assert(!equalArea(frame, ping, 25, 76, 180, 80));
     views.setReducedMotion(true); render();
-    assert(c.readPixel(114, 68) == p.accent); // fixed outer dotted bow
+    assert(c.readPixel(103, 68) == p.accent); // fixed outer dotted bow
     const auto still = frame;
     plot.pose.ms += 400; render();
-    assert(equalArea(frame, still, 8, 51, 213, 125));
+    assert(equalArea(frame, still, 8, 51, 191, 125));
     plot.sectors[0] = {1, raw ? -30 : -45, 0, 0, 0};
     plot.sampleCount = 1;
     render();
-    assert(c.readPixel(114, 104) == p.accent && c.readPixel(115, 105) == p.accent);
+    assert(c.readPixel(103, 104) == p.accent && c.readPixel(104, 105) == p.accent);
     assert(c.readPixel(12, 66) == p.accent); // one real reading earns a leader and inverse tag
-    assert(c.readPixel(111, 101) != p.accent); // a single reading cannot earn the boxed cross
+    assert(c.readPixel(100, 101) != p.accent); // a single reading cannot earn the boxed cross
     // Dead ahead reads 0, without the sign a bearing to either side carries: the tag is a cell shorter.
     const int pastTag = raw ? 104 : 99;
     assert(c.readPixel(pastTag, 66) != p.accent);
@@ -296,14 +297,14 @@ void fanPalette(bool daylight, bool raw) {
     plot.sectors[0].yawDeg = 0; render();
     plot.bestSector = 0; plot.locked = true; render();
     assert(c.readPixel(12, 66) == p.accent);   // inverse label
-    assert(c.readPixel(111, 101) == p.accent); // qualified square
-    assert(c.readPixel(114, 104) == p.text);
+    assert(c.readPixel(100, 101) == p.accent); // qualified square
+    assert(c.readPixel(103, 104) == p.text);
     assert(!equalArea(frame, still, 80, 78, 33, 15)); // leader joins label to measured orientation
     plot.bestSector = -1; plot.locked = false;
     plot.sectors[0].ageMs = (raw ? signal::RawFreshMs : signal::SignalFreshMs) + 1;
     render();
-    assert(c.readPixel(114, 104) == p.muted); // retained observation shrinks to one pixel
-    assert(c.readPixel(115, 105) == p.background);
+    assert(c.readPixel(103, 104) == p.muted); // retained observation shrinks to one pixel
+    assert(c.readPixel(104, 105) == p.background);
     assert(c.readPixel(12, 66) == p.background); // stale-only unqualified observation loses its tag
 
     // The resting receiver has dozens of readings in one sector. An older
@@ -324,8 +325,8 @@ void fanPalette(bool daylight, bool raw) {
     render();
     const Frame live = frame;
     const int liveY = raw ? 92 : 89;
-    assert(c.readPixel(129, liveY) == p.accent);
-    assert(c.readPixel(127, liveY - 2) == p.accent); // sector support gets the small box
+    assert(c.readPixel(118, liveY) == p.accent);
+    assert(c.readPixel(116, liveY - 2) == p.accent); // sector support gets the small box
     assert(c.readPixel(12, 66) == p.accent);
     sector.peakDb = sector.latestDb;
     sector.yawDeg = sector.latestYawDeg;
@@ -337,9 +338,9 @@ void fanPalette(bool daylight, bool raw) {
     plot.bestSector = 0; plot.locked = true;
     render();
     assert(equalArea(frame, live, 12, 66, 155, 10)); // live leader keeps the latest level and yaw
-    assert(c.readPixel(129, liveY) == p.accent);
-    assert(c.readPixel(111, 101) == p.muted && c.readPixel(114, 104) == p.muted); // original lock
-    assert(!equalArea(frame, live, 12, 166, 200, 8)); // explicitly identified OLD LOCK
+    assert(c.readPixel(118, liveY) == p.accent);
+    assert(c.readPixel(100, 101) == p.muted && c.readPixel(103, 104) == p.muted); // original lock
+    assert(!equalArea(frame, live, 147, 56, 48, 8)); // explicitly identified OLD LOCK
     sector.latestAgeMs = sector.ageMs + 20;
     render();
     const Frame held = frame;
@@ -356,6 +357,67 @@ void fanPalette(bool daylight, bool raw) {
     render();
     assert(frame == freshPeak); // still-fresh peak consistently represents its sector
 }
+}
+
+// The field and the fan take their heat from the Spectrum instrument's level key, in
+// square blocks six pixels across. The instrument's own key is read off its screen here,
+// so the two cannot drift apart.
+void spectrumHeat(bool daylight) {
+    Frame frame{};
+    Canvas c(frame.data() + 1);
+    c.setDaylight(daylight);
+    const auto& p = c.palette();
+    SpectrumUi instrument;
+    instrument.render(c);
+    std::array<uint16_t, 16> key{};
+    for (int row = 0; row < 32; ++row) key[(31 - row) * 15 / 31] = c.readPixel(302, 114 + row);
+    assert(key[0] == p.panel && key[15] != key[0] && key[5] != key[10]);
+
+    SignalViews views;
+    SignalViews::Bssid chosen{};
+    signal::Snapshot s;
+    auto list = targets();
+    views.open();
+    views.render(c, s, list);
+    assert(views.touch(15, 60, chosen));
+    views.selectionResult(true);
+    s.hasTarget = true;
+    s.target = list.rows[0];
+    s.poseFresh = true;
+    s.pose = {true, 1, 0, 20, 0};
+    const auto keyStrip = [&] {
+        for (int step = 1; step <= 15; ++step)
+            if (c.readPixel(253 + (step - 1) * 3, 196) != key[step]) return false;
+        return true;
+    };
+    views.render(c, s, list);
+    assert(keyStrip()); // RAD: the caption row carries the fifteen steps above the floor
+
+    // One reading dead ahead at -45 dBm stands 56 px up the fan, on step 10.
+    s.cellCount = 1;
+    s.cells[0] = {0, 200, -45, 1, 0};
+    s.sampleCount = 1;
+    views.render(c, s, list);
+    for (int y = 100; y < 106; ++y) for (int x = 99; x < 105; ++x)
+        assert(x == 103 || c.readPixel(x, y) == key[10]); // one whole block; the spoke runs up x=103
+    assert(c.readPixel(112, 101) == key[7]);        // two blocks out, three steps cooler
+    assert(c.readPixel(124, 101) == p.background);  // beyond its reach
+    // The same reading 26 seconds old keeps its color and has drawn in.
+    s.cells[0].ageMs = 26000;
+    views.render(c, s, list);
+    assert(c.readPixel(100, 101) == key[10] && c.readPixel(112, 101) == p.background);
+    // Heat stays inside the fan: the strongest level sits at the origin and none falls below it.
+    s.cells[0] = {0, 200, -20, 1, 0};
+    views.render(c, s, list);
+    assert(c.readPixel(100, 150) == key[14] && c.readPixel(100, 162) == p.background);
+
+    // THRU plots the same reading at the center of view, in the same block and step.
+    s.cells[0] = {0, 200, -45, 1, 0};
+    views.touch(200, 220, chosen);
+    views.render(c, s, list);
+    assert(keyStrip());
+    assert(c.readPixel(100, 116) == key[10] && c.readPixel(101, 117) == key[10]);
+    assert(c.readPixel(150, 70) == p.background); // an unsampled direction keeps the page color
 }
 
 // Every label in the plot rail is drawn at rail size, so its ink reaches the two rows
@@ -424,10 +486,10 @@ void unknownSweep(bool daylight) {
     views.render(c, s, list);
     const Frame unknown = frame;
     assert(!equalArea(counted, unknown, 12, 166, 48, 8));  // READS
-    assert(!equalArea(counted, unknown, 229, 99, 78, 19)); // SEC and ARC
+    assert(!equalArea(counted, unknown, 213, 148, 92, 22)); // SECTORS and ARC
     s.sampleCount = 7; s.occupiedSectors = 3; s.coverageDeg = 90;
     views.render(c, s, list); // totals left over from an earlier pose are not shown either
-    assert(equalArea(unknown, frame, 12, 166, 204, 8) && equalArea(unknown, frame, 229, 99, 78, 19));
+    assert(equalArea(unknown, frame, 12, 166, 180, 8) && equalArea(unknown, frame, 213, 148, 92, 22));
 
     s.sampleCount = s.occupiedSectors = s.coverageDeg = 0;
     s.poseFresh = true;
@@ -464,6 +526,8 @@ int main() {
     check(true);
     plotRail(false);
     plotRail(true);
+    spectrumHeat(false);
+    spectrumHeat(true);
     unknownSweep(false);
     unknownSweep(true);
     postureSwitch();
