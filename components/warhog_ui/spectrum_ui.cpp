@@ -92,12 +92,16 @@ void setting(Canvas& c, int x, int y, int w, int h, const char* name, const char
 void centered(Canvas& c, int x, int y, const char* label, uint16_t color) {
     c.text(x - int(std::strlen(label)) * 3, y, label, color);
 }
+// The frequency ruler under every plot. Its ends and its middle carry a tick three rows
+// long, and a label under each. A label starts one row below its tick and ends one row
+// above the readout strip: drawn a row higher, its digits touched the tick.
+constexpr int RulerY = 146, AxisLabelY = RulerY + 4;
 void frequencyRuler(Canvas& c, int x, int width) {
     const auto& p = c.palette();
-    c.fillRect(x, 146, width + 1, 1, p.edge);
+    c.fillRect(x, RulerY, width + 1, 1, p.edge);
     for (int division = 0; division <= 8; ++division) {
         const int tick = x + division * width / 8;
-        c.fillRect(tick, 146, 1, division % 4 == 0 ? 3 : 2, p.secondary);
+        c.fillRect(tick, RulerY, 1, division % 4 == 0 ? 3 : 2, p.secondary);
     }
 }
 void axis(Canvas& c, int x, int width, int center, int rate) {
@@ -105,11 +109,11 @@ void axis(Canvas& c, int x, int width, int center, int rate) {
     const auto& p = c.palette();
     frequencyRuler(c, x, width);
     std::snprintf(value, sizeof(value), "%d", center - rate / 2);
-    centered(c, x, 149, value, p.secondary);
+    centered(c, x, AxisLabelY, value, p.secondary);
     std::snprintf(value, sizeof(value), "%d MHz", center);
-    centered(c, x + width / 2, 149, value, p.text);
+    centered(c, x + width / 2, AxisLabelY, value, p.text);
     std::snprintf(value, sizeof(value), "%d", center + rate / 2);
-    centered(c, x + width, 149, value, p.secondary);
+    centered(c, x + width, AxisLabelY, value, p.secondary);
 }
 // A measurement takes one line of instrument space. The large numeric fields
 // stay at fixed columns as the peak moves or a manual marker replaces it.
@@ -541,11 +545,11 @@ void SpectrumUi::drawSweep(Canvas& c) const {
     }
     frequencyRuler(c, X, spectrum::Columns - 1);
     std::snprintf(label, sizeof(label), "%d", sweep_.lowMHz());
-    centered(c, X, 149, label, p.secondary);
+    centered(c, X, AxisLabelY, label, p.secondary);
     std::snprintf(label, sizeof(label), "%.1f MHz", (sweep_.lowMHz() + sweep_.highMHz()) * 0.5);
-    centered(c, X + spectrum::Columns / 2, 149, label, p.text);
+    centered(c, X + spectrum::Columns / 2, AxisLabelY, label, p.text);
     std::snprintf(label, sizeof(label), "%d", sweep_.highMHz());
-    centered(c, LastX, 149, label, p.secondary);
+    centered(c, LastX, AxisLabelY, label, p.secondary);
     const int strongest = sweep_.strongestColumn();
     const bool markedPeak = strongest >= 0 && sweep_.peakNear(strongest) == strongest;
     const int attempted = sweep_.passes() ? sweep_.dwellCount() : sweep_.dwellIndex();

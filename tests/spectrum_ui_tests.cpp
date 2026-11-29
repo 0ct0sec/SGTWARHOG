@@ -705,7 +705,7 @@ void emptyAndHeldReadouts() {
             if (high) s.touch(120, 220);
             auto sweep = render(s, daylight);
             expectEmpty(sweep, "WAITING FOR FIRST DWELL", p);
-            expectLabel(sweep, 135, 149, high ? "5522.5 MHz" : "2441.5 MHz", p.text, p.background);
+            expectLabel(sweep, 135, 150, high ? "5522.5 MHz" : "2441.5 MHz", p.text, p.background);
             s.touch(200, 220);
             sweep = render(s, daylight);
             expectEmpty(sweep, "NO DWELLS CAPTURED", p);
@@ -727,6 +727,37 @@ void emptyAndHeldReadouts() {
 }
 // One key in the header's corner leads to Wardrive and Vision from every view. RECON and
 // I/Q VISION, which stood in the header, are rows of its sheet.
+// The frequency axis: a ruler under the plot with a long tick at each end and in the
+// middle, and a label under each of the three. One clear row separates a tick from its
+// label, and another the label from the readout strip, on the trace, the ridges and the sweep.
+void axisLabels() {
+    for (bool daylight : {false, true}) {
+        const auto& p = daylight ? ui::Daylight : ui::Classic;
+        const auto clearRows = [&](const Pixels& frame) {
+            for (int x = 0; x < ui::Width; ++x)
+                assert(pixelAt(frame, x, 149) == p.background && pixelAt(frame, x, 157) == p.background);
+            assert(pixelAt(frame, 164, 158) == p.panel); // the readout strip begins on the next row
+        };
+        SpectrumUi s;
+        s.ingest(signal(138, 77));
+        auto frame = render(s, daylight);
+        for (int tick : {37, 164, 292}) assert(pixelAt(frame, tick, 148) == p.secondary);
+        assert(pixelAt(frame, 68, 147) == p.secondary && pixelAt(frame, 68, 148) == p.background); // a short tick
+        expectLabel(frame, 25, 150, "2402", p.secondary, p.background);
+        expectLabel(frame, 140, 150, "2412 MHz", p.text, p.background);
+        expectLabel(frame, 280, 150, "2422", p.secondary, p.background);
+        clearRows(frame);
+        s.touch(105, 226); // ISO
+        frame = render(s, daylight);
+        expectLabel(frame, 119, 150, "2412 MHz", p.text, p.background);
+        clearRows(frame);
+        s.touch(210, 15); // 2.4 GHz sweep
+        frame = render(s, daylight);
+        expectLabel(frame, 25, 150, "2400", p.secondary, p.background);
+        expectLabel(frame, 280, 150, "2483", p.secondary, p.background);
+        clearRows(frame);
+    }
+}
 void modeSheet() {
     using ui::ModeMenu;
     using ui::ModeRow;
@@ -868,6 +899,7 @@ int main() {
     }
     modeSheet();
     batteryHeader();
+    axisLabels();
     historyAndMarkers();
     waterfallScale();
     traceHeatFill();
