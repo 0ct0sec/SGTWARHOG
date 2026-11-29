@@ -376,7 +376,8 @@ void plotRail(bool daylight) {
     };
     views.open();
     pick();
-    assert(large(2, 62) && large(66, 158)); // RECON and TARGETS
+    // Columns well inside each cell: a divider or a neighbour's label is not counted.
+    assert(large(10, 50) && large(84, 140)); // RECON and TARGETS
     views.touch(64, 220, chosen);
     assert(views.wantsTargets());
     pick();
@@ -387,7 +388,7 @@ void plotRail(bool daylight) {
     burst.centerMHz = 2437; burst.rateMHz = 20;
     views.openRaw();
     views.renderRaw(c, burst);
-    assert(large(2, 62) && large(66, 158)); // RECON and SPECTRUM
+    assert(large(10, 50) && large(84, 140)); // RECON and SPECTRUM
     assert(views.touchRaw(64, 220) == RawAction::Spectrum);
     views.openRaw();
     assert(views.touchRaw(63, 220) == RawAction::Recon);
