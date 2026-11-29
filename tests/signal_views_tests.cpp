@@ -238,6 +238,49 @@ void rawField(bool daylight) {
     assert(views.touchRaw(20, 221) == RawAction::Recon && !views.active());
     assert(frame.front() == 0xBEEF && frame.back() == 0xBEEF);
 }
+
+void fanPalette(bool daylight, bool raw) {
+    SignalViews views;
+    Frame frame{};
+    Canvas c(frame.data() + 1);
+    c.setDaylight(daylight);
+    const auto& p = c.palette();
+    signal::RawSnapshot burst;
+    signal::Snapshot ap;
+    auto list = targets();
+    if (raw) views.openRaw();
+    else {
+        views.open();
+        views.render(c, ap, list);
+        SignalViews::Bssid chosen;
+        assert(views.touch(15, 60, chosen));
+        views.selectionResult(true);
+    }
+    auto render = [&] {
+        if (raw) views.renderRaw(c, burst);
+        else views.render(c, ap, list);
+    };
+    auto& plot = raw ? static_cast<signal::DirectionPlot&>(burst) : static_cast<signal::DirectionPlot&>(ap);
+    plot.poseFresh = true;
+    plot.pose = {true, 1, 0, 0, 5000};
+    render();
+    assert(c.readPixel(104, 74) == p.accent); // outer arc
+    assert(c.readPixel(104, 98) == p.edge);   // interior scale
+    assert(c.readPixel(103, 168) == p.accent); // operator origin
+    for (int y = 51; y < 176; ++y) for (int x = 8; x < 199; ++x) {
+        const auto color = c.readPixel(x, y);
+        assert(color == p.background || color == p.edge || color == p.accent || color == p.secondary);
+    }
+    plot.sectors[0] = {1, raw ? -30 : -45, 0, 0, 0};
+    plot.sampleCount = 1;
+    render();
+    assert(c.readPixel(100, 124) == p.accent);
+    assert(c.readPixel(103, 124) == p.text);
+    plot.sectors[0].ageMs = (raw ? signal::RawFreshMs : signal::SignalFreshMs) + 1;
+    render();
+    assert(c.readPixel(100, 124) == p.muted);
+    assert(c.readPixel(103, 124) == p.text);
+}
 }
 
 int main() {
@@ -246,4 +289,5 @@ int main() {
     postureSwitch();
     rawField(false);
     rawField(true);
+    for (bool day : {false, true}) for (bool raw : {false, true}) fanPalette(day, raw);
 }

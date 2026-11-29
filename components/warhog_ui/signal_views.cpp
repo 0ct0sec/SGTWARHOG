@@ -54,20 +54,19 @@ bool drawRad(Canvas& c, const signal::DirectionPlot& s, Units units) {
         }
         return result;
     }();
-    const uint16_t guide = lerp565(p.background, p.pig.green, 3);
     for (int r : {23, 47, 70, outer}) {
         int x0 = 0, y0 = 0;
         for (unsigned i = 0; i < rays.size(); ++i) {
             const int x = CenterX + int(std::lround(r * rays[i].side));
             const int y = originY - int(std::lround(r * rays[i].forward));
-            if (i) c.drawLine(x0, y0, x, y, r == outer ? p.pig.green : guide);
+            if (i) c.drawLine(x0, y0, x, y, r == outer ? p.accent : p.edge);
             x0 = x; y0 = y;
         }
     }
     for (unsigned i = 0; i < rays.size(); i += 7)
         c.drawLine(CenterX, originY, CenterX + int(std::lround(outer * rays[i].side)),
-                   originY - int(std::lround(outer * rays[i].forward)), guide);
-    c.fillRect(CenterX - 3, originY - 1, 7, 3, p.pig.green);
+                   originY - int(std::lround(outer * rays[i].forward)), p.edge);
+    c.fillRect(CenterX - 3, originY - 1, 7, 3, p.accent);
     c.text(PlotX + 5, PlotY + 4, "FWD FAN", p.secondary);
     c.text(PlotX + PlotW - 46, PlotY + 4, "+/-70", p.secondary);
     int peakX = -1, peakY = -1;
@@ -81,10 +80,10 @@ bool drawRad(Canvas& c, const signal::DirectionPlot& s, Units units) {
         const float radius = 91.f - 70.f * strength(v.peakDb, units) / 75.f;
         const int x = CenterX + int(std::lround(radius * std::sin(angle)));
         const int y = originY - int(std::lround(radius * std::cos(angle)));
-        const int level = inkLevel(v.peakDb, v.ageMs, units);
-        const auto glow = lerp565<15>(p.background, p.pig.green, level);
-        c.fillRect(x - 4, y - 1, 9, 3, glow);
-        c.fillRect(x - 2, y - 2, 5, 5, glow);
+        const auto freshMs = units == Units::Rssi ? signal::SignalFreshMs : signal::RawFreshMs;
+        const auto echo = v.ageMs <= freshMs ? p.accent : p.muted;
+        c.fillRect(x - 4, y - 1, 9, 3, echo);
+        c.fillRect(x - 2, y - 2, 5, 5, echo);
         c.fillRect(x - 1, y - 1, 3, 3, p.text);
         ++shown;
         if (s.locked && int(i) == s.bestSector) { peakX = x; peakY = y; }
