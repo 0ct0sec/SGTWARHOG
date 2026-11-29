@@ -330,16 +330,23 @@ void fanPalette(bool daylight, bool raw) {
     plot.sampleCount = 1;
     render();
     assert(c.readPixel(103, 104) == p.accent && c.readPixel(104, 105) == p.accent);
-    assert(c.readPixel(12, 66) == p.accent); // one real reading earns a leader and inverse tag
+    // One real reading earns a leader and an inverse tag. The tag ends the scope's title
+    // row, three columns short of the frame as it is three rows below it.
+    assert(c.readPixel(192, 55) == p.accent && c.readPixel(194, 64) == p.accent);
+    assert(c.readPixel(195, 60) == p.background && c.readPixel(192, 54) == p.background);
+    assert(c.readPixel(192, 65) == p.background);
+    assert(c.readPixel(12, 66) == p.background); // and nothing stands in the fan's top band
     assert(c.readPixel(100, 101) != p.accent); // a single reading cannot earn the boxed cross
-    // Dead ahead reads 0, without the sign a bearing to either side carries: the tag is a cell shorter.
-    const int pastTag = raw ? 104 : 99;
-    assert(c.readPixel(pastTag, 66) != p.accent);
+    // Dead ahead reads 0, without the sign a bearing to either side carries: the tag is a
+    // cell shorter, and the title's dotted rule stops three columns before it.
+    const int beforeTag = raw ? 102 : 108;
+    assert(c.readPixel(beforeTag, 55) != p.accent && c.readPixel(beforeTag + 3, 55) == p.accent);
+    for (int x = beforeTag; x < beforeTag + 3; ++x) assert(c.readPixel(x, 57) == p.background);
     plot.sectors[0].yawDeg = 6; render();
-    assert(c.readPixel(pastTag, 66) == p.accent);
+    assert(c.readPixel(beforeTag, 55) == p.accent);
     plot.sectors[0].yawDeg = 0; render();
     plot.bestSector = 0; plot.locked = true; render();
-    assert(c.readPixel(12, 66) == p.accent);   // inverse label
+    assert(c.readPixel(192, 55) == p.accent);  // inverse label
     assert(c.readPixel(100, 101) == p.accent); // qualified square
     assert(c.readPixel(103, 104) == p.text);
     assert(!equalArea(frame, still, 80, 78, 33, 15)); // leader joins label to measured orientation
@@ -348,7 +355,44 @@ void fanPalette(bool daylight, bool raw) {
     render();
     assert(c.readPixel(103, 104) == p.muted); // retained observation shrinks to one pixel
     assert(c.readPixel(104, 105) == p.background);
-    assert(c.readPixel(12, 66) == p.background); // stale-only unqualified observation loses its tag
+    assert(c.readPixel(192, 55) == p.background); // stale-only unqualified observation loses its tag
+    assert(c.readPixel(193, 57) == p.edge);       // and the dotted rule runs the whole row again
+
+    // A faint network dead ahead plots at the rim, under the band the tag used to stand in,
+    // where the aged lock was drawn through its own tag. The tag is whole in the title row,
+    // and so is the lock beneath it.
+    {
+        const auto kept = plot.sectors[0];
+        const auto aged = uint32_t((raw ? signal::RawFreshMs : signal::SignalFreshMs) + 1);
+        plot.sectors[0] = {3, raw ? -80 : -85, 0, 0, aged};
+        plot.bestSector = 0; plot.locked = true;
+        render();
+        const auto tagWhole = [&] {
+            for (int y = 55; y < 65; ++y) for (int x = 100; x < 195; ++x)
+                if (c.readPixel(x, y) != p.accent && c.readPixel(x, y) != p.onAccent) return false;
+            return true;
+        };
+        assert(tagWhole());
+        int lockY = raw ? 73 : 74;
+        assert(c.readPixel(100, lockY - 3) == p.muted && c.readPixel(106, lockY + 3) == p.muted);
+        assert(c.readPixel(103, lockY) == p.muted && c.readPixel(103, lockY - 6) == p.muted);
+        assert(c.readPixel(103, 65) == p.accent); // the leader comes straight down to it
+        // At the floor of the scale the lock stands on the rim itself, and the upper arm of
+        // its cross reaches the title row. The tag is drawn over it, not the arm over the tag.
+        plot.sectors[0].peakDb = raw ? -90 : -95;
+        render();
+        lockY = 68;
+        assert(tagWhole());
+        assert(c.readPixel(100, lockY - 3) == p.muted && c.readPixel(106, lockY + 3) == p.muted && c.readPixel(103, lockY) == p.muted);
+        // Nothing is lettered in the band of the fan it used to cover.
+        for (int y = 66; y < 76; ++y) {
+            assert(c.readPixel(12, y) == p.background && c.readPixel(13, y) == p.background);
+            for (int x = 12; x < 195; ++x) assert(c.readPixel(x, y) != p.onAccent);
+        }
+        plot.sectors[0] = kept;
+        plot.bestSector = -1; plot.locked = false;
+        render();
+    }
 
     // The resting receiver has dozens of readings in one sector. An older
     // stronger sample must not silence a weaker, freshly pose-tagged return.
@@ -370,7 +414,7 @@ void fanPalette(bool daylight, bool raw) {
     const int liveY = raw ? 92 : 89;
     assert(c.readPixel(118, liveY) == p.accent);
     assert(c.readPixel(116, liveY - 2) == p.accent); // sector support gets the small box
-    assert(c.readPixel(12, 66) == p.accent);
+    assert(c.readPixel(192, 55) == p.accent);
     sector.peakDb = sector.latestDb;
     sector.yawDeg = sector.latestYawDeg;
     sector.ageMs = sector.latestAgeMs;
@@ -380,14 +424,19 @@ void fanPalette(bool daylight, bool raw) {
     sector = olderPeak;
     plot.bestSector = 0; plot.locked = true;
     render();
-    assert(equalArea(frame, live, 12, 66, 155, 10)); // live leader keeps the latest level and yaw
+    assert(equalArea(frame, live, 56, 55, 139, 10)); // live leader keeps the latest level and yaw
     assert(c.readPixel(118, liveY) == p.accent);
     assert(c.readPixel(100, 101) == p.muted && c.readPixel(103, 104) == p.muted); // original lock
-    assert(!equalArea(frame, live, 147, 56, 48, 8)); // explicitly identified OLD LOCK
+    // The aged lock is named under the scope's title, in the corner the fan leaves clear.
+    assert(!equalArea(frame, live, 13, 67, 48, 8) && c.readPixel(13, 68) == p.secondary);
+    assert(c.readPixel(14, 67) == p.secondary && c.readPixel(14, 73) == p.secondary); // four rows under the title
+    assert(c.readPixel(14, 66) == p.background && c.readPixel(14, 74) == p.background);
+    assert(equalArea(frame, live, 147, 56, 48, 8));
     sector.latestAgeMs = sector.ageMs + 20;
     render();
     const Frame held = frame;
-    assert(!equalArea(held, live, 12, 66, 155, 10)); // OLD tag on qualified peak only
+    assert(!equalArea(held, live, 56, 55, 139, 10)); // OLD tag on qualified peak only
+    assert(equalArea(held, live, 13, 67, 48, 8));    // and its own tag says so, with no note
     sector.latestAgeMs = UINT32_MAX;
     render();
     assert(frame == held); // a stale or absent later return cannot create a live contact

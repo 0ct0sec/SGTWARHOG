@@ -227,6 +227,10 @@ void dottedRay(Canvas& c, RadPoint end, uint16_t ink) {
         c.drawPixel(RadCx + dx * d / steps, RadOrigin + dy * d / steps, ink);
 }
 
+// The scope's title row stands above the reach of the fan: a return at the rim is drawn
+// from PlotY + 14 down. The title has the row's left end and a return's tag its right.
+constexpr int TitleRow = 5, NoteRow = 16, TagRight = PlotX + PlotW - 4;
+
 void drawRadGraticule(Canvas& c, const signal::DirectionPlot& s, const Source& source, bool reducedMotion) {
     const auto& p = c.palette();
     // Pancetta's Geiger scope: five dotted spokes, two broken bows and
@@ -247,29 +251,47 @@ void drawRadGraticule(Canvas& c, const signal::DirectionPlot& s, const Source& s
         }
     }
     const char* scope = source.scope;
-    c.text(PlotX + 5, PlotY + 5, scope, p.accent);
-    for (int x = PlotX + 8 + int(std::strlen(scope)) * 6; x < PlotX + PlotW - 4; x += 3)
-        c.drawPixel(x, PlotY + 6, p.edge);
+    c.text(PlotX + 5, PlotY + TitleRow, scope, p.accent);
+    for (int x = PlotX + 8 + int(std::strlen(scope)) * 6; x < TagRight; x += 3)
+        c.drawPixel(x, PlotY + TitleRow + 1, p.edge);
     const int mid = (PlotY + RadOrigin) / 2;
     c.text(PlotX + 4, mid - 3, "<", p.accent);
     c.text(PlotX + PlotW - 9, mid - 3, ">", p.accent);
     c.text(RadCx - 2, RadOrigin - 1, s.poseFresh ? "^" : "?", p.accent);
 }
 
-void radarCallout(Canvas& c, RadPoint point, int yaw, int peak, const Source& source, bool old) {
-    const auto& p = c.palette();
-    char tag[30], angle[8];
+// The inverse tag that reads a return out: which reading, the angle off the heading, the
+// level and its unit. It ends the title row, lettered on the title's own rows. A weak
+// return plots at the rim, so a tag inside the fan would lie across the mark it reads out
+// whenever a faint network stood ahead.
+struct Callout {
+    char text[30];
+    int x, y, w;
+    static constexpr int Height = 10;
+};
+Callout radarCallout(int yaw, int peak, const Source& source, bool old) {
+    Callout tag{};
+    char angle[8];
     // Right of the heading is positive and left negative. Dead ahead carries no sign.
     std::snprintf(angle, sizeof(angle), yaw ? "%+d" : "%d", yaw);
-    std::snprintf(tag, sizeof(tag), "%s%s %s  %d %s", old ? "OLD " : "",
+    std::snprintf(tag.text, sizeof(tag.text), "%s%s %s  %d %s", old ? "OLD " : "",
                   source.tag, angle, peak, source.units == Units::Rssi ? "dBm" : "dBFS");
-    const int w = 6 + 6 * int(std::strlen(tag));
-    const int x = point.x < RadCx ? PlotX + PlotW - w - 4 : PlotX + 4;
-    const int y = PlotY + 15;
-    const int attach = std::clamp(point.x, x + 1, x + w - 2);
-    leader(c, attach, y + 9, point.x, point.y, p.accent);
-    c.fillRect(x, y, w, 10, p.accent);
-    c.text(x + 3, y + 1, tag, p.onAccent);
+    tag.w = 6 + 6 * int(std::strlen(tag.text));
+    tag.x = TagRight - tag.w;
+    tag.y = PlotY + TitleRow - 1;
+    return tag;
+}
+// The line that joins a tag to its return, from the foot of the tag.
+void drawCalloutLeader(Canvas& c, const Callout& tag, RadPoint point) {
+    const int attach = std::clamp(point.x, tag.x + 1, tag.x + tag.w - 2);
+    leader(c, attach, tag.y + Callout::Height - 1, point.x, point.y, c.palette().accent);
+}
+// The tag itself, three clear columns past the end of the title's dotted rule.
+void drawCallout(Canvas& c, const Callout& tag) {
+    const auto& p = c.palette();
+    c.fillRect(tag.x - 3, tag.y, 3, Callout::Height, p.background);
+    c.fillRect(tag.x, tag.y, tag.w, Callout::Height, p.accent);
+    c.text(tag.x + 3, tag.y + 1, tag.text, p.onAccent);
 }
 
 struct RadReturn {
@@ -354,8 +376,12 @@ Drawn drawRad(Canvas& c, const Layer& layer, const Layer* also, bool reducedMoti
     const bool oldLock = lock && lock->ageMs > freshMs;
     // Label an active return in preference to an old lock. The old lock
     // keeps its own symbol at the original peak. Both can occupy one pixel.
-    const auto& tag = lock && (!oldLock || !live) ? lock : live;
-    if (tag) radarCallout(c, tag->point, int(std::lround(tag->bearing)), tag->db, layer.source, tag->ageMs > freshMs);
+    const auto& tagged = lock && (!oldLock || !live) ? lock : live;
+    Callout tag{};
+    if (tagged) {
+        tag = radarCallout(int(std::lround(tagged->bearing)), tagged->db, layer.source, tagged->ageMs > freshMs);
+        drawCalloutLeader(c, tag, tagged->point);
+    }
     // The marks go on after the leader, whose surround would otherwise cut into the one it ends at.
     for (unsigned i = 0; i < shown; ++i) {
         const auto& r = returns[i];
@@ -379,11 +405,12 @@ Drawn drawRad(Canvas& c, const Layer& layer, const Layer* also, bool reducedMoti
     }
     if (oldLock && live) {
         drawFreshReturn(c, *live);
-        // The aged peak is named where the scope's own title row ends.
-        constexpr int noteX = PlotX + PlotW - 4 - 8 * 6;
-        c.fillRect(noteX - 3, PlotY + 3, 8 * 6 + 5, 10, p.background);
-        c.text(noteX, PlotY + 5, "OLD LOCK", p.secondary);
+        // The aged peak is named under the scope's title, in the corner the fan leaves clear.
+        c.fillRect(PlotX + 2, PlotY + NoteRow - 2, 8 * 6 + 5, 11, p.background);
+        c.text(PlotX + 5, PlotY + NoteRow, "OLD LOCK", p.secondary);
     }
+    // The tag goes on last, so that no mark lies over its lettering.
+    if (tagged) drawCallout(c, tag);
     char status[40], reads[8], beyond[8];
     std::snprintf(status, sizeof(status), "%s READ%s  %s OUT OF FAN", sweepCount(reads, s, s.sampleCount),
                   s.poseFresh && s.sampleCount == 1 ? "" : "S", sweepCount(beyond, s, outside));
