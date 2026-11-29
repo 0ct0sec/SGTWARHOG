@@ -60,10 +60,22 @@ int strength(int db, Units units) {
 // A level's step on the key, from 1 at the floor of the scale to 15.
 int heatLevel(int db, Units units) { return 1 + strength(db, units) * 14 / 75; }
 // How far a reading's heat reaches around the pose it was measured at. The reach draws
-// in by two pixels for every five seconds the reading has aged, until the sweep lets it
-// go. Its color stays the level it was measured at.
+// in by two pixels for every twenty seconds the reading has aged, until the field lets it
+// go after two minutes. Its color stays the level it was measured at.
+// It never draws in below nine pixels. At the edge of THRU, readings five degrees apart
+// stand fifteen pixels apart and seven above one another, and nine still closes that gap.
+constexpr int MinReach = 9;
 int heatReach(int db, uint32_t ageMs, Units units) {
-    return std::max(6, 14 + strength(db, units) / 8 - 2 * int(ageMs / 5000));
+    return std::max(MinReach, 14 + strength(db, units) / 8 - 2 * int(ageMs / 20000));
+}
+// A field cell's age, kept in tenths of a second.
+uint32_t cellAgeMs(const signal::FieldCell& cell) { return cell.ageDs * 100u; }
+// Tenths of a degree from the live heading round to a cell's, in (-1800, 1800].
+int turnX10(const signal::FieldCell& cell, const signal::Pose& live) {
+    int turn = (cell.yawDegX10 - int(std::lround(live.yawDeg * 10))) % 3600;
+    if (turn > 1800) turn -= 3600;
+    else if (turn <= -1800) turn += 3600;
+    return turn;
 }
 
 // Heat is drawn in square blocks, coarse enough to read as pixels of its own. The grid
@@ -72,13 +84,21 @@ int heatReach(int db, uint32_t ageMs, Units units) {
 constexpr int HeatBlock = 6;
 constexpr int HeatLeft = PlotX + 1, HeatTop = PlotY + 1, HeatWidth = PlotW - 2, HeatHeight = PlotH - 2;
 constexpr int HeatCols = (HeatWidth + HeatBlock - 1) / HeatBlock, HeatRows = (HeatHeight + HeatBlock - 1) / HeatBlock;
+// A raised block holds its step in the low bits. HeatOwn marks one that a reading was
+// measured in, as against one that only lies within reach of a reading nearby.
+constexpr uint8_t HeatStep = 0x0F, HeatOwn = 0x80;
+// Readings five degrees apart stand eight pixels apart at the middle of THRU. Within this
+// distance of a reading a block is that reading's own, and there is always one.
+constexpr int OwnReach = 5;
 std::array<uint8_t, HeatCols * HeatRows> heatGrid;
 
 void clearHeat() { heatGrid.fill(0); }
 
-// Raise every block whose center the reading reaches. Its step is whole at the reading
-// and falls with the square of the distance, down to step 1 at the rim. Where readings
-// overlap, the hotter one decides the block.
+// Raise every block whose center the reading reaches. The blocks at the reading are its
+// own: they take its step whole, and the hottest reading measured in a block keeps it.
+// Beyond them the step falls with the square of the distance, down to step 1 at the rim,
+// and the hottest reading in reach decides a block that no reading owns. A sparse sweep
+// shows as patches. A dense one reads block by block as it was measured.
 void addHeat(int x, int y, int reach, int level) {
     const int rr = reach * reach;
     const int first = std::max(0, (y - reach - HeatTop) / HeatBlock);
@@ -92,7 +112,11 @@ void addHeat(int x, int y, int reach, int level) {
             const int dd = dx * dx + dy * dy;
             if (dd >= rr) continue;
             auto& block = heatGrid[row * HeatCols + col];
-            block = std::max<uint8_t>(block, uint8_t((level * (rr - dd) + rr - 1) / rr));
+            const bool owned = block & HeatOwn;
+            if (dd <= OwnReach * OwnReach)
+                block = HeatOwn | uint8_t(owned ? std::max<int>(block & HeatStep, level) : level);
+            else if (!owned)
+                block = std::max<uint8_t>(block, uint8_t((level * (rr - dd) + rr - 1) / rr));
         }
     }
 }
@@ -103,7 +127,7 @@ void paintHeat(Canvas& c, Admits admits) {
     const auto& heat = heatColors(c);
     for (int row = 0; row < HeatRows; ++row) {
         for (int col = 0; col < HeatCols; ++col) {
-            const int level = heatGrid[row * HeatCols + col];
+            const int level = heatGrid[row * HeatCols + col] & HeatStep;
             const int x = HeatLeft + col * HeatBlock, y = HeatTop + row * HeatBlock;
             if (!level || !admits(x + HeatBlock / 2, y + HeatBlock / 2)) continue;
             c.fillRect(x, y, std::min(HeatBlock, HeatLeft + HeatWidth - x),
@@ -249,10 +273,11 @@ bool drawRad(Canvas& c, const signal::DirectionPlot& s, Units units, bool reduce
     clearHeat();
     if (s.poseFresh) for (unsigned i = 0; i < std::min<unsigned>(s.cellCount, s.cells.size()); ++i) {
         const auto& cell = s.cells[i];
-        if (!cell.count) continue;
-        const auto r = projectReturn(s.pose.yawDeg, cell.yawDegX10 * 0.1f, cell.peakDb, cell.ageMs, cell.count, units);
+        // Most of a full field lies behind the fan. Turn those cells away before any trigonometry.
+        if (!cell.count || std::abs(turnX10(cell, s.pose)) > 705) continue;
+        const auto r = projectReturn(s.pose.yawDeg, cell.yawDegX10 * 0.1f, cell.peakDb, cellAgeMs(cell), cell.count, units);
         if (r.inFan())
-            addHeat(r.point.x, r.point.y, heatReach(cell.peakDb, cell.ageMs, units), heatLevel(cell.peakDb, units));
+            addHeat(r.point.x, r.point.y, heatReach(cell.peakDb, cellAgeMs(cell), units), heatLevel(cell.peakDb, units));
     }
     paintHeat(c, inFanWedge);
     c.drawRect(PlotX, PlotY, PlotW, PlotH, p.edge);
@@ -330,15 +355,19 @@ bool project(float yawDeg, float inclineDeg, const signal::Pose& live, int& x, i
 bool drawThru(Canvas& c, const signal::DirectionPlot& s, Units units) {
     const auto& p = c.palette();
     bool visible = false;
-    // One reading per measured 15-degree patch of yaw and incline. Unsampled
+    // One reading per measured 5-degree patch of yaw and incline. Unsampled
     // directions raise no block and stay the page color.
     clearHeat();
     if (s.poseFresh) {
+        const int liveIncline = int(std::lround(s.pose.pitchDeg * 10));
         for (unsigned i = 0; i < std::min<unsigned>(s.cellCount, s.cells.size()); ++i) {
             const auto& cell = s.cells[i];
             int x, y;
-            if (!cell.count || !project(cell.yawDegX10 * 0.1f, cell.inclineDegX10 * 0.1f, s.pose, x, y)) continue;
-            const int reach = heatReach(cell.peakDb, cell.ageMs, units);
+            // Most of a full field lies outside the view. Turn those cells away before any trigonometry.
+            if (!cell.count || std::abs(turnX10(cell, s.pose)) > 520 ||
+                std::abs(cell.inclineDegX10 - liveIncline) > 645 ||
+                !project(cell.yawDegX10 * 0.1f, cell.inclineDegX10 * 0.1f, s.pose, x, y)) continue;
+            const int reach = heatReach(cell.peakDb, cellAgeMs(cell), units);
             addHeat(x, y, reach, heatLevel(cell.peakDb, units));
             const int dx = x - std::clamp(x, PlotX + 1, PlotX + PlotW - 2);
             const int dy = y - std::clamp(y, PlotY + 1, PlotY + PlotH - 2);

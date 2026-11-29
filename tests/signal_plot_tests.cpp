@@ -93,7 +93,9 @@ int main() {
     snapshot = aging.snapshot(30501, pose(30501, -90));
     assert(snapshot.locked && snapshot.bestSector == 0 && snapshot.pose.yawDeg == 270);
     assert(snapshot.sectors[0].peakDb == -40 && snapshot.sectors[0].ageMs == 29501);
-    assert(!aging.snapshot(30999, pose(30800)).poseFresh);
+    // A plot holds through a pose up to a second old and no older.
+    assert(aging.snapshot(30999, pose(29999)).poseFresh && aging.snapshot(30999, pose(29999)).locked);
+    assert(!aging.snapshot(30999, pose(29998)).poseFresh && !aging.snapshot(30999, pose(29998)).sampleCount);
     assert(!aging.snapshot(31000, pose(31000, 0, 2)).sampleCount);
     assert(!aging.snapshot(31001, pose(31001)).locked); // An expired core cannot silently move to a weaker peak.
     assert(!aging.snapshot(32000, pose(32000)).locked); // Earliest supporting sectors expired.
@@ -140,13 +142,16 @@ int main() {
 
     Tracker wrapped;
     wrapped.observe(ap(1), 0);
-    for (unsigned i = 1; i <= 140; ++i)
+    for (unsigned i = 1; i <= 300; ++i)
         dwell(wrapped, i, static_cast<float>(i % 360), -static_cast<int>(i % 80));
-    snapshot = wrapped.snapshot(140, pose(140));
-    assert(snapshot.sampleCount == 96 && snapshot.trendCount == TrendSize);
-    assert(snapshot.trend[0] == -(109 % 80) && snapshot.trend.back() == -(140 % 80));
+    snapshot = wrapped.snapshot(300, pose(300));
+    assert(snapshot.sampleCount == 256 && snapshot.trendCount == TrendSize);
+    assert(snapshot.trend[0] == -(269 % 80) && snapshot.trend.back() == -(300 % 80));
+    // The field outlasts the sectors' ring: a reading per degree of a 300-degree turn stands in 61 cells.
+    assert(snapshot.cellCount == 61 && snapshot.cells[0].yawDegX10 == 10 && snapshot.cells[1].yawDegX10 == 30);
     wrapped.resetDirection();
-    assert(!wrapped.snapshot(141, pose(141)).sampleCount && wrapped.snapshot(141, {}).trendCount == TrendSize);
+    assert(!wrapped.snapshot(301, pose(301)).sampleCount && wrapped.snapshot(301, {}).trendCount == TrendSize);
+    assert(!wrapped.snapshot(301, pose(301)).cellCount);
 
     Tracker field;
     field.observe(ap(1), 0);
@@ -157,17 +162,54 @@ int main() {
     upper.pitchDeg = 67;
     field.focus(ap(1, -60), 200, upper);
     lower.ms = 300;
-    lower.yawDeg = 15;
+    lower.yawDeg = 11;
     field.focus(ap(1, -70), 300, lower);
     snapshot = field.snapshot(350, pose(350, 180));
+    // Yaw 11 and 12 share the 5-degree cell around 10. Yaw 14 stands in the next one.
     assert(snapshot.cellCount == 2 && snapshot.occupiedSectors == 1 && snapshot.pose.yawDeg == 180);
-    assert(snapshot.cells[0].count == 2 && snapshot.cells[0].peakDb == -40 && snapshot.cells[0].ageMs == 250);
+    assert(snapshot.cells[0].count == 2 && snapshot.cells[0].peakDb == -40 && snapshot.cells[0].ageDs == 2);
+    assert(snapshot.cells[0].yawDegX10 == 120 && snapshot.cells[0].inclineDegX10 == 200);
     assert(snapshot.cells[1].inclineDegX10 == 670 && snapshot.cells[1].peakDb == -60);
     assert(snapshot.sectors[0].peakDb == -40 && snapshot.sectors[0].yawDeg == 12 && snapshot.sectors[0].ageMs == 250);
     const auto& latest = snapshot.sectors[0];
-    assert(latest.latestDb == -70 && latest.latestYawDeg == 15 && latest.latestAgeMs == 50);
-    assert(field.snapshot(30201, pose(30201)).cellCount == 1);
-    assert(field.snapshot(30301, pose(30301)).cellCount == 0);
-    field.observe(ap(2), 30302);
-    assert(field.select(ap(2).bssid, 30302) && !field.snapshot(30302, pose(30302)).cellCount);
+    assert(latest.latestDb == -70 && latest.latestYawDeg == 11 && latest.latestAgeMs == 50);
+    // The sectors forget after thirty seconds. The field stands for two minutes.
+    snapshot = field.snapshot(30301, pose(30301));
+    assert(!snapshot.sampleCount && snapshot.cellCount == 2 && snapshot.cells[0].ageDs == 302);
+    assert(field.snapshot(120100, pose(120100)).cellCount == 2);
+    assert(field.snapshot(120101, pose(120101)).cellCount == 1);
+    assert(field.snapshot(120201, pose(120201)).cellCount == 0);
+    // A stronger reading stands for its direction for ten seconds. After that the
+    // direction reads whatever it reads now, and equal readings keep the newest pose.
+    lower.yawDeg = 12;
+    auto again = [&](uint64_t ms, int dbm) {
+        lower.ms = ms;
+        field.focus(ap(1, dbm), ms, lower);
+        return field.snapshot(ms, pose(ms)).cells[0];
+    };
+    assert(again(200000, -40).count == 1);
+    assert(again(205000, -70).peakDb == -40 && again(209999, -55).ageDs == 99);
+    lower.yawDeg = 9;
+    auto cell = again(210001, -70);
+    assert(cell.peakDb == -70 && cell.count == 4 && cell.ageDs == 0 && cell.yawDegX10 == 90);
+    lower.yawDeg = 8;
+    cell = again(210100, -70);
+    assert(cell.count == 5 && cell.yawDegX10 == 80);
+    for (unsigned i = 0; i < 300; ++i) cell = again(210200 + i, -70);
+    assert(cell.count == 255 && field.snapshot(210500, pose(210500)).cellCount == 1);
+    // A cell left to expire starts its count again.
+    assert(again(340000, -90).count == 1);
+    field.observe(ap(2), 340001);
+    assert(field.select(ap(2).bssid, 340001) && !field.snapshot(340001, pose(340001)).cellCount);
+    // Every direction has a cell: a reading in each stands at once.
+    DirectionSweep whole;
+    uint64_t at = 0;
+    for (unsigned yaw = 0; yaw < 360; yaw += FieldCellDeg)
+        for (int incline = -90; incline < 90; incline += FieldCellDeg) {
+            Pose facing{true, 1, float(yaw), float(incline) + 2, ++at};
+            whole.observe(-50, at, facing);
+        }
+    static DirectionPlot filled;
+    whole.project(at, {true, 1, 0, 0, at}, filled);
+    assert(filled.cellCount == MaxFieldCells && filled.sampleCount == 256);
 }

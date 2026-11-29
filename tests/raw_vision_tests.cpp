@@ -45,27 +45,34 @@ int main() {
     assert(s.fresh && s.centerMHz == 5180 && s.rateMHz == 20 && s.gainIndex == 3);
     assert(s.trendCount == 1 && s.trend[0] == -6 && s.sampleCount == 1 && s.cellCount == 1);
     assert(s.fft[48] == -6 && s.fft[16] == spectrum::FloorDbfs); // Positive quarter-rate, not mirrored.
-    // Distinct raw frames still update scalar history between 300-ms angular samples.
+    // Every burst enters the scalar history and the field. The sector ring takes one in 120 ms.
     assert(raw.ingest(weak, 110, pose(110, 0, 60)));
     assert(raw.snapshot(110, pose(110)).sampleCount == 1 && raw.snapshot(110, {}).trendCount == 2);
+    assert(raw.snapshot(110, pose(110)).cellCount == 2);
+    assert(raw.ingest(weak, 219, pose(219, 0, 60)) && raw.snapshot(219, pose(219)).sampleCount == 1);
+    assert(raw.ingest(weak, 220, pose(220, 0, 60)) && raw.snapshot(220, pose(220)).sampleCount == 2);
     assert(raw.ingest(weak, 400, pose(400, 359.5f, 59)));
     assert(raw.ingest(weak, 700, pose(700, 1, 59)));
     s = raw.snapshot(750, pose(750, 90));
     assert(s.sectors[0].peakDb == -6 && s.sectors[0].yawDeg == 0 && s.sectors[0].ageMs == 650);
     assert(s.sectors[0].latestDb == -24 && s.sectors[0].latestYawDeg == 1 && s.sectors[0].latestAgeMs == 50);
     assert(s.sectors[1].latestAgeMs == UINT32_MAX);
-    assert(s.cellCount == 2 && s.cells[0].inclineDegX10 == 100 && s.cells[0].peakDb == -6);
-    assert(s.cells[1].inclineDegX10 == 590 && s.cells[1].count == 2 && s.cells[1].ageMs == 50);
+    // Three 5-degree cells dead ahead, in order of incline: 10, 59 and 60 degrees.
+    assert(s.cellCount == 3 && s.cells[0].inclineDegX10 == 100 && s.cells[0].peakDb == -6 && s.cells[0].ageDs == 6);
+    assert(s.cells[1].inclineDegX10 == 590 && s.cells[1].count == 2 && s.cells[1].ageDs == 0);
     assert(s.cells[1].yawDegX10 == 10); // Newest equal reading, same cell across 359/0.
-    auto turned = raw.snapshot(750, pose(750, 140, 70));
+    assert(s.cells[2].inclineDegX10 == 600 && s.cells[2].count == 3 && s.cells[2].ageDs == 5);
+    static signal::RawSnapshot turned; // As firmware holds it: off the stack and filled in place.
+    raw.snapshot(750, pose(750, 140, 70), turned);
     assert(turned.cells[1].yawDegX10 == s.cells[1].yawDegX10 && turned.pose.yawDeg == 140);
     raw.snapshot(750, pose(750), turned);
-    assert(turned.cellCount == 2 && turned.cells[1].count == 2); // In-place firmware output starts a new projection.
+    assert(turned.cellCount == 3 && turned.cells[1].count == 2); // In-place firmware output starts a new projection.
     assert(!raw.snapshot(750, pose(750, 0, 10, 2)).cellCount);
-    assert(!raw.snapshot(751, pose(200)).poseFresh);
+    assert(raw.snapshot(1750, pose(750)).poseFresh && !raw.snapshot(1751, pose(750)).poseFresh);
     assert(!raw.snapshot(1800, pose(1800)).fresh);
-    assert(!raw.snapshot(30701, pose(30701)).cellCount);
-    assert(raw.snapshot(30701, pose(30701)).sectors[0].latestAgeMs == UINT32_MAX);
+    s = raw.snapshot(30701, pose(30701));
+    assert(s.cellCount == 3 && !s.sampleCount && s.sectors[0].latestAgeMs == UINT32_MAX);
+    assert(raw.snapshot(120700, pose(120700)).cellCount == 1 && !raw.snapshot(120701, pose(120701)).cellCount);
     assert(raw.ingest(silent, 32000, pose(32000)));
     s = raw.snapshot(32000, pose(32000));
     assert(s.fresh && s.trend[s.trendCount - 1] == -120 && !s.sampleCount);

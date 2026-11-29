@@ -45,11 +45,11 @@ bool RawTracker::ingest(const spectrum::Frame& frame, uint64_t ms, const Pose& c
         --reading_.trendCount;
     }
     reading_.trend[reading_.trendCount++] = level;
-    // A burst stream may run at 25 Hz. Space independent directional samples
-    // so the bounded ring can represent a slow hand sweep. Digital silence
-    // appears in history but cannot establish an angular lobe.
+    // A burst stream may run at 25 Hz. Every burst with a pose enters the field. The sector
+    // ring takes one in 120 ms, so its 256 readings span the 30-second sweep window.
+    // Digital silence appears in history but cannot establish an angular lobe.
     if (frame.acDbfs > spectrum::FloorDbfs)
-        direction_.observe(level, ms, capturePose, 300);
+        direction_.observe(level, ms, capturePose, 120);
     return true;
 }
 

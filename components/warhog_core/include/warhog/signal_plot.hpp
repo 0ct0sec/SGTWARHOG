@@ -6,7 +6,13 @@ namespace warhog::signal {
 
 using Bssid = std::array<uint8_t, 6>;
 constexpr unsigned MaxTargets = 12, SectorCount = 12, TrendSize = 32;
-constexpr uint64_t SignalFreshMs = 5000, PoseFreshMs = 150, SweepWindowMs = 30000;
+// A reading is tied to a pose taken within PoseFreshMs of it. A plot stays on screen
+// against a pose up to PoseHeldMs old, which covers every gap the IMU itself bridges.
+constexpr uint64_t SignalFreshMs = 5000, PoseFreshMs = 150, PoseHeldMs = 1000, SweepWindowMs = 30000;
+// The field remembers what each direction measured for two minutes. A direction measured
+// again after ten seconds takes the new level, stronger or not.
+constexpr uint64_t FieldWindowMs = 120000, FieldRefreshMs = 10000;
+constexpr unsigned FieldCellDeg = 5, FieldYawBins = 360 / FieldCellDeg, FieldInclineBins = 180 / FieldCellDeg;
 
 // Clockwise-positive yaw about gravity, relative to one uninterrupted IMU
 // reference. WARHOG reports handset incline (flat to upright) in pitchDeg.
@@ -33,15 +39,17 @@ struct SweepStats {
     unsigned sampleCount = 0, occupiedSectors = 0, coverageDeg = 0;
 };
 
-// Peak observation within one measured 15° yaw × 15° incline cell. Age is
-// the age of that peak. The source snapshot supplies the units and RF identity.
+// Peak observation within one measured 5° yaw × 5° incline cell, at the pose it was taken.
+// Age is the age of that peak in tenths of a second. The count stops at 255 readings.
+// The source snapshot supplies the units and RF identity.
 struct FieldCell {
     int16_t yawDegX10 = 0, inclineDegX10 = 0;
     int8_t peakDb = -127;
     uint8_t count = 0;
-    uint16_t ageMs = 0;
+    uint16_t ageDs = 0;
 };
-constexpr unsigned MaxFieldCells = 96;
+// Every direction a pose can face has a cell, so a patient sweep can fill a whole plot.
+constexpr unsigned MaxFieldCells = FieldYawBins * FieldInclineBins;
 static_assert(sizeof(FieldCell) == 8);
 
 struct DirectionPlot : SweepStats {
@@ -62,9 +70,13 @@ struct Snapshot : DirectionPlot {
 
 // All samples in one sweep must measure the same quantity at the same
 // receiver settings. Pose and RF time use the same monotonic clock.
+// The sweep is about 40 KB and a plot three times that. Firmware keeps both off its
+// task stacks and out of internal RAM, and fills a plot in place.
 class DirectionSweep {
 public:
     void reset();
+    // Every reading enters the field. The sector statistics and the lock take readings
+    // at least minSpacingMs apart, so their 30-second ring spans the whole window.
     void observe(int8_t levelDb, uint64_t ms, const Pose& pose, uint32_t minSpacingMs = 0);
     void project(uint64_t nowMs, const Pose& live, DirectionPlot& out) const;
 private:
@@ -73,13 +85,24 @@ private:
         float yaw, pitch;
         int8_t levelDb;
     };
-    static constexpr unsigned SampleCapacity = MaxFieldCells;
+    // One direction's standing reading. The time is the low 32 bits of the clock.
+    struct Patch {
+        uint32_t ms;
+        int16_t yawDegX10, inclineDegX10;
+        int8_t peakDb;
+        uint8_t count;
+    };
+    static constexpr unsigned SampleCapacity = 256;
     std::array<Sample, SampleCapacity> samples_{};
+    std::array<Patch, MaxFieldCells> field_{};
+    mutable std::array<float, SampleCapacity> headings_{}; // Scratch for the arc. The caller serializes access.
     unsigned sampleSize_ = 0, nextSample_ = 0;
     uint32_t epoch_ = 0;
     int qualifiedSector_ = -1;
-    uint64_t qualifiedPeakMs_ = 0;
+    uint64_t qualifiedPeakMs_ = 0, lastFieldMs_ = 0;
+    bool fieldUsed_ = false;
     int summarizeSweep(uint64_t nowMs, SweepStats& out) const;
+    void notePatch(int8_t levelDb, uint64_t ms, float yaw, float pitch);
     void projectField(uint64_t nowMs, DirectionPlot& out) const;
 };
 

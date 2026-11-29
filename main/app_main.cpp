@@ -26,6 +26,7 @@
 #include <atomic>
 #include <cstring>
 #include <inttypes.h>
+#include <new>
 #include <sys/time.h>
 
 using namespace warhog;
@@ -37,8 +38,12 @@ SemaphoreHandle_t modelMutex, gpsMutex, configMutex;
 QueueHandle_t commands;
 TaskHandle_t uiTaskHandle, surveyTaskHandle; // Written once by app_main for the health report.
 ui::Model model;
-VisionSession vision; // Protected by modelMutex. Radio observations are available even without SD.
-PoseSampler poseSampler; // Feeds vision under modelMutex from its own task.
+// The session's field and its plot are about 60 KB together. app_main places both in PSRAM
+// before any task starts. The session is protected by modelMutex, and radio observations
+// are available even without SD. The plot belongs to the display task.
+VisionSession *vision;
+signal::Snapshot *visionPlot;
+PoseSampler poseSampler; // Feeds the session under modelMutex from its own task.
 ScanObservation rawRequest; // Protected by modelMutex, for the reserved OpenRawVision command.
 ScanObservation priorVisionTarget; // Initialized before starting the display task.
 bool reopenVision = false;
@@ -241,7 +246,7 @@ void publishGpsLink(ui::GpsLink state) {
 }
 void feedVision(const signal::Pose& pose, void*) {
     Lock l(modelMutex);
-    vision.sample(pose);
+    vision->sample(pose);
 }
 // The other image takes over the IMU. Hand it the gyro offset this session measured.
 void restartIntoOtherImage() {
@@ -355,7 +360,7 @@ void uiTask(void *) {
     // The companion's state lives in the view. Keep it off this task's stack.
     static ui::Ui view;
     static ui::SignalViews signalView;
-    static signal::Snapshot signalSnapshot;
+    auto &signalSnapshot = *visionPlot;
     static signal::TargetList targetList;
     uint64_t targetListAt = 0;
     bool poseRunning = false;
@@ -365,8 +370,8 @@ void uiTask(void *) {
         poseRunning = false;
         poseSampler.run(false);
         Lock l(modelMutex);
-        vision.setPlotting(false);
-        vision.sample({});
+        vision->setPlotting(false);
+        vision->sample({});
     };
     // A different life each boot.
     view.sarge().seed(esp_random());
@@ -509,7 +514,7 @@ void uiTask(void *) {
                     bool accepted = false;
                     for (unsigned i = 0; i < targetList.count; ++i) {
                         if (targetList.rows[i].bssid == selected) {
-                            accepted = vision.tracker.selectDisplayed(targetList.rows[i],
+                            accepted = vision->tracker.selectDisplayed(targetList.rows[i],
                                 targetListAt - targetList.agesMs[i], nowMs());
                             break;
                         }
@@ -583,13 +588,13 @@ void uiTask(void *) {
             poseRunning = true;
             {
                 Lock l(modelMutex);
-                if (findPriorTarget && vision.tracker.select(priorVisionTarget.bssid, readAt)) {
+                if (findPriorTarget && vision->tracker.select(priorVisionTarget.bssid, readAt)) {
                     signalView.selectionResult(true);
                     findPriorTarget = false;
                 }
-                vision.setPlotting(!signalView.wantsTargets());
-                // The sampler task keeps vision.pose current, whatever this frame costs.
-                const auto& pose = vision.pose;
+                vision->setPlotting(!signalView.wantsTargets());
+                // The sampler task keeps vision->pose current, whatever this frame costs.
+                const auto& pose = vision->pose;
                 // Turning the handset is how a plot is worked. Without this the screen
                 // would sleep on its timer in the middle of a sweep and take the sweep with it.
                 if (handsetMotion.moved(pose.valid && !signalView.wantsTargets(), pose.epoch, pose.yawDeg,
@@ -600,9 +605,9 @@ void uiTask(void *) {
                 // Keep showing the BSSID the user put their finger on.
                 if (signalView.wantsTargets() && valid && !touch.pressed) {
                     targetListAt = shownAt;
-                    targetList = vision.tracker.targets(shownAt);
+                    targetList = vision->tracker.targets(shownAt);
                 }
-                vision.tracker.snapshot(shownAt, vision.pose, signalSnapshot);
+                vision->tracker.snapshot(shownAt, vision->pose, signalSnapshot);
             }
             canvas.setDaylight(daylight);
             const bool rawAvailable = signalSnapshot.hasTarget && signalSnapshot.target.channel != 14 &&
@@ -668,7 +673,7 @@ void scanVisionTarget() {
     VisionSession::Focus focus;
     {
         Lock l(modelMutex);
-        if (!vision.begin(nowMs(), focus)) return;
+        if (!vision->begin(nowMs(), focus)) return;
     }
     wifi_scan_config_t scan{};
     scan.channel = uint8_t(focus.target.channel);
@@ -689,7 +694,7 @@ void scanVisionTarget() {
         esp_wifi_clear_ap_list();
     }
     Lock l(modelMutex);
-    vision.end(focus, end, received ? &observation : nullptr);
+    vision->end(focus, end, received ? &observation : nullptr);
 }
 // A reboot between the two images would otherwise release a user-requested
 // pause. Only a paused handoff writes a marker. Recon consumes it on return.
@@ -829,7 +834,7 @@ void surveyTask(void *) {
             {
                 Lock l(modelMutex);
                 requested = rawRequest;
-                const auto *selected = vision.tracker.selected();
+                const auto *selected = vision->tracker.selected();
                 matches = selected && selected->bssid == requested.bssid && selected->channel == requested.channel;
             }
             if (matches && iqhandoff::selectBoot(BootApp::Analyser, requested))
@@ -1027,7 +1032,7 @@ void surveyTask(void *) {
                 auto result = engine.observe(obs, position, clock, captured, Store::append, &store);
                 {
                     Lock l(modelMutex);
-                    vision.tracker.observe(obs, captured);
+                    vision->tracker.observe(obs, captured);
                     copy(model.lastSsid, obs.ssid[0] ? obs.ssid.data() : "<HIDDEN>");
                     model.lastSeen = true;
                     model.lastSaved = result == ObserveResult::Stored;
@@ -1104,6 +1109,14 @@ extern "C" void app_main() {
         ESP_LOGE(Tag, "Board initialization failed");
         return;
     }
+    auto *sessionMemory = heap_caps_malloc(sizeof(VisionSession), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    auto *plotMemory = heap_caps_malloc(sizeof(signal::Snapshot), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!sessionMemory || !plotMemory) {
+        ESP_LOGE(Tag, "No Vision PSRAM");
+        return;
+    }
+    vision = new (sessionMemory) VisionSession;
+    visionPlot = new (plotMemory) signal::Snapshot;
     // The analyser may have measured the gyro's resting offset moments ago.
     float gyroBias[3];
     if (iqhandoff::takeGyroBias(gyroBias)) {

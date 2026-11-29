@@ -37,6 +37,8 @@ void DirectionSweep::reset() {
     epoch_ = 0;
     nextSample_ = sampleSize_ = 0;
     qualifiedSector_ = -1;
+    if (fieldUsed_) field_.fill({});
+    fieldUsed_ = false;
 }
 
 void Tracker::resetTarget() {
@@ -155,11 +157,13 @@ void DirectionSweep::observe(int8_t levelDb, uint64_t ms, const Pose& pose, uint
         reset();
         epoch_ = pose.epoch;
     }
+    const float yaw = wrappedYaw(pose.yawDeg);
+    if (!fieldUsed_ || ms > lastFieldMs_) notePatch(levelDb, ms, yaw, pose.pitchDeg);
     if (sampleSize_) {
         const auto previous = samples_[(nextSample_ + SampleCapacity - 1) % SampleCapacity].ms;
         if (ms <= previous || ms - previous < minSpacingMs) return;
     }
-    samples_[nextSample_] = {ms, wrappedYaw(pose.yawDeg), pose.pitchDeg, levelDb};
+    samples_[nextSample_] = {ms, yaw, pose.pitchDeg, levelDb};
     nextSample_ = (nextSample_ + 1) % SampleCapacity;
     sampleSize_ = std::min(sampleSize_ + 1, SampleCapacity);
     SweepStats evidence;
@@ -167,8 +171,30 @@ void DirectionSweep::observe(int8_t levelDb, uint64_t ms, const Pose& pose, uint
     if (qualifiedSector_ >= 0) qualifiedPeakMs_ = ms - evidence.sectors[qualifiedSector_].ageMs;
 }
 
+void DirectionSweep::notePatch(int8_t levelDb, uint64_t ms, float yaw, float pitch) {
+    // Center yaw bin zero on forward, so ±1 degree naturally share a cell.
+    const auto yawBin = static_cast<unsigned>((yaw + FieldCellDeg * 0.5f) / FieldCellDeg) % FieldYawBins;
+    const auto inclineBin = std::min(FieldInclineBins - 1, static_cast<unsigned>((pitch + 90) / FieldCellDeg));
+    Patch& patch = field_[yawBin * FieldInclineBins + inclineBin];
+    const auto now = static_cast<uint32_t>(ms);
+    const uint32_t age = now - patch.ms;
+    const bool standing = patch.count && age <= FieldWindowMs;
+    if (standing && patch.count < UINT8_MAX) ++patch.count;
+    // The strongest reading stands for its direction, and the newest of equals. Once it
+    // is ten seconds old it has had its say: the direction now reads what it reads today.
+    if (!standing || levelDb >= patch.peakDb || age > FieldRefreshMs) {
+        patch.ms = now;
+        patch.yawDegX10 = static_cast<int16_t>(std::lround(yaw * 10) % 3600);
+        patch.inclineDegX10 = static_cast<int16_t>(std::lround(pitch * 10));
+        patch.peakDb = levelDb;
+        if (!standing) patch.count = 1;
+    }
+    lastFieldMs_ = ms;
+    fieldUsed_ = true;
+}
+
 int DirectionSweep::summarizeSweep(uint64_t nowMs, SweepStats& out) const {
-    std::array<float, SampleCapacity> headings;
+    auto& headings = headings_;
     std::array<int, SectorCount> sums{};
     for (unsigned i = 0; i < sampleSize_; ++i) {
         const Sample& sample = samples_[i];
@@ -225,30 +251,14 @@ int DirectionSweep::summarizeSweep(uint64_t nowMs, SweepStats& out) const {
 }
 
 void DirectionSweep::projectField(uint64_t nowMs, DirectionPlot& out) const {
-    // One byte per possible yaw/incline bin; 0 means absent. Capacity is
-    // guaranteed since each ring observation can populate at most one cell.
-    constexpr unsigned elevationBins = 12;
-    std::array<uint8_t, 24 * elevationBins> slots{};
-    for (unsigned i = 0; i < sampleSize_; ++i) {
-        const Sample& s = samples_[i];
-        if (!recent(nowMs, s.ms, SweepWindowMs)) continue;
-        // Center yaw bin zero on forward, so ±1 degree naturally share a cell.
-        const auto yawBin = static_cast<unsigned>((s.yaw + 7.5f) / 15) % 24;
-        const auto elevationBin = std::min(elevationBins - 1, static_cast<unsigned>((s.pitch + 90) / 15));
-        auto& slot = slots[yawBin * elevationBins + elevationBin];
-        if (!slot) {
-            slot = static_cast<uint8_t>(++out.cellCount);
-            out.cells[slot - 1] = {};
-        }
-        auto& cell = out.cells[slot - 1];
-        const auto age = static_cast<uint16_t>(nowMs - s.ms);
-        if (!cell.count || s.levelDb > cell.peakDb || (s.levelDb == cell.peakDb && age < cell.ageMs)) {
-            cell.yawDegX10 = static_cast<int16_t>(std::lround(s.yaw * 10)) % 3600;
-            cell.inclineDegX10 = static_cast<int16_t>(std::lround(s.pitch * 10));
-            cell.peakDb = s.levelDb;
-            cell.ageMs = age;
-        }
-        ++cell.count;
+    if (!fieldUsed_) return;
+    const auto now = static_cast<uint32_t>(nowMs);
+    // In order of yaw, then incline. A reading dated after nowMs is not yet shown.
+    for (const Patch& patch : field_) {
+        const uint32_t age = now - patch.ms;
+        if (!patch.count || age > FieldWindowMs) continue;
+        out.cells[out.cellCount++] = {patch.yawDegX10, patch.inclineDegX10, patch.peakDb, patch.count,
+                                      static_cast<uint16_t>(age / 100)};
     }
 }
 
@@ -258,7 +268,7 @@ void DirectionSweep::project(uint64_t nowMs, const Pose& live, DirectionPlot& ou
     out.locked = false;
     out.bestSector = -1;
     out.pose = {};
-    out.poseFresh = usablePose(live) && recent(nowMs, live.ms, PoseFreshMs);
+    out.poseFresh = usablePose(live) && recent(nowMs, live.ms, PoseHeldMs);
     if (out.poseFresh) {
         out.pose = live;
         out.pose.yawDeg = wrappedYaw(live.yawDeg);

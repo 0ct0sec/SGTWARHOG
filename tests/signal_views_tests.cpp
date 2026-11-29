@@ -225,7 +225,7 @@ void rawField(bool daylight) {
     s.cellCount = 3;
     views.renderRaw(c, s);
     assert(!equalArea(live, frame, 111, 75, 9, 7));
-    s.cells[2].ageMs = 26000;
+    s.cells[2].ageDs = 1040;
     const Frame freshCell = frame;
     views.renderRaw(c, s);
     assert(!equalArea(freshCell, frame, 101, 69, 20, 17));
@@ -363,7 +363,8 @@ void fanPalette(bool daylight, bool raw) {
 // square blocks six pixels across. The instrument's own key is read off its screen here,
 // so the two cannot drift apart.
 void spectrumHeat(bool daylight) {
-    Frame frame{};
+    static Frame frame;
+    frame = {};
     Canvas c(frame.data() + 1);
     c.setDaylight(daylight);
     const auto& p = c.palette();
@@ -402,8 +403,8 @@ void spectrumHeat(bool daylight) {
         assert(x == 103 || c.readPixel(x, y) == key[10]); // one whole block; the spoke runs up x=103
     assert(c.readPixel(112, 101) == key[7]);        // two blocks out, three steps cooler
     assert(c.readPixel(124, 101) == p.background);  // beyond its reach
-    // The same reading 26 seconds old keeps its color and has drawn in.
-    s.cells[0].ageMs = 26000;
+    // The same reading 104 seconds old keeps its color and has drawn in.
+    s.cells[0].ageDs = 1040;
     views.render(c, s, list);
     assert(c.readPixel(100, 101) == key[10] && c.readPixel(112, 101) == p.background);
     // Heat stays inside the fan: the strongest level sits at the origin and none falls below it.
@@ -418,6 +419,55 @@ void spectrumHeat(bool daylight) {
     assert(keyStrip());
     assert(c.readPixel(100, 116) == key[10] && c.readPixel(101, 117) == key[10]);
     assert(c.readPixel(150, 70) == p.background); // an unsampled direction keeps the page color
+
+    // A weak reading five degrees to the right stands eight pixels away. The blocks it was
+    // measured in show its own step 3, though they lie well inside the reach of step 10.
+    s.cellCount = 2;
+    s.cells[1] = {50, 200, -80, 1, 0};
+    views.render(c, s, list);
+    assert(c.readPixel(100, 116) == key[10]);
+    assert(c.readPixel(106, 116) == key[3] && c.readPixel(112, 116) == key[3]);
+    assert(c.readPixel(94, 116) == key[9]); // on its other side the strong reading cools as before
+    // Order does not matter: the hotter of two readings measured in one block keeps it.
+    std::swap(s.cells[0], s.cells[1]);
+    const Frame swapped = frame;
+    views.render(c, s, list);
+    assert(swapped == frame);
+    s.cells[0] = {5, 200, -80, 1, 0};
+    views.render(c, s, list);
+    assert(c.readPixel(100, 116) == key[10]);
+
+    // A reading in every five-degree cell fills the view to its frame, even when every one
+    // of them is the weakest and the oldest the field keeps. Only the title's plate and the
+    // center mark stand on the page color.
+    s.pose = {true, 1, 0, 45, 0};
+    s.cellCount = 0;
+    for (int yaw = -60; yaw <= 60; yaw += 5)
+        for (int incline = 0; incline <= 90; incline += 5)
+            s.cells[s.cellCount++] = {int16_t((yaw + 360) % 360 * 10), int16_t(incline * 10), -95, 1, 1199};
+    // The rest of the field lies behind the unit and above the view. None of it is drawn.
+    for (int yaw = 65; yaw <= 295; yaw += 5)
+        s.cells[s.cellCount++] = {int16_t(yaw * 10), 450, -20, 1, 0};
+    views.render(c, s, list);
+    unsigned blocks = 0;
+    for (int y = 52; y < 175; y += 6) for (int x = 9; x < 198; x += 6) {
+        const bool plate = x < 65 && y < 66, mark = x > 92 && x < 112 && y > 102 && y < 122;
+        if (plate || mark) continue;
+        assert(c.readPixel(x, y) == key[1]);
+        ++blocks;
+    }
+    assert(blocks > 600);
+    // Looked at from flat, the same field is the fan: every block the wedge admits is raised.
+    views.touch(280, 220, chosen);
+    s.pose = {true, 1, 0, 20, 0};
+    s.cellCount = 0;
+    for (int yaw = -70; yaw <= 70; yaw += 5)
+        for (int db = -95; db <= -20; db += 5)
+            s.cells[s.cellCount++] = {int16_t((yaw + 360) % 360 * 10), 200, int8_t(db), 1, 0};
+    views.render(c, s, list);
+    assert(c.readPixel(100, 70) != p.background && c.readPixel(40, 130) != p.background &&
+           c.readPixel(160, 130) != p.background && c.readPixel(100, 150) != p.background);
+    views.touch(200, 220, chosen);
 }
 
 // Every label in the plot rail is drawn at rail size, so its ink reaches the two rows
