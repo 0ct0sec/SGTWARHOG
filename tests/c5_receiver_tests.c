@@ -49,17 +49,25 @@ int esp_wifi_set_promiscuous(bool enable) {
     return ESP_OK;
 }
 // One received frame: its first byte, its transmitter's last byte, its level and length.
+// After the header it carries the sender's clock and its interval between beacons, as a
+// beacon and a probe response do, and the receiver gives the noise floor with it.
+static uint64_t sender_clock;
+static uint16_t sender_interval;
+static int noise_floor = -97;
 static void hear(uint8_t first, uint8_t sender, int rssi, unsigned length) {
     static union {
         wifi_promiscuous_pkt_t packet;
-        uint8_t bytes[sizeof(wifi_promiscuous_pkt_t) + 32];
+        uint8_t bytes[sizeof(wifi_promiscuous_pkt_t) + 40];
     } frame;
     memset(&frame, 0, sizeof(frame));
     frame.packet.rx_ctrl.rssi = rssi;
+    frame.packet.rx_ctrl.noise_floor = noise_floor;
     frame.packet.rx_ctrl.sig_len = length;
     frame.packet.payload[0] = first;
     const uint8_t address[6] = {2, 1, 2, 3, 4, sender};
     memcpy(frame.packet.payload + 10, address, sizeof(address));
+    memcpy(frame.packet.payload + 24, &sender_clock, sizeof(sender_clock));
+    memcpy(frame.packet.payload + 32, &sender_interval, sizeof(sender_interval));
     on_frame(&frame, 0);
 }
 int esp_wifi_set_channel(int channel, int secondary) {
@@ -208,6 +216,7 @@ int main(void) {
     assert(!heard.dropped);
     assert(!c5_receiver_beacons(NULL, 40) && c5_receiver_beacons(taken, 1) == 1);
     assert(taken[0].us == 5000 && taken[0].rssi == -55); // Oldest first, and the rest wait.
+    assert(taken[0].kind == c5_frame_beacon && taken[0].noise == -97);
     assert(c5_receiver_beacons(taken, 40) == 1 && taken[0].us == 107400 && taken[0].rssi == -52);
     assert(!c5_receiver_beacons(taken, 40));
     // The queue holds 32. While it is full the newest is turned away and counted, and
@@ -224,7 +233,67 @@ int main(void) {
     assert(taken[23].us == 200000 + 31 * 102400 && taken[24].rssi == -33);
     c5_receiver_heard(&heard);
     assert(heard.matches == 1 && !heard.dropped);
+    // A beacon carries the access point's clock and its interval between beacons, in
+    // units of 1,024 microseconds. It is queued with its place on that schedule: the
+    // interval, the number of its slot and how far into the slot it was stamped.
+    c5_receiver_watch(target);
+    sender_interval = 100;
+    sender_clock = 1234ull * 102400 + 785;
+    noise_floor = -96;
+    clock_us = 9000000;
+    hear(0x80, 7, -60, 398);
+    // A probe response from the watched address is queued as a reading, marked as what it
+    // is, and has no place on the schedule. A neighbour's is a frame and no more.
+    clock_us = 9040000;
+    hear(0x50, 7, -61, 472);
+    hear(0x50, 9, -40, 472);
+    // A beacon whose body stops short of the interval gives no schedule: 38 bytes is the
+    // least that holds one, with its four bytes of check sequence.
+    sender_clock += 102400;
+    hear(0x80, 7, -62, 37);
+    hear(0x80, 7, -62, 38);
+    // Nor does an interval of nothing, or of more than a second.
+    sender_interval = 0;
+    hear(0x80, 7, -63, 398);
+    sender_interval = 1001;
+    hear(0x80, 7, -64, 398);
+    // The slot is counted in the low 32 bits.
+    sender_interval = 1000;
+    sender_clock = 0x100000007ull * 1024000 + 3;
+    hear(0x80, 7, -65, 398);
+    c5_receiver_heard(&heard);
+    assert(heard.frames == 8 && heard.matches == 6 && heard.responses == 1 && !heard.dropped);
+    assert(heard.weakest == -65 && heard.strongest == -60); // The range is the beacons' own.
+    assert(c5_receiver_beacons(taken, 40) == 7);
+    assert(taken[0].kind == c5_frame_beacon && taken[0].us == 9000000 && taken[0].rssi == -60 && taken[0].noise == -96);
+    assert(taken[0].period_us == 102400 && taken[0].slot == 1234 && taken[0].late_us == 785);
+    assert(taken[1].kind == c5_frame_response && taken[1].us == 9040000 && taken[1].rssi == -61);
+    assert(!taken[1].period_us && !taken[1].slot && !taken[1].late_us);
+    assert(taken[2].kind == c5_frame_beacon && !taken[2].period_us && !taken[2].slot && !taken[2].late_us);
+    assert(taken[3].period_us == 102400 && taken[3].slot == 1235 && taken[3].late_us == 785);
+    assert(!taken[4].period_us && !taken[5].period_us && taken[5].rssi == -64);
+    assert(taken[6].period_us == 1024000 && taken[6].slot == 7 && taken[6].late_us == 3);
+    // A queue that is full turns a response away as it does a beacon, and counts it.
+    for (int i = 0; i < 33; ++i)
+        hear(0x50, 7, -70, 472);
+    c5_receiver_heard(&heard);
+    assert(heard.responses == 33 && !heard.matches && heard.dropped == 1);
+    // A place in the queue that held a beacon gives a response none of its schedule.
+    assert(c5_receiver_beacons(taken, 40) == 32);
+    for (int i = 0; i < 32; ++i)
+        assert(taken[i].kind == c5_frame_response && !taken[i].period_us && !taken[i].slot && !taken[i].late_us);
+    c5_receiver_heard(&heard);
+    assert(!heard.responses && !heard.dropped); // Each call starts these counts again too.
+    // With nothing watched a probe response is a frame and no more.
+    c5_receiver_watch(NULL);
+    hear(0x50, 7, -61, 472);
+    c5_receiver_heard(&heard);
+    assert(heard.frames == 1 && !heard.matches && !heard.responses);
+    sender_interval = 0;
+    sender_clock = 0;
+    noise_floor = -97;
     // A new watch lets go of what the last one queued.
+    c5_receiver_watch(target);
     hear(0x80, 7, -52, 120);
     c5_receiver_watch(target);
     assert(!c5_receiver_beacons(taken, 40));

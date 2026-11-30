@@ -92,6 +92,8 @@ public:
     // level where beacons stop decoding, for a network heard near that level, and enters
     // nothing else. A pose that would not place a reading places no miss either.
     void miss(uint64_t ms, const Pose& pose);
+    // The level such a beacon is counted at. See BearingFit::setMissedLevel().
+    void setMissedLevel(float dbm) { fit_.setMissedLevel(dbm); }
     void project(uint64_t nowMs, const Pose& live, DirectionPlot& out) const;
 private:
     struct Sample {

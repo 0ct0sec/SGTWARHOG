@@ -17,15 +17,30 @@ void BeaconTracker::reset() {
     direction_.reset();
 }
 
-bool BeaconTracker::ingest(int rssiDbm, uint64_t ms, const Pose& arrivalPose) {
+bool BeaconTracker::ingest(int rssiDbm, uint64_t ms, const Pose& arrivalPose, bool beacon) {
     // The bounds a survey observation is held to.
-    if (!watching_ || rssiDbm < -127 || rssiDbm > 0 || (arrivalCount_ && ms <= lastMs_)) return false;
+    if (!watching_ || rssiDbm < -127 || rssiDbm > 0) return false;
+    if (!beacon) {
+        direction_.observe(static_cast<int8_t>(rssiDbm), ms, arrivalPose, 120);
+        return true;
+    }
+    if (arrivalCount_ && ms <= lastMs_) return false;
     arrivals_[nextArrival_] = {static_cast<uint32_t>(ms), static_cast<int8_t>(rssiDbm)};
     nextArrival_ = (nextArrival_ + 1) % Arrivals;
     arrivalCount_ = std::min(arrivalCount_ + 1, Arrivals);
     lastMs_ = ms;
     direction_.observe(static_cast<int8_t>(rssiDbm), ms, arrivalPose, 120);
     return true;
+}
+
+void BeaconTracker::miss(uint64_t ms, const Pose& duePose) {
+    if (watching_) direction_.miss(ms, duePose);
+}
+
+void BeaconTracker::setNoiseFloor(int dbm) {
+    // A receiver's floor in 20 MHz lies about here. Anything else is a field left unset.
+    if (dbm < -105 || dbm > -80) return;
+    direction_.setMissedLevel(static_cast<float>(dbm + NoiseToMissedDb));
 }
 
 void BeaconTracker::snapshot(uint64_t nowMs, const Pose& live, BeaconSnapshot& out) const {

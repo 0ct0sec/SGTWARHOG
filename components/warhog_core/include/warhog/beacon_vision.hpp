@@ -22,7 +22,8 @@ struct BeaconSnapshot : DirectionPlot {
 };
 
 // One network's beacons as the Spectrum image hears them around its raw bursts. Each is a
-// reading of that network alone, at the pose the handset had as it arrived.
+// reading of that network alone, at the pose the handset had as it arrived. So is each
+// probe response it sends, and a beacon that was due and not heard is a reading of a kind.
 // Caller serializes access.
 class BeaconTracker {
 public:
@@ -36,7 +37,17 @@ public:
     // time. A missing pose leaves the level and the rate live. Every beacon with a pose
     // enters the field. The sector ring takes one in 120 ms, as it does of raw bursts, so
     // that its 256 readings span the 30-second sweep window.
-    bool ingest(int rssiDbm, uint64_t ms, const Pose& arrivalPose);
+    // A probe response (beacon false) is sent as a beacon is and is one more reading of the
+    // sweep. It is no beacon: the level shown, the rate and the silence are the beacons' own.
+    bool ingest(int rssiDbm, uint64_t ms, const Pose& arrivalPose, bool beacon = true);
+    // A beacon was due at ms and was not heard. It bears on the bearing of a network heard
+    // near the level where beacons stop decoding, and on nothing else.
+    void miss(uint64_t ms, const Pose& duePose);
+    // The receiver's noise floor in dBm, as the MAC gives it with a frame. A missing beacon
+    // is counted NoiseToMissedDb above it: on the board the floor read -97 dBm at 2.4 GHz
+    // and -91 dBm at 5 GHz. One that is no floor is not taken.
+    static constexpr int NoiseToMissedDb = 2;
+    void setNoiseFloor(int dbm);
     void snapshot(uint64_t nowMs, const Pose& live, BeaconSnapshot& out) const;
 
 private:

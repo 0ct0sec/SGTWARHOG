@@ -115,14 +115,69 @@ int main() {
     assert(s.sectors[10].peakDb == -57 && s.bearingAgeMs == 0);
     beacons.snapshot(80000, pose(80000), s);
     assert(!s.locked && s.cellCount == 36); // The field outlives the fit and the 30-second ring.
+    // A probe response is one more reading of the sweep and no beacon: the level, the rate
+    // and the silence stay the beacons' own. One taken with nothing watched is not kept.
+    beacons.reset();
+    for (unsigned i = 0; i < 72; ++i) {
+        const uint64_t ms = 90000 + i * 100;
+        const float yaw = float(i * 5);
+        assert(beacons.ingest(int(std::lround(-66 + 9 * std::cos((yaw - 300) * 0.01745329252f))), ms, pose(ms, yaw)));
+        if (yaw < 180)
+            assert(beacons.ingest(int(std::lround(-66 + 9 * std::cos((yaw + 2 - 300) * 0.01745329252f))), ms + 50,
+                                  pose(ms + 50, yaw + 2), false));
+    }
+    beacons.snapshot(97150, pose(97150), s);
+    assert(s.locked && std::abs(std::remainder(s.bearing.deg - 300, 360.0f)) < 1 && s.bearing.bins == 72);
+    assert(s.cells[0].count == 2 && s.cells[40].count == 1); // A response stands in the field beside the beacon.
+    assert(s.ageMs == 50 && s.perSecond == 10 && s.levelDbm == -59);
+    assert(!beacons.ingest(1, 97200, pose(97200), false) && !beacons.ingest(-128, 97200, pose(97200), false));
+    // It may share a beacon's time, and comes in no order of its own.
+    assert(beacons.ingest(-70, 97100, pose(97100), false) && !beacons.ingest(-70, 97100, pose(97100)));
+
+    // A beacon that was due and not heard. For a network near the level at which beacons
+    // stop decoding, the headings that lost them were weaker than the beacons that did
+    // get through there say, and the bearing leans away from them. Here it lies toward 137.
+    const auto faint = [&](bool misses) {
+        beacons.reset();
+        for (unsigned i = 0; i < 72; ++i) {
+            const uint64_t ms = 140000 + i * 100;
+            const float yaw = float(i * 5);
+            if (misses && yaw >= 250 && yaw <= 330)
+                for (unsigned k = 0; k < 3; ++k) beacons.miss(ms, pose(ms, yaw));
+            assert(beacons.ingest(int(std::lround(-88 + 3 * std::cos((yaw - 137) * 0.01745329252f))), ms, pose(ms, yaw)));
+        }
+        beacons.snapshot(147100, pose(147100), s);
+        return s.bearing.deg;
+    };
+    assert(std::abs(faint(false) - 137.5f) < 0.1f && s.locked && s.sampleCount == 36 && s.cellCount == 72);
+    assert(std::abs(faint(true) - 125.7f) < 0.1f && s.locked && s.bearing.swingDb > 9);
+    assert(s.sampleCount == 36 && s.cellCount == 72 && s.perSecond == 11); // A missing beacon is no reading of anything else.
+    // It is counted two dB over the receiver's noise floor, which the MAC gives with each
+    // frame: -97 dBm on the board at 2.4 GHz and -91 at 5 GHz. At -89 these missing beacons
+    // are no weaker than the ones heard at their headings, and say nothing more.
+    beacons.setNoiseFloor(-91);
+    assert(std::abs(faint(true) - 137.61f) < 0.05f);
+    static_assert(signal::BeaconTracker::NoiseToMissedDb == 2);
+    // A floor that is none is not taken: the last one stands.
+    beacons.setNoiseFloor(0);
+    beacons.setNoiseFloor(-79);
+    beacons.setNoiseFloor(-106);
+    assert(std::abs(faint(true) - 137.61f) < 0.05f);
+    beacons.setNoiseFloor(-97);
+    assert(std::abs(faint(true) - 125.7f) < 0.1f);
     // A new IMU reference cannot be compared with the old one.
     beacons.resetDirection();
-    beacons.snapshot(74000, pose(74000), s);
+    beacons.snapshot(147100, pose(147100), s);
     assert(!s.cellCount && s.heard);
 
     // Another network starts from nothing.
     const auto other = network(9, 1);
     beacons.watch(other);
-    beacons.snapshot(74100, pose(74100), s);
+    beacons.snapshot(147200, pose(147200), s);
     assert(s.watching && !s.heard && s.network.bssid == other.bssid && s.network.channel == 1);
+    // Nothing watched, nothing counted missing.
+    beacons.watch({});
+    beacons.miss(147300, pose(147300));
+    beacons.snapshot(147300, pose(147300), s);
+    assert(!s.watching && !s.bearing.bins);
 }

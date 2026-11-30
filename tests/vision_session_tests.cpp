@@ -91,13 +91,58 @@ int main() {
         read(2391);
         assert(heard.ageMs == 81 && feed.room() == 16 && heard.cellCount == 2);
         assert(heard.cells[1].yawDegX10 == 400 && heard.cells[1].peakDb == -44);
+        // A probe response is placed as a beacon is and reads the sweep alone: the level
+        // shown and the silence are the beacons' own. Everything that leaves is told to
+        // the trace with the pose it was given.
+        static BeaconFeed::Kind tracedKind;
+        static uint64_t tracedMs;
+        static int tracedLevel, traced;
+        static signal::Pose tracedPose;
+        feed.trace = [](BeaconFeed::Kind kind, uint64_t ms, int rssi, const signal::Pose& pose) {
+            tracedKind = kind;
+            tracedMs = ms;
+            tracedLevel = rssi;
+            tracedPose = pose;
+            ++traced;
+        };
+        for (uint64_t ms = 2400; ms <= 2448; ms += 16) poses.push({true, 3, 80, 30, ms});
+        assert(feed.push(2420, -50, BeaconFeed::Kind::Response));
+        feed.settle(2440, true, around, tracker);
+        read(2440);
+        assert(feed.room() == 16 && heard.cellCount == 3 && heard.cells[2].yawDegX10 == 800 && heard.cells[2].peakDb == -50);
+        assert(heard.ageMs == 130 && heard.levelDbm == -57 && heard.perSecond == 3); // Five beacons, and no sixth.
+        assert(traced == 1 && tracedKind == BeaconFeed::Kind::Response && tracedMs == 2420 && tracedLevel == -50);
+        assert(tracedPose.valid && tracedPose.yawDeg == 80);
+        // A beacon that was due and not heard is placed where it was due. It is no reading
+        // of the field, the sectors or the level.
+        assert(feed.pushMissed(2430) && feed.room() == 15);
+        feed.settle(2441, true, around, tracker);
+        read(2441);
+        assert(feed.room() == 16 && heard.cellCount == 3 && heard.sampleCount == 2 && heard.ageMs == 131);
+        assert(traced == 2 && tracedKind == BeaconFeed::Kind::Missed && tracedMs == 2430 && tracedPose.valid);
+        // One that cannot be placed waits its 100 ms like any other and is then let go,
+        // and what came after it waits behind it.
+        assert(feed.pushMissed(2500) && feed.push(2440, -47));
+        feed.settle(2600, true, around, tracker);
+        assert(feed.room() == 14 && traced == 2);
+        feed.settle(2601, true, around, tracker);
+        read(2601);
+        assert(feed.room() == 16 && traced == 4 && tracedKind == BeaconFeed::Kind::Beacon && tracedMs == 2440);
+        assert(heard.cellCount == 3 && heard.cells[2].peakDb == -47 && heard.ageMs == 161);
+        // Nor does one that can be placed overtake a frame that is still waiting.
+        assert(feed.push(2640, -47) && feed.pushMissed(2440));
+        feed.settle(2650, true, around, tracker);
+        assert(feed.room() == 14 && traced == 4);
+        feed.settle(2741, true, around, tracker);
+        assert(feed.room() == 16 && traced == 6 && tracedKind == BeaconFeed::Kind::Missed && tracedMs == 2440 && tracedPose.valid);
+        feed.trace = nullptr;
         // It holds 16 and says when it is full. A page that closes drops what is waiting.
         for (unsigned i = 0; i < 16; ++i) assert(feed.push(2500 + i, -60));
         assert(!feed.room() && !feed.push(2600, -60));
         feed.clear();
         feed.settle(2700, false, around, tracker);
         read(2700);
-        assert(feed.room() == 16 && heard.ageMs == 390);
+        assert(feed.room() == 16 && heard.ageMs == 60);
     }
 
     VisionSession session;

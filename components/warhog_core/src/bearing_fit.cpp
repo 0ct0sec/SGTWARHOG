@@ -142,7 +142,7 @@ Bearing BearingFit::fit(uint64_t nowMs, bool held) const {
     if (!heard) return out;
     // Levels are taken about the plain mean of what was heard, which keeps the sums small.
     const float center = total / heard;
-    const bool useMissed = center - MissedDbm <= MissedWithinDb;
+    const bool useMissed = center - missedDbm_ <= MissedWithinDb;
     int first = -1, last = -1, widest = 0;
     unsigned occupied = 0;
     for (unsigned i = 0; i < Bins; ++i) {
@@ -154,7 +154,9 @@ Bearing BearingFit::fit(uint64_t nowMs, bool held) const {
         if (!readings) continue;
         const int32_t age = ageOf(bin);
         const float fade = age <= FullMs ? 1.0f : float(GoneMs - age) / float(GoneMs - FullMs);
-        values_[i] = (bin.total + lost * MissedDbm) / readings - center;
+        // A beacon that went missing was no stronger than the ones heard at its heading.
+        const float level = bin.count ? std::min(missedDbm_, bin.total / bin.count) : missedDbm_;
+        values_[i] = (bin.total + lost * level) / readings - center;
         weights_[i] = float(std::min(readings, Saturate)) / Saturate * fade;
         ++occupied;
         if (first < 0) first = static_cast<int>(i);

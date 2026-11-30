@@ -26,24 +26,37 @@ bool c5_receiver_capture(uint32_t *out, unsigned count);
 typedef struct {
     uint32_t frames;           // Frames delivered whole.
     uint32_t matches;          // Of those, the watched address's beacons, or every beacon with no watch.
-    uint32_t dropped;          // Matches that found the beacon queue full.
+    uint32_t responses;        // The watched address's probe responses.
+    uint32_t dropped;          // Beacons and responses that found the queue full.
     int8_t weakest, strongest; // RSSI of the matches in dBm. Unset while there are none.
 } c5_heard_t;
-// Count and queue the beacons one access point sends, or count every beacon when address
-// is NULL. Either starts the count and the queue afresh.
+// Count and queue the beacons and probe responses one access point sends, or count every
+// beacon when address is NULL. Either starts the count and the queue afresh.
 void c5_receiver_watch(const uint8_t address[6]);
 void c5_receiver_heard(c5_heard_t *out);
 
-// One beacon from the watched address: the level the MAC reported for it, and the time on
-// the esp_timer clock at which the Wi-Fi task handed it over, within a few milliseconds of
-// its end. A beacon is sent whole, at one power, to nobody in particular, so its level
-// compares from one heading to the next as a data frame's does not.
+enum { c5_frame_beacon = 0, c5_frame_response = 1 };
+// One frame from the watched address whose level compares from one heading to the next:
+// the level the MAC reported for it, and the time on the esp_timer clock at which the
+// Wi-Fi task handed it over, within a few milliseconds of its end. A beacon is sent whole,
+// at one power, to nobody in particular. A probe response is an answer to one station,
+// sent as a beacon is: on the board the two came at the same rate and within 0.1 dB of
+// each other, and a busy access point sent half as many responses again as beacons. A data
+// frame may be beamformed at a client or sent at another power, and is not taken.
 typedef struct {
     int64_t us;
-    int8_t rssi; // dBm.
+    // A beacon's place on the access point's own schedule, from the clock and the interval
+    // it carries: the interval in microseconds, the number of its slot (low 32 bits) and
+    // how far into the slot it was stamped. With these a beacon that was due and not
+    // heard can be counted. All zero for a response, and for a beacon too short to carry
+    // them or with an interval of nothing or of more than a second.
+    uint32_t period_us, slot, late_us;
+    int8_t rssi;  // dBm.
+    int8_t noise; // The receiver's noise floor as the MAC gave it with this frame, dBm.
+    uint8_t kind; // c5_frame_beacon or c5_frame_response.
 } c5_beacon_t;
-// Take up to capacity of the queued beacons, oldest first. The queue holds 32, about three
-// seconds of one network's beacons, and turns the newest away while it is full.
+// Take up to capacity of the queued frames, oldest first. The queue holds 32, two to three
+// seconds of what one network sends, and turns the newest away while it is full.
 unsigned c5_receiver_beacons(c5_beacon_t *out, unsigned capacity);
 
 #ifdef __cplusplus

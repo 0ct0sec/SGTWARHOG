@@ -48,9 +48,9 @@ public:
     // A reading this far under its bin's mean, or a bin this many spreads under the curve,
     // counts as that far under and no further: a glitch, or a deep fade.
     static constexpr float ReadingClipDb = 8.0f, BinClipSpreads = 2.5f;
-    // A beacon that was due and not heard counts as a reading at MissedDbm, while the mean
-    // of what was heard stands within MissedWithinDb of it. A strong network loses a
-    // beacon to a collision, not to its level.
+    // A beacon that was due and not heard counts as a reading at MissedDbm, or at the
+    // level given to setMissedLevel(), while the mean of what was heard stands within
+    // MissedWithinDb of that. A strong network loses a beacon to a collision, not to its level.
     static constexpr float MissedDbm = -95.0f, MissedWithinDb = 14.0f;
     // What no sweep can show, added to the fit's own spread. On the model's sweeps in
     // sight of the transmitter, two locks in three lay within ten degrees.
@@ -63,6 +63,10 @@ public:
     static constexpr float LockSwingDb = 2.0f, LockSigmaDeg = 17.0f, HoldSigmaDeg = 21.5f;
 
     void reset();
+    // The level a beacon that was due and not heard is counted at: a little under the
+    // level at which the receiver stops decoding them, which follows its noise floor and
+    // so differs between the bands. A reset keeps it.
+    void setMissedLevel(float dbm) { missedDbm_ = dbm; }
     // A reading at this heading. Only a reading gives a lock.
     void observe(float levelDb, uint64_t ms, float yawDeg, float inclineDeg);
     // A beacon was due at this heading and was not heard.
@@ -85,6 +89,7 @@ private:
     };
     std::array<Bin, Bins> bins_{};
     bool held_ = false;
+    float missedDbm_ = MissedDbm;
     // Scratch for the fit, kept off the stacks of the tasks that ask for it.
     mutable std::array<float, Bins> values_{}, weights_{};
     mutable std::array<Sums, Sectors> sectors_{};

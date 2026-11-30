@@ -92,14 +92,16 @@ static volatile c5_heard_t heard;
 static uint8_t watched[6];
 static volatile bool watching;
 
-// The Wi-Fi task writes a beacon and then moves the head. The analyser task reads up to
+// The Wi-Fi task writes a frame and then moves the head. The analyser task reads up to
 // the head and then moves the tail. Each index has one writer, and a word is written whole.
 enum { beacon_slots = 32 };
 static c5_beacon_t beacon_queue[beacon_slots];
 static volatile uint32_t beacon_head, beacon_tail;
 
 // Runs in the Wi-Fi task for every frame the MAC decodes while this receiver holds the
-// PHY. A frame's transmitter is its second address, ten bytes in. A beacon starts 0x80.
+// PHY. A frame's transmitter is its second address, ten bytes in. A beacon starts 0x80
+// and a probe response 0x50. Both carry the sender's clock 24 bytes in and the beacon
+// interval after it, in units of 1,024 microseconds.
 static void frame_heard(void *buffer, wifi_promiscuous_pkt_type_t type) {
     (void)type;
     const wifi_promiscuous_pkt_t *packet = buffer;
@@ -108,14 +110,20 @@ static void frame_heard(void *buffer, wifi_promiscuous_pkt_type_t type) {
         return;
     const uint8_t *frame = packet->payload;
     const bool wanted = watching;
-    if (frame[0] != 0x80 || (wanted && memcmp(frame + 10, watched, sizeof(watched)) != 0))
+    const bool beacon = frame[0] == 0x80;
+    // A response is taken only from the watched address. The count without a watch is of beacons.
+    if (!(beacon || (wanted && frame[0] == 0x50)) || (wanted && memcmp(frame + 10, watched, sizeof(watched)) != 0))
         return;
     const int8_t rssi = (int8_t)packet->rx_ctrl.rssi;
-    if (!heard.matches || rssi < heard.weakest)
-        heard.weakest = rssi;
-    if (!heard.matches || rssi > heard.strongest)
-        heard.strongest = rssi;
-    ++heard.matches;
+    if (beacon) {
+        if (!heard.matches || rssi < heard.weakest)
+            heard.weakest = rssi;
+        if (!heard.matches || rssi > heard.strongest)
+            heard.strongest = rssi;
+        ++heard.matches;
+    } else {
+        ++heard.responses;
+    }
     if (!wanted)
         return;
     const uint32_t head = beacon_head;
@@ -123,8 +131,24 @@ static void frame_heard(void *buffer, wifi_promiscuous_pkt_type_t type) {
         ++heard.dropped;
         return;
     }
-    beacon_queue[head % beacon_slots].us = esp_timer_get_time();
-    beacon_queue[head % beacon_slots].rssi = rssi;
+    c5_beacon_t *queued = &beacon_queue[head % beacon_slots];
+    queued->us = esp_timer_get_time();
+    queued->rssi = rssi;
+    queued->noise = (int8_t)packet->rx_ctrl.noise_floor;
+    queued->kind = beacon ? c5_frame_beacon : c5_frame_response;
+    queued->period_us = queued->slot = queued->late_us = 0;
+    // The length counts the four bytes of check sequence after the body.
+    if (beacon && packet->rx_ctrl.sig_len >= 24 + 10 + 4) {
+        uint64_t clock;
+        uint16_t interval;
+        memcpy(&clock, frame + 24, sizeof(clock));
+        memcpy(&interval, frame + 32, sizeof(interval));
+        if (interval && interval <= 1000) {
+            queued->period_us = interval * 1024u;
+            queued->slot = (uint32_t)(clock / queued->period_us);
+            queued->late_us = (uint32_t)(clock % queued->period_us);
+        }
+    }
     beacon_head = head + 1;
 }
 
@@ -144,11 +168,12 @@ void c5_receiver_heard(c5_heard_t *out) {
     if (out) {
         out->frames = heard.frames;
         out->matches = heard.matches;
+        out->responses = heard.responses;
         out->dropped = heard.dropped;
         out->weakest = heard.weakest;
         out->strongest = heard.strongest;
     }
-    heard.frames = heard.matches = heard.dropped = 0;
+    heard.frames = heard.matches = heard.responses = heard.dropped = 0;
 }
 
 unsigned c5_receiver_beacons(c5_beacon_t *out, unsigned capacity) {

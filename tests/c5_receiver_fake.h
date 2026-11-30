@@ -37,6 +37,7 @@ int esp_wifi_set_ps(int mode);
 int esp_wifi_set_promiscuous(bool enable);
 typedef struct {
     signed rssi : 8;
+    signed noise_floor : 8;
     unsigned sig_len : 14;
 } wifi_pkt_rx_ctrl_t;
 typedef struct {

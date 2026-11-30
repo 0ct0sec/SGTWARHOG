@@ -1,5 +1,6 @@
 #include "analyser_boot.hpp"
 #include "vision_handoff.hpp"
+#include "beacon_clock.hpp"
 #include "beacon_feed.hpp"
 #include "burst_pose.hpp"
 #include "battery_monitor.hpp"
@@ -18,23 +19,47 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include <cmath>
 #include <new>
 
 using namespace warhog;
 namespace {
 uint64_t clockMs() { return uint64_t(esp_timer_get_time() / 1000); }
 
+// With a computer on the USB port, Vision prints every reading it takes: one short line
+// each, with the pose it was placed at. tools/vision_model/replay.py reads a capture of
+// them back into the model, so a sweep made with the unit can be scored there.
+//   b, p  a beacon or a probe response: ms, dBm, heading x10, incline
+//   m     a beacon due and not heard: ms, 0, heading x10, incline
+//   r     a raw burst: ms, dBFS x10, heading x10, incline, gain index, 1 clipped + 2 mixed gain
+// A reading without a pose has -1 for its heading and incline.
+bool traceReadings = false;
+void traceReading(char kind, uint64_t ms, int level, const signal::Pose& pose, int gain = -1, int flags = 0) {
+    if (!traceReadings) return;
+    const int yaw = pose.valid ? int(std::lround(pose.yawDeg * 10)) : -1;
+    const int incline = pose.valid ? int(std::lround(pose.pitchDeg)) : -1;
+    if (gain < 0) ESP_LOGI("trace", "%c %u %d %d %d", kind, unsigned(ms), level, yaw, incline);
+    else ESP_LOGI("trace", "%c %u %d %d %d %d %d", kind, unsigned(ms), level, yaw, incline, gain, flags);
+}
+void traceFrame(BeaconFeed::Kind kind, uint64_t ms, int rssiDbm, const signal::Pose& pose) {
+    traceReading(kind == BeaconFeed::Kind::Beacon ? 'b' : kind == BeaconFeed::Kind::Response ? 'p' : 'm', ms, rssiDbm, pose);
+}
+
 // Keep the uncommitted burst in Instrument::frame until the next fresh IMU
 // read brackets it. Missing pose still permits scalar and FFT measurements.
 // With a network picked in Recon and the receiver on its channel, the same sweep also
-// takes that network's beacons, which the MAC goes on decoding around the bursts.
+// takes that network's beacons and probe responses, which the MAC goes on decoding around
+// the bursts, and counts the beacons that were due and did not come.
 struct RawCapture {
     signal::RawTracker tracker;
     signal::RawSnapshot displayed;
     signal::BeaconTracker beacons;
     signal::BeaconSnapshot network;
     BeaconFeed feed;
+    BeaconClock schedule;
     c5_beacon_t taken[BeaconFeed::Capacity];
+    unsigned missed = 0; // Beacons counted missing since the console last said, and the floor they are counted against.
+    int noiseFloor = 0;
     ui::SignalViews views;
     signal::Pose pose{};
     uint64_t start = 0, end = 0;
@@ -58,9 +83,15 @@ struct RawCapture {
     void reset(const ui::SpectrumSettings& settings) {
         resetField(settings);
         beacons.reset();
-        feed.clear();
+        quiet();
         pending = false;
         pose = {};
+    }
+    // The receiver's queue was let go, so what waited here goes too, and the schedule
+    // starts again at the next beacon: nothing was listened for in between.
+    void quiet() {
+        feed.clear();
+        schedule.reset();
     }
     // The network is watched only while the receiver sits on its channel's center, which
     // is where its beacons are sent. Tuned anywhere else the page is raw I/Q alone.
@@ -81,7 +112,10 @@ struct RawCapture {
         error = nullptr;
     }
     void submit(const spectrum::Frame& frame, const signal::Pose& at) {
-        tracker.ingest(frame, start + (end - start) / 2, at);
+        const uint64_t ms = start + (end - start) / 2;
+        tracker.ingest(frame, ms, at);
+        traceReading('r', ms, int(std::lround(frame.acDbfs * 10)), at, frame.gainIndex,
+                     (frame.clipped ? 1 : 0) | (frame.gainChanged ? 2 : 0));
         pending = false;
     }
     // A burst is placed between the sampler's readings on either side of it, however much
@@ -98,11 +132,30 @@ struct RawCapture {
         if (sampler.span(start, end, before, after)) submit(frame, burstPose(before, after, start, end));
         else if (!pose.valid || now - end > 100) submit(frame, {});
     }
-    // Take what the receiver queued, as far as there is room, and place each beacon
+    // Take what the receiver queued, as far as there is room, and place each frame
     // between the IMU readings around it. Call after settle(), which refreshes the pose.
     void hear(const PoseSampler& sampler) {
-        const unsigned count = c5_receiver_beacons(taken, feed.room());
-        for (unsigned i = 0; i < count; ++i) feed.push(uint64_t(taken[i].us / 1000), taken[i].rssi);
+        const unsigned room = feed.room();
+        const unsigned count = c5_receiver_beacons(taken, room);
+        for (unsigned i = 0; i < count; ++i) {
+            const c5_beacon_t& frame = taken[i];
+            const bool beacon = frame.kind == c5_frame_beacon;
+            feed.push(uint64_t(frame.us / 1000), frame.rssi, beacon ? BeaconFeed::Kind::Beacon : BeaconFeed::Kind::Response);
+            if (!beacon) continue;
+            schedule.heard(uint64_t(frame.us), frame.slot, frame.period_us, frame.late_us);
+            noiseFloor = frame.noise;
+            beacons.setNoiseFloor(frame.noise);
+        }
+        // With the queue emptied, everything handed over before now has been seen, and a
+        // beacon due before now that is not among it was not heard. A queue that had more
+        // than there was room for may still hold it.
+        const auto nowUs = uint64_t(esp_timer_get_time());
+        uint64_t dueUs;
+        while (count < room && feed.room() && schedule.missed(nowUs, dueUs)) {
+            feed.pushMissed(dueUs / 1000);
+            ++missed;
+        }
+        feed.trace = traceFrame;
         feed.settle(clockMs(), pose.valid, [&](uint64_t from, uint64_t to, signal::Pose& before, signal::Pose& after) {
             return sampler.span(from, to, before, after);
         }, beacons);
@@ -254,7 +307,7 @@ extern "C" void app_main() {
         if (wanted == listening) return;
         listening = wanted;
         c5_receiver_watch(wanted ? entryTarget.bssid.data() : nullptr);
-        raw.feed.clear();
+        raw.quiet();
     };
     if (receiverReady) {
         bootStatus = {"tuning receiver", 50};
@@ -353,6 +406,8 @@ extern "C" void app_main() {
             blanked = false;
         }
         if (rawMode) {
+            // The trace is for a computer that is listening. On the pack alone it is not written.
+            traceReadings = battery.usbHost;
             raw.settle(poseSampler, clockMs(), instrument.frame);
             if (listening) raw.hear(poseSampler);
             // Turning the handset is how the field is swept. Without this the screen would
@@ -464,6 +519,13 @@ extern "C" void app_main() {
                 ESP_LOGI("spectrum", "Heard frames=%u %s=%u rssi=%d..%d dBm", unsigned(heard.frames),
                          listening ? "network_beacons" : "beacons", unsigned(heard.matches),
                          heard.matches ? int(heard.weakest) : 0, heard.matches ? int(heard.strongest) : 0);
+                if (listening) {
+                    // What else the sweep was given of this network: its probe responses, and
+                    // the beacons that were due and did not come, with the floor they count against.
+                    ESP_LOGI("spectrum", "Heard network_responses=%u network_missed=%u noise_floor=%d dBm",
+                             unsigned(heard.responses), raw.missed, raw.noiseFloor);
+                    raw.missed = 0;
+                }
                 if (listening) {
                     // What the page made of those beacons, as of its last frame.
                     const auto& fit = raw.network.bearing;

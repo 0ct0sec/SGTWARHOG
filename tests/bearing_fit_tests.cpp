@@ -169,6 +169,19 @@ int main() {
     b = withMisses(-88, true);
     assert(b.locked && nearTurn(b.deg, 125.2f, 0.1f) && near(b.swingDb, 9.26f, 0.05f) && near(b.meanDb, -89.0f, 0.05f));
     static_assert(BearingFit::MissedDbm == -95.0f && BearingFit::MissedWithinDb == 14.0f);
+    // The level a missing beacon is counted at follows the receiver. One that went missing
+    // was no stronger than the beacons heard at its heading: counted at -89, these say
+    // nothing the beacons heard there at -89 to -91 have not said.
+    fit.setMissedLevel(-93);
+    b = withMisses(-88, true);
+    assert(nearTurn(b.deg, 128.3f, 0.1f) && near(b.swingDb, 7.75f, 0.05f));
+    fit.setMissedLevel(-89);
+    b = withMisses(-88, true);
+    assert(nearTurn(b.deg, 137, 0.01f) && near(b.swingDb, 6, 0.01f) && near(b.meanDb, -88, 0.01f));
+    // A network at -80 is within fourteen dB of that level and not of -95. A reset keeps the level.
+    assert(nearTurn(withMisses(-80, true).deg, 123.0f, 0.1f));
+    fit.setMissedLevel(BearingFit::MissedDbm);
+    assert(nearTurn(withMisses(-80, true).deg, 137, 0.01f));
     // A stretch of the turn in which nothing at all was heard still counts as read.
     fit.reset();
     for (unsigned i = 0; i < 72; ++i) {
