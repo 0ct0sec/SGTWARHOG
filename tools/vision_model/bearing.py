@@ -47,7 +47,7 @@ class Tuning:
     missed_dbm: float = -95.0
     missed_within_db: float = 14.0
     # What no sweep can show, added to the fit's own spread. In sight of the access point
-    # two of the model's locks in three lay within ten degrees.
+    # two of the model's locks in three lay within eleven degrees.
     floor_deg: float = 10.0
     # A fit needs this much to be made at all.
     fit_bins: int = 6

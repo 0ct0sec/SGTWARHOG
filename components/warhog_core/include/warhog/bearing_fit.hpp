@@ -53,7 +53,7 @@ public:
     // MissedWithinDb of that. A strong network loses a beacon to a collision, not to its level.
     static constexpr float MissedDbm = -95.0f, MissedWithinDb = 14.0f;
     // What no sweep can show, added to the fit's own spread. On the model's sweeps in
-    // sight of the transmitter, two locks in three lay within ten degrees.
+    // sight of the transmitter, two locks in three lay within eleven degrees.
     static constexpr float FloorDeg = 10.0f;
     static constexpr unsigned FitBins = 6, FitArcDeg = 90;
     // A lock needs this arc, these bins, this swing and this spread. Once given it is kept
