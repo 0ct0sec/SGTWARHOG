@@ -39,9 +39,9 @@ struct Layer {
     const signal::DirectionPlot& plot;
     const Source& source;
 };
-// What a plot put on screen: any of its own readings, and the other reading's lock.
+// What a plot put on screen: any of its own readings, its own lock, and the other reading's lock.
 struct Drawn {
-    bool readings = false, companion = false;
+    bool readings = false, lock = false, companion = false;
 };
 
 std::string_view name(const ScanObservation& ap) {
@@ -194,10 +194,18 @@ void companionLock(Canvas& c, int x, int y, const char* tag) {
     c.fillRect(left, y - 5, w, 11, p.background);
     c.text(left + 2, y - 3, tag, p.secondary);
 }
-const signal::Sector* lockedSector(const signal::DirectionPlot& s) {
-    if (!s.poseFresh || !s.locked || s.bestSector < 0 || unsigned(s.bestSector) >= s.sectors.size()) return nullptr;
-    const auto& sector = s.sectors[s.bestSector];
-    return sector.count ? &sector : nullptr;
+// A sweep's bearing as a mark to draw: where the fit of its readings puts the signal, how
+// far to either side that may be out, the level the fit expects with the unit turned
+// there, and how long since a reading last bore on it.
+struct LockMark {
+    float yawDeg, inclineDeg, sigmaDeg;
+    int db;
+    uint32_t ageMs;
+};
+std::optional<LockMark> lockOf(const signal::DirectionPlot& s) {
+    if (!s.poseFresh || !s.locked) return std::nullopt;
+    const auto& fit = s.bearing;
+    return LockMark{fit.deg, fit.inclineDeg, fit.sigmaDeg, int(std::lround(fit.peakDb())), s.bearingAgeMs};
 }
 
 // How long ago, in the largest unit that keeps it to three digits: seconds to 99, minutes
@@ -242,7 +250,7 @@ void dottedRay(Canvas& c, RadPoint end, uint16_t ink) {
 
 // The scope's title row stands above the reach of the fan: a return at the rim is drawn
 // from PlotY + 14 down. The title has the row's left end and a return's tag its right.
-constexpr int TitleRow = 5, NoteRow = 16, TagRight = PlotX + PlotW - 4;
+constexpr int TitleRow = 5, TagRight = PlotX + PlotW - 4;
 
 void drawRadGraticule(Canvas& c, const signal::DirectionPlot& s, const Source& source, bool reducedMotion) {
     const auto& p = c.palette();
@@ -320,6 +328,7 @@ struct RadReturn {
     int db;
     uint32_t ageMs;
     unsigned count;
+    int radius;
     bool inFan() const { return std::abs(bearing) <= 70.f; }
 };
 
@@ -329,7 +338,23 @@ RadReturn projectReturn(float observerYaw, float measuredYaw, int db, uint32_t a
     // Unitless, square-root signal depth from Pancetta's Geiger fan.
     const float depth = 1.f - 0.98f * strength(db, units) / 75.f;
     const int radius = 4 + int(std::lround((RadRadius - 4) * std::sqrt(depth)));
-    return {radialPoint(bearing, radius), bearing, db, ageMs, count};
+    return {radialPoint(bearing, radius), bearing, db, ageMs, count, radius};
+}
+
+// How far to either side a bearing may be out, as dots along the arc its lock stands on,
+// each on a surround of the page color. The fan's edge cuts the arc short.
+void drawSpreadArc(Canvas& c, const RadReturn& lock, float sigmaDeg, uint16_t ink) {
+    const auto page = c.palette().background;
+    // A dot about every four pixels of arc, and one at each end of the spread.
+    const float arc = 2 * sigmaDeg * Radians * float(lock.radius);
+    const int steps = std::max(2, int(arc / 4 + 0.5f));
+    for (int i = 0; i <= steps; ++i) {
+        const float off = -sigmaDeg + 2 * sigmaDeg * float(i) / float(steps);
+        if (std::abs(lock.bearing + off) > 72.f) continue;
+        const auto point = radialPoint(lock.bearing + off, lock.radius);
+        c.fillRect(point.x - 1, point.y - 1, 3, 3, page);
+        c.drawPixel(point.x, point.y, ink);
+    }
 }
 
 void drawFreshReturn(Canvas& c, const RadReturn& r) {
@@ -369,23 +394,30 @@ Drawn drawRad(Canvas& c, const Layer& layer, const Layer* also, bool reducedMoti
     drawRadGraticule(c, s, layer.source, reducedMotion);
     // The other reading's lock goes on first, so every mark of the plotted one lies over it.
     Drawn drawn;
-    if (const auto* peak = s.poseFresh && also ? lockedSector(also->plot) : nullptr) {
-        const auto r = projectReturn(s.pose.yawDeg, peak->yawDeg, peak->peakDb, peak->ageMs, peak->count,
-                                     also->source.units);
+    if (const auto mark = s.poseFresh && also ? lockOf(also->plot) : std::nullopt) {
+        const auto r = projectReturn(s.pose.yawDeg, mark->yawDeg, mark->db, mark->ageMs, 1, also->source.units);
         drawn.companion = r.inFan();
         if (drawn.companion) companionLock(c, r.point.x, r.point.y, also->source.tag);
     }
     const auto freshMs = layer.source.freshMs;
     std::optional<RadReturn> lock, live;
+    float lockSpread = 0;
+    // The lock stands at the fitted bearing, as deep in the fan as the level fitted there.
+    if (const auto mark = lockOf(s)) {
+        const auto r = projectReturn(s.pose.yawDeg, mark->yawDeg, mark->db, mark->ageMs, 1, units);
+        if (r.inFan()) {
+            lock = r;
+            lockSpread = mark->sigmaDeg;
+        }
+    }
     std::array<RadReturn, signal::SectorCount> returns;
     unsigned outside = 0, shown = 0;
     if (s.poseFresh) for (unsigned i = 0; i < s.sectors.size(); ++i) {
         const auto& sector = s.sectors[i];
         if (!sector.count) continue;
         auto r = projectReturn(s.pose.yawDeg, sector.yawDeg, sector.peakDb, sector.ageMs, sector.count, units);
-        if (s.locked && int(i) == s.bestSector && r.inFan()) lock = r;
         // Each timestamp stays bound to its own measured heading and power.
-        // A weaker new return cannot renew the old peak or inherit its lock.
+        // A weaker new return cannot renew the old peak.
         if (sector.ageMs > freshMs && sector.latestAgeMs <= freshMs)
             r = projectReturn(s.pose.yawDeg, sector.latestYawDeg, sector.latestDb, sector.latestAgeMs, sector.count, units);
         if (!r.inFan()) { ++outside; continue; }
@@ -393,10 +425,11 @@ Drawn drawRad(Canvas& c, const Layer& layer, const Layer* also, bool reducedMoti
         if (r.ageMs <= freshMs && (!live || r.db > live->db || (r.db == live->db && r.ageMs < live->ageMs)))
             live = r;
     }
+    // A bearing is renewed by every reading that bears on it. One that has had none for as
+    // long as a return stays fresh is old: the signal has gone quiet, and no return is live.
     const bool oldLock = lock && lock->ageMs > freshMs;
-    // Label an active return in preference to an old lock. The old lock
-    // keeps its own symbol at the original peak. Both can occupy one pixel.
-    const auto& tagged = lock && (!oldLock || !live) ? lock : live;
+    // The tag reads the bearing out while there is one, and the strongest live return until then.
+    const auto& tagged = lock ? lock : live;
     Callout tag{};
     if (tagged) {
         tag = radarCallout(int(std::lround(tagged->bearing)), tagged->db, layer.source, tagged->ageMs > freshMs);
@@ -414,6 +447,8 @@ Drawn drawRad(Canvas& c, const Layer& layer, const Layer* also, bool reducedMoti
     if (lock) {
         const auto ink = oldLock ? p.muted : p.accent;
         const int x = lock->point.x, y = lock->point.y;
+        // The spread goes on first, so the mark itself lies over the middle of it.
+        if (lockSpread >= 1) drawSpreadArc(c, *lock, lockSpread, ink);
         cross(c, x, y, ink);
         c.fillRect(x - 4, y - 4, 9, 9, p.background);
         c.drawRect(x - 3, y - 3, 7, 7, ink);
@@ -423,19 +458,14 @@ Drawn drawRad(Canvas& c, const Layer& layer, const Layer* also, bool reducedMoti
         c.drawLine(x, y - 4, x, y - 2, ink);
         c.drawLine(x, y + 2, x, y + 4, ink);
     }
-    if (oldLock && live) {
-        drawFreshReturn(c, *live);
-        // The aged peak is named under the scope's title, in the corner the fan leaves clear.
-        c.fillRect(PlotX + 2, PlotY + NoteRow - 2, 8 * 6 + 5, 11, p.background);
-        c.text(PlotX + 5, PlotY + NoteRow, "OLD LOCK", p.secondary);
-    }
     // The tag goes on last, so that no mark lies over its lettering.
     if (tagged) drawCallout(c, tag);
     char status[40], reads[8], beyond[8];
     std::snprintf(status, sizeof(status), "%s READ%s  %s OUT OF FAN", sweepCount(reads, s, s.sampleCount),
                   s.poseFresh && s.sampleCount == 1 ? "" : "S", sweepCount(beyond, s, outside));
     c.text(PlotX + 4, PlotY + PlotH - 10, status, p.secondary);
-    drawn.readings = shown != 0 || lock.has_value();
+    drawn.lock = lock.has_value();
+    drawn.readings = shown != 0 || drawn.lock;
     return drawn;
 }
 
@@ -479,14 +509,36 @@ Drawn drawThru(Canvas& c, const Layer& layer, const Layer* also, const char* tit
     cross(c, CenterX, CenterY, p.muted);
     int x, y;
     // The other reading's lock goes on first, so the plotted one's cross lies over it.
-    if (const auto* peak = s.poseFresh && also ? lockedSector(also->plot) : nullptr) {
+    if (const auto mark = s.poseFresh && also ? lockOf(also->plot) : std::nullopt) {
         // Shown while the box itself lies inside the frame.
-        drawn.companion = project(peak->yawDeg, peak->pitchDeg, s.pose, x, y) &&
+        drawn.companion = project(mark->yawDeg, mark->inclineDeg, s.pose, x, y) &&
                           x > PlotX + 4 && x < PlotX + PlotW - 5 && y > PlotY + 4 && y < PlotY + PlotH - 5;
         if (drawn.companion) companionLock(c, x, y, also->source.tag);
     }
-    if (const auto* peak = lockedSector(s))
-        if (project(peak->yawDeg, peak->pitchDeg, s.pose, x, y)) cross(c, x, y, p.text);
+    if (const auto mark = lockOf(s)) {
+        // Shown while the middle of the cross lies inside the frame.
+        drawn.lock = project(mark->yawDeg, mark->inclineDeg, s.pose, x, y) &&
+                     x > PlotX && x < PlotX + PlotW - 1 && y > PlotY && y < PlotY + PlotH - 1;
+        if (drawn.lock) {
+            // How far to either side the bearing may be out: a bar through the cross with a
+            // tick at each end, on a surround of the page color. An end beyond the view
+            // runs to the frame.
+            if (mark->sigmaDeg >= 1) {
+                int left = PlotX, right = PlotX + PlotW - 1, unused;
+                const bool hasLeft = project(mark->yawDeg - mark->sigmaDeg, mark->inclineDeg, s.pose, left, unused);
+                const bool hasRight = project(mark->yawDeg + mark->sigmaDeg, mark->inclineDeg, s.pose, right, unused);
+                if (!hasLeft) left = PlotX;
+                if (!hasRight) right = PlotX + PlotW - 1;
+                c.fillRect(left - 1, y - 1, right - left + 3, 3, p.background);
+                c.drawLine(left, y, right, y, p.text);
+                for (const int end : {left, right}) {
+                    c.fillRect(end - 1, y - 4, 3, 9, p.background);
+                    c.drawLine(end, y - 3, end, y + 3, p.text);
+                }
+            }
+            cross(c, x, y, p.text);
+        }
+    }
     // The title keeps a plate of the page color over whatever heat lies behind it.
     c.fillRect(PlotX + 1, PlotY + 1, 4 + int(std::strlen(title)) * 6 + 2, 12, p.background);
     c.text(PlotX + 5, PlotY + 4, title, p.secondary);
@@ -526,7 +578,7 @@ void drawEvidence(Canvas& c, const signal::Snapshot& s) {
     char total[8];
     std::snprintf(text, sizeof(text), "SECTORS  %s/12", sweepCount(total, s, s.occupiedSectors));
     c.text(left, 148, text, p.secondary);
-    std::snprintf(text, sizeof(text), "ARC  %s DEG", sweepCount(total, s, s.coverageDeg));
+    std::snprintf(text, sizeof(text), "ARC  %s DEG", sweepCount(total, s, s.bearing.arcDeg));
     c.text(left, 162, text, p.secondary);
 }
 
@@ -545,11 +597,32 @@ Drawn drawSpatial(Canvas& c, const Layer& layer, bool radar, bool reducedMotion,
     return drawn;
 }
 
-const char* orientationCue(const signal::DirectionPlot& s, bool visible) {
-    if (!s.sampleCount) return "PAUSE TO RECORD SIGNAL AT THIS ORIENTATION";
-    if (!visible) return "READINGS OUT OF VIEW / TURN OR CHANGE TILT";
-    if (s.locked) return "CROSS = STRONGEST SUPPORTED SWEEP SECTOR";
-    return "TURN, THEN PAUSE TO SAMPLE MORE DIRECTIONS";
+// The caption for a sweep. The lock is the heading at which the level is strongest, fitted
+// to every reading of the last half minute, and it needs more than half a turn of them:
+// until then the caption says what the fit still wants. It is where reception is
+// strongest and is worded as that, since a reflection can put it away from the
+// transmitter. A lock that is not on the plot is behind the operator or off to one side,
+// and the caption says how far round it lies. Within the view's own width it is only
+// above or below it.
+using Cue = char[64];
+const char* orientationCue(Cue& out, const signal::DirectionPlot& s, const Drawn& drawn) {
+    if (s.locked && drawn.lock) {
+        std::snprintf(out, sizeof(out), "CROSS = STRONGEST HEADING, FITTED / SPREAD %d DEG",
+                      int(std::lround(s.bearing.sigmaDeg)));
+        return out;
+    }
+    if (s.locked) {
+        const int off = int(std::lround(std::remainder(s.bearing.deg - s.pose.yawDeg, 360.f)));
+        if (std::abs(off) <= 45) return "STRONGEST HEADING IS ABOVE OR BELOW / CHANGE TILT";
+        std::snprintf(out, sizeof(out), "STRONGEST HEADING %d DEG %s / TURN TO FACE IT", std::abs(off),
+                      off < 0 ? "LEFT" : "RIGHT");
+        return out;
+    }
+    if (!s.sampleCount) return "TURN ON THE SPOT TO SWEEP FOR THE SIGNAL";
+    if (!drawn.readings) return "READINGS OUT OF VIEW / TURN OR CHANGE TILT";
+    if (s.bearing.arcDeg >= signal::BearingFit::LockArcDeg) return "NO STEADY HEADING YET / KEEP SWEEPING";
+    std::snprintf(out, sizeof(out), "KEEP TURNING / THE FIT NEEDS %u DEG OF ARC", signal::BearingFit::LockArcDeg);
+    return out;
 }
 
 void drawPlotFooter(Canvas& c, bool radar) {
@@ -579,11 +652,12 @@ void drawPlots(Canvas& c, const signal::Snapshot& s, bool radar, bool rawAvailab
         // The instrument image plots this network with the raw power of its channel.
         theme::drawButton(c, RawX, RawY, RawW, RawH, "ADD RAW I/Q", true, false, true);
     }
-    const bool visible = drawSpatial(c, {s, Survey}, radar, reducedMotion).readings;
+    const Drawn drawn = drawSpatial(c, {s, Survey}, radar, reducedMotion);
     drawEvidence(c, s);
+    Cue cue;
     const char* state = !s.hasTarget ? "PICK A NETWORK IN TARGETS" :
         !s.poseFresh ? "HOLD STILL / FIRST ZERO FLAT, SCREEN UP FOR 1 SEC" :
-        orientationCue(s, visible);
+        orientationCue(cue, s, drawn);
     if (notice && *notice) theme::drawMessage(c, 178, notice);
     else c.text(8, 180, state, p.text);
     drawPlotFooter(c, radar);
@@ -625,7 +699,7 @@ void drawRawEvidence(Canvas& c, const signal::RawSnapshot& s) {
     char total[8];
     std::snprintf(label, sizeof(label), "SEC %s/12", sweepCount(total, s, s.occupiedSectors));
     c.text(212, 155, label, p.secondary);
-    std::snprintf(label, sizeof(label), "ARC %s DEG", sweepCount(total, s, s.coverageDeg));
+    std::snprintf(label, sizeof(label), "ARC %s DEG", sweepCount(total, s, s.bearing.arcDeg));
     c.text(212, 166, label, p.secondary);
 }
 
@@ -662,7 +736,7 @@ void drawBothEvidence(Canvas& c, const signal::RawSnapshot& raw, const signal::B
     char total[8];
     std::snprintf(text, sizeof(text), "SECTORS  %s/12", sweepCount(total, plotted, plotted.occupiedSectors));
     c.text(left, 150, text, p.secondary);
-    std::snprintf(text, sizeof(text), "ARC  %s DEG", sweepCount(total, plotted, plotted.coverageDeg));
+    std::snprintf(text, sizeof(text), "ARC  %s DEG", sweepCount(total, plotted, plotted.bearing.arcDeg));
     c.text(left, 163, text, p.secondary);
 }
 
@@ -919,9 +993,10 @@ void SignalViews::renderRaw(Canvas& c, const signal::RawSnapshot& s, const char*
     // The caption speaks for the reading that is plotted. With both locks on the plot it
     // says which mark is whose.
     const signal::DirectionPlot& plotted = networkPlotted ? static_cast<const signal::DirectionPlot&>(*network) : s;
-    const char* sweepCue = drawn.companion && plotted.locked && drawn.readings ?
+    Cue fitted;
+    const char* sweepCue = drawn.companion && plotted.locked && drawn.lock ?
         (networkPlotted ? "CROSS = NETWORK LOCK / BOX = RAW I/Q LOCK" : "CROSS = RAW I/Q LOCK / BOX = NETWORK LOCK") :
-        orientationCue(plotted, drawn.readings);
+        orientationCue(fitted, plotted, drawn);
     const char* cue = networkPlotted ? (
         !network->heard ? "NO BEACON FROM THIS NETWORK YET" :
         !network->fresh ? "BEACONS STOPPED / LAST LEVEL HELD" :

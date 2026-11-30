@@ -66,8 +66,9 @@ static void bootPreview(const std::filesystem::path& dir, Canvas& canvas,
     still.render(canvas, fault, 0, true);
     ppm(dir / (name + "-fault.ppm"), pixels.data(), Width, Height);
 }
-// Vision draws what the trackers hold. The fixtures give the production trackers one slow
-// turn past a single lobe, and the raw frames are the production FFT of fixture I/Q.
+// Vision draws what the trackers hold. The fixtures give the production trackers three
+// quarters of a turn past one transmitter, and the raw frames are the production FFT of
+// fixture I/Q.
 static void visionPreview(const std::filesystem::path& dir, Canvas& c,
                           const std::array<uint16_t, Width * Height>& pixels) {
     namespace signal = warhog::signal;
@@ -83,15 +84,13 @@ static void visionPreview(const std::filesystem::path& dir, Canvas& c,
         ap.auth = warhog::Auth::Wpa2;
         return ap;
     };
-    // How far a heading is off the lobe, from 0 on it to 1 well clear. The lobe sits
-    // 20 degrees right of the heading the turn started from.
-    const auto offLobe = [](float yaw) {
-        const float off = (yaw - 20.f) / 35.f;
-        return std::min(1.f, off * off);
-    };
+    // How far a heading is off the transmitter, from 0 facing it to 1 with the operator's
+    // back to it. It lies 20 degrees right of the heading the plots are shot from.
+    const auto offLobe = [](float yaw) { return 0.5f - 0.5f * std::cos((yaw - 20.f) * 0.01745329252f); };
     const auto incline = [](int step) { return 24.f + 3.f * std::sin(step * 0.7f); };
-    constexpr int steps = 20;
-    const auto heading = [](int step) { return -80.f + step * 5.f; };
+    // A reading every five degrees, from behind the left shoulder round to the right.
+    constexpr int steps = 54;
+    const auto heading = [](int step) { return -170.f + step * 5.f; };
 
     SignalViews views;
     SignalViews::Bssid picked{};
@@ -171,14 +170,11 @@ static void visionPreview(const std::filesystem::path& dir, Canvas& c,
         views.render(c, snapshot, tracker.targets(now), true);
         save(name);
     };
-    for (int step = 0; step <= steps; ++step, now += 700) listen(heading(step), incline(step));
-    now -= 400;
+    for (int step = 0; step <= steps; ++step, now += 300) listen(heading(step), incline(step));
     shoot("vision-rad", {true, 1, 0.f, 24.f, now});
     shoot("vision-rad-no-pose", {});
-    // Six seconds on, the lock has aged and a weaker reading arrives from further right.
+    // Six seconds on with nothing heard: the bearing stands as it was last fitted, marked old.
     now += 6000;
-    listen(52.f, 24.f);
-    now += 300;
     shoot("vision-rad-old-lock", {true, 1, 30.f, 24.f, now});
     {
         // A faint network, turned to and faced: its lock plots at the rim of the fan, under
@@ -190,12 +186,11 @@ static void visionPreview(const std::filesystem::path& dir, Canvas& c,
         uint64_t at = 1000;
         far.observe(faint, at);
         if (!far.select(faint.bssid, at)) throw std::runtime_error("Vision preview could not pick its faint target");
-        for (int step = 0; step <= steps + 4; ++step, at += 700) {
+        for (int step = 0; step <= steps + 4; ++step, at += 300) {
             auto reading = faint;
             reading.rssi = int16_t(std::lround(-84.f - 12.f * offLobe(heading(step) + 20.f)));
             far.focus(reading, at, {true, 1, heading(step), incline(step), at});
         }
-        at += 700;
         far.focus(faint, at, {true, 1, 0.f, 24.f, at});
         at += 300;
         far.snapshot(at, {true, 1, 0.f, 24.f, at}, weak);
@@ -243,11 +238,11 @@ static void visionPreview(const std::filesystem::path& dir, Canvas& c,
         save(name);
     };
     shootRaw("vision-iq-waiting", {true, 1, 0.f, 24.f, now});
-    for (int step = 0; step <= steps; ++step, now += 400) {
+    for (int step = 0; step <= steps; ++step, now += 250) {
         const float yaw = heading(step);
         raw.ingest(burstAt(-24.0 - 28.0 * offLobe(yaw)), now, {true, 1, yaw, incline(step), now});
     }
-    now -= 300;
+    now -= 150;
     shootRaw("vision-iq-rad", {true, 1, 0.f, 24.f, now});
     iq_views.touchRaw(200, 220);
     iq_views.touchRaw(200, 220);
@@ -271,16 +266,16 @@ static void visionPreview(const std::filesystem::path& dir, Canvas& c,
     };
     now += 5000;
     shootBoth("vision-both-waiting", {true, 1, 0.f, 24.f, now});
-    for (int step = 0; step <= steps; ++step, now += 400) {
+    for (int step = 0; step <= steps; ++step, now += 200) {
         const float yaw = heading(step);
-        // Four beacons to a step, a tenth of a second apart, as a network sends them.
-        for (uint64_t beat = 0; beat < 4; ++beat) {
-            const uint64_t at = now - 300 + beat * 100;
+        // Two beacons to a step, a tenth of a second apart, as a network sends them.
+        for (uint64_t beat = 0; beat < 2; ++beat) {
+            const uint64_t at = now - 100 + beat * 100;
             beacons.ingest(int(std::lround(-48.f - 26.f * offLobe(yaw))), at, {true, 1, yaw, incline(step), at});
         }
         power.ingest(burstAt(-30.0 - 26.0 * offLobe(yaw + 50.f)), now, {true, 1, yaw, incline(step), now});
     }
-    now -= 300;
+    now -= 100;
     shootBoth("vision-both-rad", {true, 1, 0.f, 24.f, now});
     // The mode sheet over the instrument image's plot: the survey is a restart away and
     // the trace a tap.

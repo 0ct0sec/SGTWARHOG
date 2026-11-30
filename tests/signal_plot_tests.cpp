@@ -1,6 +1,7 @@
 #include "warhog/signal_plot.hpp"
 
 #include <cassert>
+#include <cmath>
 #include <limits>
 
 using namespace warhog;
@@ -43,6 +44,13 @@ void sweep(Tracker& t) {
     dwell(t, 400, 68, -41);
     dwell(t, 500, 92, -65);
     dwell(t, 600, 120, -66);
+}
+// The level a turned unit reads of a network that lies toward one heading.
+int toward(float heading, float yaw, int mean = -55, int swing = 16) {
+    return static_cast<int>(std::lround(mean + swing * 0.5f * std::cos((yaw - heading) * 0.01745329252f)));
+}
+bool nearTurn(float deg, float wanted, float within) {
+    return std::abs(std::remainder(deg - wanted, 360.0f)) <= within;
 }
 } // namespace
 
@@ -140,52 +148,97 @@ int main() {
     early.observe(ap(230, -60), 1000);
     assert(!listed(early, 230, 500000) && early.targets(500000).count == MaxTargets);
 
+    // Six readings across a third of a turn are enough to fit and too few to show a
+    // bearing: that takes 210 degrees of arc. The strongest reading decides nothing.
     Tracker t;
-    sweep(t); // Second potential lobe is within 1 dB of the peak.
+    sweep(t);
     auto snapshot = t.snapshot(600, pose(600));
     assert(snapshot.sampleCount == 6 && snapshot.occupiedSectors == 5 && snapshot.coverageDeg == 120);
-    assert(!snapshot.locked && snapshot.bestSector == -1);
-    // Losing the competing sample in silence cannot promote a new lock.
-    Tracker aging;
-    heardAndPicked(aging, 1);
-    dwell(aging, 100, 68, -41);
-    dwell(aging, 1000, 0, -40);
-    dwell(aging, 1100, 7, -42);
-    dwell(aging, 1200, 35, -46);
-    dwell(aging, 1300, 65, -55);
-    dwell(aging, 1400, 95, -65);
-    dwell(aging, 1500, 120, -66);
-    assert(!aging.snapshot(30500, pose(30500)).locked);
-    dwell(aging, 30501, 8, -41);
-    snapshot = aging.snapshot(30501, pose(30501, -90));
-    assert(snapshot.locked && snapshot.bestSector == 0 && snapshot.pose.yawDeg == 270);
-    assert(snapshot.sectors[0].peakDb == -40 && snapshot.sectors[0].ageMs == 29501);
-    // A plot holds through a pose up to a second old and no older.
-    assert(aging.snapshot(30999, pose(29999)).poseFresh && aging.snapshot(30999, pose(29999)).locked);
-    assert(!aging.snapshot(30999, pose(29998)).poseFresh && !aging.snapshot(30999, pose(29998)).sampleCount);
-    assert(!aging.snapshot(31000, pose(31000, 0, 2)).sampleCount);
-    assert(!aging.snapshot(31001, pose(31001)).locked); // An expired core cannot silently move to a weaker peak.
-    assert(!aging.snapshot(32000, pose(32000)).locked); // Earliest supporting sectors expired.
-
+    assert(snapshot.bearing.valid && snapshot.bearing.bins == 6 && snapshot.bearing.arcDeg == 120);
+    assert(!snapshot.locked && !snapshot.bearing.locked && snapshot.sectors[0].peakDb == -40);
+    // Under a quarter turn there is no fit at all.
     Tracker narrow;
     heardAndPicked(narrow, 1);
     dwell(narrow, 10, 29.8f, -40);
     dwell(narrow, 20, 29.9f, -42);
-    dwell(narrow, 30, 31, -48);
+    dwell(narrow, 30, 35, -48);
     dwell(narrow, 40, 60.1f, -55);
-    dwell(narrow, 50, 89.9f, -58);
+    dwell(narrow, 50, 80, -58);
     dwell(narrow, 60, 90.1f, -62);
     snapshot = narrow.snapshot(60, pose(60));
     assert(!snapshot.locked && snapshot.coverageDeg == 60 && snapshot.occupiedSectors == 4);
-    // A single anomalously strong sample cannot lock the lobe.
-    dwell(narrow, 70, 150, -22);
-    assert(!narrow.snapshot(70, pose(70)).locked);
-    dwell(narrow, 70, 150, -22);
-    assert(narrow.snapshot(70, pose(70)).sampleCount == 7);
-    dwell(narrow, 80, 151, -24);
-    assert(narrow.snapshot(80, pose(80)).bestSector == 5);
-    dwell(narrow, 90, 331, -25);
-    assert(!narrow.snapshot(90, pose(90)).locked); // Within 3 dB in the opposite sector.
+    assert(!snapshot.bearing.valid && snapshot.bearing.bins == 5 && snapshot.bearing.arcDeg == 60);
+
+    // A whole turn past a network that lies toward 40 degrees, a reading every ten. The
+    // bearing is fitted to all of them and stands at the level the fit expects there.
+    Tracker round;
+    heardAndPicked(round, 1);
+    for (unsigned i = 0; i < 36; ++i) dwell(round, 1000 + i * 400, float(i * 10), toward(40, float(i * 10)));
+    constexpr uint64_t turned = 1000 + 35 * 400;
+    snapshot = round.snapshot(turned, pose(turned, -90));
+    assert(snapshot.locked && snapshot.bearing.locked && snapshot.pose.yawDeg == 270);
+    assert(nearTurn(snapshot.bearing.deg, 40, 1) && snapshot.bearing.bins == 36 && snapshot.bearing.arcDeg == 350);
+    assert(std::abs(snapshot.bearing.peakDb() + 47) < 0.5f && snapshot.bearing.inclineDeg == 10);
+    assert(snapshot.bearingAgeMs == 0 && snapshot.sampleCount == 36 && snapshot.occupiedSectors == 12);
+    // The lock was given at the 210th degree of the turn and not before.
+    Tracker partial;
+    heardAndPicked(partial, 1);
+    for (unsigned i = 0; i <= 20; ++i) dwell(partial, 1000 + i * 400, float(i * 10), toward(40, float(i * 10)));
+    assert(!partial.snapshot(9000, pose(9000)).locked && partial.snapshot(9000, pose(9000)).bearing.arcDeg == 200);
+    dwell(partial, 9400, 210, toward(40, 210));
+    assert(partial.snapshot(9400, pose(9400)).locked && partial.snapshot(9400, pose(9400)).bearing.arcDeg == 210);
+    // A plot holds through a pose up to a second old and no older.
+    assert(round.snapshot(turned + 999, pose(turned - 1)).poseFresh && round.snapshot(turned + 999, pose(turned - 1)).locked);
+    snapshot = round.snapshot(turned + 999, pose(turned - 2));
+    assert(!snapshot.poseFresh && !snapshot.sampleCount && !snapshot.locked && !snapshot.bearing.valid);
+    // Another IMU reference cannot read this one's sweep back.
+    snapshot = round.snapshot(turned + 1000, pose(turned + 1000, 0, 2));
+    assert(!snapshot.sampleCount && !snapshot.locked && !snapshot.bearing.bins);
+    // In silence the bearing ages, and time alone takes the lock away: a heading read
+    // thirty seconds ago is gone, and with fifteen of them gone too little arc is left.
+    snapshot = round.snapshot(36599, pose(36599));
+    assert(snapshot.locked && snapshot.bearingAgeMs == 36599 - turned && snapshot.bearing.arcDeg == 210);
+    assert(nearTurn(snapshot.bearing.deg, 40, 2));
+    snapshot = round.snapshot(36600, pose(36600));
+    assert(!snapshot.locked && snapshot.bearing.valid && snapshot.bearing.arcDeg == 200 && snapshot.bearing.bins == 21);
+    assert(!round.snapshot(45400, pose(45400)).bearing.bins && !round.snapshot(45400, pose(45400)).sampleCount);
+    // Starting the sweep again starts the fit again.
+    Tracker cleared;
+    heardAndPicked(cleared, 1);
+    for (unsigned i = 0; i < 36; ++i) dwell(cleared, 1000 + i * 400, float(i * 10), toward(40, float(i * 10)));
+    cleared.resetDirection();
+    assert(!cleared.snapshot(turned, pose(turned)).bearing.bins);
+    dwell(cleared, turned + 1, 90, -50);
+    assert(cleared.snapshot(turned + 1, pose(turned + 1)).bearing.bins == 1);
+
+    // A beacon that was due and not heard bears on the fit of a faint network, as a
+    // reading at the level where beacons stop decoding, and enters nothing else.
+    {
+        static DirectionSweep faint, plain;
+        static DirectionPlot leaning, straight;
+        for (unsigned i = 0; i < 72; ++i) {
+            const float yaw = float(i * 5);
+            const uint64_t ms = 1000 + i * 100;
+            const Pose at{true, 1, yaw, 20, ms};
+            if (yaw >= 250 && yaw <= 330) {
+                faint.miss(ms, at);
+                faint.miss(ms, at);
+                faint.miss(ms, at);
+                // One that cannot be placed is not counted: no pose, or one too old for it.
+                plain.miss(ms, {});
+                plain.miss(ms, {true, 1, yaw, 20, ms - PoseFreshMs - 1});
+            }
+            const auto dbm = static_cast<int8_t>(toward(137, yaw, -88, 6));
+            faint.observe(dbm, ms, at);
+            plain.observe(dbm, ms, at);
+        }
+        faint.project(8100, {true, 1, 0, 0, 8100}, leaning);
+        plain.project(8100, {true, 1, 0, 0, 8100}, straight);
+        assert(straight.locked && nearTurn(straight.bearing.deg, 137, 2));
+        assert(leaning.locked && nearTurn(leaning.bearing.deg, 125, 3) && leaning.bearing.swingDb > straight.bearing.swingDb + 2);
+        assert(leaning.sampleCount == straight.sampleCount && leaning.cellCount == straight.cellCount);
+        assert(leaning.cellCount == 72 && leaning.cells[50].peakDb == straight.cells[50].peakDb);
+    }
 
     // Focus retains scalar RSSI when the angle is missing, stale, non-finite,
     // or from an unusable reference. Full sweeps never cast directional votes.
@@ -198,6 +251,7 @@ int main() {
     carrier.observe(ap(1, -38), 204);
     snapshot = carrier.snapshot(205, pose(205));
     assert(snapshot.sampleCount == 0 && snapshot.trendCount == 6 && snapshot.target.rssi == -38);
+    assert(!snapshot.bearing.bins); // Nor does a reading without an angle bear on the bearing.
     dwell(carrier, 205, -30, -36);
     assert(carrier.snapshot(205, pose(205)).sectors[11].yawDeg == 330);
     carrier.focus(ap(1, -50), 206, pose(206, 5, 2));

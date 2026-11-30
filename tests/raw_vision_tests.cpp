@@ -143,24 +143,26 @@ int main() {
     faint.acDbfs = std::numeric_limits<float>::quiet_NaN();
     assert(!raw.ingest(faint, 34500, pose(34500)) && !raw.snapshot(34500, {}).hasBurst);
 
+    // A turn past an emitter that is loud within sixty degrees of heading zero. The
+    // bearing is fitted to every burst of the turn, as the other sweeps fit theirs.
     raw.reset(2412, 20);
-    for (unsigned i = 0; i < 6; ++i) {
-        constexpr float headings[] = {0, 5, 35, 65, 95, 120};
-        const uint64_t ms = 40000 + i * 500;
-        raw.ingest(i < 2 ? loud : weak, ms, pose(ms, headings[i]));
+    for (unsigned i = 0; i < 36; ++i) {
+        const uint64_t ms = 40000 + i * 400;
+        raw.ingest(i <= 6 || i >= 30 ? loud : weak, ms, pose(ms, float(i * 10)));
     }
-    s = raw.snapshot(42500, pose(42500));
-    assert(s.locked && s.bestSector == 0 && s.sampleCount == 6 && s.coverageDeg == 120);
-    assert(s.sectors[0].peakDb == -6 && !raw.snapshot(74000, pose(74000)).locked);
+    s = raw.snapshot(54000, pose(54000));
+    assert(s.locked && s.bearing.locked && s.sampleCount == 36 && s.coverageDeg == 350);
+    assert(std::abs(std::remainder(s.bearing.deg, 360.0f)) < 1 && s.bearing.swingDb > 15);
+    assert(s.sectors[0].peakDb == -6 && !raw.snapshot(80000, pose(80000)).locked);
     // A matched burst remains scalar only when the caller has no bracketed pose.
-    raw.ingest(loud, 75000, {});
-    assert(raw.snapshot(75000, pose(75000)).fresh && !raw.snapshot(75000, pose(75000)).sampleCount);
+    raw.ingest(loud, 85000, {});
+    assert(raw.snapshot(85000, pose(85000)).fresh && !raw.snapshot(85000, pose(85000)).sampleCount);
 
     // Under hardware AGC the gain moves with every frame that arrives. A field opened with
     // a run of eight takes a new gain as its own only after eight clean bursts running at
     // it. Seven are set aside, and the field and the history stand.
     raw.reset(2412, 20, 8);
-    uint64_t at = 80000;
+    uint64_t at = 90000;
     assert(raw.ingest(weak, at, pose(at)));
     for (unsigned i = 1; i <= 7; ++i) {
         at += 100;

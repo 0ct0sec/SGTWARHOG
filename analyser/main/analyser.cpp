@@ -441,7 +441,7 @@ extern "C" void app_main() {
                          double(bursts) * count / settings.rateMHz,
                          unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
                          unsigned(uxTaskGetStackHighWaterMark(nullptr)));
-                if (rawMode && raw.displayed.hasBurst)
+                if (rawMode && raw.displayed.hasBurst) {
                     // The reference number counts yaw zeros. It should stand still through a sweep.
                     ESP_LOGI("spectrum", "Vision IQ center=%d MHz AC=%.1f dBFS gain=%u pose=%d reference=%u"
                              " samples=%u sectors=%u cells=%u gain_odd=%u gain_restarts=%u gain_referred=%u"
@@ -452,18 +452,31 @@ extern "C" void app_main() {
                              raw.displayed.gainRestarts, raw.displayed.gainReferred,
                              raw.agc() ? raw.gainTop : 0u,
                              poseSampler.stackFree());
+                    // The bearing fitted to the raw sweep, as of the page's last frame.
+                    const auto& fit = raw.displayed.bearing;
+                    ESP_LOGI("spectrum", "Vision IQ bearing fit=%d lock=%d deg=%d spread=%d arc=%u bins=%u"
+                             " swing=%.1f dB mean=%.1f dBFS",
+                             int(fit.valid), int(raw.displayed.locked), int(fit.deg + 0.5f), int(fit.sigmaDeg + 0.5f),
+                             unsigned(fit.arcDeg), unsigned(fit.bins), double(fit.swingDb), double(fit.meanDb));
+                }
                 c5_heard_t heard;
                 c5_receiver_heard(&heard);
                 ESP_LOGI("spectrum", "Heard frames=%u %s=%u rssi=%d..%d dBm", unsigned(heard.frames),
                          listening ? "network_beacons" : "beacons", unsigned(heard.matches),
                          heard.matches ? int(heard.weakest) : 0, heard.matches ? int(heard.strongest) : 0);
-                if (listening)
+                if (listening) {
                     // What the page made of those beacons, as of its last frame.
+                    const auto& fit = raw.network.bearing;
                     ESP_LOGI("spectrum", "Vision network ch=%u heard=%d level=%d dBm per_s=%u dropped=%u"
                              " samples=%u sectors=%u cells=%u lock=%d",
                              unsigned(raw.network.network.channel), int(raw.network.heard), raw.network.levelDbm,
                              raw.network.perSecond, unsigned(heard.dropped), raw.network.sampleCount,
                              raw.network.occupiedSectors, raw.network.cellCount, int(raw.network.locked));
+                    ESP_LOGI("spectrum", "Vision network bearing fit=%d lock=%d deg=%d spread=%d arc=%u bins=%u"
+                             " swing=%.1f dB mean=%.1f dBm",
+                             int(fit.valid), int(raw.network.locked), int(fit.deg + 0.5f), int(fit.sigmaDeg + 0.5f),
+                             unsigned(fit.arcDeg), unsigned(fit.bins), double(fit.swingDb), double(fit.meanDb));
+                }
                 observedFrom = now;
                 bursts = misses = 0;
             }

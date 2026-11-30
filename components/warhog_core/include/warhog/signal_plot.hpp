@@ -1,5 +1,6 @@
 #pragma once
 
+#include "warhog/bearing_fit.hpp"
 #include "warhog/core.hpp"
 
 namespace warhog::signal {
@@ -55,9 +56,15 @@ constexpr unsigned MaxFieldCells = FieldYawBins * FieldInclineBins;
 static_assert(sizeof(FieldCell) == 8);
 
 struct DirectionPlot : SweepStats {
-    bool poseFresh = false, locked = false;
+    bool poseFresh = false;
+    // The sweep has a bearing: the fit of every reading is steady enough to show. It is
+    // bearing.locked, kept beside the pose for the pages that read it.
+    bool locked = false;
     Pose pose{};
-    int bestSector = -1;
+    // The fit of the sweep's readings, locked or not, as of the snapshot.
+    Bearing bearing{};
+    // Since the reading that last bore on the fit. A lock that no reading has renewed is old.
+    uint32_t bearingAgeMs = 0;
     std::array<FieldCell, MaxFieldCells> cells{};
     unsigned cellCount = 0;
 };
@@ -77,9 +84,14 @@ struct Snapshot : DirectionPlot {
 class DirectionSweep {
 public:
     void reset();
-    // Every reading enters the field. The sector statistics and the lock take readings
-    // at least minSpacingMs apart, so their 30-second ring spans the whole window.
+    // Every reading enters the field and the fit that gives the bearing. The sector
+    // statistics take readings at least minSpacingMs apart, so their 30-second ring spans
+    // the whole window.
     void observe(int8_t levelDb, uint64_t ms, const Pose& pose, uint32_t minSpacingMs = 0);
+    // A beacon was due at ms and was not heard. It bears on the fit as a reading at the
+    // level where beacons stop decoding, for a network heard near that level, and enters
+    // nothing else. A pose that would not place a reading places no miss either.
+    void miss(uint64_t ms, const Pose& pose);
     void project(uint64_t nowMs, const Pose& live, DirectionPlot& out) const;
 private:
     struct Sample {
@@ -100,10 +112,11 @@ private:
     mutable std::array<float, SampleCapacity> headings_{}; // Scratch for the arc. The caller serializes access.
     unsigned sampleSize_ = 0, nextSample_ = 0;
     uint32_t epoch_ = 0;
-    int qualifiedSector_ = -1;
-    uint64_t qualifiedPeakMs_ = 0, lastFieldMs_ = 0;
+    uint64_t lastFieldMs_ = 0;
     bool fieldUsed_ = false;
-    int summarizeSweep(uint64_t nowMs, SweepStats& out) const;
+    BearingFit fit_;
+    bool usesEpoch(const Pose& pose);
+    void summarizeSweep(uint64_t nowMs, SweepStats& out) const;
     void notePatch(int8_t levelDb, uint64_t ms, float yaw, float pitch);
     void projectField(uint64_t nowMs, DirectionPlot& out) const;
 };

@@ -1,5 +1,6 @@
 #include "warhog/beacon_vision.hpp"
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 
 using namespace warhog;
@@ -100,19 +101,20 @@ int main() {
     // The same clock value is a new beacon after a reset.
     assert(beacons.ingest(-61, 7000, pose(7000)));
 
-    // A turn past the network locks on the sector it was strongest in, by the rules the
-    // other sweeps use.
+    // A turn past the network gives its bearing, fitted to every beacon of the turn as
+    // the other sweeps fit theirs. Here it lies toward 300 degrees.
     beacons.reset();
-    for (unsigned i = 0; i < 6; ++i) {
-        constexpr float headings[] = {0, 5, 35, 65, 95, 120};
-        const uint64_t ms = 40000 + i * 500;
-        assert(beacons.ingest(i < 2 ? -48 : -66, ms, pose(ms, headings[i])));
+    for (unsigned i = 0; i < 36; ++i) {
+        const uint64_t ms = 40000 + i * 400;
+        const float yaw = float(i * 10);
+        assert(beacons.ingest(int(std::lround(-66 + 9 * std::cos((yaw - 300) * 0.01745329252f))), ms, pose(ms, yaw)));
     }
-    beacons.snapshot(42500, pose(42500), s);
-    assert(s.locked && s.bestSector == 0 && s.sampleCount == 6 && s.coverageDeg == 120);
-    assert(s.sectors[0].peakDb == -48);
-    beacons.snapshot(74000, pose(74000), s);
-    assert(!s.locked && s.cellCount == 6); // The field outlives the 30-second ring.
+    beacons.snapshot(54000, pose(54000), s);
+    assert(s.locked && s.bearing.locked && s.sampleCount == 36 && s.coverageDeg == 350);
+    assert(std::abs(std::remainder(s.bearing.deg - 300, 360.0f)) < 1 && std::abs(s.bearing.peakDb() + 57) < 0.5f);
+    assert(s.sectors[10].peakDb == -57 && s.bearingAgeMs == 0);
+    beacons.snapshot(80000, pose(80000), s);
+    assert(!s.locked && s.cellCount == 36); // The field outlives the fit and the 30-second ring.
     // A new IMU reference cannot be compared with the old one.
     beacons.resetDirection();
     beacons.snapshot(74000, pose(74000), s);

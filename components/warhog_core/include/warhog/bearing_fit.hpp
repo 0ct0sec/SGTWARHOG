@@ -1,0 +1,97 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+
+namespace warhog::signal {
+
+// Where a sweep says its signal comes from, and how far to trust that.
+struct Bearing {
+    bool valid = false;   // Enough of the circle was read to fit at all.
+    bool locked = false;  // The fit is steady enough to show as a bearing.
+    float deg = 0;        // Heading at which the fitted level is highest, [0, 360).
+    float sigmaDeg = 180; // One-sigma spread of that heading.
+    float meanDb = -127;  // The level round the whole circle.
+    float swingDb = 0;    // Top of the fitted curve over its bottom.
+    float inclineDeg = 0; // Incline of the readings nearest the bearing.
+    uint8_t bins = 0;     // Five-degree headings that hold a reading.
+    uint16_t arcDeg = 0;  // Heading covered, less the widest gap.
+    // The level the fit expects with the unit turned to the bearing.
+    float peakDb() const { return meanDb + swingDb * 0.5f; }
+};
+
+// The bearing of one sweep, from every reading of it. Caller serializes access.
+//
+// One mean level is kept for each five degrees of heading. The level round the circle is
+// fitted with its first harmonic, mean + a cos(heading) + b sin(heading), and the bearing
+// is the heading at which that curve is highest. A peak hold lets the one strongest reading
+// decide, and fading puts that reading almost anywhere on the side that faces the
+// transmitter. The fit takes the whole shape: the fall toward the operator's own shadow
+// says as much as the rise toward the transmitter.
+//
+// Each thirty-degree sector is then left out in turn and the bearing found again. The
+// spread of those answers is what one missing or misleading sector could do to it. A
+// floor is added for what no sweep can show: the lean of the unit's own pattern, and
+// power that arrives by reflection from somewhere else.
+//
+// tools/vision_model/bearing.py is this class in Python, where its numbers were chosen
+// on simulated sweeps before it was built here. tests/bearing_fit_vectors.inc holds the
+// two to each other.
+class BearingFit {
+public:
+    static constexpr unsigned BinDeg = 5, Bins = 360 / BinDeg, SectorBins = 6, Sectors = Bins / SectorBins;
+    // A heading read again after VisitMs starts a new mean. A bin counts in full for
+    // FullMs after it was last read, then fades, and is gone at GoneMs.
+    static constexpr int32_t VisitMs = 10000, FullMs = 15000, GoneMs = 30000;
+    // Readings at one heading share its fading, so a bin's weight stops growing here.
+    static constexpr unsigned Saturate = 2;
+    // A reading this far under its bin's mean, or a bin this many spreads under the curve,
+    // counts as that far under and no further: a glitch, or a deep fade.
+    static constexpr float ReadingClipDb = 8.0f, BinClipSpreads = 2.5f;
+    // A beacon that was due and not heard counts as a reading at MissedDbm, while the mean
+    // of what was heard stands within MissedWithinDb of it. A strong network loses a
+    // beacon to a collision, not to its level.
+    static constexpr float MissedDbm = -95.0f, MissedWithinDb = 14.0f;
+    // What no sweep can show, added to the fit's own spread. On the model's sweeps in
+    // sight of the transmitter, two locks in three lay within ten degrees.
+    static constexpr float FloorDeg = 10.0f;
+    static constexpr unsigned FitBins = 6, FitArcDeg = 90;
+    // A lock needs this arc, these bins, this swing and this spread. Once given it is kept
+    // until the spread passes HoldSigmaDeg. The two limits leave the sectors about 14 and
+    // 19 degrees of the spread over its floor.
+    static constexpr unsigned LockArcDeg = 210, LockBins = 12;
+    static constexpr float LockSwingDb = 2.0f, LockSigmaDeg = 17.0f, HoldSigmaDeg = 21.5f;
+
+    void reset();
+    // A reading at this heading. Only a reading gives a lock.
+    void observe(float levelDb, uint64_t ms, float yawDeg, float inclineDeg);
+    // A beacon was due at this heading and was not heard.
+    void miss(uint64_t ms, float yawDeg);
+    // The fit as a page shows it. Time alone can take a lock away and cannot give one.
+    Bearing report(uint64_t nowMs) const;
+    // The fit alone. held says a lock stands, which lets it stand a little longer.
+    Bearing fit(uint64_t nowMs, bool held) const;
+
+private:
+    struct Bin {
+        float total = 0;  // Sum of the levels of this visit.
+        uint32_t ms = 0;  // When it was last read or missed: the low 32 bits of the clock.
+        uint8_t count = 0, missed = 0;
+        int8_t incline = 0;
+    };
+    // The normal equations of one sector: the six distinct terms of the 3x3 matrix, and the right side.
+    struct Sums {
+        float m[6], v[3];
+    };
+    std::array<Bin, Bins> bins_{};
+    bool held_ = false;
+    // Scratch for the fit, kept off the stacks of the tasks that ask for it.
+    mutable std::array<float, Bins> values_{}, weights_{};
+    mutable std::array<Sums, Sectors> sectors_{};
+
+    Bin& visit(uint64_t ms, float yawDeg);
+    void sum() const;
+    bool solve(int without, float beta[3]) const;
+};
+
+} // namespace warhog::signal

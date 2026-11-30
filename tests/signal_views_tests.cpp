@@ -40,6 +40,24 @@ signal::TargetList targets() {
     return list;
 }
 
+// A sweep with a bearing: the heading and incline its fit gives, the level the fit expects
+// there, how long since a reading bore on it and how far to either side it may be out.
+void lockAt(signal::DirectionPlot& plot, float yaw, int db, float incline = 0, uint32_t ageMs = 0, float sigma = 0) {
+    plot.locked = plot.bearing.valid = plot.bearing.locked = true;
+    plot.bearing.deg = yaw;
+    plot.bearing.inclineDeg = incline;
+    plot.bearing.sigmaDeg = sigma;
+    plot.bearing.meanDb = float(db);
+    plot.bearing.swingDb = 0;
+    plot.bearingAgeMs = ageMs;
+}
+// On the strongest reading of one sector, where the checks of the marks expect it.
+void lockOn(signal::DirectionPlot& plot, unsigned sector) {
+    const auto& at = plot.sectors[sector];
+    lockAt(plot, at.yawDeg, at.peakDb, at.pitchDeg, at.ageMs);
+}
+void unlock(signal::DirectionPlot& plot) { plot.locked = plot.bearing.locked = false; }
+
 void check(bool daylight) {
     SignalViews views;
     SignalViews::Bssid requested{};
@@ -158,13 +176,15 @@ void check(bool daylight) {
     s.pose.pitchDeg = 90;
     views.render(c, s, list);
     assert(equalArea(a, beforeTilt, 8, 51, 304, 125)); // RAD is a plan view, and so is its panel
-    s.locked = true; s.bestSector = 1;
+    lockOn(s, 1);
     views.render(c, s, list);
     assert(!equalArea(a, beforeTilt, 96, 98, 16, 17));
     s.sectors[1].yawDeg = -70;
+    lockOn(s, 1);
     views.render(c, s, list);
     assert(!equalArea(a, emptyRad, 44, 134, 18, 18));
     s.sectors[1].yawDeg = -70.1f;
+    lockOn(s, 1);
     views.render(c, s, list);
     assert(equalArea(a, emptyRad, 44, 134, 18, 18));
     views.touch(105, 220, requested);
@@ -346,12 +366,12 @@ void fanPalette(bool daylight, bool raw) {
     plot.sectors[0].yawDeg = 6; render();
     assert(c.readPixel(beforeTag, 55) == p.accent);
     plot.sectors[0].yawDeg = 0; render();
-    plot.bestSector = 0; plot.locked = true; render();
+    lockOn(plot, 0); render();
     assert(c.readPixel(192, 55) == p.accent);  // inverse label
     assert(c.readPixel(100, 101) == p.accent); // qualified square
     assert(c.readPixel(103, 104) == p.text);
     assert(!equalArea(frame, still, 80, 78, 33, 15)); // leader joins label to measured orientation
-    plot.bestSector = -1; plot.locked = false;
+    unlock(plot);
     plot.sectors[0].ageMs = (raw ? signal::RawFreshMs : signal::SignalFreshMs) + 1;
     render();
     assert(c.readPixel(103, 104) == p.muted); // retained observation shrinks to one pixel
@@ -366,7 +386,7 @@ void fanPalette(bool daylight, bool raw) {
         const auto kept = plot.sectors[0];
         const auto aged = uint32_t((raw ? signal::RawFreshMs : signal::SignalFreshMs) + 1);
         plot.sectors[0] = {3, raw ? -80 : -85, 0, 0, aged};
-        plot.bestSector = 0; plot.locked = true;
+        lockOn(plot, 0);
         render();
         const auto tagWhole = [&] {
             for (int y = 55; y < 65; ++y) for (int x = 100; x < 195; ++x)
@@ -381,6 +401,7 @@ void fanPalette(bool daylight, bool raw) {
         // At the floor of the scale the lock stands on the rim itself, and the upper arm of
         // its cross reaches the title row. The tag is drawn over it, not the arm over the tag.
         plot.sectors[0].peakDb = raw ? -90 : -95;
+        lockOn(plot, 0);
         render();
         lockY = 68;
         assert(tagWhole());
@@ -391,7 +412,7 @@ void fanPalette(bool daylight, bool raw) {
             for (int x = 12; x < 195; ++x) assert(c.readPixel(x, y) != p.onAccent);
         }
         plot.sectors[0] = kept;
-        plot.bestSector = -1; plot.locked = false;
+        unlock(plot);
         render();
     }
 
@@ -422,26 +443,26 @@ void fanPalette(bool daylight, bool raw) {
     render();
     assert(frame == live); // entire tag, leader and marker equal that actual weaker sample
 
+    // A bearing is renewed by every reading that bears on it, so one that is old has had
+    // none. Its mark is muted, the tag is its own and says so, and a return drawn beside
+    // it keeps its own mark and takes no tag.
     sector = olderPeak;
-    plot.bestSector = 0; plot.locked = true;
-    render();
-    assert(equalArea(frame, live, 56, 55, 139, 10)); // live leader keeps the latest level and yaw
-    assert(c.readPixel(118, liveY) == p.accent);
-    assert(c.readPixel(100, 101) == p.muted && c.readPixel(103, 104) == p.muted); // original lock
-    // The aged lock is named under the scope's title, in the corner the fan leaves clear.
-    assert(!equalArea(frame, live, 13, 67, 48, 8) && c.readPixel(13, 68) == p.secondary);
-    assert(c.readPixel(14, 67) == p.secondary && c.readPixel(14, 73) == p.secondary); // four rows under the title
-    assert(c.readPixel(14, 66) == p.background && c.readPixel(14, 74) == p.background);
-    assert(equalArea(frame, live, 147, 56, 48, 8));
-    sector.latestAgeMs = sector.ageMs + 20;
+    lockOn(plot, 0);
     render();
     const Frame held = frame;
-    assert(!equalArea(held, live, 56, 55, 139, 10)); // OLD tag on qualified peak only
-    assert(equalArea(held, live, 13, 67, 48, 8));    // and its own tag says so, with no note
+    assert(!equalArea(held, live, 56, 55, 139, 10)); // the tag reads the bearing now, marked old
+    assert(c.readPixel(118, liveY) == p.accent);     // the return's mark
+    assert(c.readPixel(100, 101) == p.muted && c.readPixel(103, 104) == p.muted); // the lock
+    assert(equalArea(held, live, 13, 67, 48, 8));    // and nothing is lettered under the title
     sector.latestAgeMs = UINT32_MAX;
     render();
-    assert(frame == held); // a stale or absent later return cannot create a live contact
-    plot.bestSector = -1; plot.locked = false;
+    assert(equalArea(frame, held, 56, 55, 139, 10)); // the same tag with no live return at all
+    // Renewed, the lock is drawn in the accent and its tag is a cell shorter by the word.
+    lockAt(plot, 0, olderPeak.peakDb);
+    render();
+    assert(c.readPixel(100, 101) == p.accent && c.readPixel(103, 104) == p.text);
+    assert(!equalArea(frame, held, 56, 55, 139, 10));
+    unlock(plot);
     sector = olderPeak;
     sector.ageMs = 240;
     render();
@@ -670,11 +691,11 @@ void unknownSweep(bool daylight) {
     }
     assert(!equalArea(counted, unknown, 12, 166, 48, 8));  // READS
     assert(!equalArea(counted, unknown, 213, 148, 92, 22)); // SECTORS and ARC
-    s.sampleCount = 7; s.occupiedSectors = 3; s.coverageDeg = 90;
+    s.sampleCount = 7; s.occupiedSectors = 3; s.coverageDeg = s.bearing.arcDeg = 90;
     views.render(c, s, list); // totals left over from an earlier pose are not shown either
     assert(equalArea(unknown, frame, 12, 166, 180, 8) && equalArea(unknown, frame, 213, 148, 92, 22));
 
-    s.sampleCount = s.occupiedSectors = s.coverageDeg = 0;
+    s.sampleCount = s.occupiedSectors = s.coverageDeg = s.bearing.arcDeg = 0;
     s.poseFresh = true;
     views.touch(200, 220, chosen); // THRU
     views.render(c, s, list);
@@ -853,12 +874,12 @@ void bothReadings(bool daylight) {
     net.levelDbm = -52; net.perSecond = 10;
     net.cellCount = 1;
     net.cells[0] = {0, 200, -45, 1, 0};
-    net.sampleCount = 1; net.occupiedSectors = 3; net.coverageDeg = 80;
+    net.sampleCount = 1; net.occupiedSectors = 3; net.coverageDeg = net.bearing.arcDeg = 80;
     raw.hasBurst = raw.fresh = true;
     raw.acDbfs = -60; raw.gainIndex = 41;
     raw.cellCount = 1;
     raw.cells[0] = {450, 200, -30, 1, 0};
-    raw.sampleCount = 1; raw.occupiedSectors = 5; raw.coverageDeg = 140;
+    raw.sampleCount = 1; raw.occupiedSectors = 5; raw.coverageDeg = raw.bearing.arcDeg = 140;
     views.renderRaw(c, raw, nullptr, &net);
     const Frame network = frame;
     assert(c.readPixel(100, 101) != p.background && c.readPixel(144, 121) == p.background);
@@ -872,10 +893,10 @@ void bothReadings(bool daylight) {
     assert(equalArea(network, power, 213, 56, 92, 37) && equalArea(network, power, 213, 102, 92, 37));
     // The sweep totals under the readings are those of the reading that is plotted.
     assert(!equalArea(network, power, 213, 148, 92, 24));
-    raw.occupiedSectors = 3; raw.coverageDeg = 80;
+    raw.occupiedSectors = 3; raw.coverageDeg = raw.bearing.arcDeg = 80;
     views.renderRaw(c, raw, nullptr, &net);
     assert(equalArea(network, frame, 213, 148, 92, 24));
-    raw.occupiedSectors = 5; raw.coverageDeg = 140;
+    raw.occupiedSectors = 5; raw.coverageDeg = raw.bearing.arcDeg = 140;
     views.touchRaw(250, 30);
 
     // A network that has gone quiet keeps its last level, in muted ink and marked old.
@@ -904,7 +925,7 @@ void bothReadings(bool daylight) {
     // The reading that is not plotted keeps its lock on the plot: an open box in secondary
     // ink on the page color, with that reading's tag beside it.
     raw.sectors[1] = {4, -30, 45.f, 20.f, 150};
-    raw.locked = true; raw.bestSector = 1;
+    lockOn(raw, 1);
     views.renderRaw(c, raw, nullptr, &net);
     const Frame boxed = frame;
     assert(c.readPixel(140, 117) == p.secondary && c.readPixel(146, 123) == p.secondary);
@@ -913,7 +934,7 @@ void bothReadings(bool daylight) {
     assert(equalArea(network, boxed, 8, 180, 304, 8));    // one lock on the plot needs no key
     // With the plotted reading locked as well, the caption says which mark is whose.
     net.sectors[0] = {4, -45, 0.f, 20.f, 150};
-    net.locked = true; net.bestSector = 0;
+    lockOn(net, 0);
     views.renderRaw(c, raw, nullptr, &net);
     const Frame twoLocks = frame;
     assert(c.readPixel(100, 101) == p.accent && c.readPixel(103, 104) == p.text); // the boxed cross
@@ -921,10 +942,12 @@ void bothReadings(bool daylight) {
     assert(!equalArea(boxed, twoLocks, 8, 180, 304, 8));
     // The caption names only a box that is on the plot. One outside the fan is not drawn.
     raw.sectors[1].yawDeg = 100;
+    lockOn(raw, 1);
     views.renderRaw(c, raw, nullptr, &net);
     assert(equalArea(network, frame, 139, 115, 26, 11) && !equalArea(twoLocks, frame, 8, 180, 304, 8));
     // Plotting the raw reading swaps the marks: its lock is the cross and the network's the box.
     raw.sectors[1].yawDeg = 45;
+    lockOn(raw, 1);
     views.touchRaw(250, 30);
     views.renderRaw(c, raw, nullptr, &net);
     assert(c.readPixel(140, 117) == p.accent && c.readPixel(143, 120) == p.text);
@@ -940,6 +963,7 @@ void bothReadings(bool daylight) {
     // THRU titles the field for its reading and draws the same two marks.
     views.touchRaw(200, 220);
     raw.sectors[1].yawDeg = 20;
+    lockOn(raw, 1);
     views.renderRaw(c, raw, nullptr, &net);
     const Frame field = frame;
     assert(c.readPixel(100, 116) != p.background && c.readPixel(190, 113) == p.background);
@@ -951,10 +975,12 @@ void bothReadings(bool daylight) {
     // A box whose place is outside the frame is left out, tag and all.
     views.touchRaw(250, 30);
     raw.sectors[1].yawDeg = 45;
+    lockOn(raw, 1);
     views.renderRaw(c, raw, nullptr, &net);
     assert(equalArea(field, frame, 160, 100, 38, 30) && !equalArea(field, frame, 8, 180, 304, 8));
     // Near the right edge of the frame the tag stands to the left of its box.
     raw.sectors[1].yawDeg = 40;
+    lockOn(raw, 1);
     views.renderRaw(c, raw, nullptr, &net);
     assert(c.readPixel(180, 110) == p.secondary && c.readPixel(183, 113) == p.background);
     assert(!equalArea(field, frame, 164, 108, 15, 11) && equalArea(field, frame, 188, 100, 10, 30));
@@ -966,6 +992,198 @@ void bothReadings(bool daylight) {
     views.openRaw();
     views.renderRaw(c, raw, nullptr, &net);
     assert(c.readPixel(208, 70) == p.accent);
+    assert(frame.front() == 0xBEEF && frame.back() == 0xBEEF);
+}
+
+// The bearing is fitted to every reading of the sweep. The plots show how far to either
+// side it may be out, and the caption says where it is when it is not on the plot.
+void fittedBearing(bool daylight) {
+    Frame frame{}, expected{};
+    frame.front() = frame.back() = 0xBEEF;
+    Canvas c(frame.data() + 1), reference(expected.data() + 1);
+    c.setDaylight(daylight);
+    reference.setDaylight(daylight);
+    const auto& p = c.palette();
+    SignalViews views;
+    signal::RawSnapshot raw;
+    raw.centerMHz = 5220; raw.rateMHz = 20;
+    raw.hasBurst = raw.fresh = true;
+    raw.acDbfs = -50; raw.peakDbfs = -60;
+    raw.poseFresh = true;
+    raw.pose = {true, 1, 0, 24, 100};
+    raw.sampleCount = 40;
+    raw.coverageDeg = 100; // The ring's own arc. The panel reads the fit's.
+    raw.sectors[0] = {40, -45, 0.f, 24.f, 150};
+    views.openRaw();
+    views.setReducedMotion(true);
+    views.touchRaw(280, 220); // hold RAD
+    const auto captionIs = [&](const char* text) {
+        reference.clear();
+        reference.text(8, 180, text, p.text);
+        return equalArea(frame, expected, 8, 178, 304, 12);
+    };
+
+    // RAD. A level of -45 dBFS plots 67 pixels out from the apex at (103, 160). The lock
+    // stands at the fitted bearing, and dots along its arc reach as far to either side as
+    // the fit's spread: at 20.4 degrees, 23 pixels across and four down.
+    lockAt(raw, 0, -45, 24, 0, 0);
+    views.renderRaw(c, raw);
+    assert(c.readPixel(103, 93) == p.text && c.readPixel(100, 90) == p.accent); // the boxed cross
+    assert(c.readPixel(126, 97) == p.background && c.readPixel(80, 97) == p.background);
+    assert(captionIs("CROSS = STRONGEST HEADING, FITTED / SPREAD 0 DEG"));
+    // It plots at the level the fit expects with the unit turned to the bearing: the mean
+    // round the circle and half the swing over it.
+    raw.bearing.meanDb = -55; raw.bearing.swingDb = 20;
+    views.renderRaw(c, raw);
+    assert(c.readPixel(103, 93) == p.text && c.readPixel(100, 90) == p.accent);
+    lockAt(raw, 0, -45, 24, 0, 20.4f);
+    views.renderRaw(c, raw);
+    assert(c.readPixel(126, 97) == p.accent && c.readPixel(80, 97) == p.accent);
+    assert(c.readPixel(131, 99) == p.background); // and none further round: 25 degrees
+    assert(c.readPixel(103, 93) == p.text && c.readPixel(100, 90) == p.accent); // the mark lies over the middle
+    assert(captionIs("CROSS = STRONGEST HEADING, FITTED / SPREAD 20 DEG"));
+    // On heat each dot keeps a surround of the page color.
+    raw.cellCount = 1;
+    raw.cells[0] = {204, 240, -45, 1, 0};
+    views.renderRaw(c, raw);
+    assert(c.readPixel(126, 97) == p.accent && c.readPixel(129, 97) != p.background);
+    assert(c.readPixel(127, 97) == p.background && c.readPixel(126, 96) == p.background);
+    raw.cellCount = 0;
+    // An old bearing keeps its spread, in the muted ink of its mark.
+    lockAt(raw, 0, -45, 24, signal::RawFreshMs + 1, 20.4f);
+    views.renderRaw(c, raw);
+    assert(c.readPixel(126, 97) == p.muted && c.readPixel(100, 90) == p.muted);
+    // The fan's edge cuts the arc short.
+    lockAt(raw, 62, -45, 24, 0, 20.4f);
+    views.renderRaw(c, raw);
+    assert(c.readPixel(162, 129) == p.text);       // the lock, 62 degrees right
+    assert(c.readPixel(165, 136) == p.accent);     // the dot at 68.8 degrees
+    assert(c.readPixel(168, 143) == p.background); // and none at 75.6, where the next would be
+    // Without a pose there is no heading to put a lock at.
+    lockAt(raw, 0, -45, 24, 0, 20.4f);
+    raw.poseFresh = false;
+    views.renderRaw(c, raw);
+    assert(c.readPixel(103, 93) == p.background && c.readPixel(100, 90) == p.background);
+    assert(c.readPixel(126, 97) == p.background);
+    assert(captionIs("HOLD STILL / FIRST ZERO FLAT, SCREEN UP FOR 1 SEC"));
+    raw.poseFresh = true;
+    // A bearing outside the fan has no mark, and the caption says how far round it lies.
+    lockAt(raw, 100, -45, 24, 0, 8);
+    views.renderRaw(c, raw);
+    assert(captionIs("STRONGEST HEADING 100 DEG RIGHT / TURN TO FACE IT"));
+    lockAt(raw, 260, -45, 24, 0, 8);
+    views.renderRaw(c, raw);
+    assert(captionIs("STRONGEST HEADING 100 DEG LEFT / TURN TO FACE IT"));
+    raw.pose.yawDeg = 80; // The heading it is counted from is the live one.
+    views.renderRaw(c, raw);
+    assert(captionIs("STRONGEST HEADING 180 DEG RIGHT / TURN TO FACE IT"));
+    raw.pose.yawDeg = 0;
+
+    // Without a lock the caption says what the sweep still needs: arc, then steadiness.
+    unlock(raw);
+    raw.bearing.arcDeg = 150;
+    views.renderRaw(c, raw);
+    assert(captionIs("KEEP TURNING / THE FIT NEEDS 210 DEG OF ARC"));
+    // The panel's arc is the one the caption counts: the fit's.
+    const auto arcIs = [&](int x, int y, const char* text) {
+        reference.fillRect(206, 51, 106, 125, p.panel);
+        reference.text(x, y, text, p.secondary);
+        return equalArea(frame, expected, x, y, 304 - x, 8);
+    };
+    assert(arcIs(212, 166, "ARC 150 DEG"));
+    {
+        // So do the panel of the one Vision and the panel beside a plot drawn in Recon.
+        signal::BeaconSnapshot net;
+        net.watching = net.poseFresh = true;
+        net.pose = raw.pose;
+        net.network = targets().rows[2];
+        net.coverageDeg = 100;
+        net.bearing.arcDeg = 160;
+        SignalViews both;
+        both.openRaw();
+        both.renderRaw(c, raw, nullptr, &net);
+        assert(arcIs(213, 163, "ARC  160 DEG"));
+        signal::Snapshot ap;
+        auto list = targets();
+        SignalViews recon;
+        SignalViews::Bssid chosen;
+        recon.open();
+        recon.render(c, ap, list);
+        assert(recon.touch(15, 60, chosen));
+        recon.selectionResult(true);
+        ap.hasTarget = ap.poseFresh = true;
+        ap.target = list.rows[0];
+        ap.pose = raw.pose;
+        ap.coverageDeg = 100;
+        ap.bearing.arcDeg = 170;
+        recon.render(c, ap, list);
+        assert(arcIs(213, 162, "ARC  170 DEG"));
+        views.renderRaw(c, raw);
+    }
+    raw.bearing.arcDeg = 209;
+    views.renderRaw(c, raw);
+    assert(captionIs("KEEP TURNING / THE FIT NEEDS 210 DEG OF ARC"));
+    raw.bearing.arcDeg = 210;
+    views.renderRaw(c, raw);
+    assert(captionIs("NO STEADY HEADING YET / KEEP SWEEPING"));
+    raw.sectors[0].yawDeg = 180; // every reading behind the operator
+    views.renderRaw(c, raw);
+    assert(captionIs("READINGS OUT OF VIEW / TURN OR CHANGE TILT"));
+    raw.sectors[0].yawDeg = 0;
+    raw.sampleCount = 0;
+    raw.sectors[0] = {};
+    views.renderRaw(c, raw);
+    assert(captionIs("TURN ON THE SPOT TO SWEEP FOR THE SIGNAL"));
+    raw.sampleCount = 40;
+    raw.sectors[0] = {40, -45, 0.f, 24.f, 150};
+
+    // THRU. The cross stands at the bearing and the incline of the readings nearest it,
+    // with a bar through it to the spread on either side and a tick at each end.
+    views.touchRaw(200, 220);
+    raw.pose.pitchDeg = 50;
+    lockAt(raw, 0, -45, 50, 0, 0);
+    views.renderRaw(c, raw);
+    assert(c.readPixel(103, 107) == p.text && c.readPixel(109, 113) == p.text); // the cross, alone
+    assert(c.readPixel(120, 113) == p.background && c.readPixel(112, 113) == p.background);
+    lockAt(raw, 0, -45, 50, 0, 10);
+    views.renderRaw(c, raw);
+    assert(c.readPixel(112, 113) == p.text && c.readPixel(94, 113) == p.text);   // the bar
+    assert(c.readPixel(120, 110) == p.text && c.readPixel(120, 116) == p.text);  // its right tick
+    assert(c.readPixel(86, 110) == p.text && c.readPixel(86, 116) == p.text);    // and its left
+    assert(c.readPixel(121, 113) == p.background && c.readPixel(120, 109) == p.background);
+    assert(c.readPixel(123, 113) == p.background && c.readPixel(103, 107) == p.text);
+    assert(captionIs("CROSS = STRONGEST HEADING, FITTED / SPREAD 10 DEG"));
+    // On heat the bar keeps a row of the page color above and below it.
+    raw.cellCount = 1;
+    raw.cells[0] = {80, 500, -45, 1, 0};
+    views.renderRaw(c, raw);
+    assert(c.readPixel(114, 113) == p.text && c.readPixel(114, 110) != p.background);
+    assert(c.readPixel(114, 112) == p.background && c.readPixel(114, 114) == p.background);
+    raw.cellCount = 0;
+    // The cross stands at the incline its readings were taken at, not at the live one:
+    // ten degrees above the view's center is fourteen rows up.
+    lockAt(raw, 0, -45, 60, 0, 10);
+    views.renderRaw(c, raw);
+    assert(c.readPixel(109, 99) == p.text && c.readPixel(120, 96) == p.text);
+    assert(c.readPixel(109, 113) == p.muted && c.readPixel(120, 110) == p.background); // the view's own center
+    // Without a pose there is nowhere to put it.
+    raw.poseFresh = false;
+    views.renderRaw(c, raw);
+    assert(c.readPixel(109, 99) == p.background && c.readPixel(120, 96) == p.background);
+    raw.poseFresh = true;
+    // An end beyond the view runs to the frame.
+    lockAt(raw, 40, -45, 50, 0, 20);
+    views.renderRaw(c, raw);
+    assert(c.readPixel(192, 113) == p.text && c.readPixel(196, 113) == p.text && c.readPixel(198, 113) == p.edge);
+    // Past the view's own width the bearing has no cross, and the caption points to it.
+    lockAt(raw, 46, -45, 50, 0, 10);
+    views.renderRaw(c, raw);
+    assert(captionIs("STRONGEST HEADING 46 DEG RIGHT / TURN TO FACE IT"));
+    assert(c.readPixel(190, 113) == p.background);
+    // Within it, a cross that is not on the plot is above the view or below it.
+    lockAt(raw, 45, -45, -20, 0, 10);
+    views.renderRaw(c, raw);
+    assert(captionIs("STRONGEST HEADING IS ABOVE OR BELOW / CHANGE TILT"));
     assert(frame.front() == 0xBEEF && frame.back() == 0xBEEF);
 }
 
@@ -1608,5 +1826,7 @@ int main() {
     rawField(true);
     bothReadings(false);
     bothReadings(true);
+    fittedBearing(false);
+    fittedBearing(true);
     for (bool day : {false, true}) for (bool raw : {false, true}) fanPalette(day, raw);
 }

@@ -27,10 +27,6 @@ float wrappedYaw(float deg) {
 unsigned sectorIndex(float yaw) {
     return static_cast<unsigned>(yaw / 30.0f);
 }
-unsigned sectorDistance(unsigned a, unsigned b) {
-    unsigned diff = a > b ? a - b : b - a;
-    return std::min(diff, SectorCount - diff);
-}
 } // namespace
 
 const ScanObservation* Tracker::selected() const {
@@ -40,8 +36,8 @@ const ScanObservation* Tracker::selected() const {
 void DirectionSweep::reset() {
     epoch_ = 0;
     nextSample_ = sampleSize_ = 0;
-    qualifiedSector_ = -1;
     if (fieldUsed_) field_.fill({});
+    fit_.reset();
     fieldUsed_ = false;
 }
 
@@ -163,16 +159,27 @@ void Tracker::focus(const ScanObservation& ap, uint64_t ms, const Pose& pose) {
     direction_.observe(static_cast<int8_t>(ap.rssi), ms, pose);
 }
 
-void DirectionSweep::observe(int8_t levelDb, uint64_t ms, const Pose& pose, uint32_t minSpacingMs) {
-    // A dwell midpoint can lie on either side of an interpolated pose read.
-    uint64_t skew = pose.ms > ms ? pose.ms - ms : ms - pose.ms;
-    if (!usablePose(pose) || skew > PoseFreshMs) return;
+// Whether a measurement can be placed at this pose. One from a new reference starts the
+// sweep again in that reference.
+bool DirectionSweep::usesEpoch(const Pose& pose) {
+    if (!usablePose(pose)) return false;
     if (epoch_ != pose.epoch) {
         reset();
         epoch_ = pose.epoch;
     }
+    return true;
+}
+
+void DirectionSweep::observe(int8_t levelDb, uint64_t ms, const Pose& pose, uint32_t minSpacingMs) {
+    // A dwell midpoint can lie on either side of an interpolated pose read.
+    uint64_t skew = pose.ms > ms ? pose.ms - ms : ms - pose.ms;
+    if (skew > PoseFreshMs || !usesEpoch(pose)) return;
     const float yaw = wrappedYaw(pose.yawDeg);
-    if (!fieldUsed_ || ms > lastFieldMs_) notePatch(levelDb, ms, yaw, pose.pitchDeg);
+    if (!fieldUsed_ || ms > lastFieldMs_) {
+        // The fit takes each reading once, as the field does.
+        fit_.observe(levelDb, ms, yaw, pose.pitchDeg);
+        notePatch(levelDb, ms, yaw, pose.pitchDeg);
+    }
     if (sampleSize_) {
         const auto previous = samples_[(nextSample_ + SampleCapacity - 1) % SampleCapacity].ms;
         if (ms <= previous || ms - previous < minSpacingMs) return;
@@ -180,9 +187,12 @@ void DirectionSweep::observe(int8_t levelDb, uint64_t ms, const Pose& pose, uint
     samples_[nextSample_] = {ms, yaw, pose.pitchDeg, levelDb};
     nextSample_ = (nextSample_ + 1) % SampleCapacity;
     sampleSize_ = std::min(sampleSize_ + 1, SampleCapacity);
-    SweepStats evidence;
-    qualifiedSector_ = summarizeSweep(ms, evidence);
-    if (qualifiedSector_ >= 0) qualifiedPeakMs_ = ms - evidence.sectors[qualifiedSector_].ageMs;
+}
+
+void DirectionSweep::miss(uint64_t ms, const Pose& pose) {
+    uint64_t skew = pose.ms > ms ? pose.ms - ms : ms - pose.ms;
+    if (skew > PoseFreshMs || !usesEpoch(pose)) return;
+    fit_.miss(ms, wrappedYaw(pose.yawDeg));
 }
 
 void DirectionSweep::notePatch(int8_t levelDb, uint64_t ms, float yaw, float pitch) {
@@ -207,9 +217,8 @@ void DirectionSweep::notePatch(int8_t levelDb, uint64_t ms, float yaw, float pit
     fieldUsed_ = true;
 }
 
-int DirectionSweep::summarizeSweep(uint64_t nowMs, SweepStats& out) const {
+void DirectionSweep::summarizeSweep(uint64_t nowMs, SweepStats& out) const {
     auto& headings = headings_;
-    std::array<int, SectorCount> sums{};
     for (unsigned i = 0; i < sampleSize_; ++i) {
         const Sample& sample = samples_[i];
         if (!recent(nowMs, sample.ms, SweepWindowMs)) continue;
@@ -222,7 +231,6 @@ int DirectionSweep::summarizeSweep(uint64_t nowMs, SweepStats& out) const {
             sector.latestYawDeg = sample.yaw;
             sector.latestAgeMs = age;
         }
-        sums[index] += sample.levelDb;
         if (!sector.count) ++out.occupiedSectors;
         if (!sector.count || sample.levelDb > sector.peakDb || (sample.levelDb == sector.peakDb && age < sector.ageMs)) {
             sector.peakDb = sample.levelDb;
@@ -232,36 +240,12 @@ int DirectionSweep::summarizeSweep(uint64_t nowMs, SweepStats& out) const {
         }
         ++sector.count;
     }
-    if (out.sampleCount < 2) return -1;
+    if (out.sampleCount < 2) return;
     std::sort(headings.begin(), headings.begin() + out.sampleCount);
     float widestGap = (360.0f - headings[out.sampleCount - 1]) + headings[0];
     for (unsigned i = 1; i < out.sampleCount; ++i)
         widestGap = std::max(widestGap, headings[i] - headings[i - 1]);
     out.coverageDeg = static_cast<unsigned>(std::clamp(360.0f - widestGap, 0.0f, 360.0f));
-    if (out.sampleCount < 6 || out.occupiedSectors < 4 || out.coverageDeg < 90) return -1;
-
-    int best = -1;
-    for (unsigned i = 0; i < SectorCount; ++i) {
-        const Sector& s = out.sectors[i];
-        if (!s.count) continue;
-        if (best < 0 || s.peakDb > out.sectors[best].peakDb ||
-            (s.peakDb == out.sectors[best].peakDb &&
-             sums[i] * static_cast<int>(out.sectors[best].count) > sums[best] * static_cast<int>(s.count)))
-            best = static_cast<int>(i);
-    }
-    const int peak = out.sectors[best].peakDb;
-    unsigned supported = 0;
-    for (unsigned i = 0; i < sampleSize_; ++i) {
-        const Sample& sample = samples_[i];
-        if (!recent(nowMs, sample.ms, SweepWindowMs) || sample.levelDb < peak - 3) continue;
-        unsigned distance = sectorDistance(static_cast<unsigned>(best), sectorIndex(sample.yaw));
-        if (distance <= 1) {
-            ++supported;
-        } else if (sample.levelDb > peak - 3 || distance == SectorCount / 2) {
-            return -1;
-        }
-    }
-    return supported >= 2 ? best : -1;
 }
 
 void DirectionSweep::projectField(uint64_t nowMs, DirectionPlot& out) const {
@@ -280,7 +264,8 @@ void DirectionSweep::project(uint64_t nowMs, const Pose& live, DirectionPlot& ou
     static_cast<SweepStats&>(out) = {};
     out.cellCount = 0;
     out.locked = false;
-    out.bestSector = -1;
+    out.bearing = {};
+    out.bearingAgeMs = 0;
     out.pose = {};
     out.poseFresh = usablePose(live) && recent(nowMs, live.ms, PoseHeldMs);
     if (out.poseFresh) {
@@ -288,14 +273,14 @@ void DirectionSweep::project(uint64_t nowMs, const Pose& live, DirectionPlot& ou
         out.pose.yawDeg = wrappedYaw(live.yawDeg);
     }
     if (!out.poseFresh || live.epoch != epoch_) return;
-    int sector = summarizeSweep(nowMs, out);
+    summarizeSweep(nowMs, out);
     projectField(nowMs, out);
-    // Only a newly received, qualified observation may establish a lobe.
-    // Elapsed time can withdraw the lock even while the radio is silent.
-    if (sector >= 0 && sector == qualifiedSector_ && nowMs - out.sectors[sector].ageMs == qualifiedPeakMs_) {
-        out.locked = true;
-        out.bestSector = sector;
-    }
+    if (!fieldUsed_ || nowMs < lastFieldMs_) return;
+    // Only a newly received reading may establish a bearing. Elapsed time can withdraw
+    // the lock even while the radio is silent.
+    out.bearing = fit_.report(nowMs);
+    out.locked = out.bearing.locked;
+    out.bearingAgeMs = static_cast<uint32_t>(std::min<uint64_t>(nowMs - lastFieldMs_, UINT32_MAX));
 }
 
 Snapshot Tracker::snapshot(uint64_t nowMs, const Pose& live) const {
