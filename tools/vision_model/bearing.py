@@ -46,8 +46,9 @@ class Tuning:
     # sweep's mean stands within missed_within_db of it. Zero ignores missed beacons.
     missed_dbm: float = -95.0
     missed_within_db: float = 14.0
-    # What no sweep can show, added to the fit's own spread. In sight of the access point
-    # two of the model's locks in three lay within eleven degrees.
+    # What no sweep can show, added to the fit's own spread. It is a floor and not the
+    # lock's error: with the pattern the first turn of the unit showed, two of the model's
+    # locks in three lay within eighteen degrees in sight of the access point.
     floor_deg: float = 10.0
     # A fit needs this much to be made at all.
     fit_bins: int = 6
