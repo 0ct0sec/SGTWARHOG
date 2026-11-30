@@ -213,7 +213,9 @@ void traceHeatFill() {
         for (int level = 0; level < 16; ++level) ramp[level] = pixelAt(pixels, 37 + level, 114);
         expectHeatRise(pixels, x, {103, 87, 74, 63}, ramp);
         // A flat plateau makes the full live contour and its background unambiguous.
+        // The row under the line is the hot fill. The page color is left between them.
         assert(pixelAt(pixels, x, 59) == p.text);
+        assert(pixelAt(pixels, x, 60) == p.background);
         assert(pixelAt(pixels, x, 55) == pixelAt(pixels, x + 20, 55));
         assert(pixelAt(pixels, x, 87) != pixelAt(pixels, x + 20, 87));
 

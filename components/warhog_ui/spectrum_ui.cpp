@@ -61,6 +61,55 @@ void fillSpectrum(Canvas& c, const std::array<uint8_t, N>& ridge, int left, int 
         }
     }
 }
+bool heatInk(const Canvas& c, uint16_t pixel) {
+    const auto& heat = heatColors(c);
+    return std::find(heat.begin(), heat.end(), pixel) != heat.end();
+}
+// The contour is text ink, and the hot end of the key is nearly that same lightness:
+// a line drawn on the fill disappears into a peak. Where text meets the fill, leave the
+// page color between them. On the isometric view the same gap keeps the front ridge
+// apart from the ridges behind it. The frame is left alone.
+void liftContour(Canvas& c, int left, int top, int right, int bottom, bool ridges) {
+    const auto ink = c.palette().text;
+    const auto page = c.palette().background;
+    uint16_t behind[IsoRows]{};
+    int behindCount = 0;
+    if (ridges) {
+        const auto& p = c.palette();
+        behind[behindCount++] = p.secondary;
+        behind[behindCount++] = p.muted;
+        for (int age = 1; age < IsoRows; ++age) {
+            if (age % 4 == 0) continue;
+            behind[behindCount++] = lerp565<IsoRows - 1>(p.muted, p.edge, age);
+        }
+    }
+    const int look = std::max(0, top - 6);
+    for (int y = look; y <= bottom; ++y) {
+        for (int x = left; x <= right; ++x) {
+            if (c.readPixel(x, y) != ink) continue;
+            for (int dy = -1; dy <= 1; ++dy) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    if (!dx && !dy) continue;
+                    const int nx = x + dx, ny = y + dy;
+                    // A chevron and the top of a ridge sit just above the fill. Separate those
+                    // too, without walking out into the labels beside the plot.
+                    if (nx < left || nx > right || ny < look || ny > bottom) continue;
+                    const auto pixel = c.readPixel(nx, ny);
+                    if (heatInk(c, pixel)) {
+                        c.drawPixel(nx, ny, page);
+                        continue;
+                    }
+                    for (int i = 0; i < behindCount; ++i) {
+                        if (pixel == behind[i]) {
+                            c.drawPixel(nx, ny, page);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 void heatKey(Canvas& c, int y, int height) {
     const auto& heat = heatColors(c);
     for (int dy = 0; dy < height; ++dy)
@@ -322,6 +371,7 @@ void SpectrumUi::drawTrace(Canvas& c) const {
     }
     if (frozen() && rows_)
         c.fillRect(LastX + 2, WaterY + historyAge_, 5, 1, p.text);
+    liftContour(c, X, TraceTop, LastX, TraceBottom, false);
     axis(c, X, spectrum::Columns - 1, settings_.centerMHz, settings_.rateMHz);
 }
 
@@ -388,6 +438,7 @@ void SpectrumUi::drawHistory(Canvas& c) const {
         if (marker_ >= 0)
             c.drawRect(xFor(marker_) - 2, IsoY - level(front.dbfs[marker_], h) - 2, 5, 5, p.text);
     }
+    liftContour(c, IsoX, IsoY - h, IsoX + IsoWidth, IsoY, true);
     c.text(theme::Margin, 51, "PAST", p.muted);
     c.text(theme::Margin, 136, "NOW", p.text);
     heatKey(c, 62, Depth);
@@ -567,6 +618,7 @@ void SpectrumUi::drawSweep(Canvas& c) const {
         }
         emptyMeasurement(c, empty);
     }
+    liftContour(c, X, TraceTop, LastX, SweepBottom, false);
     std::snprintf(label, sizeof(label), "SHOWN PASS %u   %d/%d DWELLS   %.2f s",
                   std::max(1u, sweep_.passes()), measured, sweep_.dwellCount(), shownSweepMs_ / 1000.0);
     c.text(theme::Margin, 177, label, p.secondary);
