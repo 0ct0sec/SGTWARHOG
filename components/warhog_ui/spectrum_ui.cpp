@@ -586,13 +586,14 @@ void SpectrumUi::drawSweep(Canvas& c) const {
     fillSpectrum(c, ridge, X, TraceTop, SweepBottom);
     grid(c, SweepBottom, floorDb_);
     heatKey(c, TraceTop, SweepBottom - TraceTop + 1);
-    // The strip shows measured coverage. Break the trace at unobserved columns.
-    c.fillRect(X, SweepBottom + 4, spectrum::Columns, 3, p.edge);
+    // Measured coverage, one row clear of the plot frame and of the frequency ruler.
+    // Against the ruler the two were one bar, so a gap in the sweep did not read as a gap.
+    c.fillRect(X, SweepBottom + 3, spectrum::Columns, 3, p.edge);
     for (int i = 0; i < spectrum::Columns; ++i) {
         if (ridge[i] == missing) continue;
         if (i && ridge[i - 1] != missing) c.drawLine(X + i - 1, ridge[i - 1], X + i, ridge[i], p.text);
         else c.drawPixel(X + i, ridge[i], p.text);
-        c.fillRect(X + i, SweepBottom + 4, 1, 3, p.secondary);
+        c.fillRect(X + i, SweepBottom + 3, 1, 3, p.secondary);
     }
     frequencyRuler(c, X, spectrum::Columns - 1);
     std::snprintf(label, sizeof(label), "%d", sweep_.lowMHz());

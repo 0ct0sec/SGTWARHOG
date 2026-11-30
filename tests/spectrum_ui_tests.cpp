@@ -758,6 +758,11 @@ void axisLabels() {
         expectLabel(frame, 25, 150, "2400", p.secondary, p.background);
         expectLabel(frame, 280, 150, "2483", p.secondary, p.background);
         clearRows(frame);
+        // The coverage strip ends a row above the ruler, and starts a row under the frame.
+        // The ruler's end tick is secondary; the line between ticks is the edge.
+        assert(pixelAt(frame, 37, 140) == p.edge);
+        assert(pixelAt(frame, 37, 141) == p.background && pixelAt(frame, 40, 145) == p.background);
+        assert(pixelAt(frame, 37, 146) == p.secondary && pixelAt(frame, 40, 146) == p.edge);
     }
 }
 void modeSheet() {
