@@ -1,6 +1,7 @@
 #include "beacon_clock.hpp"
 
 #include <cassert>
+#include <initializer_list>
 
 using namespace warhog;
 
@@ -89,6 +90,45 @@ int main() {
     clock.heard(9200000000ull + 100, 50 + 601 + 600 + 3, 2 * Period, 100); // Three slots on, at twice the interval.
     assert(!clock.missed(9200000000ull + 200, due));
     assert(clock.missed(9200000000ull + 2 * Period + 15000, due) && due == 9200000000ull + 2 * Period);
+
+    // Two beacons taken in one pass of the instrument's loop, as happens every second or
+    // so once the loop takes longer than the interval. Both were heard. Neither is missing.
+    clock.reset();
+    clock.heard(1000000 + 60, 700, Period, 60);
+    assert(!clock.missed(1000000 + 200, due));
+    clock.heard(1000000 + Period + 60, 701, Period, 60);
+    clock.heard(1000000 + 2 * Period + 60, 702, Period, 60);
+    assert(!clock.missed(1000000 + 2 * Period + 20000, due));
+    // Three in one pass, the middle one a slot late: the slot between was not heard.
+    clock.heard(1000000 + 3 * Period + 60, 703, Period, 60);
+    clock.heard(1000000 + 5 * Period + 60, 705, Period, 60);
+    clock.heard(1000000 + 6 * Period + 60, 706, Period, 60);
+    assert(clock.missed(1000000 + 6 * Period + 20000, due) && due == 1000000 + 4 * Period);
+    assert(!clock.missed(1000000 + 6 * Period + 20000, due));
+    // And the one after the last of them is judged when its own time comes.
+    assert(clock.missed(1000000 + 7 * Period + 15000, due) && due == 1000000 + 7 * Period);
+    // Gaps found in one pass are all kept, each where it was due, up to eight of them.
+    clock.heard(1000000 + 10 * Period + 60, 710, Period, 60); // 708 and 709 were missing.
+    clock.heard(1000000 + 12 * Period + 60, 712, Period, 60); // And 711.
+    for (const unsigned slot : {8u, 9u, 11u}) assert(clock.missed(0, due) && due == 1000000 + slot * uint64_t(Period));
+    assert(!clock.missed(1000000 + 12 * Period + 100, due));
+    clock.heard(1000000 + 17 * Period + 60, 717, Period, 60); // 713 to 716.
+    clock.heard(1000000 + 22 * Period + 60, 722, Period, 60); // 718 to 721.
+    clock.heard(1000000 + 27 * Period + 60, 727, Period, 60); // 723 to 726: twelve in all, and the oldest four go.
+    for (unsigned slot = 18; slot < 27; ++slot) {
+        if (slot == 22) continue;
+        assert(clock.missed(0, due) && due == 1000000 + slot * uint64_t(Period));
+    }
+    assert(!clock.missed(1000000 + 27 * Period + 100, due));
+    static_assert(BeaconClock::Waiting == 8);
+    // A new schedule lets go of what the old one still had waiting.
+    clock.heard(1000000 + 30 * Period + 60, 730, Period, 60); // 728 and 729 wait.
+    clock.heard(7000000000ull, 5, Period, 60);
+    assert(!clock.missed(7000000000ull + 100, due));
+    // So does a reset.
+    clock.heard(7000000000ull + 3 * uint64_t(Period), 8, Period, 60);
+    clock.reset();
+    assert(!clock.missed(8000000000ull, due));
 
     // A beacon that carries no schedule is not taken, nor one stamped past its own slot.
     clock.reset();

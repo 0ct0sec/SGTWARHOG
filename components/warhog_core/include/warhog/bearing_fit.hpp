@@ -67,11 +67,15 @@ public:
     // level at which the receiver stops decoding them, which follows its noise floor and
     // so differs between the bands. A reset keeps it.
     void setMissedLevel(float dbm) { missedDbm_ = dbm; }
-    // A reading at this heading. Only a reading gives a lock.
+    // A reading at this heading. It is fitted at the next report, not here: on the board
+    // a fit takes some four milliseconds, and one for every reading took a sixth of the
+    // instrument's bursts away while the unit was turned.
     void observe(float levelDb, uint64_t ms, float yawDeg, float inclineDeg);
     // A beacon was due at this heading and was not heard.
     void miss(uint64_t ms, float yawDeg);
-    // The fit as a page shows it. Time alone can take a lock away and cannot give one.
+    // The fit as a page shows it. Only a reading gives a lock: a report that follows one
+    // may give it or keep it, and time alone can take it away and never give it back. So
+    // a report settles the lock as well as telling it, which is why the caller serializes.
     Bearing report(uint64_t nowMs) const;
     // The fit alone. held says a lock stands, which lets it stand a little longer.
     Bearing fit(uint64_t nowMs, bool held) const;
@@ -88,7 +92,8 @@ private:
         float m[6], v[3];
     };
     std::array<Bin, Bins> bins_{};
-    bool held_ = false;
+    // A lock stands, and a reading has come since it was last judged.
+    mutable bool held_ = false, fresh_ = false;
     float missedDbm_ = MissedDbm;
     // Scratch for the fit, kept off the stacks of the tasks that ask for it.
     mutable std::array<float, Bins> values_{}, weights_{};

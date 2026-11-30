@@ -258,6 +258,40 @@ int main() {
     assert(fit.report(1500).valid && fit.report(1500).bins == 6);
     static_assert(BearingFit::FitBins == 6);
 
+    // A reading is fitted at the next report and not as it arrives: a fit costs the board
+    // some four milliseconds. So the lock is settled by the reports. One that follows a
+    // reading may give it, and one that follows none can only keep it or lose it.
+    fit.reset();
+    turn(fit, [](float yaw) { return level(yaw); });
+    assert(fit.fit(TurnEnd, false).locked); // The sweep would lock, and nobody has looked yet.
+    assert(fit.report(TurnEnd).locked && fit.report(TurnEnd + 1000).locked);
+    // Twenty-six seconds on too little arc is left, and the lock goes.
+    assert(!fit.report(TurnEnd + 26000).locked);
+    // One reading at a heading that is still held does not bring the arc back.
+    fit.observe(level(355), TurnEnd + 26100, 355, 20);
+    assert(!fit.report(TurnEnd + 26100).locked && fit.report(TurnEnd + 26100).arcDeg == 190);
+    // A second turn does, at the first report after its readings.
+    for (unsigned i = 0; i < 72; ++i) fit.observe(level(float(i * 5)), TurnEnd + 26200 + i * 100, float(i * 5), 20);
+    assert(fit.report(TurnEnd + 26200 + 71 * 100).locked);
+
+    // A lock lost without a reading does not come back without one. Here a faint network
+    // locks on the headings that lost beacons. The level a missing beacon counts at is
+    // then moved up and back, which changes the fit with nothing heard.
+    fit.reset();
+    for (unsigned i = 0; i < 72; ++i) {
+        const float yaw = float(i * 5);
+        if (yaw >= 250 && yaw <= 330)
+            for (unsigned k = 0; k < 3; ++k) fit.miss(1000 + i * 100 + k, yaw);
+        fit.observe(level(yaw, 137, -88, 0.6f), 1005 + i * 100, yaw, 20);
+    }
+    assert(fit.report(TurnEnd + 5).locked);
+    fit.setMissedLevel(-89);
+    assert(!fit.report(TurnEnd + 5).locked && fit.report(TurnEnd + 5).swingDb < BearingFit::LockSwingDb);
+    fit.setMissedLevel(BearingFit::MissedDbm);
+    assert(fit.fit(TurnEnd + 5, false).locked && !fit.report(TurnEnd + 5).locked);
+    fit.observe(level(355, 137, -88, 0.6f), TurnEnd + 105, 355, 20);
+    assert(fit.report(TurnEnd + 105).locked);
+
     // A reading that is no number is not taken.
     fit.reset();
     fit.observe(std::numeric_limits<float>::quiet_NaN(), 1000, 0, 20);
@@ -296,5 +330,5 @@ int main() {
             locked += b.locked;
         }
     }
-    assert(look == sizeof(fitLooks) / sizeof(fitLooks[0]) && look == 35 && locked == 11);
+    assert(look == sizeof(fitLooks) / sizeof(fitLooks[0]) && look == 35 && locked == 12);
 }

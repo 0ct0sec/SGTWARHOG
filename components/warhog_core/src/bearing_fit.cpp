@@ -39,7 +39,7 @@ float headingOf(const float beta[3]) {
 
 void BearingFit::reset() {
     bins_.fill({});
-    held_ = false;
+    held_ = fresh_ = false;
 }
 
 BearingFit::Bin& BearingFit::visit(uint64_t ms, float yawDeg) {
@@ -65,7 +65,7 @@ void BearingFit::observe(float levelDb, uint64_t ms, float yawDeg, float incline
         ++bin.count;
     }
     bin.incline = static_cast<int8_t>(std::lround(std::clamp(inclineDeg, -90.0f, 90.0f)));
-    held_ = fit(ms, held_).locked;
+    fresh_ = true;
 }
 
 void BearingFit::miss(uint64_t ms, float yawDeg) {
@@ -76,7 +76,10 @@ void BearingFit::miss(uint64_t ms, float yawDeg) {
 
 Bearing BearingFit::report(uint64_t nowMs) const {
     Bearing out = fit(nowMs, held_);
-    out.locked = out.locked && held_;
+    // Without a reading since the last report, a lock can only be lost.
+    if (!fresh_) out.locked = out.locked && held_;
+    held_ = out.locked;
+    fresh_ = false;
     return out;
 }
 
