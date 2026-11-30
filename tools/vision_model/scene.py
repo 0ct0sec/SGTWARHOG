@@ -42,8 +42,14 @@ class Scene:
     # The operator's body behind the unit: depth of the shadow straight behind, and the
     # angle from straight behind at which half of it (in dB) is left. "cardioid" spreads
     # the same depth round the whole circle instead.
+    # BOARD (output/precision-1130/turn-1.log): on the one turn captured from the unit so
+    # far, held flat and turned at 30 to 40 degrees a second past a network at -59 dBm on
+    # channel 36, the fitted curve swung 4.1 to 5.6 dB from bottom to top. A shadow of 6 dB
+    # gives fits that swing 6.0 dB in sight here and 4.9 through a doorway. The first
+    # studies assumed 14 dB, which swings 11 and flattered every figure. One turn past one
+    # network is thin ground, and variants() still runs from 4 to 14.
     pattern: str = "notch"
-    body_db: float = 14.0
+    body_db: float = 6.0
     body_half_deg: float = 50.0
     # The unit's own pattern: harmonics 1 to 4 with this spread in dB, falling as 1/m.
     # One draw per unit (see unit_seed), since a unit keeps its pattern.
@@ -251,7 +257,8 @@ def variants(scene: Scene):
     """The same scene under the assumptions that are least sure: the shape and depth of the
     body's shadow, the unit's own pattern and the length of the arm."""
     yield "as assumed", scene
-    yield "shallow shadow", replace(scene, body_db=7)
-    yield "cardioid", replace(scene, pattern="cardioid", body_db=10)
+    yield "shallower shadow", replace(scene, body_db=4)
+    yield "deep shadow", replace(scene, body_db=14)
+    yield "cardioid", replace(scene, pattern="cardioid")
     yield "lumpy unit", replace(scene, antenna_db=3.0, unit_seed=7)
-    yield "close to chest", replace(scene, arm_m=0.18, body_half_deg=70, body_db=18)
+    yield "close to chest", replace(scene, arm_m=0.18, body_half_deg=70, body_db=9)
