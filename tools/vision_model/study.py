@@ -16,6 +16,7 @@ import numpy as np
 
 from . import candidates as c
 from .bearing import BearingFit, Tuning
+from .schedule import BeaconClock
 from .scene import MOTIONS, SCENES, angle_error, simulate, variants
 from .shipped import ShippedSweep
 
@@ -32,13 +33,25 @@ METHODS = {
 }
 
 
-# What the fit is fed. The firmware's fit takes all of it; the others show what each part is worth.
+# What the fit is fed. The firmware's fit takes beacons, responses and missed beacons. The
+# others show what each part is worth, and what a raw burst aimed into each beacon would add.
 FEEDS = {
     "fit, beacons only": dict(responses=False, missed=False, iq=False),
     "fit + responses": dict(responses=True, missed=False, iq=False),
     "fit + resp + missed": dict(responses=True, missed=True, iq=False),
     "fit + all + I/Q": dict(responses=True, missed=True, iq=True),
 }
+# A missed beacon is counted as the firmware can count it: by the access point's schedule,
+# once the instrument's loop has come round after the guard, and only while the pose
+# history still reaches back to when it was due.
+LOOP_MS = 20
+POSE_HISTORY_MS = 480
+
+
+def late_us(count, rng):
+    """How far into its slot each beacon was stamped. BOARD: 392 us at the least on a busy
+    2.4 GHz channel, 785 at the median, 2.8 ms at the 90th in a hundred."""
+    return (392 + rng.exponential(400, count) + np.where(rng.random(count) < 0.1, rng.exponential(1500, count), 0)).astype(int)
 
 
 def run(trace, times_s, methods=METHODS, feeds=FEEDS, tuning=Tuning()):
@@ -51,22 +64,36 @@ def run(trace, times_s, methods=METHODS, feeds=FEEDS, tuning=Tuning()):
     for name in feeds:
         out[name] = []
         out[name + ", any"] = []
+    clock = BeaconClock()
+    period = int(trace.scene.beacon_ms * 1000)
+    slot = np.cumsum(trace.beacon) - 1
+    late = late_us(len(trace.ms), np.random.default_rng(int(trace.ms[-1])))
     fed = 0
+    loop = 0
     for at in times_s:
         now = int(at * 1000)
-        while fed < len(trace.ms) and trace.ms[fed] <= now:
-            ms, yaw = int(trace.ms[fed]), float(trace.yaw[fed])
-            if trace.heard[fed] and trace.beacon[fed]:
-                sweep.observe(int(trace.rssi[fed]), ms, yaw, float(trace.incline[fed]))
-            for name, feed in feeds.items():
-                if not trace.beacon[fed] and not feed["responses"]:
+        while loop <= now:
+            while fed < len(trace.ms) and trace.ms[fed] <= loop:
+                ms, yaw = int(trace.ms[fed]), float(trace.yaw[fed])
+                if trace.heard[fed] and trace.beacon[fed]:
+                    sweep.observe(int(trace.rssi[fed]), ms, yaw, float(trace.incline[fed]))
+                    clock.heard(ms * 1000 + int(late[fed]), int(slot[fed]), period, int(late[fed]))
+                for name, feed in feeds.items():
+                    if trace.heard[fed] and (trace.beacon[fed] or feed["responses"]):
+                        level = float(trace.iq[fed]) if feed["iq"] and trace.iq[fed] == trace.iq[fed] else float(trace.rssi[fed])
+                        fits[name].observe(level, ms, yaw)
+                fed += 1
+            while True:
+                due = clock.missed(loop * 1000)
+                if due is None:
+                    break
+                due_ms = due / 1000
+                if loop - due_ms > POSE_HISTORY_MS:
                     continue
-                if trace.heard[fed]:
-                    level = float(trace.iq[fed]) if feed["iq"] and trace.iq[fed] == trace.iq[fed] else float(trace.rssi[fed])
-                    fits[name].observe(level, ms, yaw)
-                elif trace.beacon[fed] and feed["missed"]:
-                    fits[name].miss(ms, yaw)
-            fed += 1
+                for name, feed in feeds.items():
+                    if feed["missed"]:
+                        fits[name].miss(int(due_ms), float(np.interp(due_ms, trace.ms, trace.yaw)))
+            loop += LOOP_MS
         for name in feeds:
             fit = fits[name].look(now)
             error = angle_error(fit.bearing, trace.bearing_at(now)) if fit.valid else 0.0

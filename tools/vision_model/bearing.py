@@ -111,6 +111,9 @@ class BearingFit:
         # study.py makes thousands of sweeps and looks at each a few times. It turns this
         # off and asks through look(), which lets the look itself give the lock.
         self.fit_on_reading = fit_on_reading
+        # The level a missed beacon is counted at follows the receiver's noise floor, which
+        # differs between the bands. A reset keeps it.
+        self.missed_dbm = tuning.missed_dbm
         self.reset()
 
     def reset(self) -> None:
@@ -211,7 +214,7 @@ class BearingFit:
         center = sum(self.total[i] for i in range(BINS) if live[i]) / heard
         # Missed beacons bear on the fit only for a network heard near the level at which
         # beacons stop decoding. A strong network loses a beacon to a collision, not to its level.
-        use_missed = t.missed_dbm < 0 and center - t.missed_dbm <= t.missed_within_db
+        use_missed = self.missed_dbm < 0 and center - self.missed_dbm <= t.missed_within_db
         values = [0.0] * BINS
         weights = [0.0] * BINS
         first = last = -1
@@ -225,7 +228,9 @@ class BearingFit:
                 continue
             age = now - self.ms[i]
             fade = 1.0 if age <= t.full_ms else (t.gone_ms - age) / (t.gone_ms - t.full_ms)
-            values[i] = (self.total[i] + lost * t.missed_dbm) / readings - center
+            # A beacon that went missing was no stronger than the ones heard at its heading.
+            level = min(self.missed_dbm, self.total[i] / self.count[i]) if self.count[i] else self.missed_dbm
+            values[i] = (self.total[i] + lost * level) / readings - center
             weights[i] = min(readings, t.saturate) / t.saturate * fade
             out.bins += 1
             if first < 0:
