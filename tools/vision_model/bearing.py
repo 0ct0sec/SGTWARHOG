@@ -106,11 +106,8 @@ def solve3(m, v):
 
 
 class BearingFit:
-    def __init__(self, tuning: Tuning = Tuning(), fit_on_reading: bool = True):
+    def __init__(self, tuning: Tuning = Tuning()):
         self.tuning = tuning
-        # study.py makes thousands of sweeps and looks at each a few times. It turns this
-        # off and asks through look(), which lets the look itself give the lock.
-        self.fit_on_reading = fit_on_reading
         # The level a missed beacon is counted at follows the receiver's noise floor, which
         # differs between the bands. A reset keeps it.
         self.missed_dbm = tuning.missed_dbm
@@ -122,7 +119,8 @@ class BearingFit:
         self.missed = [0] * BINS
         self.incline = [0.0] * BINS
         self.ms = [0] * BINS            # When the bin was last read, or last missed.
-        self.held = False               # A reading gave a lock, and none since took it away.
+        self.held = False               # A lock stands.
+        self.fresh = False              # A reading has come since the lock was last judged.
 
     def _visit(self, index: int, ms: int) -> None:
         occupied = self.count[index] or self.missed[index]
@@ -135,7 +133,9 @@ class BearingFit:
             self.ms[index] = ms
 
     def observe(self, level_db: float, ms: int, yaw_deg: float, incline_deg: float = 0.0) -> None:
-        """A reading at this heading. Only a reading gives a lock."""
+        """A reading at this heading. It is fitted at the next look, not here: on the board
+        a fit takes some four milliseconds, and one for every reading took a sixth of the
+        instrument's bursts away while the unit was turned (output/precision-1130/turn-1.log)."""
         index = bin_of(yaw_deg)
         self._visit(index, ms)
         if self.count[index]:
@@ -145,8 +145,7 @@ class BearingFit:
             self.count[index] += 1
         # Kept to the degree, as the firmware keeps it in a byte.
         self.incline[index] = float(math.floor(min(max(incline_deg, -90.0), 90.0) + 0.5))
-        if self.fit_on_reading:
-            self.held = self.fit(ms, self.held).locked
+        self.fresh = True
 
     def miss(self, ms: int, yaw_deg: float) -> None:
         """A beacon was due at this heading and was not heard."""
@@ -156,15 +155,20 @@ class BearingFit:
             self.missed[index] += 1
 
     def look(self, now: int) -> Fit:
-        """For studies made with fit_on_reading off: fit now, as if a reading had just come."""
-        out = self.fit(now, self.held)
-        self.held = out.locked
-        return out
+        """For studies that look at a sweep only now and then: report as if a reading had just come."""
+        self.fresh = True
+        return self.report(now)
 
     def report(self, now: int) -> Fit:
-        """The fit as a page shows it. Time alone can take a lock away and cannot give one."""
+        """The fit as a page shows it. Only a reading gives a lock: a look that follows one
+        may give it or keep it, and time alone can take it away and never give it back."""
         out = self.fit(now, self.held)
-        out.locked = out.locked and self.held
+        if self.fresh:
+            self.held = out.locked
+            self.fresh = False
+        else:
+            out.locked = out.locked and self.held
+            self.held = out.locked
         return out
 
     @staticmethod

@@ -43,8 +43,10 @@ FEEDS = {
 }
 # A missed beacon is counted as the firmware can count it: by the access point's schedule,
 # once the instrument's loop has come round after the guard, and only while the pose
-# history still reaches back to when it was due.
-LOOP_MS = 20
+# history still reaches back to when it was due. BOARD: the loop took about 96 ms a pass
+# with the unit at rest and 112 ms while it was turned, so now and then two beacons are
+# taken in one pass. A loop that comes round faster than the beacons never shows that.
+LOOP_MS = 110
 POSE_HISTORY_MS = 480
 
 
@@ -60,7 +62,7 @@ def run(trace, times_s, methods=METHODS, feeds=FEEDS, tuning=Tuning()):
     out = {name: [] for name in methods}
     out["shipped lock"] = []
     sweep = ShippedSweep()
-    fits = {name: BearingFit(tuning, fit_on_reading=False) for name in feeds}
+    fits = {name: BearingFit(tuning) for name in feeds}
     for name in feeds:
         out[name] = []
         out[name + ", any"] = []
