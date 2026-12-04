@@ -311,25 +311,17 @@ const Step* scriptFor(Gag gag) {
         default: return nullptr;
     }
 }
-// Routines a new network or a level may cut short.
-bool interruptible(Gag gag) {
-    switch (gag) {
-        case Gag::Peek: case Gag::Wrap: case Gag::CloseUp: case Gag::Far: case Gag::Trip:
-        case Gag::Hide: case Gag::Enter: case Gag::Doze:
-        case Gag::EatRation: case Gag::FieldNap: case Gag::HuntTruffle: case Gag::TrackScent: return false;
-        default: return true;
-    }
-}
 void countUp(uint32_t& counter, uint32_t stepMs) {
     counter = counter > 0xF0000000u ? counter : counter + stepMs;
 }
 Topic careHint(const Model& model) {
-    const auto& care = model.care;
-    const uint8_t lowest = std::min({care.chow, care.spirit, care.energy});
-    if (!model.careReady || lowest > 1) return Topic::Count;
-    // At a tie, rest first: it costs him energy to play.
-    if (care.energy == lowest) return Topic::Tired;
-    return care.chow == lowest ? Topic::Peckish : Topic::Restless;
+    if (model.careReady) {
+        const auto action = model.care.recommendedAction(1);
+        if (action == CareAction::Feed) return Topic::Peckish;
+        if (action == CareAction::Play) return Topic::Restless;
+        if (action == CareAction::Nap) return Topic::Tired;
+    }
+    return Topic::Count;
 }
 } // namespace
 
@@ -556,8 +548,8 @@ void Sarge::observe(const Model& model, bool quietly) {
         // How loud it was decides how he takes it. Zero is a strength nobody measured.
         const int dbm = model.lastRssi;
         const bool loud = dbm < 0 && dbm >= NearDbm, faint = dbm <= FaintDbm;
-        if (asleep_) { scriptTopic_ = Topic::Wake; start(Gag::WakeStartled); }
-        else if (sinceAlert_ > 3500 && interruptible(gag_) && !traveling_) {
+        if (asleep_ && !fieldRoutine_) { scriptTopic_ = Topic::Wake; start(Gag::WakeStartled); }
+        else if (sinceAlert_ > 3500 && interruptible() && !traveling_) {
             sinceAlert_ = 0;
             start(loud ? Gag::AlertNear : faint ? Gag::AlertFaint : Gag::Alert);
         } else emit(Bang);
@@ -597,7 +589,7 @@ void Sarge::observe(const Model& model, bool quietly) {
     if (career && (now.achievements & ~before.achievements)) { cheer = true; promoted = false; request(Topic::Award, 3); }
     if (career && now.tour > before.tour) { cheer = true; promoted = false; request(Topic::Rebirth, 3); }
     // A level is cheered. A new rank on its own is received at attention.
-    if (cheer) { stir(); start(promoted ? Gag::Salute : Gag::Cheer); }
+    if (cheer && !fieldRoutine_) { stir(); start(promoted ? Gag::Salute : Gag::Cheer); }
     if (career && now.cosmetic != before.cosmetic && now.cosmetic < 8)
         request(static_cast<Topic>(static_cast<int>(Topic::LookClassic) + now.cosmetic), 2);
 
@@ -700,6 +692,16 @@ void Sarge::care(CareAction action) {
     }
 }
 
+void Sarge::trick(BondTrick trick) {
+    if (still_ || !started_ || parked_) return;
+    stir();
+    switch (trick) {
+        case BondTrick::Salute: start(Gag::Salute, true); break;
+        case BondTrick::Spin: start(Gag::TailChase, true); break;
+        case BondTrick::Moonwalk: start(Gag::Moonwalk, true); break;
+    }
+}
+
 void Sarge::sniffToward(bool right) {
     if (still_ || !started_ || parked_) return;
     stir();
@@ -725,6 +727,7 @@ void Sarge::clearFace() {
 // down until it closes, so a reaction in the middle of a line does not stand him up into it.
 void Sarge::settle() {
     clearFace();
+    fieldRoutine_ = false;
     follow_ = true;
     depthGoal_ = 2;
     standing_ = !asleep_ && !seated_;
@@ -739,13 +742,23 @@ void Sarge::getUp() {
     standing_ = true;
     seated_ = false;
 }
-void Sarge::start(Gag gag) {
+bool Sarge::interruptible() const {
+    if (fieldRoutine_) return false;
+    switch (gag_) {
+        case Gag::Peek: case Gag::Wrap: case Gag::CloseUp: case Gag::Far: case Gag::Trip:
+        case Gag::Hide: case Gag::Enter: case Gag::Doze: return false;
+        default: return true;
+    }
+}
+void Sarge::start(Gag gag, bool calledTrick) {
     const Step* script = scriptFor(gag);
     if (!script) return;
     if (gag == Gag::Dig) scriptTopic_ = Topic::Dig;
     if (gag == Gag::HuntTruffle) scriptTopic_ = Topic::Truffle;
     if (script_) settle();
     if (asleep_ && gag != Gag::Wake && gag != Gag::WakeStartled) { wake(); standing_ = true; }
+    fieldRoutine_ = calledTrick || gag == Gag::EatRation || gag == Gag::TrackScent ||
+                    gag == Gag::FieldNap || gag == Gag::HuntTruffle;
     script_ = script;
     gag_ = gag;
     pc_ = 0;
@@ -996,7 +1009,7 @@ void Sarge::tick(uint32_t stepMs) {
     }
 
     // The receiver's speed sets him travelling. The ground then rolls at his pace.
-    const bool moving = kph_ > 2.0f && gag_ != Gag::FieldNap && gag_ != Gag::HuntTruffle;
+    const bool moving = kph_ > 2.0f && !fieldRoutine_;
     if (moving != traveling_) {
         traveling_ = moving;
         if (moving) {
@@ -1498,7 +1511,7 @@ void Sarge::speech(uint32_t stepMs) {
     if (chatterMs_ > stepMs) { chatterMs_ -= stepMs; return; }
     chatterMs_ = static_cast<uint32_t>(random(28000, 60000));
     // Small talk waits for a quiet moment, and a line he used lately is not told again yet.
-    if (asleep_ || !interruptible(gag_)) return;
+    if (asleep_ || !interruptible()) return;
     say(ambientTopic(), false);
     linePriority_ = 0;
 }

@@ -1,4 +1,5 @@
 #include "warhog/care.hpp"
+#include <algorithm>
 
 namespace warhog {
 namespace {
@@ -31,6 +32,15 @@ bool CareState::can(CareAction action) const {
     return preview.apply(action);
 }
 
+std::optional<CareAction> CareState::recommendedAction(uint8_t atOrBelow) const {
+    const uint8_t lowest = std::min({chow, spirit, energy});
+    if (lowest == Full || lowest > atOrBelow) return std::nullopt;
+    // Break ties in favor of rest, then food. Play costs energy.
+    if (energy == lowest) return CareAction::Nap;
+    if (chow == lowest) return CareAction::Feed;
+    return can(CareAction::Play) ? CareAction::Play : CareAction::Nap;
+}
+
 bool CareState::apply(CareAction action) {
     switch (action) {
         case CareAction::Feed:
@@ -46,10 +56,18 @@ bool CareState::apply(CareAction action) {
 }
 
 const char* CareState::bondTitle() const {
-    if (bond >= 25) return "OLD GUARD";
-    if (bond >= 10) return "BUNK MATE";
-    if (bond >= 3) return "MESS MATE";
-    return "STRANGER";
+    const char* title = "STRANGER";
+    for (const auto& milestone : BondMilestones) {
+        if (bond < milestone.bond) break;
+        title = milestone.title;
+    }
+    return title;
+}
+
+const BondMilestone* CareState::nextBondMilestone() const {
+    for (const auto& milestone : BondMilestones)
+        if (bond < milestone.bond) return &milestone;
+    return nullptr;
 }
 
 CareState::Bytes CareState::encode() const {

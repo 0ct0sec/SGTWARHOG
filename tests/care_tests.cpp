@@ -41,6 +41,33 @@ void actionsAndBond() {
     assert(pig.apply(CareAction::Feed) && pig.chow == 5 && pig.bond == UINT16_MAX);
 }
 
+void actionableAdvice() {
+    CareState pig;
+    for (pig.chow = 0; pig.chow <= CareState::Full; ++pig.chow) {
+        for (pig.spirit = 0; pig.spirit <= CareState::Full; ++pig.spirit) {
+            for (pig.energy = 0; pig.energy <= CareState::Full; ++pig.energy) {
+                const auto advice = pig.recommendedAction();
+                if (advice) assert(pig.can(*advice));
+                else assert(pig.chow == 5 && pig.spirit == 5 && pig.energy == 5);
+                const auto low = pig.recommendedAction(1);
+                if (pig.chow <= 1 || pig.spirit <= 1 || pig.energy <= 1) assert(low == advice);
+                else assert(!low);
+            }
+        }
+    }
+
+    pig.chow = pig.spirit = pig.energy = 1;
+    assert(pig.recommendedAction() == CareAction::Nap);
+    pig.energy = 2;
+    assert(pig.recommendedAction() == CareAction::Feed);
+    pig.spirit = 0;
+    assert(pig.recommendedAction() == CareAction::Play);
+    pig.energy = 1;
+    assert(pig.recommendedAction() == CareAction::Nap);
+    pig.chow = 0;
+    assert(pig.recommendedAction() == CareAction::Feed);
+}
+
 void shiftClock() {
     CareState pig;
     pig.chow = pig.spirit = pig.energy = 5;
@@ -88,15 +115,17 @@ void savedState() {
 }
 
 void bondTitles() {
-    struct Example { uint16_t bond; const char* title; };
+    struct Example { uint16_t bond; const char* title; uint16_t nextBond; };
     constexpr Example examples[] = {
-        {0, "STRANGER"}, {2, "STRANGER"}, {3, "MESS MATE"}, {9, "MESS MATE"},
-        {10, "BUNK MATE"}, {24, "BUNK MATE"}, {25, "OLD GUARD"}, {UINT16_MAX, "OLD GUARD"}
+        {0, "STRANGER", 3}, {2, "STRANGER", 3}, {3, "MESS MATE", 10}, {9, "MESS MATE", 10},
+        {10, "BUNK MATE", 25}, {24, "BUNK MATE", 25}, {25, "OLD GUARD", 0}, {UINT16_MAX, "OLD GUARD", 0}
     };
     CareState pig;
     for (const auto& example : examples) {
         pig.bond = example.bond;
         assert(std::strcmp(pig.bondTitle(), example.title) == 0);
+        const auto* next = pig.nextBondMilestone();
+        assert(next ? next->bond == example.nextBond : example.nextBond == 0);
     }
 }
 
@@ -104,6 +133,7 @@ void bondTitles() {
 
 int main() {
     actionsAndBond();
+    actionableAdvice();
     shiftClock();
     savedState();
     bondTitles();

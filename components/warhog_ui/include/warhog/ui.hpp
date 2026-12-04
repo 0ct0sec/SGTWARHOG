@@ -154,7 +154,7 @@ public:
     Page page() const { return page_; }
     void setPage(Page page) {
         page_ = page; rebirthConfirmation_ = false; recordView_ = RecordView::Closed;
-        careOpen_ = huntingTruffle_ = false; careFeedback_ = nullptr;
+        careView_ = CareView::Closed; careFeedback_[0] = '\0';
         question_.close();
         modes_.close();
     }
@@ -168,8 +168,10 @@ public:
     bool choosingMode() const { return modes_.active(); }
     // The operator can see the companion on this page, with no sheet covering him.
     bool showsSarge() const;
+    // An admitted hunt stays playable at its starting energy until the find saves or the player leaves.
+    bool careClockRuns() const { return showsSarge() && careView_ != CareView::Hunt; }
     // The care owner calls this after accepting and saving an action.
-    void careFinished(CareAction action, bool earnedBond);
+    void careFinished(CareAction action, const CareState& before, const CareState& after);
     // The companion shown on the survey and companion pages.
     Sarge& sarge() { return sarge_; }
     const Sarge& sarge() const { return sarge_; }
@@ -178,10 +180,11 @@ private:
     bool rebirthConfirmation_ = false;
     enum class RecordView : uint8_t { Closed, List, Award };
     RecordView recordView_ = RecordView::Closed;
-    bool careOpen_ = false;
-    bool huntingTruffle_ = false, truffleFound_ = false;
+    enum class CareView : uint8_t { Closed, Home, Hunt, Tricks };
+    CareView careView_ = CareView::Closed;
+    bool truffleFound_ = false;
     uint8_t trufflePatch_ = 0, triedPatches_ = 0, lastPatch_ = 0;
-    const char* careFeedback_ = nullptr;
+    char careFeedback_[52] = "";
     uint32_t careFrameMs_ = 0, careFeedbackMs_ = 0;
     uint8_t selectedAward_ = 0;
     // The action a yes to the open question issues.

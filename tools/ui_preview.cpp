@@ -428,7 +428,7 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
         Model care = m;
         care.careReady = true;
         care.care.chow = 1; care.care.spirit = 3; care.care.energy = 4;
-        care.care.bond = 7;
+        care.care.bond = 9;
         ui.setPage(Page::Avatar);
         ui.touch(148, 32, care);
         show(care);
@@ -436,6 +436,16 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
         ui.touch(148, 180, care);
         show(care);
         ppm(dir / "field-care-hunt.ppm", data.data(), Width, Height);
+        ui.touch(48, 220, care);
+        const auto beforeFeed = care.care;
+        if (ui.touch(48, 180, care) == Action::Feed && care.care.apply(warhog::CareAction::Feed))
+            ui.careFinished(warhog::CareAction::Feed, beforeFeed, care.care);
+        show(care);
+        ppm(dir / "field-care-learned.ppm", data.data(), Width, Height);
+        ui.touch(212, 220, care);
+        ui.touch(160, 180, care);
+        show(care, 880);
+        ppm(dir / "field-care-tricks.ppm", data.data(), Width, Height);
         ui.touch(48, 220, care);
         care.care.energy = 1;
         show(care);

@@ -33,10 +33,10 @@ bool CareSession::save(const CareState &candidate) {
     return true;
 }
 
-void CareSession::tick(uint32_t nowMs, bool visible) {
+void CareSession::tick(uint32_t nowMs, bool clockRunning) {
     const uint32_t elapsed = nowMs - lastMs_;
     lastMs_ = nowMs;
-    if (started_ && visible_) {
+    if (started_ && clockRunning_) {
         const uint64_t activeMs = uint64_t(remainderMs_) + elapsed;
         const auto minutes = uint32_t(activeMs / MinuteMs);
         remainderMs_ = uint32_t(activeMs % MinuteMs);
@@ -47,11 +47,11 @@ void CareSession::tick(uint32_t nowMs, bool visible) {
             needChanged = before.chow != state_.chow || before.spirit != state_.spirit ||
                           before.energy != state_.energy;
         }
-        // Checkpoint at a meter change and as the character leaves the screen.
+        // Checkpoint at a meter change and when the care clock pauses.
         // A stationary frame never writes flash. A power cut can only forgive elapsed time.
-        if ((needChanged || !visible) && state_.encode() != saved_) save(state_);
+        if ((needChanged || !clockRunning) && state_.encode() != saved_) save(state_);
     }
-    visible_ = visible;
+    clockRunning_ = clockRunning;
 }
 
 bool CareSession::tend(CareAction action) {

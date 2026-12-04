@@ -78,12 +78,14 @@ Open **WARHOG → CARE**. Sarge arrives with two bars of chow, three of spirit a
 | Action | What happens |
 | --- | --- |
 | **Feed** | Sarge eats a field ration and fills his chow. |
-| **Play** | Hunt for a truffle in three patches. A miss gives a directional clue. Finding it fills his spirit and costs one energy. Sarge needs at least two energy to play. You can take your time or back out for free. |
+| **Play** | Hunt for a truffle in three patches. A miss gives a directional clue. Sarge needs two energy to start. His meters pause until you leave the hunt. Saving a find fills his spirit and costs one energy. You can retry a failed save or back out for free. |
 | **Nap** | Sarge beds down and refills his energy. |
 
-His care clock starts with the first saved action and advances while his window is visible on RECON, WARHOG or the care screen. Chow drops one bar every eight visible minutes, spirit every twelve and energy every sixteen. Close his window, let the screen sleep or power down and the clock pauses. Empty meters recover with the usual care actions.
+His care clock starts with the first saved action. Outside a truffle hunt, chow drops one bar every eight minutes his window is visible, spirit every twelve and energy every sixteen. Close his window, let the screen sleep or power down and the clock pauses. Empty meters recover with the usual care actions.
 
-Sarge keeps his bond through reboots and reincarnation. The bond title changes to **Mess Mate** at 3 points, **Bunk Mate** at 10 and **Old Guard** at 25. Care uses device flash and works without an SD card. Survey XP still comes from discoveries. With **Reduced motion**, the meters, clues and confirmations carry the whole game.
+Open **WARHOG → CARE → TRICKS** to see what Sarge has learned. At **3 bond** he becomes a **Mess Mate** and salutes on request. At **10** a **Bunk Mate** will spin after his tail. At **25** the **Old Guard** knows the moonwalk. Tap any learned trick to see it again for free. With **Reduced motion**, a caption describes his response.
+
+Sarge keeps his bond and tricks through reboots and reincarnation. An existing care save unlocks every trick its bond qualifies for. Care uses device flash and works without an SD card. Survey XP still comes from discoveries.
 
 ## Progress and reincarnation
 

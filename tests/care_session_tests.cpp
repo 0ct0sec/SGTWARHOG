@@ -1,4 +1,5 @@
 #include "care_session.hpp"
+#include "warhog/ui.hpp"
 
 #include <cassert>
 #include <cstring>
@@ -134,6 +135,67 @@ void rolloverAndCheckpointRetry() {
     const auto bytes = pig.encode();
     assert(nvs.disk == std::vector<uint8_t>(bytes.begin(), bytes.end()));
 }
+
+void untimedTruffleHunt() {
+    using namespace warhog::ui;
+    nvs = {};
+    CareState initial;
+    initial.phase = 15;
+    initial.spirit = initial.energy = 2;
+    preload(initial);
+    CareSession session;
+    session.open();
+    Ui view;
+    Model model;
+    model.careReady = session.ready();
+    model.reducedMotion = true;
+    std::vector<uint16_t> pixels(Width * Height);
+    Canvas canvas(pixels.data());
+    const auto tick = [&](uint32_t time) {
+        session.tick(time, view.careClockRuns());
+        model.care = session.state();
+        model.careSaveFailed = session.saveFailed();
+        view.render(canvas, model, time);
+    };
+
+    view.setPage(Page::Avatar);
+    view.touch(148, 32, model); // Field Care.
+    tick(0);
+    tick(Minute - 2);
+    assert(view.touch(148, 180, model) == Action::None); // Enter with 2 ms until energy drops.
+    assert(view.showsSarge() && !view.careClockRuns());
+    tick(Minute - 2);
+    tick(30 * Minute);
+    assert(view.touch(48, 220, model) == Action::None); // Cancel without spending anything.
+    assert(view.careClockRuns() && session.state().encode() == initial.encode() && nvs.sets == 0);
+    tick(30 * Minute);
+
+    tick(30 * Minute + 1);
+    assert(view.touch(148, 180, model) == Action::None); // Return with 1 ms left.
+    tick(30 * Minute + 1);
+    tick(60 * Minute);
+    int foundX = 0;
+    for (int x : {56, 160, 264}) {
+        if (view.touch(x, 180, model) == Action::Play) {
+            foundX = x;
+            break;
+        }
+    }
+    assert(foundX && !view.careClockRuns());
+    nvs.failCommit = true;
+    assert(!session.tend(CareAction::Play));
+    tick(90 * Minute);
+    assert(session.saveFailed() && session.state().encode() == initial.encode());
+    assert(view.touch(foundX, 180, model) == Action::Play);
+    nvs.failCommit = false;
+    assert(session.tend(CareAction::Play));
+    view.careFinished(CareAction::Play, model.care, session.state());
+    assert(view.careClockRuns() && session.state().spirit == 5 && session.state().energy == 1);
+    assert(session.state().bond == 1 && !session.tend(CareAction::Play));
+    tick(90 * Minute);
+    tick(90 * Minute + 1);
+    assert(session.state().phase == 16 && session.state().energy == 0 && session.state().bond == 1);
+}
 } // namespace
 
 esp_err_t nvs_flash_init() { return nvs.failInit ? ESP_FAIL : ESP_OK; }
@@ -178,4 +240,5 @@ int main() {
     firstCareAndRetry();
     foregroundTimeAndCheckpoints();
     rolloverAndCheckpointRetry();
+    untimedTruffleHunt();
 }

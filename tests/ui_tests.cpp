@@ -1007,8 +1007,9 @@ static void checkFieldCare() {
         assert(ui.touch(48,220,m) == Action::None);
         assert(ui.touch(248,180,m) == Action::Nap);
         assert(ui.touch(48,180,m) == Action::Feed);
-        m.care.chow = 5; m.care.bond = 1;
-        ui.careFinished(CareAction::Feed, true);
+        const auto beforeFeed = m.care;
+        assert(m.care.apply(CareAction::Feed));
+        ui.careFinished(CareAction::Feed, beforeFeed, m.care);
         ui.render(canvas, m, 1080);
         expectMessage(frame, "RATION EATEN / +1 BOND", p);
         assert(!ui.sarge().speaking() && ui.touch(48,180,m) == Action::None);
@@ -1025,13 +1026,22 @@ static void checkFieldCare() {
         expectCaption(frame, "NAP BEFORE PLAY / PLAY NEEDS 2 ENERGY", p);
         assert(ui.touch(148,180,m) == Action::None);
         assert(ui.touch(248,180,m) == Action::Nap);
+        m.care.spirit = 0;
+        ui.render(canvas, m, 5750);
+        expectCaption(frame, "NAP BEFORE PLAY / PLAY NEEDS 2 ENERGY", p);
+        m.care.chow = 0; // A ration can meet the equally urgent need right now.
+        ui.render(canvas, m, 5760);
+        expectCaption(frame, "CHOW IS LOWEST / OFFER A RATION", p);
         m.careSaveFailed = true;
         ui.render(canvas, m, 5780);
         expectMessage(frame, "CARE SAVE FAILED / TRY AGAIN", p);
         assert(ui.touch(248,180,m) == Action::Nap); // Retry is possible.
         m.careSaveFailed = false;
-        m.care.chow = m.care.spirit = m.care.energy = 5;
-        ui.careFinished(CareAction::Nap, false);
+        m.care.chow = m.care.spirit = 5;
+        m.care.energy = 4;
+        const auto beforeNap = m.care;
+        assert(m.care.apply(CareAction::Nap));
+        ui.careFinished(CareAction::Nap, beforeNap, m.care);
         ui.render(canvas, m, 5820);
         expectMessage(frame, "NAP TAKEN", p);
         assert(ui.touch(248,180,m) == Action::None && ui.touch(148,180,m) == Action::None);
@@ -1056,13 +1066,14 @@ static void checkFieldCare() {
         assert(ui.touch(patchX(miss),180,m) == Action::None);
         assert(ui.touch(patchX(hidden),180,m) == Action::Play);
         m.careSaveFailed = false;
+        const auto beforePlay = m.care;
         assert(m.care.apply(CareAction::Play));
-        ui.careFinished(CareAction::Play, true);
+        ui.careFinished(CareAction::Play, beforePlay, m.care);
         ui.render(canvas, m, 5860);
         expectHeading(frame, "FIELD CARE", daylight);
         expectMessage(frame, "TRUFFLE FOUND / +1 BOND", p);
         assert(ui.touch(148,180,m) == Action::None);
-        ui.touch(280, 220, m); // No click-through to COMMS or the mode key.
+        ui.touch(108, 220, m); // The footer gutter does not hit a tab beneath the care page.
         ui.touch(292, 33, m);
         assert(ui.page() == Page::Avatar && !ui.choosingMode());
         ui.touch(48, 220, m);
@@ -1084,7 +1095,67 @@ static void checkFieldCare() {
     }
 }
 
+static void checkBondTricks() {
+    using warhog::CareAction;
+    struct Unlock { uint16_t bond; int keyX; const char* learned; const char* performed; };
+    constexpr Unlock unlocks[] = {
+        {3, 56, "RATION EATEN / MESS MATE / SALUTE LEARNED", "SARGE STANDS TALL AND SALUTES."},
+        {10, 160, "RATION EATEN / BUNK MATE / SPIN LEARNED", "HE CHASES HIS TAIL. THE TAIL WINS."},
+        {25, 264, "RATION EATEN / OLD GUARD / MOONWALK LEARNED", "SARGE SLIDES BACKWARD ON HIS HOOVES."},
+    };
+    for (bool daylight : {false, true}) {
+        Frame frame{};
+        Canvas canvas(frame.data()+1);
+        canvas.setDaylight(daylight);
+        const auto& p = canvas.palette();
+        for (const auto& unlock : unlocks) {
+            Ui ui;
+            Model m;
+            m.careReady = m.reducedMotion = true;
+            m.care.bond = unlock.bond - 1;
+            ui.setPage(Page::Avatar);
+            ui.touch(148,32,m);
+            ui.touch(212,220,m);
+            ui.render(canvas, m, 1000);
+            expectHeading(frame, "BOND TRICKS", daylight);
+            const auto locked = frame;
+            assert(ui.touch(unlock.keyX,180,m) == Action::None);
+            ui.render(canvas, m, 1040);
+            assert(frame == locked);
+            ui.touch(48,220,m);
+            assert(ui.touch(48,180,m) == Action::Feed);
+            const auto beforeFeed = m.care;
+            m.careSaveFailed = true;
+            ui.render(canvas, m, 1080);
+            expectMessage(frame, "CARE SAVE FAILED / TRY AGAIN", p);
+            m.careSaveFailed = false;
+            assert(m.care.apply(CareAction::Feed));
+            ui.careFinished(CareAction::Feed, beforeFeed, m.care);
+            ui.render(canvas, m, 1120);
+            expectMessage(frame, unlock.learned, p);
+            // A new view reads the learned tricks from the restored bond without replaying the promotion.
+            Ui restored;
+            restored.setPage(Page::Avatar);
+            restored.touch(148,32,m);
+            restored.touch(212,220,m);
+            restored.render(canvas, m, 2000);
+            expectCaption(frame, "PICK A TRICK FOR SARGE", p);
+            assert(restored.careClockRuns());
+            assert(restored.touch(unlock.keyX,180,m) == Action::None);
+            restored.render(canvas, m, 2040);
+            expectMessage(frame, unlock.performed, p);
+            const auto still = frame;
+            restored.render(canvas, m, 3000);
+            assert(frame == still);
+            restored.touch(48,220,m);
+            restored.render(canvas, m, 3040);
+            expectHeading(frame, "FIELD CARE", daylight);
+        }
+    }
+}
+
 int main() {
+    checkBondTricks();
     checkFieldCare();
     batteryCalibrationPage();
     checkServiceRecord();

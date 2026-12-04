@@ -120,7 +120,7 @@ add_test(NAME vision_one_shot_boot COMMAND vision_handoff_tests)
 
 add_executable(care_session_tests care_session_tests.cpp ../main/care_session.cpp)
 target_include_directories(care_session_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${handoff_fake_dir}" ../main)
-target_link_libraries(care_session_tests PRIVATE warhog_core)
+target_link_libraries(care_session_tests PRIVATE warhog_ui)
 target_compile_options(care_session_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
 add_test(NAME care_session_persistence COMMAND care_session_tests)
 

@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
+#include <iterator>
 
 namespace warhog::ui {
 namespace {
@@ -25,6 +26,9 @@ constexpr Rect ActionLeft{8, ActionY, 96, 32}, ActionCenter{112, ActionY, 96, 32
 constexpr Rect FooterLeft{8, 196, 148, 40}, FooterRight{164, 196, 148, 40};
 constexpr Rect RecordPager{212, 196, 100, 40};
 constexpr Rect CareEntry{108, 18, 80, 30}, CareBack{8, 204, 96, 32};
+constexpr Rect TricksEntry{112, 204, 200, 32};
+constexpr Rect TrickKeys[] = {ActionLeft, ActionCenter, ActionRight};
+static_assert(std::size(TrickKeys) == std::size(BondMilestones));
 constexpr Rect Patches[] = {{8, 164, 96, 36}, {112, 164, 96, 36}, {216, 164, 96, 36}};
 // The sergeant's windows. The frame is one pixel and the companion page adds a nameplate.
 constexpr Rect ReconWindow{168, 52, 144, 85}, HogWindow{8, 50, 304, 96};
@@ -306,21 +310,25 @@ void careMeter(Canvas& c, int y, const char* name, unsigned level, bool known) {
     }
 }
 const char* careCue(const CareState& care) {
-    if (care.chow == CareState::Full && care.spirit == CareState::Full && care.energy == CareState::Full)
-        return "ALL SET / SARGE IS AT EASE";
-    if (care.energy < 2 && care.spirit < CareState::Full) return "NAP BEFORE PLAY / PLAY NEEDS 2 ENERGY";
-    if (care.chow <= care.spirit && care.chow <= care.energy) return "CHOW IS LOWEST / OFFER A RATION";
-    if (care.spirit <= care.energy) return "SPIRIT IS LOWEST / PLAY A ROUND";
+    const auto action = care.recommendedAction();
+    if (!action) return "ALL SET / SARGE IS AT EASE";
+    if (action == CareAction::Feed) return "CHOW IS LOWEST / OFFER A RATION";
+    if (action == CareAction::Play) return "SPIRIT IS LOWEST / PLAY A ROUND";
+    if (!care.can(CareAction::Play) && care.spirit < CareState::Full)
+        return "NAP BEFORE PLAY / PLAY NEEDS 2 ENERGY";
     return "ENERGY IS LOWEST / LET HIM NAP";
 }
-void careReadouts(Canvas& c, const Model& m, const Sarge& sarge, const char* heading) {
+void careHeading(Canvas& c, const Model& m, const char* heading) {
     const auto& p = c.palette();
     drawHeading(c, heading);
     char bond[24] = "BOND --";
     if (m.careReady) std::snprintf(bond, sizeof(bond), "BOND %u", unsigned(m.care.bond));
     textRight(c, 312, 22, bond, p.secondary);
     textRight(c, 312, 35, m.careReady ? m.care.bondTitle() : "UNAVAILABLE", p.text);
-
+}
+void careReadouts(Canvas& c, const Model& m, const Sarge& sarge, const char* heading) {
+    const auto& p = c.palette();
+    careHeading(c, m, heading);
     sargeWindow(c, CareWindow, 0, sarge);
     c.fillRect(174, 50, 138, 94, p.panel);
     careMeter(c, 56, "CHOW", m.care.chow, m.careReady);
@@ -333,7 +341,7 @@ void carePage(Canvas& c, const Model& m, const Sarge& sarge, const char* feedbac
     careReadouts(c, m, sarge, "FIELD CARE");
     if (!m.careReady) drawMessage(c, NoticeY, "CARE RECORD UNAVAILABLE");
     else if (m.careSaveFailed) drawMessage(c, NoticeY, "CARE SAVE FAILED / TRY AGAIN");
-    else if (feedback) drawMessage(c, NoticeY, feedback);
+    else if (*feedback) drawMessage(c, NoticeY, feedback);
     else c.text(8, CaptionY, careCue(m.care), p.secondary);
 
     const bool feed = actionAvailable(Action::Feed, m);
@@ -344,12 +352,42 @@ void carePage(Canvas& c, const Model& m, const Sarge& sarge, const char* feedbac
     companionButton(c, ActionLeft, "FEED", !m.careReady ? "--" : feed ? "FILL CHOW" : "BELLY FULL", feed);
     companionButton(c, ActionCenter, "PLAY", m.careReady ? playDetail : "--", play);
     companionButton(c, ActionRight, "NAP", !m.careReady ? "--" : nap ? "FILL ENERGY" : "RESTED", nap);
-    if (m.careReady && m.care.bond == UINT16_MAX) {
-        c.text(114, 216, "BOND IS AT ITS HIGHEST.", p.text);
+    char next[32] = "ALL THREE LEARNED";
+    if (const auto* milestone = m.care.nextBondMilestone()) {
+        std::snprintf(next, sizeof(next), "%s AT %u BOND", milestone->trickName, unsigned(milestone->bond));
+    }
+    companionButton(c, TricksEntry, "TRICKS", m.careReady ? next : "UNAVAILABLE", m.careReady);
+}
+void trickPage(Canvas& c, const Model& m, const Sarge& sarge, const char* feedback) {
+    const auto& p = c.palette();
+    careHeading(c, m, "BOND TRICKS");
+    sargeWindow(c, HogWindow, 0, sarge);
+    if (!m.careReady) drawMessage(c, NoticeY, "CARE RECORD UNAVAILABLE");
+    else if (*feedback) drawMessage(c, NoticeY, feedback);
+    else c.text(8, CaptionY, m.care.bond >= BondMilestones[0].bond ?
+                "PICK A TRICK FOR SARGE" : "NO TRICKS LEARNED YET", p.secondary);
+    for (unsigned i = 0; i < std::size(TrickKeys); ++i) {
+        const auto& milestone = BondMilestones[i];
+        const bool learned = m.careReady && m.care.bond >= milestone.bond;
+        char requirement[20];
+        std::snprintf(requirement, sizeof(requirement), "AT %u BOND", unsigned(milestone.bond));
+        companionButton(c, TrickKeys[i], milestone.trickName, learned ? "LEARNED" : requirement, learned);
+    }
+    button(c, CareBack, "BACK");
+    if (m.careReady && !m.care.nextBondMilestone()) {
+        c.text(114, 216, "ALL THREE TRICKS LEARNED", p.text);
     } else {
         c.text(114, 210, "FILL A NEED AT 2/5 OR LOWER", p.secondary);
         c.text(114, 222, "TO EARN ONE BOND.", p.text);
     }
+}
+const char* trickCaption(BondTrick trick) {
+    switch (trick) {
+        case BondTrick::Salute: return "SARGE STANDS TALL AND SALUTES.";
+        case BondTrick::Spin: return "HE CHASES HIS TAIL. THE TAIL WINS.";
+        case BondTrick::Moonwalk: return "SARGE SLIDES BACKWARD ON HIS HOOVES.";
+    }
+    return "";
 }
 // Intact patches have a mound, misses have an open hole, and the find uncovers a truffle.
 void trufflePatch(Canvas& c, unsigned index, bool missed, bool found, bool enabled) {
@@ -889,16 +927,21 @@ bool Ui::showsSarge() const {
     return (page_ == Page::Survey || page_ == Page::Avatar) && !rebirthConfirmation_ &&
            recordView_ == RecordView::Closed && !question_.active() && !modes_.active();
 }
-void Ui::careFinished(CareAction action, bool earnedBond) {
-    if (!careOpen_) return;
+void Ui::careFinished(CareAction action, const CareState& before, const CareState& after) {
+    if (careView_ == CareView::Closed) return;
+    const char* result;
     switch (action) {
-        case CareAction::Feed: careFeedback_ = earnedBond ? "RATION EATEN / +1 BOND" : "RATION EATEN"; break;
-        case CareAction::Play:
-            huntingTruffle_ = false;
-            careFeedback_ = earnedBond ? "TRUFFLE FOUND / +1 BOND" : "TRUFFLE FOUND";
-            break;
-        case CareAction::Nap: careFeedback_ = earnedBond ? "NAP TAKEN / +1 BOND" : "NAP TAKEN"; break;
+        case CareAction::Feed: result = "RATION EATEN"; break;
+        case CareAction::Play: result = "TRUFFLE FOUND"; break;
+        case CareAction::Nap: result = "NAP TAKEN"; break;
+        default: return;
     }
+    careView_ = CareView::Home;
+    const auto* next = before.nextBondMilestone();
+    if (next && after.bond >= next->bond)
+        std::snprintf(careFeedback_, sizeof(careFeedback_), "%s / %s / %s LEARNED", result, next->title, next->trickName);
+    else
+        std::snprintf(careFeedback_, sizeof(careFeedback_), "%s%s", result, after.bond > before.bond ? " / +1 BOND" : "");
     careFeedbackMs_ = careFrameMs_;
     sarge_.care(action);
 }
@@ -907,14 +950,15 @@ void Ui::render(Canvas& c, const Model& m, uint32_t now) {
     if (rebirthConfirmation_) { rebirth(c,m); return; }
     if (recordView_ == RecordView::List) { achievements(c,m,firstAwardOnPage(selectedAward_)); return; }
     if (recordView_ == RecordView::Award) { awardDetail(c,m,Awards[selectedAward_]); return; }
-    if (careOpen_) {
+    if (careView_ != CareView::Closed) {
         careFrameMs_ = now;
-        if (now - careFeedbackMs_ >= 4500) careFeedback_ = nullptr;
-        const Rect scene = sceneIn(CareWindow, 0);
+        if (now - careFeedbackMs_ >= 4500) careFeedback_[0] = '\0';
+        const Rect scene = sceneIn(careView_ == CareView::Tricks ? HogWindow : CareWindow, 0);
         sarge_.scheme(&c.palette() == &Daylight);
         sarge_.update(m, now, scene.w, scene.h);
-        if (!actionAvailable(Action::Play, m)) huntingTruffle_ = false;
-        if (huntingTruffle_) truffleHunt(c, m, sarge_, trufflePatch_, triedPatches_, lastPatch_, truffleFound_);
+        if (careView_ == CareView::Hunt && !actionAvailable(Action::Play, m)) careView_ = CareView::Home;
+        if (careView_ == CareView::Tricks) trickPage(c, m, sarge_, careFeedback_);
+        else if (careView_ == CareView::Hunt) truffleHunt(c, m, sarge_, trufflePatch_, triedPatches_, lastPatch_, truffleFound_);
         else carePage(c, m, sarge_, careFeedback_);
         return;
     }
@@ -939,16 +983,29 @@ void Ui::render(Canvas& c, const Model& m, uint32_t now) {
 }
 Action Ui::touch(int x, int y, const Model& m) {
     if (x<0 || y<0 || x>=Width || y>=Height) return Action::None;
-    if (careOpen_) {
+    if (careView_ != CareView::Closed) {
         if (CareBack.contains(x,y)) {
-            if (huntingTruffle_) huntingTruffle_ = false;
+            careFeedback_[0] = '\0';
+            if (careView_ != CareView::Home) careView_ = CareView::Home;
             else setPage(Page::Avatar);
             return Action::None;
         }
+        if (careView_ == CareView::Tricks) {
+            if (HogWindow.contains(x,y)) sarge_.poke(x - sceneIn(HogWindow, 0).x);
+            for (unsigned i = 0; i < std::size(TrickKeys); ++i) {
+                const auto& milestone = BondMilestones[i];
+                if (!TrickKeys[i].contains(x,y) || !m.careReady || m.care.bond < milestone.bond) continue;
+                sarge_.trick(milestone.trick);
+                std::snprintf(careFeedback_, sizeof(careFeedback_), "%s", trickCaption(milestone.trick));
+                careFeedbackMs_ = careFrameMs_;
+                break;
+            }
+            return Action::None;
+        }
         if (CareWindow.contains(x,y)) sarge_.poke(x - sceneIn(CareWindow, 0).x);
-        if (huntingTruffle_) {
+        if (careView_ == CareView::Hunt) {
             if (!actionAvailable(Action::Play, m)) {
-                huntingTruffle_ = false;
+                careView_ = CareView::Home;
                 return Action::None;
             }
             for (unsigned i = 0; i < 3; ++i) {
@@ -963,13 +1020,18 @@ Action Ui::touch(int x, int y, const Model& m) {
             }
             return Action::None;
         }
+        if (TricksEntry.contains(x,y) && m.careReady) {
+            careView_ = CareView::Tricks;
+            careFeedback_[0] = '\0';
+            return Action::None;
+        }
         const Action action = ActionLeft.contains(x,y) ? Action::Feed : ActionCenter.contains(x,y) ? Action::Play :
                               ActionRight.contains(x,y) ? Action::Nap : Action::None;
         if (action == Action::None || !actionAvailable(action, m)) return Action::None;
-        careFeedback_ = nullptr;
+        careFeedback_[0] = '\0';
         if (action == Action::Play) {
             trufflePatch_ = sarge_.hideTruffle();
-            huntingTruffle_ = true;
+            careView_ = CareView::Hunt;
             truffleFound_ = false;
             triedPatches_ = 0;
             return Action::None;
@@ -1031,7 +1093,7 @@ Action Ui::touch(int x, int y, const Model& m) {
             if (ReconWindow.contains(x,y)) sarge_.poke(x - sceneIn(ReconWindow, 0).x);
             break;
         case Page::Avatar:
-            if (CareEntry.contains(x,y)) careOpen_ = true;
+            if (CareEntry.contains(x,y)) careView_ = CareView::Home;
             else if (HogWindow.contains(x,y)) sarge_.poke(x - sceneIn(HogWindow, Nameplate).x);
             else if (ActionLeft.contains(x,y)) {
                 selectedAward_ = 0;

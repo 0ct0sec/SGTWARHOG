@@ -3,10 +3,26 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace warhog {
 
 enum class CareAction : uint8_t { Feed, Play, Nap };
+
+enum class BondTrick : uint8_t { Salute, Spin, Moonwalk };
+
+struct BondMilestone {
+    uint16_t bond;
+    const char* title;
+    BondTrick trick;
+    const char* trickName;
+};
+
+inline constexpr BondMilestone BondMilestones[] = {
+    {3, "MESS MATE", BondTrick::Salute, "SALUTE"},
+    {10, "BUNK MATE", BondTrick::Spin, "SPIN"},
+    {25, "OLD GUARD", BondTrick::Moonwalk, "MOONWALK"},
+};
 
 struct CareState {
     static constexpr uint8_t Full = 5;
@@ -17,7 +33,9 @@ struct CareState {
     void advance(unsigned minutes);
     bool can(CareAction action) const;
     bool apply(CareAction action);
+    std::optional<CareAction> recommendedAction(uint8_t atOrBelow = Full - 1) const;
     const char* bondTitle() const;
+    const BondMilestone* nextBondMilestone() const;
 
     // V1 NVS blob: version, chow, spirit, energy, phase, little-endian bond.
     using Bytes = std::array<uint8_t, 7>;

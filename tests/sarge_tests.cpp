@@ -1219,7 +1219,12 @@ void checkCareReactions() {
     rig.model.gpsFresh = true;
     rig.model.speedKph = 36;
     rig.frame();
-    assert(rig.sarge.traveling());
+    assert(!rig.sarge.traveling() && rig.sarge.gag() == Gag::EatRation);
+    assert(rig.until(4000, [&] { return rig.sarge.traveling(); }));
+    rig.sarge.sniffToward(false);
+    rig.run(400);
+    assert(rig.sarge.gag() == Gag::TrackScent && !rig.sarge.facingRight());
+    assert(rig.until(2000, [&] { return rig.sarge.traveling(); }));
     rig.sarge.care(CareAction::Play);
     assert(rig.sarge.gag() == Gag::HuntTruffle);
     rig.sarge.care(CareAction::Nap);
@@ -1236,6 +1241,39 @@ void checkCareReactions() {
         rig.run(2000);
         rig.draw();
         assert(rig.pixels == still && rig.sarge.gag() == Gag::None && !rig.sarge.speaking());
+    }
+}
+
+void checkBondTricks() {
+    using warhog::BondTrick;
+    struct Example { BondTrick trick; Gag gag; };
+    constexpr Example examples[] = {
+        {BondTrick::Salute, Gag::Salute}, {BondTrick::Spin, Gag::TailChase}, {BondTrick::Moonwalk, Gag::Moonwalk}
+    };
+    Rig rig;
+    rig.width = 158; // Inner width of the care window.
+    rig.quietMoment();
+    rig.model.gpsFresh = true;
+    for (const auto& example : examples) {
+        rig.sarge.trick(example.trick);
+        rig.model.speedKph = 36;
+        rig.discover();
+        ++rig.model.level;
+        rig.run(650);
+        assert(rig.sarge.gag() == example.gag && !rig.sarge.traveling());
+        assert(rig.count(Classic.pig.body) > 1000);
+        assert(rig.until(8000, [&] { return rig.sarge.traveling(); }));
+    }
+
+    rig.model.reducedMotion = true;
+    rig.frame();
+    rig.draw();
+    const auto still = rig.pixels;
+    for (const auto& example : examples) {
+        rig.sarge.trick(example.trick);
+        rig.run(3000);
+        rig.draw();
+        assert(rig.sarge.gag() == Gag::None && !rig.sarge.speaking() && rig.pixels == still);
     }
 }
 
@@ -1259,6 +1297,10 @@ void checkLowNeedRemarks() {
     assert(firstHint(care, true) == Topic::Peckish);
     care.energy = 0;
     assert(firstHint(care, true) == Topic::Tired);
+    care.chow = 4;
+    care.spirit = 0;
+    care.energy = 1;
+    assert(firstHint(care, true) == Topic::Tired); // A nap makes a round possible.
     assert(firstHint(care, false) == Topic::Count);
 }
 
@@ -1751,6 +1793,7 @@ int main() {
     checkHeadwearStandsToLeave();
     checkTouch();
     checkCareReactions();
+    checkBondTricks();
     checkLowNeedRemarks();
     checkSleepAndTravel();
     checkJumpOnlyHooves();

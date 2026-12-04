@@ -471,8 +471,11 @@ void uiTask(void *) {
             }
         }
         const bool sleeping = !handoffLine && input.idle(now, timeoutSeconds);
-        care.tick(uint32_t(now), controlsVisible && !sleeping && !editor.active() && !signalView.active() &&
-                  !batteryPage.active() && view.showsSarge());
+        const auto tickCare = [&] {
+            care.tick(uint32_t(now), controlsVisible && !sleeping && !editor.active() &&
+                      !signalView.active() && !batteryPage.active() && view.careClockRuns());
+        };
+        tickCare();
         if (sleeping) {
             stopPose();
             if (!blanked) {
@@ -602,9 +605,8 @@ void uiTask(void *) {
                     const auto choice = action == ui::Action::Feed ? CareAction::Feed :
                                         action == ui::Action::Play ? CareAction::Play : CareAction::Nap;
                     if (care.tend(choice))
-                        view.careFinished(choice, care.state().bond > snapshot.care.bond);
+                        view.careFinished(choice, snapshot.care, care.state());
                     snapshot.care = care.state();
-                    snapshot.careSaveFailed = care.saveFailed();
                 } else if (action == ui::Action::OpenVision) {
                     signalView.open();
                 } else if (action == ui::Action::Configure || action == ui::Action::AddWifi) {
@@ -622,6 +624,10 @@ void uiTask(void *) {
                 } else if (action != ui::Action::None && !enqueueCommand(action))
                     status("BUSY / TRY AGAIN");
             }
+            // Apply the new clock state at the tap timestamp. Even one frame of hunt time
+            // could cross a decay boundary between admission and the next input sample.
+            tickCare();
+            snapshot.careSaveFailed = care.saveFailed();
         }
         // Reflect admission and save completion in the frame submitted now,
         // rather than leaving an actionable-looking button for one extra frame.

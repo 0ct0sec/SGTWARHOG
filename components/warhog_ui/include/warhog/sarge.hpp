@@ -135,6 +135,8 @@ public:
     void poke(int sceneX = -1);
     // The operator's care was saved. React while the character is on screen.
     void care(CareAction action);
+    // The operator asked for one of his learned tricks.
+    void trick(BondTrick trick);
     // Choose one of three patches with the same per-boot seed, including in reduced motion.
     uint8_t hideTruffle() { return static_cast<uint8_t>(random(0, 2)); }
     // A missed patch gives a directional sniff toward the truffle.
@@ -194,7 +196,8 @@ private:
     void tick(uint32_t stepMs);
     void direct(uint32_t stepMs);
     void runScript(uint32_t stepMs);
-    void start(sarge::Gag gag);
+    void start(sarge::Gag gag, bool calledTrick = false);
+    bool interruptible() const;
     void finish();
     void settle();
     void getUp();
@@ -261,6 +264,7 @@ private:
     // Routine in progress.
     const sarge::Step* script_ = nullptr;
     sarge::Gag gag_ = sarge::Gag::None;
+    bool fieldRoutine_ = false; // Finish the care action or called trick before resuming travel.
     uint8_t pc_ = 0;
     bool waiting_ = false;
     uint32_t waitMs_ = 0, idleMs_ = 0, bigInMs_ = 0, drowsyMs_ = 0, napMs_ = 0, dreamMs_ = 0, zMs_ = 0;
