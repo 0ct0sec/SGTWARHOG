@@ -119,7 +119,8 @@ groups = {
     'Keyboard': ['keyboard-ssid', 'keyboard-upper', 'keyboard-symbols', 'keyboard-password-masked',
                  'keyboard-password-shown', 'keyboard-api-token', 'keyboard-full'],
     # Rendered by spectrum_preview into the same directory.
-    'Spectrum': ['spectrum-trace', 'spectrum-sweep-24g', 'spectrum-sweep-5g', 'spectrum-isometric', 'spectrum-frozen', 'spectrum-history-marker',
+    'Spectrum': ['spectrum-trace', 'spectrum-live-marker', 'spectrum-sweep-partial', 'spectrum-sweep-24g', 'spectrum-sweep-5g',
+                 'spectrum-isometric', 'spectrum-frozen', 'spectrum-history-marker',
                  'spectrum-armed', 'spectrum-triggered', 'spectrum-status',
                  'spectrum-controls', 'spectrum-controls-fixed', 'spectrum-controls-status'],
 }

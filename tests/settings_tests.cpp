@@ -463,6 +463,13 @@ int main() {
                 assert(at(x, y + 1) == p.panel && at(x, y + 2) == p.panel && at(x, y + 21) == p.panel);
             assert(at(11, y + 3) == (row ? p.panel : p.accent) && at(11, y + 19) == (row ? p.panel : p.accent));
             assert(at(11, y + 2) == p.panel && at(11, y + 20) == p.panel);
+            // The profile and SHARE QR share a single outline, with a divider in the touch gutter.
+            for (int x = 243; x <= 250; ++x)
+                assert(at(x, y) == p.edge && at(x, y + 22) == p.edge && at(x, y + 2) == p.panel);
+            assert(at(247, y + 11) == p.edge);
+            tap(list, 244, y + 11);
+            tap(list, 249, y + 11);
+            assert(frame(list) == shown);
         }
     }
     std::cout << "Settings checks passed: transactional field/profile/global edits, profile capacity/selection/removal, durable QR identity, save retry and touch exclusion\n";

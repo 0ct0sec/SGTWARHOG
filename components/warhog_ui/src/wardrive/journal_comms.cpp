@@ -8,27 +8,33 @@ namespace warhog::ui::wardrive {
 using namespace theme;
 
 namespace {
+constexpr int CardY = 52, CardHeight = 94, Inset = 7;
+void journalCard(Canvas& c, Rect column, const char* heading) {
+    const auto& colors = c.palette();
+    c.fillRect(column.x, CardY, column.w, CardHeight, colors.panel);
+    c.text(column.x + Inset, CardY + 4, heading, colors.text);
+    c.fillRect(column.x + Inset, CardY + 14, column.w - 2 * Inset, 1, colors.edge);
+}
 void journalTotal(Canvas& c, int y, const char* title, uint32_t value, bool valid) {
     const auto& colors = c.palette();
-    c.text(15, y, title, colors.secondary);
+    c.text(Left.x + Inset, y, title, colors.secondary);
     char digits[16];
     number(digits, sizeof(digits), value);
     const char* label = valid ? digits : "--";
     const int scale = std::strlen(label) > 7 ? 2 : 3;
-    c.text(15, y + 12, label, valid ? colors.text : colors.secondary, scale);
+    c.text(Left.x + Inset, y + 10, label, valid ? colors.text : colors.secondary, scale);
 }
-// One cell of the two-by-two upload table: a caption above its count.
-// Five digits fit at double size. A longer count uses the small font.
-void receipt(Canvas& c, int x, int y, const char* title, uint32_t value, bool valid,
-             bool flagged = false) {
+void receipt(Canvas& c, int y, const char* title, uint32_t value, bool valid, bool flagged = false) {
     const auto& colors = c.palette();
-    c.text(x, y, title, colors.secondary);
+    c.text(Right.x + Inset, y + 3, title, colors.secondary);
     char digits[16];
     number(digits, sizeof(digits), value);
     const char* label = valid ? digits : "--";
-    const int scale = std::strlen(label) > 5 ? 1 : 2;
+    const int cells = static_cast<int>(std::strlen(label));
+    const int scale = cells > 5 ? 1 : 2;
     const uint16_t ink = !valid ? colors.secondary : flagged ? colors.accent : colors.text;
-    c.text(x, y + (scale == 1 ? 15 : 11), label, ink, scale);
+    const int right = Right.x + Right.w - Inset;
+    c.text(right - cells * 6 * scale, y + (scale == 1 ? 3 : 0), label, ink, scale);
 }
 struct SyncControl {
     Action action;
@@ -51,36 +57,34 @@ constexpr uint16_t PinIcon[] = {
 void commsRow(Canvas& c, int y, const char* title, const char* value, const uint16_t (&icon)[12],
               bool ready, std::string_view detail = {}) {
     const auto& colors = c.palette();
-    c.fillRect(8, y, 79, 29, colors.panel);
+    c.fillRect(8, y, 304, 29, colors.panel);
+    c.fillRect(79, y + 5, 1, 19, colors.edge);
     for (int row=0; row<12; ++row) {
         for (int col=0; col<12; ++col) {
             if (icon[row] & (0x800u >> col)) c.drawPixel(14+col, y+9+row, ready ? colors.accent : colors.muted);
         }
     }
     c.text(32, y+11, title, colors.secondary);
-    drawLabel(c, 98, y + (detail.empty() ? 7 : 2), value, colors.text);
-    if (!detail.empty()) drawText(c, 98, y+18, detail, 32, colors.secondary);
-    c.fillRect(96, y+28, 216, 1, colors.edge);
+    drawLabel(c, 88, y + (detail.empty() ? 7 : 2), value, colors.text);
+    if (!detail.empty()) drawText(c, 88, y + 18, detail, 32, colors.secondary);
 }
 } // namespace
 
 void journal(Canvas& c, const Model& m) {
     const auto& colors = c.palette();
-    c.fillRect(8, 52, 151, 94, colors.panel);
-    journalTotal(c, 56, "OBSERVATIONS", m.observations, m.journalCountsValid);
-    c.fillRect(15, 97, 137, 1, colors.edge);
-    journalTotal(c, 103, "MAPPED NETWORKS", m.geotagged, m.journalCountsValid);
-    c.fillRect(166, 52, 146, 13, colors.panel);
-    c.text(172, 55, "UPLOAD FILES", colors.secondary);
+    journalCard(c, Left, "JOURNAL");
+    journalTotal(c, 71, "OBSERVATIONS", m.observations, m.journalCountsValid);
+    journalTotal(c, 109, "MAPPED NETWORKS", m.geotagged, m.journalCountsValid);
+    journalCard(c, Right, "UPLOAD FILES");
     const bool review = m.storageReady && m.receiptCountsValid && m.reviewFiles;
-    receipt(c, 172, 70, "READY", m.queuedFiles, m.receiptCountsValid);
-    receipt(c, 245, 70, "PROCESSING", m.processingFiles, m.receiptCountsValid);
-    receipt(c, 172, 103, "REVIEW", m.reviewFiles, m.receiptCountsValid, review);
-    receipt(c, 245, 103, "PROCESSED", m.uploadedFiles, m.receiptCountsValid);
-    c.fillRect(166, 99, 146, 1, colors.edge);
-    c.fillRect(239, 70, 1, 25, colors.edge);
-    c.fillRect(239, 103, 1, 25, colors.edge);
-    if (review) drawBadge(c,312,135,"CHECK WIGLE HISTORY");
+    receipt(c, 70, "READY", m.queuedFiles, m.receiptCountsValid);
+    receipt(c, 86, "PROCESSING", m.processingFiles, m.receiptCountsValid);
+    receipt(c, 102, "PROCESSED", m.uploadedFiles, m.receiptCountsValid);
+    receipt(c, 118, "REVIEW", m.reviewFiles, m.receiptCountsValid, review);
+    if (review) {
+        c.fillRect(Right.x, 134, Right.w, 12, colors.accent);
+        c.text(Right.x + Inset, 136, "CHECK WIGLE HISTORY", colors.onAccent);
+    }
     caption(c,m,loading(m) ? loadCaption(m) : !m.storageReady ? storageFault(m) :
                 Caption{m.uploadStatus,sizeof(m.uploadStatus),false});
     button(c,Left,"EXPORT CSV",actionAvailable(Action::Export,m));

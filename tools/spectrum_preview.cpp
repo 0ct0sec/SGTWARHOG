@@ -88,6 +88,7 @@ static void render(const fs::path& path, bool daylight) {
     capture("spectrum-status.ppm");
     for (int burst = 0; burst < 20; ++burst) ingest(burst);
     screen.touch(200, 80);  // Manual marker.
+    capture("spectrum-live-marker.ppm");
     screen.touch(260, 220); // Max hold.
     for (int burst = 20; burst < 31; ++burst) ingest(burst);
     ingest(31, 6.0);
@@ -122,6 +123,8 @@ static void render(const fs::path& path, bool daylight) {
             spectrum::Sweep::Dwell dwell;
             if (!fft.processSweep(iq.data(), iq.size(), dwell)) throw std::runtime_error("Invalid sweep fixture");
             screen.finishSweepDwell(&dwell, (sweep.dwellIndex() + 1) * 80);
+            if (!highBand && sweep.dwellIndex() == sweep.dwellCount() / 2)
+                capture("spectrum-sweep-partial.ppm");
         }
         capture(highBand ? "spectrum-sweep-5g.ppm" : "spectrum-sweep-24g.ppm");
     }

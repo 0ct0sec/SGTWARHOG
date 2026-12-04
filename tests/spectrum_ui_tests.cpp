@@ -299,6 +299,21 @@ void controlsAndErrorRecovery() {
         assert(pixelAt(tuned, 109, 74) == p.accent);
         expectLabel(tuned, 80, 73, "5150", p.secondary, p.panel);
         expectLabel(tuned, 217, 73, "5895", p.secondary, p.panel);
+        // The tuning controls share a face above the acquisition and gain rows.
+        expectLabel(tuned, 168, 92, "TUNING STEP", p.secondary, p.panel);
+        assert(pixelAt(tuned, 160, 86) == p.edge && pixelAt(tuned, 160, 87) == p.panel);
+        assert(pixelAt(tuned, 160, 123) == p.background);
+        expectLabel(tuned, 114, 130, "IF BANDWIDTH", p.secondary, p.panel);
+        expectLabel(tuned, 220, 130, "FFT SIZE", p.secondary, p.panel);
+        for (const int divider : {106, 212}) {
+            assert(pixelAt(tuned, divider, 128) == p.panel);
+            assert(pixelAt(tuned, divider, 144) == p.edge);
+        }
+        expectLabel(tuned, 12, 167, "GAIN MODE", p.secondary, p.panel);
+        // Both gain steps show broken edges while automatic gain owns the value.
+        for (const int x : {166, 246}) {
+            assert(pixelAt(tuned, x, 166) == p.edge && pixelAt(tuned, x + 4, 166) == p.background);
+        }
     }
     std::set<int> rates, fftSizes, filters;
     for (int i = 0; i < 6; ++i) {
@@ -316,6 +331,11 @@ void controlsAndErrorRecovery() {
     s.ingest(signal(148, 46));
     assert(s.touch(29, 183) == SpectrumAction::Reconfigure);
     assert(!s.settings().autoGain && s.settings().gainIndex == 46);
+    for (bool daylight : {false, true}) {
+        const auto fixed = render(s, daylight);
+        const auto& p = daylight ? ui::Daylight : ui::Classic;
+        assert(pixelAt(fixed, 166, 166) == p.panel && pixelAt(fixed, 246, 166) == p.panel);
+    }
     assert(s.touch(280, 183) == SpectrumAction::Reconfigure);
     assert(s.settings().gainIndex == 47);
     s.setGainMax(40);
@@ -346,9 +366,11 @@ void toolbarEdges() {
     assert(s.frozen());
     // A tab stands alone, as on the survey rail: no divider on either side of it.
     const auto stopped = render(s);
-    for (int x : {70, 140, 222}) assert(pixelAt(plot, x, 220) == p.edge);
+    for (int x : {70, 222}) assert(pixelAt(plot, x, 220) == p.edge);
     assert(pixelAt(stopped, 70, 220) == p.edge);
-    assert(pixelAt(stopped, 140, 220) == p.panel && pixelAt(stopped, 222, 220) == p.panel);
+    assert(pixelAt(stopped, 222, 220) == p.panel);
+    for (int x = 138; x <= 141; ++x)
+        assert(pixelAt(plot, x, 220) == p.background && pixelAt(stopped, x, 220) == p.background);
     s.touch(221, 239);
     assert(!s.frozen() && render(s) == plot);
     s.touch(222, 200); // The selected surface appears even before the first burst.
@@ -364,6 +386,38 @@ void toolbarEdges() {
     assert(changed > 0 && accent > 0);
     s.touch(319, 239);
     assert(render(s) == plot);
+}
+void plotReadoutGroups() {
+    for (bool daylight : {false, true}) {
+        const auto& p = daylight ? ui::Daylight : ui::Classic;
+        SpectrumUi s;
+        auto burst = signal(148, 46);
+        burst.gainChanged = true;
+        s.ingest(burst);
+        for (bool iso : {false, true}) {
+            if (iso) s.touch(105, 226);
+            const auto view = render(s, daylight);
+            expectLabel(view, 8, 177, "RBW 58.6 kHz", p.secondary, p.background);
+            expectLabel(view, 8, 187, "BIN 39.1 kHz", p.secondary, p.background);
+            expectLabel(view, 113, 177, "IF AUTO", p.secondary, p.background);
+            expectLabel(view, 113, 187, "AGC G46 VAR", p.muted, p.background);
+            expectLabel(view, 222, 177, "30 dB/DIV", p.muted, p.background);
+            expectLabel(view, 222, 187, iso ? "1 BURST/RIDGE" : "1 BURST/ROW", p.muted, p.background);
+        }
+        s.setStatus("MISSED CAPTURE");
+        const auto fault = render(s, daylight);
+        expectLabel(fault, 113, 177, "BIN 39.1 kHz", p.secondary, p.background);
+        expectLabel(fault, 222, 177, "IF AUTO", p.secondary, p.background);
+        expectMessage(fault, 185, "MISSED CAPTURE", p);
+
+        s.touch(210, 15);
+        s.touch(120, 220);
+        const auto sweep = render(s, daylight);
+        expectLabel(sweep, 8, 39, "dBFS", p.secondary, p.background);
+        expectLabel(sweep, 48, 39, "PASS 1", p.secondary, p.panel);
+        expectLabel(sweep, 162, 39, "DWELL 1/124", p.secondary, p.panel);
+        for (int x = 158; x <= 161; ++x) assert(pixelAt(sweep, x, 220) == p.background);
+    }
 }
 void rankedPeaks() {
     SpectrumUi s;
@@ -430,13 +484,17 @@ void inspectFrozenWaterfall() {
         const auto& p = daylight ? ui::Daylight : ui::Classic;
         const auto newest = render(s, daylight);
         expectMeasurement(newest, "PEAK", "2412.859", "-8.7", p);
-        expectLabel(newest, 8, 177, "LATEST  AGC G39", p.secondary, p.background);
+        expectLabel(newest, 8, 177, "LATEST", p.text, p.panel);
+        expectLabel(newest, 8, 187, "AGC G39", p.secondary, p.panel);
+        expectLabel(newest, 87, 177, "MED -100.0 dBFS", p.secondary, p.background);
+        expectLabel(newest, 87, 187, "+91 dB VS MED", p.text, p.background);
         s.touch(275, 192); // NEWER is disabled on the latest burst.
         assert(render(s, daylight) == newest);
         s.touch(195, 192); // Step directly from the automatic peak readout.
         const auto previous = render(s, daylight);
         expectMeasurement(previous, "PEAK", "2412.781", "-8.7", p);
-        expectLabel(previous, 8, 177, "1 BURST AGO  AGC G38", p.secondary, p.background);
+        expectLabel(previous, 8, 177, "1 BURST AGO", p.text, p.panel);
+        expectLabel(previous, 8, 187, "AGC G38", p.secondary, p.panel);
         expectLabel(previous, 133, 39, "CLIP", p.onAccent, p.accent);
         assert(pixelAt(previous, 294, 115) == p.text);
         s.touch(275, 192);
@@ -447,8 +505,10 @@ void inspectFrozenWaterfall() {
     const auto earlier = render(s);
     expectMeasurement(earlier, "MARK", "2412.820", "-9", p);
     // Both readout rows end left of the history steps, which start at x=176.
-    expectLabel(earlier, 8, 177, "1 BURST AGO  AGC G38", p.secondary);
-    expectLabel(earlier, 8, 187, "MED -93.7  +85 dB VS MED", p.secondary);
+    expectLabel(earlier, 8, 177, "1 BURST AGO", p.text, p.panel);
+    expectLabel(earlier, 8, 187, "AGC G38", p.secondary, p.panel);
+    expectLabel(earlier, 87, 177, "MED -93.7 dBFS", p.secondary);
+    expectLabel(earlier, 87, 187, "+85 dB VS MED", p.text);
     expectLabel(earlier, 133, 39, "CLIP", p.onAccent, p.accent);
     assert(earlier[1 + 31 + 115 * ui::Width] == p.text);
     assert(earlier[1 + 294 + 115 * ui::Width] == p.text);
@@ -458,30 +518,35 @@ void inspectFrozenWaterfall() {
     assert(render(s) == earlier);
     s.setStatus("CAPTURE FAILED");
     const auto fault = render(s);
+    expectLabel(fault, 8, 177, "1 BURST AGO", p.text, p.panel);
+    expectLabel(fault, 87, 177, "AGC G38", p.secondary);
+    expectMessage(fault, 185, "CAPTURE FAILED", p);
     s.touch(275, 192); // The fault strip replaces the history controls.
     assert(render(s) == fault);
     s.setStatus(nullptr);
     s.touch(195, 192); // Step back through the gap, counting observed bursts only.
     auto older = render(s);
     expectMeasurement(older, "MARK", "2412.781", "-100", p);
-    expectLabel(older, 8, 177, "2 BURSTS AGO", p.secondary);
+    expectLabel(older, 8, 177, "2 BURSTS AGO", p.text, p.panel);
     s.touch(275, 192);
     assert(render(s) == earlier);
     s.touch(37 + 138, 70); // A trace tap stays on the displayed burst.
     assert(render(s) == earlier);
     s.touch(37 + 108, 145);
     s.touch(195, 192); // Already at the oldest retained burst.
-    expectLabel(render(s), 8, 177, "31 BURSTS AGO", p.secondary);
+    expectLabel(render(s), 8, 177, "31 BURSTS AGO", p.text, p.panel);
     s.touch(275, 166); // AUTO PK restores the newest trace and metadata.
     const auto newest = render(s);
     expectMeasurement(newest, "PEAK", "2412.859", "-8.7", p);
     s.touch(37 + 138, 115);
     s.touch(105, 226); // ISO shows its front ridge.
-    expectLabel(render(s), 8, 177, "LATEST", p.secondary);
+    expectLabel(render(s), 8, 177, "LATEST", p.text);
+    expectLabel(render(s), 113, 177, "MED -100.0 dBFS", p.secondary);
+    expectLabel(render(s), 113, 187, "+0 dB VS MED", p.text);
     s.touch(105, 226);
     s.touch(37 + 138, 115);
     s.touch(195, 226); // Live marker tracks this frequency on new bursts.
-    expectLabel(render(s), 8, 177, "LATEST", p.secondary);
+    expectLabel(render(s), 8, 177, "LATEST", p.text);
     s.ingest(signal(138, 77));
     expectMeasurement(render(s), "MARK", "2412.781", "-9", p);
 
@@ -544,12 +609,15 @@ void singleShot() {
     s.touch(195, 192); // This captured burst had no measurable peak.
     const auto quiet = render(s);
     expectEmpty(quiet, "NO MEASURABLE PEAK", p);
-    expectLabel(quiet, 8, 177, "2 BURSTS AGO", p.secondary);
+    expectLabel(quiet, 8, 177, "2 BURSTS AGO", p.text, p.panel);
+    expectLabel(quiet, 87, 177, "MED -100.0 dBFS", p.secondary);
+    for (int y = 187; y < 195; ++y)
+        for (int x = 87; x < 176; ++x) assert(pixelAt(quiet, x, y) == p.background);
     s.touch(275, 192);
     s.touch(275, 192);
     assert(render(s) == hit);
     s.touch(170, 115);
-    expectLabel(render(s), 8, 177, "1 BURST AGO", p.secondary);
+    expectLabel(render(s), 8, 177, "1 BURST AGO", p.text, p.panel);
     s.touch(295, 220); // Rearm from history, retaining the gap after the hit.
     assert(s.triggerArmed() && !s.frozen());
     burst.peakDbfs = -61;
@@ -607,7 +675,7 @@ void sweepPeakDrillDown(bool highBand) {
     // The selected band has no divider beside its tab. Two plain cells keep theirs.
     const auto rail = render(s);
     assert(pixelAt(rail, 84, 220) == ui::Classic.panel && pixelAt(rail, 240, 220) == ui::Classic.edge);
-    assert(pixelAt(rail, 160, 220) == (highBand ? ui::Classic.panel : ui::Classic.edge));
+    assert(pixelAt(rail, 160, 220) == ui::Classic.background); // Gutter after the band pair.
     assert(s.touch(100, 80) == SpectrumAction::None); // Waiting for the first dwell.
     assert(pickMode(s, WardriveRowY) == SpectrumAction::Exit && s.sweeping());
     const int center = s.sweep().centerMHz();
@@ -711,14 +779,33 @@ void shownTimeFollowsVisiblePass() {
     SpectrumUi s;
     s.touch(210, 15);
     s.touch(120, 220);
+    const auto expectPass = [&](const char* kind, const char* number, const char* count, const char* elapsed) {
+        for (const bool daylight : {false, true}) {
+            const auto& p = daylight ? ui::Daylight : ui::Classic;
+            const auto view = render(s, daylight);
+            expectLabel(view, 8, 177, kind, p.secondary, p.panel);
+            expectLabel(view, 14 + int(std::strlen(kind)) * 6, 177, number, p.text, p.panel);
+            expectLabel(view, 144, 177, "DWELLS", p.secondary, p.panel);
+            expectLabel(view, 228 - int(std::strlen(count)) * 6, 177, count, p.text, p.panel);
+            expectLabel(view, 312 - int(std::strlen(elapsed)) * 6, 177, elapsed, p.text, p.panel);
+            for (const int divider : {138, 232}) assert(pixelAt(view, divider, 181) == p.edge);
+        }
+    };
     spectrum::Sweep::Dwell dwell{};
+    expectPass("PARTIAL PASS", "1", "0/124", "0.00 s");
     s.finishSweepDwell(&dwell, 30);
-    expectLabel(render(s), 8, 177, "SHOWN PASS 1   1/124 DWELLS   0.03 s", ui::Classic.secondary);
-    for (int i = 2; i <= 124; ++i) s.finishSweepDwell(&dwell, i * 30);
+    expectPass("PARTIAL PASS", "1", "1/124", "0.03 s");
+    s.finishSweepDwell(nullptr, 60);
+    expectPass("PARTIAL PASS", "1", "1/124", "0.06 s");
+    for (int i = 3; i <= 124; ++i) s.finishSweepDwell(&dwell, i * 30);
     s.finishSweepDwell(&dwell, 60);
-    expectLabel(render(s), 8, 177, "SHOWN PASS 1   124/124 DWELLS   3.72 s", ui::Classic.secondary);
+    expectPass("SHOWN PASS", "1", "123/124", "3.72 s");
     for (int i = 2; i <= 124; ++i) s.finishSweepDwell(&dwell, i * 60);
-    expectLabel(render(s), 8, 177, "SHOWN PASS 2   124/124 DWELLS   7.44 s", ui::Classic.secondary);
+    expectPass("SHOWN PASS", "2", "124/124", "7.44 s");
+    s.touch(40, 220);
+    s.touch(120, 220);
+    s.finishSweepDwell(&dwell, UINT64_MAX);
+    expectPass("PARTIAL PASS", "1", "1/124", "1.8447e+16 s");
 }
 void emptyAndHeldReadouts() {
     for (bool daylight : {false, true}) {
@@ -948,6 +1035,7 @@ int main() {
     rankedPeaks();
     isoMarkerAndFrozenFault();
     toolbarEdges();
+    plotReadoutGroups();
     inspectFrozenWaterfall();
     peakAtPeriodicBoundary();
     singleShot();

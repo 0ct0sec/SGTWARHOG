@@ -64,6 +64,13 @@ HuntMode availableHunt(const Model& m) {
 void careUnavailable(Canvas& c, const Model& m) {
     drawMessage(c, NoticeY, m.careRecoveryPending ? "RESTART TO RECOVER CARE RECORD" : "CARE RECORD UNAVAILABLE");
 }
+void careDestination(Canvas& c, Rect r, const char* name, const char* detail, bool enabled) {
+    const auto& p = c.palette();
+    drawControlSurface(c, r.x, r.y, r.w, r.h, enabled, false);
+    drawLabel(c, r.x + 6, r.y + 3, name, enabled ? p.text : p.muted);
+    c.text(r.x + 6, r.y + 21, detail, enabled ? p.secondary : p.muted);
+    if (enabled) drawChevron(c, r.x + r.w - 12, r.y + 6, p.accent);
+}
 void carePage(Canvas& c, const Model& m, const Sarge& sarge, const char* feedback, bool actionFailed) {
     const auto& p = c.palette();
     careReadouts(c, m, "FIELD CARE");
@@ -92,10 +99,10 @@ void carePage(Canvas& c, const Model& m, const Sarge& sarge, const char* feedbac
     if (const auto* milestone = m.care.nextBondMilestone()) {
         std::snprintf(next, sizeof(next), "NEXT AT %u BOND", unsigned(milestone->bond));
     }
-    companionButton(c, TricksEntry, "TRICKS", m.careReady ? next : "UNAVAILABLE", m.careReady);
+    careDestination(c, TricksEntry, "TRICKS", m.careReady ? next : "UNAVAILABLE", m.careReady);
     char stock[20] = "UNAVAILABLE";
     if (m.careReady) std::snprintf(stock, sizeof(stock), "%u/%u STORED", unsigned(m.care.truffles), unsigned(CareState::TinCapacity));
-    companionButton(c, TinEntry, "TIN", stock, m.careReady);
+    careDestination(c, TinEntry, "TIN", stock, m.careReady);
 }
 void trickPage(Canvas& c, const Model& m, const Sarge& sarge, const char* feedback) {
     const auto& p = c.palette();
@@ -147,7 +154,7 @@ void tinPage(Canvas& c, const Model& m, const Sarge& sarge, const char* feedback
     const auto& p = c.palette();
     careHeading(c, m, "TRUFFLE TIN");
     sargeWindow(c, CareWindow, 0, sarge);
-    c.fillRect(174, 50, 138, 94, p.panel);
+    c.fillRect(174, 50, 138, 43, p.panel);
     c.text(182, 56, "STORED", p.secondary);
     char count[12] = "--";
     if (m.careReady) std::snprintf(count, sizeof(count), "%u/%u", unsigned(m.care.truffles), unsigned(CareState::TinCapacity));
@@ -157,7 +164,8 @@ void tinPage(Canvas& c, const Model& m, const Sarge& sarge, const char* feedback
         c.drawRect(x, 69, 37, 22, p.edge);
         if (m.careReady && i < m.care.truffles) drawTruffle(c, x + 19, 82, p.accent, p.panel);
     }
-    careMeter(c, 97, "CHOW", m.care.chow, m.careReady);
+    c.fillRect(174, 96, 138, 48, p.panel);
+    careMeter(c, 99, "CHOW", m.care.chow, m.careReady);
     careMeter(c, 120, "ENERGY", m.care.energy, m.careReady);
 
     const bool canSnack = actionAvailable(Action::Snack, m);

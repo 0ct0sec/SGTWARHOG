@@ -24,6 +24,29 @@ Caption surveyCaption(const Model& m) {
     if (m.ledgerFull) return state("CAPTURE CONTINUES / XP LEDGER FULL");
     return state("PASSIVE SURVEY / RECORDING TO SD");
 }
+// A narrow thousands space keeps even the ten-digit journal total legible at 2x.
+int countWidth(std::string_view digits, int scale) {
+    const int n = static_cast<int>(digits.size());
+    return (6 * n + 2 * ((n - 1) / 3)) * scale;
+}
+void drawCount(Canvas& c, int x, int y, std::string_view digits, int scale, uint16_t ink) {
+    for (size_t i = 0; i < digits.size(); ++i) {
+        if (i && (digits.size() - i) % 3 == 0) x += 2 * scale;
+        const char glyph[] = {digits[i], '\0'};
+        c.text(x, y, glyph, ink, scale);
+        x += 6 * scale;
+    }
+}
+void bandRow(Canvas& c, int y, const char* band, bool solid, uint32_t count, bool known, int scale) {
+    const auto& p = c.palette();
+    if (solid) c.fillRect(14, y + 5, 4, 4, p.accent);
+    else c.drawRect(14, y + 5, 4, 4, p.secondary);
+    c.text(22, y + 3, band, p.secondary);
+    char digits[16] = "--";
+    if (known) number(digits, sizeof(digits), count);
+    drawCount(c, 158 - countWidth(digits, scale), y + (scale == 1 ? 3 : 0),
+              digits, scale, known ? p.text : p.muted);
+}
 } // namespace
 
 void survey(Canvas& c, const Model& m, const Sarge& sarge) {
@@ -31,58 +54,59 @@ void survey(Canvas& c, const Model& m, const Sarge& sarge) {
     char line[64];
     const bool countsReady = m.journalCountsValid;
     c.fillRect(8, 52, 156, 73, colors.panel);
-    c.text(14, 56, "NETWORKS ON FILE", colors.secondary);
+    c.text(14, 55, "NETWORKS ON FILE", colors.secondary);
     const uint64_t total = uint64_t(m.networks24) + m.networks5;
     number(line, sizeof(line), total);
-    c.text(14, 67, countsReady ? line : "--", countsReady ? colors.text : colors.muted,
-           countsReady && std::strlen(line) > 7 ? 2 : 3);
+    drawCount(c, 14, 65, countsReady ? line : "--", countsReady && std::strlen(line) > 7 ? 2 : 3,
+              countsReady ? colors.text : colors.muted);
     // Band share of saved networks. A solid and a hollow run match the legend below.
-    constexpr int trackX = 14, trackY = 92, trackW = 144;
+    constexpr int trackX = 14, trackY = 89, trackW = 144;
     if (countsReady && total) {
         const int rounded = static_cast<int>((trackW * uint64_t(m.networks24) + total / 2) / total);
         const int low = std::clamp(rounded, m.networks24 ? 1 : 0, m.networks5 ? trackW - 1 : trackW);
         if (low) c.fillRect(trackX, trackY, low, 3, colors.accent);
         if (low < trackW) c.drawRect(trackX + low, trackY, trackW - low, 3, colors.secondary);
     } else c.fillRect(trackX, trackY + 1, trackW, 1, colors.edge);
-    c.fillRect(14, 100, 4, 4, colors.accent);
-    c.text(21, 98, "2.4 GHz", colors.secondary);
-    c.drawRect(88, 100, 4, 4, colors.secondary);
-    c.text(95, 98, "5 GHz", colors.secondary);
-    const bool compactBands = countsReady && std::max(m.networks24,m.networks5) >= 100000;
-    number(line, sizeof(line), m.networks24);
-    // An unknown count is as quiet as the unknown total above it.
-    const uint16_t bandInk = countsReady ? colors.text : colors.muted;
-    c.text(14, 108, countsReady ? line : "--", bandInk, compactBands ? 1 : 2);
-    number(line, sizeof(line), m.networks5);
-    c.text(88, 108, countsReady ? line : "--", bandInk, compactBands ? 1 : 2);
+    // Both rows use the same type size. Seven digits with thousands spaces fit beside 2.4 GHz.
+    const int bandScale = countsReady && std::max(m.networks24, m.networks5) >= 10000000 ? 1 : 2;
+    bandRow(c, 93, "2.4 GHz", true, m.networks24, countsReady, bandScale);
+    bandRow(c, 109, "5 GHz", false, m.networks5, countsReady, bandScale);
     sargeWindow(c, ReconWindow, 0, sarge);
-    c.fillRect(8, 137, 304, 11, colors.panel);
+    // The receipt starts beside Sarge and continues under his window for the full SSID.
+    c.fillRect(8, 127, 156, 21, colors.panel);
+    c.fillRect(164, 138, 148, 10, colors.panel);
+    c.text(14, 129, "LAST RX", colors.secondary);
     if (m.lastSeen) {
-        c.text(8, 127, m.lastSaved ? "LAST RX / SAVED" : m.lastUnchanged ? "LAST RX / UNCHANGED" : "LAST RX / NOT SAVED", colors.secondary);
+        const char* outcome = m.lastSaved ? "SAVED" : m.lastUnchanged ? "UNCHANGED" : "NOT SAVED";
+        textRight(c, 158, 129, outcome, m.lastSaved || m.lastUnchanged ? colors.text : colors.accent);
         boundedText(c, 14, 139, m.lastSsid, sizeof(m.lastSsid), 32, colors.text);
         std::snprintf(line, sizeof(line), "CH %u  %d dBm", unsigned(m.lastChannel), int(m.lastRssi));
         textRight(c, 306, 139, line, colors.secondary);
     } else {
-        c.text(8, 127, "LAST RX", colors.secondary);
         c.text(14, 139, "NO NETWORK RECEIVED YET");
     }
     caption(c, m, surveyCaption(m));
-    c.fillRect(8, ActionY, 216, 32, colors.panel);
-    c.text(14, 169, "GPS FIX", colors.secondary);
-    c.fillRect(133, ActionY+5, 1, 22, colors.edge);
-    c.text(140, 169, "CHANNEL", colors.secondary);
+    c.fillRect(8, ActionY, 126, Pause.h, colors.panel);
+    c.text(14, 167, "GPS FIX", colors.secondary);
     if (m.gpsLink == GpsLink::Ready && m.gpsFresh) {
-        char accuracy[12];
-        if (m.accuracyM < 1.0f) std::snprintf(accuracy, sizeof(accuracy), "<1m");
-        else std::snprintf(accuracy, sizeof(accuracy), "%.0fm", double(m.accuracyM));
-        std::snprintf(line, sizeof(line), "%s %u SAT %s%s", fixLabel(m), unsigned(m.satellites),
-                      m.accuracyEstimated ? "~" : "", accuracy);
-        boundedText(c, 14, 183, line, sizeof(line), 19, colors.text);
+        drawLabel(c, 14, 178, fixLabel(m), colors.text);
+        std::snprintf(line, sizeof(line), "%u SAT", unsigned(m.satellites));
+        textRight(c, 128, 167, line, colors.secondary);
+        const char* estimate = m.accuracyEstimated ? "~" : "";
+        if (m.accuracyM < 1.0f) std::snprintf(line, sizeof(line), "ACC %s<1m", estimate);
+        else std::snprintf(line, sizeof(line), "ACC %s%.0fm", estimate, double(m.accuracyM));
+        textRight(c, 128, 183, std::strlen(line) <= 9 ? line : "ACC --", colors.secondary);
     } else c.text(14, 183, gpsLinkLabel(m.gpsLink));
+    // A wide gutter separates GPS from the scan controls. Only the button accepts a tap.
+    constexpr int scanX = 142, scanTextX = scanX + 6;
+    c.fillRect(scanX, ActionY, Pause.x - 2 - scanX, Pause.h, colors.panel);
+    c.text(scanTextX, 167, "SCAN", colors.secondary);
     if (m.activity == Activity::Surveying && m.scanning && m.scanChannel && m.channelCount) {
-        std::snprintf(line, sizeof(line), "CH%u %u/%u", unsigned(m.scanChannel), unsigned(m.channelIndex), unsigned(m.channelCount));
-        c.text(140, 183, line);
-    } else c.text(140, 183, "--");
+        std::snprintf(line, sizeof(line), "%u/%u", unsigned(m.channelIndex), unsigned(m.channelCount));
+        textRight(c, 224, 167, line, colors.secondary);
+        std::snprintf(line, sizeof(line), "CH %u", unsigned(m.scanChannel));
+        drawLabel(c, scanTextX, 178, line, colors.text);
+    } else drawLabel(c, scanTextX, 178, "--", colors.muted);
     button(c, Pause, m.activity == Activity::Paused ? "RESUME" : "PAUSE",
            actionAvailable(Action::PauseResume,m), m.activity == Activity::Paused);
 }

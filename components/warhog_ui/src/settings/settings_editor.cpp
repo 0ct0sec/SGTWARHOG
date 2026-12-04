@@ -17,6 +17,7 @@ constexpr int FieldHeight = 32, SecondFieldY = 87, SwitchY = 122, SwitchHeight =
 constexpr int ForgetY = 153, ForgetHeight = 24;
 // Five profile rows end at y=175, so a notice never touches the last one.
 constexpr int ProfileHeight = 23, ProfilePitch = 25;
+constexpr int ProfileLeft = 8, ProfileEditWidth = 236, ProfileShareX = 250, ProfileShareWidth = 62;
 int profileY(size_t index) { return ContentY + int(index) * ProfilePitch; }
 struct SleepOption {
     int x, width;
@@ -214,11 +215,11 @@ SettingsEditor::Result SettingsEditor::touch(int x, int y) {
         break;
     case Screen::WifiList:
         for (size_t i = 0; i < draft_.wifiNetworks.size(); ++i) {
-            if (hit(x,y,8,profileY(i),236,ProfileHeight)) {
+            if (hit(x,y,ProfileLeft,profileY(i),ProfileEditWidth,ProfileHeight)) {
                 index_ = i; profile_ = draft_.wifiNetworks[i]; selectProfile_ = i == draft_.activeWifi;
                 screen_ = Screen::WifiEdit; notice_.clear(); break;
             }
-            if (hit(x,y,250,profileY(i),62,ProfileHeight)) {
+            if (hit(x,y,ProfileShareX,profileY(i),ProfileShareWidth,ProfileHeight)) {
                 const auto& p = draft_.wifiNetworks[i];
                 if (!profileSaved(p)) break;
                 if (qr_.encode(p.ssid, p.password, p.password.empty() ? WifiQrSecurity::Open : WifiQrSecurity::Wpa, p.hidden)) {
@@ -359,7 +360,7 @@ void SettingsEditor::render(Canvas& c) const {
         }
         for (size_t i=0;i<draft_.wifiNetworks.size();++i) {
             const int y = profileY(i);
-            drawControlSurface(c,8,y,236,ProfileHeight,true,false);
+            drawControlSurface(c,ProfileLeft,y,ProfileShareX + ProfileShareWidth - ProfileLeft,ProfileHeight,true,false);
             const auto& profile = draft_.wifiNetworks[i];
             const bool selected = i == draft_.activeWifi;
             // The name starts level with the sync mark and the detail ends level with it:
@@ -373,7 +374,13 @@ void SettingsEditor::render(Canvas& c) const {
             c.text(17,y+13,detail,colors.secondary);
             chevron(c,231,y+7);
             const bool saved = profileSaved(profile);
-            button(c,250,y,62,"SHARE QR",saved,false,ProfileHeight);
+            // Sharing belongs to this SSID. Split the row at the inert touch gutter.
+            constexpr int dividerX = (ProfileLeft + ProfileEditWidth + ProfileShareX) / 2;
+            c.fillRect(dividerX,y+4,1,ProfileHeight-8,colors.edge);
+            if (!saved) drawControlSurface(c,ProfileShareX+2,y+3,ProfileShareWidth-4,ProfileHeight-6,false,false);
+            constexpr char label[] = "SHARE QR";
+            c.text(ProfileShareX + (ProfileShareWidth - int(sizeof(label)-1)*6)/2,
+                   y+(ProfileHeight-8)/2,label,saved ? colors.text : colors.muted);
             if (!saved && notice_.empty()) notice = "SAVE CHANGES TO SHARE EDITED PROFILES.";
         }
         button(c,8,FooterY,148,"BACK");

@@ -80,10 +80,10 @@ void achievements(Canvas& c, const Model& m, unsigned firstAward) {
         const auto row = awardRow(slot);
         const int x = row.x, y = row.y;
         const auto status = awardStatus(m,award,colors);
-        c.fillRect(x, y, row.w, 18, colors.panel);
-        drawLabel(c, x+4, y+2, award.name, colors.text);
+        drawControlSurface(c, x, y, row.w, row.h, true, false);
+        drawLabel(c, x+4, y+4, award.name, colors.text);
         drawAwardStatus(c, x+4, y+22, status);
-        drawChevron(c, x+136, y+20, colors.accent);
+        drawChevron(c, x+row.w-12, y+20, colors.accent);
     }
     button(c,FooterLeft,"TO WARHOG");
     c.text(166,212,firstAward ? "2 OF 2" : "1 OF 2",colors.secondary);
