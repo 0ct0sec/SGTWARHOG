@@ -44,6 +44,18 @@ void expectLargeText(const Pixels& pixels, int x, int y, const char* text,
     }
 }
 
+void expectText(const Pixels& pixels, int x, int y, const char* text,
+                uint16_t ink, uint16_t background, int rows = 8) {
+    const int width = int(std::strlen(text)) * 6;
+    Pixels expected(size_t(width) * 8, background);
+    Canvas reference(expected.data(), width, 8);
+    reference.text(0, 0, text, ink);
+    for (int row = 0; row < rows; ++row) {
+        const auto start = expected.begin() + row * width;
+        assert(std::equal(start, start + width, pixels.begin() + 1 + x + (y + row) * Width));
+    }
+}
+
 void expectWordmark(const Pixels& pixels, const Palette& palette) {
     constexpr int glyphWidth = 47, glyphHeight = 7;
     Pixels glyphs(glyphWidth * glyphHeight, palette.background);
@@ -199,16 +211,20 @@ void milestoneFeedback() {
             const auto pixels = render(screen, {"first frame captured", sample.progress}, 0, true, daylight);
             expectLargeText(pixels, 304 - 12 * int(std::strlen(sample.percent)), 155,
                             sample.percent, palette.text, palette.panel);
+            // The track is one continuous fill: y=220 outline, interior from y=221.
+            for (int x = 0; x < 288; ++x)
+                assert(pixels[1 + Width * 220 + 16 + x] == palette.edge);
             for (int x = 1; x < 287; ++x) {
-                const bool gap = x % 72 == 0 || x % 72 == 71;
-                const auto ink = x <= sample.filled && !gap ? palette.accent : palette.panel;
-                assert(pixels[1 + Width * 213 + 16 + x] == ink);
+                const auto ink = x <= sample.filled ? palette.accent : palette.panel;
+                assert(pixels[1 + Width * 222 + 16 + x] == ink);
             }
         }
-        // A partial failure shows the result and retains the real percentage.
+        // A partial failure shows the result, keeps the earlier line and retains the percentage.
         const auto failed = render(screen, {"receiver init failed", 25, BootResult::Failed},
                                    0, true, daylight);
         expectLargeText(failed, 268, 155, "25%", palette.text, palette.panel);
+        expectText(failed, 16, 204, "receiver init failed", palette.text, palette.panel);
+        expectText(failed, 16, 194, "first frame captured", palette.secondary, palette.panel);
         Pixels tag(29 * 11, palette.accent);
         Canvas reference(tag.data(), 29, 11);
         reference.text(3, 2, "FAIL", palette.onAccent);
@@ -229,8 +245,13 @@ void displayModes() {
         expectWordmark(spectrumPrompt, palette);
         expectBootLogo(wardrivePrompt, palette, 0, 0);
         expectBootLogo(spectrumPrompt, palette, 0, 0);
-        expectLargeText(wardrivePrompt, 40, 119, "urboarOS wardrive", palette.text, palette.panel);
-        expectLargeText(spectrumPrompt, 40, 119, "urboarOS spectrum", palette.text, palette.panel);
+        expectLargeText(wardrivePrompt, 18, 119, "$", palette.accent, palette.panel);
+        expectLargeText(spectrumPrompt, 18, 119, "$", palette.accent, palette.panel);
+        expectLargeText(wardrivePrompt, 40, 119, "wardrive init", palette.text, palette.panel);
+        expectLargeText(spectrumPrompt, 40, 119, "spectrum init", palette.text, palette.panel);
+        for (int y = 120; y < 132; ++y)
+            for (int x = 196; x < 206; ++x)
+                assert(wardrivePrompt[1 + y * Width + x] == palette.panel);
         assert(wardrivePrompt != spectrumPrompt);
         assert(!wardrive.presented(0));
         assert(!spectrum.presented(0));
@@ -240,21 +261,121 @@ void displayModes() {
 
         BootScreen animated(BootMode::Spectrum);
         const auto firstFrame = render(animated, Working, 0, false, daylight);
-        expectLargeText(firstFrame, 40, 119, "urboarOS", palette.text, palette.panel);
+        expectLargeText(firstFrame, 18, 119, "$", palette.accent, palette.panel);
+        for (int x = 40; x < 40 + 13 * 12; ++x)
+            assert(firstFrame[1 + 119 * Width + x] == palette.panel);
+        for (int y = 120; y < 132; ++y)
+            for (int x = 40; x < 50; ++x)
+                assert(firstFrame[1 + y * Width + x] == palette.accent);
         const auto earlyFault = render(animated, {"tune failed", 50, BootResult::Failed}, 0, false, daylight);
-        expectLargeText(earlyFault, 40, 119, "urboarOS spectrum", palette.text, palette.panel);
+        expectLargeText(earlyFault, 40, 119, "spectrum init", palette.text, palette.panel);
         render(animated, Working, 0, false, daylight);
         assert(!animated.presented(0));
         assert(firstFrame != spectrumPrompt);
         expectBootLogo(render(animated, Working, 800, false, daylight), palette, 1, 8192);
         const auto typed = render(animated, Working, 3000, false, daylight);
         assert(firstFrame != typed);
-        expectLargeText(typed, 40, 119, "urboarOS spectrum", palette.text, palette.panel);
+        expectLargeText(typed, 40, 119, "spectrum init", palette.text, palette.panel);
+
+        BootScreen typing(BootMode::Wardrive);
+        render(typing, Working, 0, false, daylight);
+        assert(!typing.presented(0));
+        const auto twoGlyphs = render(typing, Working, 38 * 2, false, daylight);
+        expectLargeText(twoGlyphs, 40, 119, "wa", palette.text, palette.panel);
+        for (int y = 120; y < 132; ++y)
+            for (int x = 64; x < 74; ++x)
+                assert(twoGlyphs[1 + y * Width + x] == palette.accent);
+        const auto commandDone = render(typing, Working, 38 * 13, false, daylight);
+        expectLargeText(commandDone, 40, 119, "wardrive init", palette.text, palette.panel);
         // A slow startup still reports the real stage after typing has stopped.
         const BootStatus moreProgress{Working.line, 90, BootResult::Working};
         assert(spectrumPrompt != render(spectrum, moreProgress, 4321, true, daylight));
         const BootStatus later{"checking channels", Working.progress, BootResult::Working};
         assert(spectrumPrompt != render(spectrum, later, 4321, true, daylight));
+    }
+}
+
+void statusLog() {
+    // Resting rows are y=174, 184, 194 and 204. The current line occupies the bottom one.
+    constexpr int rows[] = {174, 184, 194, 204};
+    const char* lines[] = {
+        "checking GPS link", "preparing survey", "reading journal", "starting radio", "checking channels",
+    };
+    for (bool daylight : {false, true}) {
+        const auto& palette = daylight ? Daylight : Classic;
+        BootScreen screen(BootMode::Wardrive);
+        const auto first = render(screen, {lines[2], 10}, 0, true, daylight);
+        expectText(first, 16, rows[3], lines[2], palette.text, palette.panel);
+        expectText(first, 16, 159, "STARTUP", palette.secondary, palette.panel);
+        for (int y = 174; y < 204; ++y)
+            for (int x = 16; x < 200; ++x)
+                assert(first[1 + y * Width + x] == palette.panel);
+        assert(first[1 + 231 * Width + 20] == palette.panel);
+        assert(first[1 + 232 * Width + 20] == palette.background);
+        assert(first[1 + 148 * Width + 20] == palette.background);
+
+        char reused[32] = "reading journal";
+        BootScreen copied(BootMode::Wardrive);
+        render(copied, {reused, 12}, 0, true, daylight);
+        std::strcpy(reused, "mutated buffer");
+        const auto kept = render(copied, {"starting radio", 65}, 0, true, daylight);
+        expectText(kept, 16, rows[2], "reading journal", palette.secondary, palette.panel);
+        expectText(kept, 16, rows[3], "starting radio", palette.text, palette.panel);
+
+        const auto again = render(screen, {lines[2], 55}, 0, true, daylight);
+        for (int y = 174; y < 214; ++y)
+            assert(std::equal(first.begin() + 1 + y * Width, first.begin() + 1 + (y + 1) * Width,
+                              again.begin() + 1 + y * Width));
+
+        BootScreen history(BootMode::Spectrum);
+        for (const char* line : lines)
+            render(history, {line, 40}, 0, true, daylight);
+        const auto settled = render(history, {lines[4], 40}, 0, true, daylight);
+        expectText(settled, 16, rows[0], lines[1], palette.secondary, palette.panel);
+        expectText(settled, 16, rows[1], lines[2], palette.secondary, palette.panel);
+        expectText(settled, 16, rows[2], lines[3], palette.secondary, palette.panel);
+        expectText(settled, 16, rows[3], lines[4], palette.text, palette.panel);
+
+        std::array<char, 81> noisy{};
+        std::memset(noisy.data(), 'a', 80);
+        BootScreen wide(BootMode::Spectrum);
+        const auto fitted = render(wide, {noisy.data(), 10}, 0, true, daylight);
+        std::array<char, 49> shown{};
+        std::memset(shown.data(), 'a', 46);
+        shown[46] = shown[47] = '.';
+        expectText(fitted, 16, rows[3], shown.data(), palette.text, palette.panel);
+
+        // A 40 ms frame moves the log 2 px. The new line enters across the bottom edge.
+        BootScreen motion(BootMode::Spectrum);
+        render(motion, {"starting receiver", 25}, 1000, false, daylight);
+        assert(!motion.presented(1000));
+        // Time spent on the old status cannot advance the newly arrived line.
+        const auto change = render(motion, {"tuning receiver", 50}, 2000, false, daylight);
+        expectText(change, 16, rows[3], "starting receiver", palette.secondary, palette.panel);
+        const auto entering = render(motion, {"tuning receiver", 50}, 2040, false, daylight);
+        expectText(entering, 16, 202, "starting receiver", palette.secondary, palette.panel);
+        expectText(entering, 16, 212, "tuning receiver", palette.text, palette.panel, 2);
+        const auto arrived = render(motion, {"tuning receiver", 50}, 2200, false, daylight);
+        expectText(arrived, 16, rows[2], "starting receiver", palette.secondary, palette.panel);
+        expectText(arrived, 16, rows[3], "tuning receiver", palette.text, palette.panel);
+
+        // A terminal message gets its entire visible hold, even with working lines still scrolling.
+        for (auto result : {BootResult::Ready, BootResult::Limited, BootResult::Failed}) {
+            BootScreen burst(BootMode::Wardrive);
+            uint32_t now = 0;
+            for (const char* line : lines) {
+                assert(!present(burst, {line, 40}, now, false));
+                now += 40;
+            }
+            const BootStatus finished{"finished", 100, result};
+            const auto terminal = render(burst, finished, now, false, daylight);
+            expectText(terminal, 16, rows[2], lines[4], palette.secondary, palette.panel);
+            expectText(terminal, 16, rows[3], finished.line, palette.text, palette.panel);
+            assert(!burst.presented(now));
+            const uint32_t hold = result == BootResult::Ready ? 320 : 1600;
+            assert(!present(burst, finished, now + hold - 1, false));
+            assert(present(burst, finished, now + hold, false));
+        }
     }
 }
 } // namespace
@@ -265,4 +386,5 @@ int main() {
     changedTerminalGetsItsOwnHold();
     milestoneFeedback();
     displayModes();
+    statusLog();
 }

@@ -40,9 +40,9 @@ Turn steadily on the spot. Flat opens **RAD**, a 140° forward fan where stronge
 
 Choose **TUNE → TRIGGER**, then **ARM** to freeze on a burst that reaches the selected level in dBFS. Tap a frozen waterfall row, or step with **OLDER** and **NEWER**, to inspect a burst's frequency bins and compare their levels with that burst's median. Both images are included in the standard build. [Controls and measurement limits](docs/SPECTRUM_ANALYSER.md)
 
-Wardrive and Spectrum open with **urboarOS** in the panel’s pixel font. The command types in while the hardware starts. The lower panel shows the current operation and its progress. A ready result stays on screen for 320 ms. A warning or failure stays for 1.6 seconds so you can read the reason before the controls appear.
+Wardrive and Spectrum open with **urboarOS** in the panel’s pixel font. Under it, `wardrive init` or `spectrum init` types in while the hardware starts. The lower panel shows recent startup messages above a continuous progress meter. The final message appears immediately and stays on screen for 320 ms when ready, or 1.6 seconds for a warning or failure.
 
-Beside the wordmark, the boar chews its tail and turns in chunky 3×3 pixels. Reduced motion holds it upright and shows the complete command immediately. The [transparent sprite strip](components/warhog_ui/assets/urboar_logo.png) contains five 64×64 source poses. After editing it, run `python tools/pack_urboar_logo.py` with Pillow installed to regenerate the 24×24 firmware masks.
+Beside the wordmark, the boar chews its tail and turns in chunky 3×3 pixels. With Reduced motion, the boar stays upright, the complete command appears at once and new log lines settle into place immediately. The [transparent sprite strip](components/warhog_ui/assets/urboar_logo.png) contains five 64×64 source poses. After editing it, run `python tools/pack_urboar_logo.py` with Pillow installed to regenerate the 24×24 firmware masks.
 
 ## One-time configuration
 

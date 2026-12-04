@@ -23,6 +23,8 @@ void drawLabel(Canvas& c, int x, int y, const char* label, uint16_t ink);
 // code point or a single malformed byte occupies one replacement cell.
 char nextPanelGlyph(std::string_view text, size_t& at);
 // Fit the text to maxChars display cells, with a trailing ".." on truncation.
+// The destination must have room for maxChars cells and a terminator.
+void fitPanelText(char* line, size_t maxChars, std::string_view text);
 void drawText(Canvas& c, int x, int y, std::string_view text, int maxChars, uint16_t ink);
 // Primary controls have a solid face; secondary controls have an outline.
 void drawControlSurface(Canvas& c, int x, int y, int w, int h, bool enabled, bool primary);

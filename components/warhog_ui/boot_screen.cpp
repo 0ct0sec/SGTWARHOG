@@ -14,6 +14,14 @@ constexpr uint32_t ChewFrameMs = 128;
 constexpr uint32_t RevolutionMs = 10 * UrboarLogoFrameCount * ChewFrameMs;
 constexpr int Left = 16;
 constexpr int Right = Width - Left;
+// Four rows of the panel font. Ten pixels of pitch leaves two clear pixels under an 8px cell.
+constexpr int LogRows = 4;
+constexpr int LogPitch = 10;
+constexpr int LogY = 174;
+constexpr uint32_t ScrollMs = 200;
+constexpr int MeterY = 220;
+constexpr int PanelY = 149;
+constexpr int PanelH = 83;
 
 void drawWordmark(Canvas& canvas) {
     constexpr char name[] = "urboarOS";
@@ -35,6 +43,35 @@ const char* terminalLabel(BootResult result) {
 }
 } // namespace
 
+void BootScreen::updateLog(uint32_t nowMs, bool animate) {
+    scrollRemainingMs_ -= std::min(scrollRemainingMs_, nowMs - lastLogMs_);
+    lastLogMs_ = nowMs;
+    if (!animate) scrollRemainingMs_ = 0;
+
+    if (renderedLine_[0] == '\0') return;
+    if (logSize_) {
+        const auto& latest = log_[(logHead_ + LogKeep - 1) % LogKeep];
+        if (std::strcmp(latest.data(), renderedLine_.data()) == 0) return;
+        if (animate)
+            scrollRemainingMs_ = std::min(scrollRemainingMs_ + ScrollMs, LogRows * ScrollMs);
+    }
+    log_[logHead_] = renderedLine_;
+    logHead_ = (logHead_ + 1) % LogKeep;
+    if (logSize_ < LogKeep) ++logSize_;
+}
+
+void BootScreen::drawLog(Canvas& canvas) const {
+    const auto& ink = canvas.palette();
+    Clipped clip(canvas, 8, LogY, Width - 16, LogRows * LogPitch);
+    const int offset = (scrollRemainingMs_ * LogPitch + ScrollMs - 1) / ScrollMs;
+    for (uint8_t age = 0; age < logSize_; ++age) {
+        const int top = LogY + (LogRows - 1 - int(age)) * LogPitch + offset;
+        if (top + 8 <= LogY || top >= LogY + LogRows * LogPitch) continue;
+        const char* text = log_[(logHead_ + LogKeep - 1 - age) % LogKeep].data();
+        canvas.text(Left, top, text, age == 0 ? ink.text : ink.secondary);
+    }
+}
+
 void BootScreen::render(Canvas& canvas, BootStatus status, uint32_t nowMs, bool reducedMotion) {
     const auto& ink = canvas.palette();
     canvas.clear();
@@ -45,23 +82,24 @@ void BootScreen::render(Canvas& canvas, BootStatus status, uint32_t nowMs, bool 
     drawUrboarLogo(canvas, 46, 60, motionMs / ChewFrameMs, angle, ink.onAccent);
     drawWordmark(canvas);
 
-    const char* command = mode_ == BootMode::Wardrive ? "urboarOS wardrive" : "urboarOS spectrum";
+    static_assert(sizeof("wardrive init") == sizeof("spectrum init"));
+    const char* command = mode_ == BootMode::Wardrive ? "wardrive init" : "spectrum init";
     const auto length = std::strlen(command);
-    // The shell is already there on frame one. Only type the mode argument,
-    // and finish it immediately if the hardware reports a terminal result.
-    const auto typed = reducedMotion || status.result != BootResult::Working ? length :
-        std::min<size_t>(length, sizeof("urboarOS ") - 1 + elapsed / TypeIntervalMs);
-    char prefix[sizeof("urboarOS spectrum")]{};
-    std::memcpy(prefix, command, typed);
+    // The prompt is already on screen. Type the command, and finish it at once
+    // when motion is reduced or the hardware reports a terminal result.
+    const auto typedCount = reducedMotion || status.result != BootResult::Working ? length :
+        std::min(length, size_t(elapsed / TypeIntervalMs));
+    char typed[sizeof("wardrive init")]{};
+    std::memcpy(typed, command, typedCount);
     canvas.fillRect(8, 109, Width - 16, 35, ink.panel);
     canvas.fillRect(8, 109, 3, 35, ink.accent);
     canvas.text(Left + 2, 119, "$", ink.accent, 2);
-    canvas.text(Left + 24, 119, prefix, ink.text, 2);
-    if (typed < length)
-        canvas.fillRect(Left + 24 + int(typed)*12, 120, 10, 12, ink.accent);
+    canvas.text(Left + 24, 119, typed, ink.text, 2);
+    if (typedCount < length)
+        canvas.fillRect(Left + 24 + int(typedCount) * 12, 120, 10, 12, ink.accent);
 
     // Even a partial failure retains both its actual progress and its result.
-    canvas.fillRect(8, 149, Width - 16, 79, ink.panel);
+    canvas.fillRect(8, PanelY, Width - 16, PanelH, ink.panel);
     const unsigned progress = std::min(status.progress, 100u);
     char percent[sizeof("100%")];
     const int digits = std::snprintf(percent, sizeof(percent), "%u%%", progress);
@@ -71,22 +109,13 @@ void BootScreen::render(Canvas& canvas, BootStatus status, uint32_t nowMs, bool 
     } else {
         canvas.text(Left, 159, "STARTUP", ink.secondary);
     }
-    constexpr int lineWidth = Right - Left;
-    const char* line = status.line ? status.line : "";
-    if (theme::labelWidth(line) <= lineWidth)
-        theme::drawLabel(canvas, Left, 182, line, ink.text);
-    else
-        theme::drawText(canvas, Left, 185, line, lineWidth / 6, ink.text);
+    theme::fitPanelText(renderedLine_.data(), renderedLine_.size() - 1, status.line ? status.line : "");
+    updateLog(nowMs, visible_ && !reducedMotion && status.result == BootResult::Working);
+    drawLog(canvas);
 
-    // A gap at each quarter keeps the scale readable on both palettes.
-    // Within a quarter even a one-percent journal update moves the fill.
-    constexpr int railY = 211;
-    theme::drawMeter(canvas, Left, railY, lineWidth, progress, true);
-    for (int quarter = 1; quarter < 4; ++quarter)
-        canvas.fillRect(Left + quarter * lineWidth / 4 - 1, railY, 2, 6, ink.panel);
+    // One continuous fill, so a one-percent step stays visible on both palettes.
+    theme::drawMeter(canvas, Left, MeterY, Right - Left, progress, true);
     renderedResult_ = status.result;
-    if (status.result != BootResult::Working)
-        std::snprintf(renderedLine_.data(), renderedLine_.size(), "%s", line);
 }
 
 bool BootScreen::presented(uint32_t nowMs) {

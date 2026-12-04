@@ -58,12 +58,21 @@ static void bootPreview(const std::filesystem::path& dir, Canvas& canvas,
     }
     reel.save(dir / ("reel-" + name + ".idx"), frameMs);
 
+    // Replay the lines so the still shows the log, not only the latest row.
     BootScreen still(mode);
-    still.render(canvas, stages[2], 0, true);
+    for (size_t stage = 0; stage <= 2; ++stage)
+        still.render(canvas, stages[stage], 0, true);
     ppm(dir / (name + ".ppm"), pixels.data(), Width, Height);
     const BootStatus fault = survey ? BootStatus{"journal offline", 100, BootResult::Limited}
                                     : BootStatus{"receiver init failed", 25, BootResult::Failed};
-    still.render(canvas, fault, 0, true);
+    BootScreen failed(mode);
+    if (survey) {
+        for (size_t stage = 0; stage + 1 < count; ++stage)
+            failed.render(canvas, stages[stage], 0, true);
+    } else {
+        failed.render(canvas, stages[0], 0, true);
+    }
+    failed.render(canvas, fault, 0, true);
     ppm(dir / (name + "-fault.ppm"), pixels.data(), Width, Height);
 }
 // Vision draws what the trackers hold. The fixtures give the production trackers three

@@ -545,13 +545,17 @@ char theme::nextPanelGlyph(std::string_view text, size_t& at) {
     at += tail;
     return '?';
 }
-void theme::drawText(Canvas& c, int x, int y, std::string_view value, int maxChars, uint16_t ink) {
-    char line[Width / 6 + 1]{};
-    const size_t limit = std::min<size_t>(maxChars > 0 ? maxChars : 0, sizeof(line) - 1);
+void theme::fitPanelText(char* line, size_t maxChars, std::string_view value) {
     size_t count = 0, at = 0;
-    while (count < limit && at < value.size())
+    while (count < maxChars && at < value.size())
         line[count++] = nextPanelGlyph(value, at);
     if (at < value.size() && count >= 2) line[count-2] = line[count-1] = '.';
+    line[count] = '\0';
+}
+void theme::drawText(Canvas& c, int x, int y, std::string_view value, int maxChars, uint16_t ink) {
+    char line[Width / 6 + 1];
+    const size_t limit = std::min<size_t>(maxChars > 0 ? maxChars : 0, sizeof(line) - 1);
+    fitPanelText(line, limit, value);
     c.text(x, y, line, ink);
 }
 
