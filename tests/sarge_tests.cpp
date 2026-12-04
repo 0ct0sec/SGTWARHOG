@@ -1,4 +1,5 @@
 #include "warhog/ui.hpp"
+#include "warhog/progression.hpp"
 #include "../components/warhog_ui/src/companion/sarge_internal.hpp"
 #include <algorithm>
 #include <array>
@@ -1745,6 +1746,25 @@ void checkBackgroundExportRemarks() {
     assert(exercised);
 }
 
+void checkLongUptime() {
+    constexpr uint64_t wrap = uint64_t{1} << 32;
+    Rig rig;
+    rig.frame();
+    assert(rig.sarge.say(Topic::Found));
+    // A window hidden for an entire animation clock cycle opens on a new visit.
+    rig.sarge.update(rig.model, wrap + rig.now, NarrowW, NarrowH);
+    assert(!rig.sarge.speaking());
+
+    // Half an hour past the wrap is still many weeks after power-on.
+    const uint64_t halfHour = wrap + 30 * 60000;
+    rig.sarge.update(rig.model, halfHour - FrameMs, NarrowW, NarrowH);
+    rig.sarge.perform(Gag::None);
+    for (uint64_t time = halfHour; time < halfHour + 2000; time += FrameMs) {
+        rig.sarge.update(rig.model, time, NarrowW, NarrowH);
+        assert(!rig.sarge.speaking() || rig.sarge.topic() != Topic::Uptime30);
+    }
+}
+
 void checkSleepAndTravel() {
     Rig rig;
     // Left alone on a quiet street he dozes off, then wakes at the next network.
@@ -2246,6 +2266,7 @@ int main() {
     checkReceiptRemarks();
     checkManualExportRemarks();
     checkBackgroundExportRemarks();
+    checkLongUptime();
     checkBatteryAndPositionRemarks();
     checkSleepAndTravel();
     checkJumpOnlyHooves();

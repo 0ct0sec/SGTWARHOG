@@ -794,7 +794,7 @@ void Sarge::draw(Canvas& canvas, int x, int y, int width, int height) const {
     const Clipped clip(canvas, x, y, width, height);
     canvas.fillRect(x, y, width, height, canvas.palette().background);
     const int horizon = y + height - GroundHeight;
-    const uint32_t hueMs = still_ ? 0u : nowMs_;
+    const uint32_t hueMs = still_ ? 0u : static_cast<uint32_t>(frameMs_);
     const SceneView scene{canvas, x, y, width, height, horizon, static_cast<int>(std::floor(camera_)),
                           segment_, biomes_, hueMs, still_, restyleInk(canvas.palette().pig, cosmetic_, hueMs)};
     const auto grid = scene.grid();

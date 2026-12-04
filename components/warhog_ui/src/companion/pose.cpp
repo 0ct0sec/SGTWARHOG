@@ -6,12 +6,13 @@ namespace warhog::ui {
 using namespace sarge;
 
 PigSprite Sarge::sprite(int centerX, int horizon) const {
+    const uint32_t phaseMs = static_cast<uint32_t>(frameMs_);
     PigSprite pig;
     const int cell = std::clamp(static_cast<int>(std::lround(depth_)), 1, 6);
     const float scale = float(cell) * 0.5f;
     pig.cell = static_cast<uint8_t>(cell);
     int shake = 0;
-    if (jitterMs_) shake = (nowMs_ / 45u) & 1u ? jitter_ : -static_cast<int>(jitter_);
+    if (jitterMs_) shake = (phaseMs / 45u) & 1u ? jitter_ : -static_cast<int>(jitter_);
     pig.x = centerX + static_cast<int>(std::lround(x_)) + shake;
     pig.y = horizon + FeetBelowHorizon[cell] - static_cast<int>(std::lround(y_ * scale));
 
@@ -22,7 +23,7 @@ PigSprite Sarge::sprite(int centerX, int horizon) const {
     if (!still_) {
         // Breathing moves the top of him by whole pixels, so the outline stays crisp.
         const uint32_t period = asleep_ ? 4800u : 3200u;
-        const uint32_t phase = (nowMs_ % period) * 4u / period;
+        const uint32_t phase = (phaseMs % period) * 4u / period;
         // Seated under a balloon he keeps the breath in, so the top of him does not rise into it.
         if (asleep_) stretch += phase == 1 || phase == 3 ? 0.026f : phase == 2 ? 0.052f : 0.0f;
         else if (phase >= 2 && !seated_) stretch += 0.026f;
@@ -45,7 +46,7 @@ PigSprite Sarge::sprite(int centerX, int horizon) const {
     if (earsOver_[0]) ears[0] = earsOver_[0];
     if (earsOver_[1]) ears[1] = earsOver_[1];
     if (flap_ && jitterMs_) {
-        const bool odd = (nowMs_ / 80u) & 1u;
+        const bool odd = (phaseMs / 80u) & 1u;
         ears[0] = odd ? '/' : '\\';
         ears[1] = odd ? '\\' : '/';
     }
@@ -58,13 +59,13 @@ PigSprite Sarge::sprite(int centerX, int horizon) const {
     if (noseOver_[0]) { pig.nose[0] = noseOver_[0]; pig.nose[1] = noseOver_[1] ? noseOver_[1] : noseOver_[0]; }
     else if (sniffMs_) {
         static constexpr char Cycle[3][2] = {{'o', 'o'}, {'o', 'O'}, {'O', 'o'}};
-        const auto& nose = Cycle[(nowMs_ / 100u) % 3u];
+        const auto& nose = Cycle[(phaseMs / 100u) % 3u];
         pig.nose[0] = nose[0]; pig.nose[1] = nose[1];
-    } else if (talking && ((nowMs_ / 110u) & 1u)) pig.nose[0] = pig.nose[1] = 'o';
+    } else if (talking && ((phaseMs / 110u) & 1u)) pig.nose[0] = pig.nose[1] = 'o';
     pig.eyeForward = lean_ || sniffMs_ > 0;
     int head = headDrop_;
     if (sniffMs_) head += 3;
-    else if (talking && ((nowMs_ / 220u) & 1u)) head += 1;
+    else if (talking && ((phaseMs / 220u) & 1u)) head += 1;
     if (asleep_) head += 2;
     pig.headDrop = static_cast<int8_t>(std::clamp(head, -4, 6));
 
@@ -79,7 +80,7 @@ PigSprite Sarge::sprite(int centerX, int horizon) const {
     pig.hatLift = static_cast<int8_t>(std::clamp(static_cast<int>(std::lround(hat)), 0, 9));
 
     const bool wag = !still_ && (tapMs_ || mood() == Mood::Excited);
-    pig.tail = (wag ? ((nowMs_ / 120u) & 1u) != 0 : tailFlip_) ? '~' : 'z';
+    pig.tail = (wag ? ((phaseMs / 120u) & 1u) != 0 : tailFlip_) ? '~' : 'z';
     pig.faceRight = faceRight_;
     // Show a sliver only while a deliberate hop has at least two blocks of clearance.
     pig.showHoofTips = hopping_ && y_ >= 4.0f;

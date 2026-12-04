@@ -39,15 +39,14 @@ int Sarge::random(int low, int high) {
 bool Sarge::chance(int percent) { return static_cast<int>(random() % 100u) < percent; }
 Biome Sarge::biome() const { return static_cast<Biome>(biomes_[2]); }
 uint16_t Sarge::restyle(const Palette& palette) const {
-    return restyleInk(palette.pig, cosmetic_, still_ ? 0u : nowMs_);
+    return restyleInk(palette.pig, cosmetic_, still_ ? 0u : static_cast<uint32_t>(frameMs_));
 }
 
 void Sarge::update(const Model& model, uint64_t frameMs, int sceneWidth, int sceneHeight) {
-    const uint32_t nowMs = static_cast<uint32_t>(frameMs);
     sceneWidth = std::clamp(sceneWidth, 48, 400);
     sceneHeight = std::clamp(sceneHeight, 48, 240);
     const bool first = !started_;
-    uint32_t elapsed = first ? 0 : nowMs - nowMs_;
+    const uint64_t elapsed = first ? 0 : frameMs - frameMs_;
     // The page was hidden, the screen slept or the clock went backwards.
     const bool gap = elapsed > GapMs;
     // The operator moved him to his other window, or changed the scheme he is drawn in.
@@ -60,18 +59,17 @@ void Sarge::update(const Model& model, uint64_t frameMs, int sceneWidth, int sce
     }
     viewWidth_ = static_cast<int16_t>(sceneWidth);
     viewHeight_ = static_cast<int16_t>(sceneHeight);
-    nowMs_ = nowMs;
+    frameMs_ = frameMs;
     still_ = model.reducedMotion;
     const bool baseline = first || gap || parked_;
     observe(model, baseline);
-    observeExports(model, frameMs, baseline);
+    observeExports(model, baseline);
     started_ = true;
     if (still_) { park(); return; }
     if (first || parked_) { begin(); return; }
     if (gap) {
         // A glance at another page finds him somewhere else. A longer absence earns an entrance.
         const bool away = elapsed >= 20000;
-        elapsed = 0;
         settle();
         script_ = nullptr; gag_ = Gag::None;
         hush();
@@ -107,10 +105,10 @@ void Sarge::update(const Model& model, uint64_t frameMs, int sceneWidth, int sce
         sinceWindowLine_ = 0;
         request(resized > 0 ? Topic::WideWindow : Topic::NarrowWindow, 1, 5000);
     }
-    while (elapsed) {
-        const uint32_t step = std::min(elapsed, TickMs);
+    for (uint32_t remaining = gap ? 0 : static_cast<uint32_t>(elapsed); remaining;) {
+        const uint32_t step = std::min(remaining, TickMs);
         tick(step);
-        elapsed -= step;
+        remaining -= step;
     }
 }
 

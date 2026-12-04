@@ -1,4 +1,5 @@
 #include "sarge_internal.hpp"
+#include "warhog/progression.hpp"
 #include "warhog/ui_model.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -53,7 +54,7 @@ Topic savedObservationTopic(ObservationUpdate reason) {
 }
 } // namespace
 
-void Sarge::observeExports(const Model& model, uint64_t frameMs, bool baseline) {
+void Sarge::observeExports(const Model& model, bool baseline) {
     // AAR has no companion window. Keep its latest answer available across a page gap, but
     // never finish reporting the old attempt once the operator requests another.
     const auto& result = model.manualExport;
@@ -61,8 +62,8 @@ void Sarge::observeExports(const Model& model, uint64_t frameMs, bool baseline) 
         hush();
     exportAttempt_ = result.attempt;
     if (still_ && result.outcome) toldExport_ = exportAttempt_;
-    const bool recentManual = result.attempt && (frameMs < result.updatedMs || frameMs - result.updatedMs < 30000);
-    exportTopic_ = recentManual && result.outcome && frameMs >= result.updatedMs && exportAttempt_ != toldExport_
+    const bool recentManual = result.attempt && (frameMs_ < result.updatedMs || frameMs_ - result.updatedMs < 30000);
+    exportTopic_ = recentManual && result.outcome && frameMs_ >= result.updatedMs && exportAttempt_ != toldExport_
                  ? exportTopic(*result.outcome) : Topic::Count;
     const auto& background = model.backgroundExport;
     const bool finished = background.attempt != backgroundExport_;
@@ -90,7 +91,7 @@ void sarge::fillDiscoveryFacts(Facts& facts, const Discovery& found) {
 void Sarge::fillFacts(const Model& model) {
     fillDiscoveryFacts(facts_, model.discovery);
     facts_.networks = model.networks24 + model.networks5;
-    facts_.uptimeMinutes = nowMs_ / 60000u;
+    facts_.uptimeMinutes = static_cast<uint32_t>(std::min<uint64_t>(frameMs_ / 60000u, UINT32_MAX));
     facts_.kph = static_cast<uint16_t>(std::clamp(model.speedKph, 0.0f, 999.0f) + 0.5f);
     facts_.tour = static_cast<uint16_t>(std::min<uint32_t>(model.reincarnations + 1u, 65535u));
     facts_.level = model.level;
@@ -140,7 +141,8 @@ void Sarge::observe(const Model& model, bool quietly) {
     now.batteryBand = battery < 0 || battery > 100 ? 0 : battery <= 7 ? 1 : battery <= 20 ? 2 : battery >= 35 ? 4 : 3;
     const float kph = model.speedKph;
     now.speedBand = kph <= 2.0f ? 0 : kph <= 50.0f ? 1 : kph <= 130.0f ? 2 : 3;
-    const uint32_t minutes = nowMs_ / 60000u;
+    fillFacts(model);
+    const uint32_t minutes = facts_.uptimeMinutes;
     now.uptimeBand = minutes >= 360 ? 5 : minutes >= 180 ? 4 : minutes >= 120 ? 3 : minutes >= 60 ? 2 : minutes >= 30 ? 1 : 0;
 
     const Activity activity = model.activity;
@@ -165,7 +167,6 @@ void Sarge::observe(const Model& model, bool quietly) {
     receiptTopic_ = receiptTopic(model);
     kph_ = still_ ? 0.0f : std::clamp(kph, 0.0f, 999.0f);
     cosmetic_ = model.journalCountsValid ? model.selectedCosmetic : 0;
-    fillFacts(model);
 
     const Seen before = seen_;
     seen_ = now;

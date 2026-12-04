@@ -216,7 +216,7 @@ private:
     void begin();
     void park();
     void observe(const Model& model, bool quietly);
-    void observeExports(const Model& model, uint64_t frameMs, bool baseline);
+    void observeExports(const Model& model, bool baseline);
     void fillFacts(const Model& model);
     void tick(uint32_t stepMs);
     void direct(uint32_t stepMs);
@@ -262,7 +262,7 @@ private:
 
     // Randomness and time.
     uint32_t rng_ = 0x5A17C0DEu;
-    uint32_t nowMs_ = 0;
+    uint64_t frameMs_ = 0;
     bool started_ = false, still_ = false, parked_ = false, worldMade_ = false;
     bool daylight_ = false, daylightSeen_ = false;
     int16_t viewWidth_ = 0, viewHeight_ = 0;
