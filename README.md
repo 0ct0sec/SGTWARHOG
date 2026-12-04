@@ -78,15 +78,17 @@ Open **WARHOG → CARE**. Sarge arrives with two bars of chow, three of spirit a
 | Action | What happens |
 | --- | --- |
 | **Feed** | Sarge eats a field ration and fills his chow. |
-| **Play** | Hunt for a truffle in three patches. A miss gives a directional clue. Sarge needs two energy to start. His meters pause until you leave the hunt. Saving a find fills his spirit and costs one energy. You can retry a failed save or back out for free. |
-| **Practice** | When spirit is full and Sarge has at least two energy, **Play** becomes **Practice**. Take as long as you like to follow his clues. A practice find costs no energy, earns no bond and needs no save. |
+| **Play** | Hunt for a truffle in three patches. A miss gives a directional clue. Sarge needs two energy to start. His meters pause until you leave the hunt. Saving a find fills his spirit, costs one energy and adds a truffle to his tin if there’s room. You can retry a failed save or back out for free. |
+| **Practice** | When spirit is full and Sarge has at least two energy, **Play** becomes **Practice**. Take as long as you like to follow his clues. Practice rounds are free and leave the tin and bond as they were. |
 | **Nap** | Sarge beds down and refills his energy. |
 
 His care clock starts with the first saved action. Outside a truffle hunt, chow drops one bar every eight minutes his window is visible, spirit every twelve and energy every sixteen. Close his window, let the screen sleep or power down and the clock pauses. Empty meters recover with the usual care actions.
 
+Open **WARHOG → CARE → TIN** to see how many truffles Sarge has saved. The tin holds three. Tap **Give Snack** to spend one and restore up to two bars of chow and one of energy. Sarge earns one bond if his chow was at two bars or lower. He keeps the truffle for later when both meters are full.
+
 Open **WARHOG → CARE → TRICKS** to see what Sarge has learned. At **3 bond** he becomes a **Mess Mate** and salutes on request. At **10** a **Bunk Mate** will spin after his tail. At **25** the **Old Guard** knows the moonwalk. Tap any learned trick to see it again for free. With **Reduced motion**, a caption describes his response.
 
-Sarge keeps his bond and tricks through reboots and reincarnation. An existing care save unlocks every trick its bond qualifies for. Care uses device flash and works without an SD card. Survey XP still comes from discoveries.
+Sarge keeps his tin, bond and tricks through reboots and reincarnation. An older care save starts with an empty tin and keeps its meters and earned tricks. Care uses device flash and works without an SD card. Survey XP still comes from discoveries.
 
 ## Progress and reincarnation
 

@@ -7,6 +7,7 @@
 #include "warhog/sarge.hpp"
 #include <cstdint>
 #include <cstddef>
+#include <optional>
 
 namespace warhog::ui {
 constexpr int Width = 320;
@@ -66,8 +67,9 @@ enum class Page : uint8_t { Survey, Avatar, Journal, Settings };
 enum class Action : uint8_t {
     None, PauseResume, Sync, Export, Reincarnate, NextCosmetic, DismissNotice,
     Configure, SaveConfig, AddWifi, OpenSpectrum, OpenVision, OpenRawVision,
-    Feed, Play, Nap
+    Feed, Play, Nap, Snack
 };
+std::optional<CareAction> asCareAction(Action action);
 enum class FixSource : uint8_t { None, Gnss, Fused, DeadReckoning };
 enum class GpsLink : uint8_t { Starting, Ready, Retrying, TaskFailed };
 enum class Activity : uint8_t { Starting, Surveying, Paused, Exporting, Synchronizing, Saving, RadioError, Retrying };
@@ -181,7 +183,7 @@ private:
     bool rebirthConfirmation_ = false;
     enum class RecordView : uint8_t { Closed, List, Award };
     RecordView recordView_ = RecordView::Closed;
-    enum class CareView : uint8_t { Closed, Home, Hunt, Tricks };
+    enum class CareView : uint8_t { Closed, Home, Hunt, Tricks, Tin };
     CareView careView_ = CareView::Closed;
     struct {
         HuntMode mode = HuntMode::Unavailable;

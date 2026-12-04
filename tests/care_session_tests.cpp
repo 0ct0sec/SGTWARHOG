@@ -23,7 +23,7 @@ void preload(const CareState& state) {
 }
 
 void unchangedWhenUnavailable() {
-    for (unsigned fault = 0; fault < 6; ++fault) {
+    for (unsigned fault = 0; fault < 8; ++fault) {
         nvs = {};
         preload(CareState{});
         switch (fault) {
@@ -33,6 +33,8 @@ void unchangedWhenUnavailable() {
             case 3: ++nvs.disk[0]; break; // Unknown version.
             case 4: nvs.disk.pop_back(); break;
             case 5: nvs.disk.push_back(0); break;
+            case 6: nvs.disk.back() = CareState::TinCapacity + 1; break;
+            case 7: nvs.disk = {1, 2, 5, 6, 14, 0, 0}; break; // Invalid V1 energy.
         }
         const auto original = nvs.disk;
         CareSession session;
@@ -43,6 +45,50 @@ void unchangedWhenUnavailable() {
         session.tick(60 * Minute, false);
         assert(nvs.sets == 0 && nvs.commits == 0 && nvs.disk == original);
     }
+}
+
+void legacySaveAndSnackRetry() {
+    nvs = {};
+    const std::vector<uint8_t> legacy{1, 2, 2, 3, 13, 0x18, 0x01};
+    nvs.disk = legacy;
+    {
+        CareSession session;
+        session.open();
+        const auto& pig = session.state();
+        assert(session.ready() && pig.chow == 2 && pig.spirit == 2 && pig.energy == 3);
+        assert(pig.phase == 13 && pig.bond == 0x118 && pig.truffles == 0);
+        session.tick(0, true);
+        session.tick(400, false);
+        assert(nvs.sets == 0 && nvs.commits == 0);
+    }
+    assert(nvs.disk == legacy);
+    const std::vector<uint8_t> afterHunt{2, 2, 5, 2, 13, 0x19, 0x01, 1};
+    {
+        CareSession session;
+        session.open();
+        nvs.failCommit = true;
+        assert(!session.tend(CareAction::Play) && nvs.disk == legacy);
+        assert(session.state().truffles == 0 && session.state().energy == 3);
+        nvs.failCommit = false;
+        assert(session.tend(CareAction::Play) && nvs.disk == afterHunt);
+    }
+    const std::vector<uint8_t> afterSnack{2, 4, 5, 3, 13, 0x1a, 0x01, 0};
+    {
+        CareSession session;
+        session.open();
+        const auto beforeSnack = session.state().encode();
+        nvs.failCommit = true;
+        assert(!session.tend(CareAction::Snack) && nvs.disk == afterHunt);
+        assert(session.state().encode() == beforeSnack);
+        nvs.failCommit = false;
+        assert(session.tend(CareAction::Snack) && nvs.disk == afterSnack);
+        const auto commits = nvs.commits;
+        assert(!session.tend(CareAction::Snack) && nvs.commits == commits);
+    }
+    CareSession restored;
+    restored.open();
+    const auto bytes = restored.state().encode();
+    assert(restored.ready() && std::vector<uint8_t>(bytes.begin(), bytes.end()) == afterSnack);
 }
 
 void firstCareAndRetry() {
@@ -206,7 +252,7 @@ void untimedTruffleHunt(bool practice) {
     assert(session.tend(CareAction::Play));
     view.careFinished(CareAction::Play, model.care, session.state());
     assert(view.careClockRuns() && session.state().spirit == 5 && session.state().energy == 1);
-    assert(session.state().bond == 1 && !session.tend(CareAction::Play));
+    assert(session.state().bond == 1 && session.state().truffles == 1 && !session.tend(CareAction::Play));
     tick(90 * Minute);
     tick(90 * Minute + 1);
     assert(session.state().phase == 16 && session.state().energy == 0 && session.state().bond == 1);
@@ -311,6 +357,7 @@ int main() {
     cancelFailedTruffleFind();
     unchangedWhenUnavailable();
     firstCareAndRetry();
+    legacySaveAndSnackRetry();
     foregroundTimeAndCheckpoints();
     rolloverAndCheckpointRetry();
     untimedTruffleHunt(false);

@@ -187,7 +187,7 @@ constexpr Step EatRationScript[] = {
     {Op::Nose, 'o', 'o'}, {Op::Emit, Crumbs}, {Op::Wait, 220}, {Op::Nose, '0', '0'}, {Op::Head, 0},
     {Op::Wait, 240}, {Op::Head, 3}, {Op::Nose, 'o', 'o'}, {Op::Emit, Crumbs}, {Op::Wait, 220},
     {Op::Head, -1}, {Op::Nose, '0', '0'}, {Op::Tap, 400}, {Op::Wait, 450}, {Op::Reset},
-    {Op::Say, about(Topic::Ration), 99}, {Op::End}};
+    {Op::Say, ScriptTopic, 99}, {Op::End}};
 // Tuck in and close the eye. Parked, he can keep sleeping. On the road he takes a short break.
 constexpr Step FieldNapScript[] = {
     {Op::Legs, 0}, {Op::Ears, 'v', 'v'}, {Op::Eye, '-'}, {Op::Wait, 420}, {Op::Hush},
@@ -685,6 +685,10 @@ void Sarge::care(CareAction action) {
     stir();
     switch (action) {
         case CareAction::Feed: start(Gag::EatRation); break;
+        case CareAction::Snack:
+            start(Gag::EatRation);
+            scriptTopic_ = Topic::Snack;
+            break;
         case CareAction::Play: start(Gag::HuntTruffle); break;
         case CareAction::Nap:
             if (!asleep_) start(Gag::FieldNap);
@@ -755,6 +759,7 @@ void Sarge::start(Gag gag, bool calledTrick) {
     if (!script) return;
     if (gag == Gag::Dig) scriptTopic_ = Topic::Dig;
     if (gag == Gag::HuntTruffle) scriptTopic_ = Topic::Truffle;
+    if (gag == Gag::EatRation) scriptTopic_ = Topic::Ration;
     if (script_) settle();
     if (asleep_ && gag != Gag::Wake && gag != Gag::WakeStartled) { wake(); standing_ = true; }
     fieldRoutine_ = calledTrick || gag == Gag::EatRation || gag == Gag::TrackScent ||

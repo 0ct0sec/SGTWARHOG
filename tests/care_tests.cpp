@@ -1,5 +1,6 @@
 #include "warhog/care.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <climits>
 #include <cstring>
@@ -39,6 +40,42 @@ void actionsAndBond() {
     pig.chow = 0;
     pig.bond = UINT16_MAX;
     assert(pig.apply(CareAction::Feed) && pig.chow == 5 && pig.bond == UINT16_MAX);
+}
+
+void tinAndSnacks() {
+    CareState pig;
+    assert(pig.truffles == 0 && !pig.can(CareAction::Snack) && !pig.apply(CareAction::Snack));
+    for (unsigned round = 1; round <= CareState::TinCapacity + 1; ++round) {
+        pig.spirit = 3;
+        pig.energy = 2;
+        assert(pig.apply(CareAction::Play));
+        assert(pig.truffles == std::min<unsigned>(round, CareState::TinCapacity));
+        assert(pig.spirit == 5 && pig.energy == 1);
+    }
+
+    for (uint8_t chow = 0; chow <= CareState::Full; ++chow) {
+        for (uint8_t energy = 0; energy <= CareState::Full; ++energy) {
+            pig.chow = chow;
+            pig.energy = energy;
+            pig.spirit = 2;
+            pig.truffles = 2;
+            pig.bond = 24;
+            const auto before = pig.encode();
+            const bool available = chow < CareState::Full || energy < CareState::Full;
+            assert(pig.can(CareAction::Snack) == available && pig.encode() == before);
+            assert(pig.apply(CareAction::Snack) == available);
+            if (available) {
+                assert(pig.truffles == 1 && pig.spirit == 2 && pig.bond == 24 + (chow <= 2));
+                assert(pig.chow == std::min<int>(CareState::Full, chow + 2));
+                assert(pig.energy == std::min<int>(CareState::Full, energy + 1));
+            } else {
+                assert(pig.encode() == before);
+            }
+        }
+    }
+    pig.chow = 1;
+    pig.bond = UINT16_MAX;
+    assert(pig.apply(CareAction::Snack) && pig.bond == UINT16_MAX);
 }
 
 void actionableAdvice() {
@@ -96,19 +133,26 @@ void shiftClock() {
 }
 
 void savedState() {
-    // Fixture is independent of the encoder. All entries use the V1 byte order.
-    constexpr CareState::Bytes saved{1, 0, 5, 2, 47, 0x34, 0x12};
+    constexpr std::array<uint8_t, 7> legacy{1, 0, 5, 2, 47, 0x34, 0x12};
+    constexpr CareState::Bytes migrated{2, 0, 5, 2, 47, 0x34, 0x12, 0};
+    constexpr CareState::Bytes saved{2, 0, 5, 2, 47, 0x34, 0x12, 3};
     CareState loaded;
+    loaded.truffles = 2;
+    assert(CareState::decode(legacy.data(), legacy.size(), loaded));
+    assert(loaded.bond == 0x1234 && loaded.encode() == migrated);
     assert(CareState::decode(saved.data(), saved.size(), loaded));
-    assert(loaded.bond == 0x1234 && loaded.encode() == saved);
+    assert(loaded.truffles == 3 && loaded.encode() == saved);
     assert(!CareState::decode(nullptr, saved.size(), loaded));
     assert(!CareState::decode(saved.data(), saved.size() - 1, loaded));
     assert(!CareState::decode(saved.data(), saved.size() + 1, loaded));
     for (unsigned field = 0; field <= 4; ++field) {
         auto bad = saved;
-        bad[field] = field == 0 ? 2 : field == 4 ? 48 : 6;
+        bad[field] = field == 0 ? 1 : field == 4 ? 48 : 6;
         assert(!CareState::decode(bad.data(), bad.size(), loaded));
     }
+    auto overflow = saved;
+    overflow[7] = CareState::TinCapacity + 1;
+    assert(!CareState::decode(overflow.data(), overflow.size(), loaded));
     assert(loaded.encode() == saved);
     loaded.advance(1);
     assert(loaded.phase == 0 && loaded.spirit == 4 && loaded.energy == 1);
@@ -133,6 +177,7 @@ void bondTitles() {
 
 int main() {
     actionsAndBond();
+    tinAndSnacks();
     actionableAdvice();
     shiftClock();
     savedState();

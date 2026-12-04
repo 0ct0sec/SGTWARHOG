@@ -1188,6 +1188,13 @@ void checkTouch() {
 
 void checkCareReactions() {
     using warhog::CareAction;
+    for (auto food : {CareAction::Feed, CareAction::Snack}) {
+        Rig eating;
+        eating.quietMoment();
+        eating.sarge.care(food);
+        assert(eating.sarge.gag() == Gag::EatRation);
+        assert(eating.hears(food == CareAction::Feed ? Topic::Ration : Topic::Snack, 4000));
+    }
     Rig rig;
     rig.quietMoment();
     for (bool right : {true, false}) {
@@ -1235,7 +1242,7 @@ void checkCareReactions() {
     rig.frame();
     rig.draw();
     const auto still = rig.pixels;
-    for (auto action : {CareAction::Feed, CareAction::Play, CareAction::Nap}) {
+    for (auto action : {CareAction::Feed, CareAction::Play, CareAction::Nap, CareAction::Snack}) {
         rig.sarge.sniffToward(false);
         rig.sarge.care(action);
         rig.run(2000);

@@ -442,7 +442,7 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
             ui.careFinished(warhog::CareAction::Feed, beforeFeed, care.care);
         show(care);
         ppm(dir / "field-care-learned.ppm", data.data(), Width, Height);
-        ui.touch(212, 220, care);
+        ui.touch(160, 220, care);
         ui.touch(160, 180, care);
         show(care, 880);
         ppm(dir / "field-care-tricks.ppm", data.data(), Width, Height);
@@ -456,6 +456,19 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
         show(practice);
         ppm(dir / "field-care-practice.ppm", data.data(), Width, Height);
         ui.touch(48, 220, practice);
+        Model tin = care;
+        tin.care.chow = 1;
+        tin.care.truffles = 2;
+        ui.touch(264, 220, tin);
+        show(tin);
+        ppm(dir / "field-care-tin.ppm", data.data(), Width, Height);
+        const auto beforeSnack = tin.care;
+        if (ui.touch(160, 180, tin) != Action::Snack || !tin.care.apply(warhog::CareAction::Snack))
+            throw std::runtime_error("truffle snack was unavailable");
+        ui.careFinished(warhog::CareAction::Snack, beforeSnack, tin.care);
+        show(tin);
+        ppm(dir / "field-care-snack.ppm", data.data(), Width, Height);
+        ui.touch(48, 220, tin);
         care.care.energy = 1;
         show(care);
         ppm(dir / "field-care-low-energy.ppm", data.data(), Width, Height);

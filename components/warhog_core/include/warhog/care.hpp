@@ -7,7 +7,7 @@
 
 namespace warhog {
 
-enum class CareAction : uint8_t { Feed, Play, Nap };
+enum class CareAction : uint8_t { Feed, Play, Nap, Snack };
 enum class HuntMode : uint8_t { Unavailable, Play, Practice };
 
 enum class BondTrick : uint8_t { Salute, Spin, Moonwalk };
@@ -27,9 +27,11 @@ inline constexpr BondMilestone BondMilestones[] = {
 
 struct CareState {
     static constexpr uint8_t Full = 5;
+    static constexpr uint8_t TinCapacity = 3;
     uint8_t chow = 2, spirit = 3, energy = 4;
     uint16_t bond = 0;
     uint8_t phase = 0; // Elapsed active minutes within the shared 48-minute decay cycle.
+    uint8_t truffles = 0;
 
     void advance(unsigned minutes);
     HuntMode huntMode() const;
@@ -39,8 +41,8 @@ struct CareState {
     const char* bondTitle() const;
     const BondMilestone* nextBondMilestone() const;
 
-    // V1 NVS blob: version, chow, spirit, energy, phase, little-endian bond.
-    using Bytes = std::array<uint8_t, 7>;
+    // V2 appends the truffle count to V1's version, chow, spirit, energy, phase and little-endian bond.
+    using Bytes = std::array<uint8_t, 8>;
     Bytes encode() const;
     static bool decode(const uint8_t* data, std::size_t size, CareState& out);
 };

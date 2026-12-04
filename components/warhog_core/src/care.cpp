@@ -54,9 +54,17 @@ bool CareState::apply(CareAction action) {
             if (huntMode() != HuntMode::Play) return false;
             fillNeed(spirit, bond);
             --energy;
+            if (truffles < TinCapacity) ++truffles;
             return true;
         case CareAction::Nap:
             return fillNeed(energy, bond);
+        case CareAction::Snack:
+            if (truffles == 0 || (chow == Full && energy == Full)) return false;
+            --truffles;
+            if (chow <= 2 && bond < UINT16_MAX) ++bond;
+            chow = std::min<int>(Full, chow + 2);
+            energy = std::min<int>(Full, energy + 1);
+            return true;
     }
     return false;
 }
@@ -77,17 +85,20 @@ const BondMilestone* CareState::nextBondMilestone() const {
 }
 
 CareState::Bytes CareState::encode() const {
-    return {1, chow, spirit, energy, phase, uint8_t(bond), uint8_t(bond >> 8)};
+    return {2, chow, spirit, energy, phase, uint8_t(bond), uint8_t(bond >> 8), truffles};
 }
 
 bool CareState::decode(const uint8_t* data, std::size_t size, CareState& out) {
-    if (!data || size != Bytes{}.size() || data[0] != 1 || data[1] > Full ||
-        data[2] > Full || data[3] > Full || data[4] >= 48) return false;
+    if (!data || (size != 7 && size != Bytes{}.size())) return false;
+    const bool legacy = size == 7;
+    if (data[0] != (legacy ? 1 : 2) || data[1] > Full || data[2] > Full || data[3] > Full ||
+        data[4] >= 48 || (!legacy && data[7] > TinCapacity)) return false;
     out.chow = data[1];
     out.spirit = data[2];
     out.energy = data[3];
     out.phase = data[4];
     out.bond = uint16_t(data[5]) | (uint16_t(data[6]) << 8);
+    out.truffles = legacy ? 0 : data[7];
     return true;
 }
 

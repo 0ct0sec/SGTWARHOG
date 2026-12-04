@@ -601,11 +601,9 @@ void uiTask(void *) {
                 }
             } else {
                 auto action = view.touch(input.x(), input.y(), snapshot);
-                if (action == ui::Action::Feed || action == ui::Action::Play || action == ui::Action::Nap) {
-                    const auto choice = action == ui::Action::Feed ? CareAction::Feed :
-                                        action == ui::Action::Play ? CareAction::Play : CareAction::Nap;
-                    if (care.tend(choice))
-                        view.careFinished(choice, snapshot.care, care.state());
+                if (const auto choice = ui::asCareAction(action)) {
+                    if (care.tend(*choice))
+                        view.careFinished(*choice, snapshot.care, care.state());
                     else
                         view.careActionFailed();
                     snapshot.care = care.state();

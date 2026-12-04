@@ -50,7 +50,7 @@ enum class Topic : uint8_t {
     BiomeBoard, BiomeMeadow, BiomeRoad, BiomeWaste,
     Salute, TailChase, Dig, Glitch, Drill, Star,
     Usb, SchemeDaylight, SchemeClassic, WideWindow, NarrowWindow,
-    Clock, Milestone, Ration, Peckish, Restless, Tired, Truffle,
+    Clock, Milestone, Ration, Peckish, Restless, Tired, Truffle, Snack,
     Count
 };
 // The balloon each line is lettered in.

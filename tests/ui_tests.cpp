@@ -1070,14 +1070,16 @@ static void checkFieldCare() {
         ui.careActionFailed();
         ui.render(canvas, m, 5850);
         expectMessage(frame, "FIND DID NOT SAVE / TAP THE TRUFFLE TO RETRY", p);
+        assert(m.care.truffles == 0);
         assert(ui.touch(patchX(miss),180,m) == Action::None);
         assert(ui.touch(patchX(hidden),180,m) == Action::Play);
         const auto beforePlay = m.care;
         assert(m.care.apply(CareAction::Play));
         ui.careFinished(CareAction::Play, beforePlay, m.care);
+        assert(m.care.truffles == 1);
         ui.render(canvas, m, 5860);
         expectHeading(frame, "FIELD CARE", daylight);
-        expectMessage(frame, "TRUFFLE FOUND / +1 BOND", p);
+        expectMessage(frame, "TRUFFLE STORED / +1 BOND", p);
         // Full spirit opens practice. A find gives feedback directly, including with reduced motion.
         ui.sarge().seed(6174);
         assert(ui.touch(148,180,m) == Action::None && !ui.careClockRuns());
@@ -1089,6 +1091,7 @@ static void checkFieldCare() {
         ui.render(canvas, m, 5880);
         expectHeading(frame, "FIELD CARE", daylight);
         expectMessage(frame, "PRACTICE TRUFFLE FOUND", p);
+        assert(m.care.truffles == 1);
         ui.touch(108, 220, m); // The footer gutter does not hit a tab beneath the care page.
         ui.touch(292, 33, m);
         assert(ui.page() == Page::Avatar && !ui.choosingMode());
@@ -1108,6 +1111,91 @@ static void checkFieldCare() {
         ui.setPage(Page::Journal);
         assert(!ui.showsSarge());
         assert(frame.front() == 0xBEEF && frame.back() == 0xBEEF);
+    }
+}
+
+static void checkTruffleTin() {
+    using warhog::CareAction;
+    for (bool daylight : {false, true}) {
+        Frame frame{}, expected{};
+        Canvas canvas(frame.data()+1), reference(expected.data()+1);
+        canvas.setDaylight(daylight);
+        reference.setDaylight(daylight);
+        const auto& p = canvas.palette();
+        const auto expectSnackButton = [&](const char* detail, bool enabled) {
+            reference.fillRect(8, 164, 304, 32, p.background);
+            theme::drawStackedButton(reference, 8, 164, 304, 32, "GIVE SNACK", detail, enabled, false, false);
+            sameRegion(frame, expected, 8, 164, 304, 32);
+        };
+        Model m;
+        m.reducedMotion = true;
+        Ui ui;
+        ui.setPage(Page::Avatar);
+        ui.touch(148,32,m);
+        ui.touch(264,220,m);
+        ui.render(canvas, m, 1000);
+        expectHeading(frame, "FIELD CARE", daylight);
+        assert(!actionAvailable(Action::Snack, m));
+
+        m.careReady = true;
+        ui.touch(264,220,m);
+        ui.render(canvas, m, 1040);
+        expectHeading(frame, "TRUFFLE TIN", daylight);
+        expectCaption(frame, "PLAY TO FIND TRUFFLES FOR THE TIN", p);
+        expectText(frame, 288, 56, 18, "0/3", p.text, p.panel);
+        expectSnackButton("TIN EMPTY", false);
+        assert(ui.careClockRuns() && ui.touch(160,180,m) == Action::None);
+
+        m.care.truffles = 2;
+        const auto beforeSnack = m.care;
+        ui.render(canvas, m, 1080);
+        expectText(frame, 288, 56, 18, "2/3", p.text, p.panel);
+        expectSnackButton("USE 1 TRUFFLE", true);
+        assert(ui.touch(48,220,m) == Action::None);
+        ui.render(canvas, m, 1120);
+        expectHeading(frame, "FIELD CARE", daylight);
+        ui.touch(264,220,m);
+        assert(ui.touch(160,180,m) == Action::Snack);
+        ui.careActionFailed();
+        ui.render(canvas, m, 1160);
+        expectHeading(frame, "TRUFFLE TIN", daylight);
+        expectMessage(frame, "SNACK DID NOT SAVE / TAP GIVE SNACK TO RETRY", p);
+        expectText(frame, 288, 56, 18, "2/3", p.text, p.panel);
+        assert(m.care.encode() == beforeSnack.encode());
+        assert(ui.touch(160,180,m) == Action::Snack);
+        assert(m.care.apply(CareAction::Snack));
+        ui.careFinished(CareAction::Snack, beforeSnack, m.care);
+        ui.render(canvas, m, 1200);
+        expectHeading(frame, "TRUFFLE TIN", daylight);
+        expectMessage(frame, "TRUFFLE EATEN / +1 BOND", p);
+        expectText(frame, 288, 56, 18, "1/3", p.text, p.panel);
+        assert(m.care.truffles == 1 && m.care.chow == 4 && m.care.energy == 5 && m.care.bond == 1);
+        const auto still = frame;
+        ui.render(canvas, m, 1700);
+        assert(frame == still);
+
+        const auto beforeTopUp = m.care;
+        assert(ui.touch(160,180,m) == Action::Snack && m.care.apply(CareAction::Snack));
+        ui.careFinished(CareAction::Snack, beforeTopUp, m.care);
+        ui.render(canvas, m, 1740);
+        expectMessage(frame, "TRUFFLE EATEN", p);
+        expectSnackButton("TIN EMPTY", false);
+        assert(m.care.truffles == 0 && m.care.chow == 5 && m.care.bond == 1);
+
+        m.care.truffles = 1;
+        ui.render(canvas, m, 1780);
+        expectSnackButton("CHOW AND ENERGY FULL", false);
+        assert(ui.touch(160,180,m) == Action::None && m.care.truffles == 1);
+
+        ui.touch(48,220,m);
+        m.care.truffles = warhog::CareState::TinCapacity;
+        m.care.bond = 24;
+        m.care.spirit = 2;
+        const auto beforeFullTinHunt = m.care;
+        assert(m.care.apply(CareAction::Play));
+        ui.careFinished(CareAction::Play, beforeFullTinHunt, m.care);
+        ui.render(canvas, m, 1820);
+        expectMessage(frame, "FOUND / TIN FULL / OLD GUARD / MOONWALK LEARNED", p);
     }
 }
 
@@ -1131,7 +1219,7 @@ static void checkBondTricks() {
             m.care.bond = unlock.bond - 1;
             ui.setPage(Page::Avatar);
             ui.touch(148,32,m);
-            ui.touch(212,220,m);
+            ui.touch(160,220,m);
             ui.render(canvas, m, 1000);
             expectHeading(frame, "BOND TRICKS", daylight);
             const auto locked = frame;
@@ -1152,7 +1240,7 @@ static void checkBondTricks() {
             Ui restored;
             restored.setPage(Page::Avatar);
             restored.touch(148,32,m);
-            restored.touch(212,220,m);
+            restored.touch(160,220,m);
             restored.render(canvas, m, 2000);
             expectCaption(frame, "PICK A TRICK FOR SARGE", p);
             assert(restored.careClockRuns());
@@ -1170,6 +1258,7 @@ static void checkBondTricks() {
 }
 
 int main() {
+    checkTruffleTin();
     checkBondTricks();
     checkFieldCare();
     batteryCalibrationPage();

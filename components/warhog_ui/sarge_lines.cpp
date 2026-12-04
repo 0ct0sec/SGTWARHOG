@@ -320,6 +320,8 @@ const Line Lines[] = {
     {Topic::Ration, Say, "HARDTACK.|I THINK I FOUND|LAST TOUR'S TOOTH."},
     {Topic::Ration, Say, "ONE FIELD BISCUIT.|TWO BITES.|FILED AS A SANDWICH."},
     {Topic::Ration, Mutter, "(saved you a crumb.)"},
+    {Topic::Snack, Say, "ONE LESS IN THE TIN.|ONE MORE IN THE PIG."},
+    {Topic::Snack, Mutter, "(knew that patch|smelled like lunch.)"},
     {Topic::Truffle, Say, "ONE TRUFFLE.|MY NOSE WILL TAKE|THE WRITTEN EXAM NOW."},
     {Topic::Truffle, Say, "WE FOUND IT.|I GET THE DIRT.|YOU GET THE CREDIT."},
     {Topic::Peckish, Say, "I CAN HEAR|A BISCUIT TIN|THROUGH TWO WALLS."},

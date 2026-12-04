@@ -19,6 +19,8 @@ void CareSession::open() {
     if (result == ESP_ERR_NVS_NOT_FOUND) {
         ready_ = true; // First visit. Start the clock only after the first saved care action.
     } else if (result == ESP_OK && CareState::decode(saved_.data(), size, state_)) {
+        // Compare checkpoints in the current format so reading a V1 record alone never rewrites it.
+        saved_ = state_.encode();
         ready_ = started_ = true;
     }
     // Keep an unreadable or newer record intact.

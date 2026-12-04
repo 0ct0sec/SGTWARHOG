@@ -26,7 +26,8 @@ constexpr Rect ActionLeft{8, ActionY, 96, 32}, ActionCenter{112, ActionY, 96, 32
 constexpr Rect FooterLeft{8, 196, 148, 40}, FooterRight{164, 196, 148, 40};
 constexpr Rect RecordPager{212, 196, 100, 40};
 constexpr Rect CareEntry{108, 18, 80, 30}, CareBack{8, 204, 96, 32};
-constexpr Rect TricksEntry{112, 204, 200, 32};
+constexpr Rect TricksEntry{112, 204, 102, 32}, TinEntry{220, 204, 92, 32};
+constexpr Rect GiveSnack{8, ActionY, 304, 32};
 constexpr Rect TrickKeys[] = {ActionLeft, ActionCenter, ActionRight};
 static_assert(std::size(TrickKeys) == std::size(BondMilestones));
 constexpr Rect Patches[] = {{8, 164, 96, 36}, {112, 164, 96, 36}, {216, 164, 96, 36}};
@@ -357,11 +358,14 @@ void carePage(Canvas& c, const Model& m, const Sarge& sarge, const char* feedbac
     companionButton(c, ActionCenter, hunt == HuntMode::Practice ? "PRACTICE" : "PLAY",
                     m.careReady ? playDetail : "--", hunt != HuntMode::Unavailable);
     companionButton(c, ActionRight, "NAP", !m.careReady ? "--" : nap ? "FILL ENERGY" : "RESTED", nap);
-    char next[32] = "ALL THREE LEARNED";
+    char next[20] = "ALL LEARNED";
     if (const auto* milestone = m.care.nextBondMilestone()) {
-        std::snprintf(next, sizeof(next), "%s AT %u BOND", milestone->trickName, unsigned(milestone->bond));
+        std::snprintf(next, sizeof(next), "NEXT AT %u BOND", unsigned(milestone->bond));
     }
     companionButton(c, TricksEntry, "TRICKS", m.careReady ? next : "UNAVAILABLE", m.careReady);
+    char stock[20] = "UNAVAILABLE";
+    if (m.careReady) std::snprintf(stock, sizeof(stock), "%u/%u STORED", unsigned(m.care.truffles), unsigned(CareState::TinCapacity));
+    companionButton(c, TinEntry, "TIN", stock, m.careReady);
 }
 void trickPage(Canvas& c, const Model& m, const Sarge& sarge, const char* feedback) {
     const auto& p = c.palette();
@@ -394,6 +398,42 @@ const char* trickCaption(BondTrick trick) {
     }
     return "";
 }
+void drawTruffle(Canvas& c, int x, int y, uint16_t ink, uint16_t background) {
+    c.fillRect(x-5,y-6,9,8,ink);
+    c.fillRect(x-7,y-4,13,4,ink);
+    c.fillRect(x-3,y-4,2,2,background);
+}
+void tinPage(Canvas& c, const Model& m, const Sarge& sarge, const char* feedback, bool actionFailed) {
+    const auto& p = c.palette();
+    careHeading(c, m, "TRUFFLE TIN");
+    sargeWindow(c, CareWindow, 0, sarge);
+    c.fillRect(174, 50, 138, 94, p.panel);
+    c.text(182, 56, "STORED", p.secondary);
+    char count[12] = "--";
+    if (m.careReady) std::snprintf(count, sizeof(count), "%u/%u", unsigned(m.care.truffles), unsigned(CareState::TinCapacity));
+    textRight(c, 306, 56, count, m.careReady ? p.text : p.muted);
+    for (unsigned i = 0; i < CareState::TinCapacity; ++i) {
+        const int x = 182 + int(i) * 43;
+        c.drawRect(x, 69, 37, 22, p.edge);
+        if (m.careReady && i < m.care.truffles) drawTruffle(c, x + 19, 82, p.accent, p.panel);
+    }
+    careMeter(c, 97, "CHOW", m.care.chow, m.careReady);
+    careMeter(c, 120, "ENERGY", m.care.energy, m.careReady);
+
+    if (!m.careReady) drawMessage(c, NoticeY, "CARE RECORD UNAVAILABLE");
+    else if (actionFailed) drawMessage(c, NoticeY, "SNACK DID NOT SAVE / TAP GIVE SNACK TO RETRY");
+    else if (m.careCheckpointFailed) drawMessage(c, NoticeY, "CARE CLOCK SAVE FAILED");
+    else if (*feedback) drawMessage(c, NoticeY, feedback);
+    else c.text(8, CaptionY, "PLAY TO FIND TRUFFLES FOR THE TIN", p.secondary);
+
+    const bool canSnack = actionAvailable(Action::Snack, m);
+    const char* detail = !m.careReady ? "UNAVAILABLE" : !m.care.truffles ? "TIN EMPTY" :
+                         canSnack ? "USE 1 TRUFFLE" : "CHOW AND ENERGY FULL";
+    companionButton(c, GiveSnack, "GIVE SNACK", detail, canSnack);
+    button(c, CareBack, "BACK");
+    c.text(114, 210, "EACH SNACK RESTORES UP TO", p.secondary);
+    c.text(114, 222, "+2 CHOW AND +1 ENERGY.", p.text);
+}
 // Intact patches have a mound, misses have an open hole, and the find uncovers a truffle.
 void trufflePatch(Canvas& c, unsigned index, bool missed, bool found, bool enabled) {
     constexpr const char* names[] = {"LEFT", "CENTER", "RIGHT"};
@@ -403,9 +443,7 @@ void trufflePatch(Canvas& c, unsigned index, bool missed, bool found, bool enabl
     const auto ink = found ? p.onAccent : enabled ? p.accent : p.muted;
     const int x = r.x + r.w/2, y = r.y + 13;
     if (found) {
-        c.fillRect(x-5,y-6,9,8,ink);
-        c.fillRect(x-7,y-4,13,4,ink);
-        c.fillRect(x-3,y-4,2,2,p.accent);
+        drawTruffle(c, x, y, ink, p.accent);
     } else if (missed) {
         c.drawLine(x-13,y-5,x-6,y+1,ink);
         c.drawLine(x-6,y+1,x+6,y+1,ink);
@@ -823,14 +861,18 @@ void surveyModes(const Model& m, Mode here, ModeRow* rows) {
 }
 bool spectrumAsks(const Model& m) { return surveyRunning(m); }
 
+std::optional<CareAction> asCareAction(Action action) {
+    switch (action) {
+        case Action::Feed: return CareAction::Feed;
+        case Action::Play: return CareAction::Play;
+        case Action::Nap: return CareAction::Nap;
+        case Action::Snack: return CareAction::Snack;
+        default: return std::nullopt;
+    }
+}
 bool actionAvailable(Action action, const Model& m) {
     // Companion saves go to device storage independently of survey work and the SD card.
-    switch (action) {
-        case Action::Feed: return m.careReady && m.care.can(CareAction::Feed);
-        case Action::Play: return m.careReady && m.care.can(CareAction::Play);
-        case Action::Nap: return m.careReady && m.care.can(CareAction::Nap);
-        default: break;
-    }
+    if (const auto care = asCareAction(action)) return m.careReady && m.care.can(*care);
     if (working(m)) return false;
     if (action==Action::Configure) return true;
     if (action==Action::AddWifi) return !m.wifiConfigured;
@@ -939,11 +981,14 @@ void Ui::careFinished(CareAction action, const CareState& before, const CareStat
     const char* result;
     switch (action) {
         case CareAction::Feed: result = "RATION EATEN"; break;
-        case CareAction::Play: result = "TRUFFLE FOUND"; break;
+        case CareAction::Play:
+            result = after.truffles > before.truffles ? "TRUFFLE STORED" : "FOUND / TIN FULL";
+            break;
         case CareAction::Nap: result = "NAP TAKEN"; break;
+        case CareAction::Snack: result = "TRUFFLE EATEN"; break;
         default: return;
     }
-    careView_ = CareView::Home;
+    careView_ = action == CareAction::Snack ? CareView::Tin : CareView::Home;
     const auto* next = before.nextBondMilestone();
     if (next && after.bond >= next->bond)
         std::snprintf(careFeedback_, sizeof(careFeedback_), "%s / %s / %s LEARNED", result, next->title, next->trickName);
@@ -965,6 +1010,7 @@ void Ui::render(Canvas& c, const Model& m, uint32_t now) {
         sarge_.update(m, now, scene.w, scene.h);
         if (careView_ == CareView::Hunt && hunt_.mode != availableHunt(m)) careView_ = CareView::Home;
         if (careView_ == CareView::Tricks) trickPage(c, m, sarge_, careFeedback_);
+        else if (careView_ == CareView::Tin) tinPage(c, m, sarge_, careFeedback_, careActionFailed_);
         else if (careView_ == CareView::Hunt) renderHunt(c, m);
         else carePage(c, m, sarge_, careFeedback_, careActionFailed_);
         return;
@@ -1011,6 +1057,10 @@ Action Ui::touch(int x, int y, const Model& m) {
             return Action::None;
         }
         if (CareWindow.contains(x,y)) sarge_.poke(x - sceneIn(CareWindow, 0).x);
+        if (careView_ == CareView::Tin) {
+            if (GiveSnack.contains(x,y) && actionAvailable(Action::Snack, m)) return Action::Snack;
+            return Action::None;
+        }
         if (careView_ == CareView::Hunt) {
             if (hunt_.mode != availableHunt(m)) {
                 careView_ = CareView::Home;
@@ -1038,9 +1088,10 @@ Action Ui::touch(int x, int y, const Model& m) {
             }
             return Action::None;
         }
-        if (TricksEntry.contains(x,y) && m.careReady) {
-            careView_ = CareView::Tricks;
+        if (m.careReady && (TricksEntry.contains(x,y) || TinEntry.contains(x,y))) {
+            careView_ = TinEntry.contains(x,y) ? CareView::Tin : CareView::Tricks;
             careFeedback_[0] = '\0';
+            careActionFailed_ = false;
             return Action::None;
         }
         if (ActionCenter.contains(x,y)) {
