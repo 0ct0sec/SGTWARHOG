@@ -1,5 +1,5 @@
 if(WARHOG_HOST)
-    add_library(warhog_core STATIC src/core.cpp src/gnss.cpp src/spectrum.cpp src/battery_profile.cpp src/signal_plot.cpp src/bearing_fit.cpp src/raw_vision.cpp src/beacon_vision.cpp)
+    add_library(warhog_core STATIC src/core.cpp src/care.cpp src/gnss.cpp src/spectrum.cpp src/battery_profile.cpp src/signal_plot.cpp src/bearing_fit.cpp src/raw_vision.cpp src/beacon_vision.cpp)
     target_include_directories(warhog_core PUBLIC include)
     target_compile_features(warhog_core PUBLIC cxx_std_17)
     add_executable(journal_export ../../tools/journal_export.cpp)
@@ -11,7 +11,7 @@ if(WARHOG_HOST)
                  ${CMAKE_CURRENT_SOURCE_DIR}/../../tests/core_export_tests.py $<TARGET_FILE:journal_export>)
     endif()
 else()
-    idf_component_register(SRCS "src/core.cpp" "src/gnss.cpp" "src/spectrum.cpp" "src/battery_profile.cpp" "src/signal_plot.cpp" "src/bearing_fit.cpp" "src/raw_vision.cpp" "src/beacon_vision.cpp"
+    idf_component_register(SRCS "src/core.cpp" "src/care.cpp" "src/gnss.cpp" "src/spectrum.cpp" "src/battery_profile.cpp" "src/signal_plot.cpp" "src/bearing_fit.cpp" "src/raw_vision.cpp" "src/beacon_vision.cpp"
                            INCLUDE_DIRS "include")
     target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_17)
 endif()

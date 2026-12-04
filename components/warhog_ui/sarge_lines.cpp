@@ -316,6 +316,19 @@ const Line Lines[] = {
     {Topic::PowerBack, Say, "POWER RESTORED.|I TAKE BACK|MY LAST WORDS."},
     {Topic::PowerBack, Say, "CHARGE RISING.|REPORTS OF MY SHUTDOWN|WERE EXAGGERATED."},
 
+    // Chow and his off-duty interests.
+    {Topic::Ration, Say, "HARDTACK.|I THINK I FOUND|LAST TOUR'S TOOTH."},
+    {Topic::Ration, Say, "ONE FIELD BISCUIT.|TWO BITES.|FILED AS A SANDWICH."},
+    {Topic::Ration, Mutter, "(saved you a crumb.)"},
+    {Topic::Truffle, Say, "ONE TRUFFLE.|MY NOSE WILL TAKE|THE WRITTEN EXAM NOW."},
+    {Topic::Truffle, Say, "WE FOUND IT.|I GET THE DIRT.|YOU GET THE CREDIT."},
+    {Topic::Peckish, Say, "I CAN HEAR|A BISCUIT TIN|THROUGH TWO WALLS."},
+    {Topic::Peckish, Mutter, "(wonder what's for chow.)"},
+    {Topic::Restless, Say, "ALL THIS DIRT.|SOMETHING GOOD'S|GOT TO BE UNDER IT."},
+    {Topic::Restless, Mutter, "(best two out of three?)"},
+    {Topic::Tired, Say, "THAT PATCH OF DIRT|LOOKS PILLOW SHAPED."},
+    {Topic::Tired, Mutter, "(my eyelid's on overtime.)"},
+
     // Rest.
     {Topic::Sleep, Say, "POWERING DOWN THE EYE.|WAKE ME FOR ANYTHING|WITH A NEW BSSID."},
     {Topic::Sleep, Say, "SECTOR QUIET.|RESTING MY EYE.|SINGULAR."},

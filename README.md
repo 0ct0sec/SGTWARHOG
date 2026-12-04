@@ -71,6 +71,20 @@ Credentials are plaintext on your removable SD card, including configuration rec
 
 **The I²C socket is not a UART socket.** Use the separate UART header for UART GPS; use the M8U DDC interface for the I²C route. Check the connector signal order. USB-C supports power, flashing and serial/JTAG; this C5 cannot directly host a USB GPS.
 
+## Looking after Sarge
+
+Open **WARHOG → CARE**. Sarge arrives with two bars of chow, three of spirit and four of energy. **Feed** him his first ration and watch his chow rise to five. Meeting a need at two bars or lower earns one bond point. Topping up sooner still works.
+
+| Action | What happens |
+| --- | --- |
+| **Feed** | Sarge eats a field ration and fills his chow. |
+| **Play** | Hunt for a truffle in three patches. A miss gives a directional clue. Finding it fills his spirit and costs one energy. Sarge needs at least two energy to play. You can take your time or back out for free. |
+| **Nap** | Sarge beds down and refills his energy. |
+
+His care clock starts with the first saved action and advances while his window is visible on RECON, WARHOG or the care screen. Chow drops one bar every eight visible minutes, spirit every twelve and energy every sixteen. Close his window, let the screen sleep or power down and the clock pauses. Empty meters recover with the usual care actions.
+
+Sarge keeps his bond through reboots and reincarnation. The bond title changes to **Mess Mate** at 3 points, **Bunk Mate** at 10 and **Old Guard** at 25. Care uses device flash and works without an SD card. Survey XP still comes from discoveries. With **Reduced motion**, the meters, clues and confirmations carry the whole game.
+
 ## Progress and reincarnation
 
 - Levels **1–100**: cumulative XP threshold `25 × (level−1) × level`.

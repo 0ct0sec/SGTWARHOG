@@ -24,14 +24,14 @@ static void expectText(const Frame& actual, int x, int y, int width, const char*
     canvas.text(x,y,text,foreground,scale);
     sameRegion(actual,expected,x,y,width,8*scale);
 }
-static void expectHeading(const Frame& actual, const char* title, bool daylight) {
+static void expectHeading(const Frame& actual, const char* title, bool daylight, int width = 178) {
     Frame expected{};
     Canvas canvas(expected.data()+1);
     canvas.setDaylight(daylight);
     canvas.clear();
     theme::drawHeading(canvas, title);
     // The row's reading stands to the right of this, as far left as x=188 at its longest.
-    sameRegion(actual, expected, 8, 24, 178, 20);
+    sameRegion(actual, expected, 8, 24, width, 20);
 }
 // The caption row and its two rows of clearance above and below, y=149-160.
 static void expectCaption(const Frame& actual, const char* text, const Palette& p) {
@@ -298,9 +298,10 @@ static void checkModeSheet() {
                 for (int y=31; y<36; ++y) for (int x=206; x<211; ++x) assert(canvas.readPixel(x,y)==p.accent);
                 readingX = 206;
             }
-            // Between the page name and that reading the row is clear on every tab.
-            for (int y=19; y<48; ++y)
-                for (int x=18+theme::labelWidth(tabs[tab]); x<readingX; ++x) assert(canvas.readPixel(x,y)==p.background);
+            // Only WARHOG adds an action between its title and its reading.
+            if (tab == int(Page::Avatar)) theme::drawButton(reference,108,18,80,30,"CARE",true,false);
+            const int afterTitle = 18 + theme::labelWidth(tabs[tab]);
+            sameRegion(frame, expected, afterTitle, 19, readingX - afterTitle, 29);
 
             // A tap on the key raises the sheet over the page as it stands.
             ui.render(beneath,m,2100);
@@ -845,7 +846,7 @@ static void checkServiceRecord() {
         assert(ui.touch(235,215,m)==Action::None);
         assert(ui.page()==Page::Avatar);
         ui.render(canvas,m,0);
-        expectHeading(frame,"WARHOG",daylight);
+        expectHeading(frame, "WARHOG", daylight, 92); // CARE shares the heading row.
         m.achievements = 0;
         assert(ui.touch(40,177,m)==Action::None);
         ui.render(canvas,m,0);
@@ -966,7 +967,125 @@ static void batteryCalibrationPage() {
     }
 }
 
+static void checkFieldCare() {
+    using warhog::CareAction;
+    for (bool daylight : {false, true}) {
+        Frame frame{};
+        frame.front() = frame.back() = 0xBEEF;
+        Canvas canvas(frame.data()+1);
+        canvas.setDaylight(daylight);
+        const auto& p = canvas.palette();
+        Ui ui;
+        Model m;
+        m.reducedMotion = true;
+        ui.setPage(Page::Avatar);
+        assert(ui.showsSarge());
+        ui.touch(148, 32, m);
+        ui.render(canvas, m, 1000);
+        expectHeading(frame, "FIELD CARE", daylight);
+        expectMessage(frame, "CARE RECORD UNAVAILABLE", p);
+        expectText(frame, 282, 56, 24, "--/5", p.muted, p.panel);
+        assert(ui.showsSarge());
+        assert(ui.touch(48,180,m) == Action::None);
+        assert(ui.touch(148,180,m) == Action::None);
+        assert(ui.touch(248,180,m) == Action::None);
+
+        m.careReady = true;
+        m.commandPending = true; // Survey commands and SD availability do not own these controls.
+        m.care.chow = 1; m.care.spirit = 3; m.care.energy = 2;
+        ui.render(canvas, m, 1040);
+        expectCaption(frame, "CHOW IS LOWEST / OFFER A RATION", p);
+        expectText(frame, 182, 56, 48, "CHOW", p.text, p.panel);
+        expectText(frame, 288, 56, 18, "1/5", p.text, p.panel);
+        expectText(frame, 288, 86, 18, "3/5", p.text, p.panel);
+        expectText(frame, 288, 116, 18, "2/5", p.text, p.panel);
+        assert(ui.touch(148,180,m) == Action::None); // Entering PLAY starts a hunt without spending energy.
+        ui.render(canvas, m, 1040);
+        expectHeading(frame, "TRUFFLE HUNT", daylight);
+        expectCaption(frame, "FIND THE TRUFFLE / PICK A PATCH", p);
+        assert(ui.showsSarge());
+        assert(ui.touch(48,220,m) == Action::None);
+        assert(ui.touch(248,180,m) == Action::Nap);
+        assert(ui.touch(48,180,m) == Action::Feed);
+        m.care.chow = 5; m.care.bond = 1;
+        ui.careFinished(CareAction::Feed, true);
+        ui.render(canvas, m, 1080);
+        expectMessage(frame, "RATION EATEN / +1 BOND", p);
+        assert(!ui.sarge().speaking() && ui.touch(48,180,m) == Action::None);
+        const auto still = frame;
+        ui.render(canvas, m, 1800);
+        assert(still == frame);
+        ui.render(canvas, m, 5700);
+        expectCaption(frame, "ENERGY IS LOWEST / LET HIM NAP", p);
+
+        assert(ui.touch(148,180,m) == Action::None);
+        m.care.energy = 1;
+        ui.render(canvas, m, 5740); // Eligibility changed during a hunt.
+        expectHeading(frame, "FIELD CARE", daylight);
+        expectCaption(frame, "NAP BEFORE PLAY / PLAY NEEDS 2 ENERGY", p);
+        assert(ui.touch(148,180,m) == Action::None);
+        assert(ui.touch(248,180,m) == Action::Nap);
+        m.careSaveFailed = true;
+        ui.render(canvas, m, 5780);
+        expectMessage(frame, "CARE SAVE FAILED / TRY AGAIN", p);
+        assert(ui.touch(248,180,m) == Action::Nap); // Retry is possible.
+        m.careSaveFailed = false;
+        m.care.chow = m.care.spirit = m.care.energy = 5;
+        ui.careFinished(CareAction::Nap, false);
+        ui.render(canvas, m, 5820);
+        expectMessage(frame, "NAP TAKEN", p);
+        assert(ui.touch(248,180,m) == Action::None && ui.touch(148,180,m) == Action::None);
+        m.care.spirit = 2;
+        Sarge reference;
+        reference.seed(6174);
+        const int hidden = reference.hideTruffle();
+        const int miss = (hidden+1)%3;
+        const auto patchX = [](int i) { return 56 + 104*i; };
+        ui.sarge().seed(6174);
+        assert(ui.touch(148,180,m) == Action::None);
+        assert(ui.touch(patchX(miss),180,m) == Action::None);
+        ui.render(canvas, m, 5840);
+        expectCaption(frame, miss < hidden ? "EMPTY / SARGE SNIFFS TO THE RIGHT" :
+                                             "EMPTY / SARGE SNIFFS TO THE LEFT", p);
+        expectText(frame, patchX(miss)-15, 186, 30, "EMPTY", p.muted, p.background);
+        assert(ui.touch(patchX(miss),180,m) == Action::None);
+        assert(ui.touch(patchX(hidden),180,m) == Action::Play);
+        m.careSaveFailed = true;
+        ui.render(canvas, m, 5850);
+        expectMessage(frame, "FIND DID NOT SAVE / TAP THE TRUFFLE TO RETRY", p);
+        assert(ui.touch(patchX(miss),180,m) == Action::None);
+        assert(ui.touch(patchX(hidden),180,m) == Action::Play);
+        m.careSaveFailed = false;
+        assert(m.care.apply(CareAction::Play));
+        ui.careFinished(CareAction::Play, true);
+        ui.render(canvas, m, 5860);
+        expectHeading(frame, "FIELD CARE", daylight);
+        expectMessage(frame, "TRUFFLE FOUND / +1 BOND", p);
+        assert(ui.touch(148,180,m) == Action::None);
+        ui.touch(280, 220, m); // No click-through to COMMS or the mode key.
+        ui.touch(292, 33, m);
+        assert(ui.page() == Page::Avatar && !ui.choosingMode());
+        ui.touch(48, 220, m);
+        ui.touch(148, 32, m);
+        ui.render(canvas, m, 5900);
+        expectCaption(frame, "ENERGY IS LOWEST / LET HIM NAP", p);
+        m.care.energy = 5;
+        ui.render(canvas, m, 5940);
+        expectCaption(frame, "ALL SET / SARGE IS AT EASE", p);
+        ui.touch(48, 220, m);
+        ui.touch(40, 180, m);
+        assert(!ui.showsSarge()); // Service record.
+        ui.setPage(Page::Survey);
+        ui.touch(292, 33, m);
+        assert(!ui.showsSarge()); // Mode sheet.
+        ui.setPage(Page::Journal);
+        assert(!ui.showsSarge());
+        assert(frame.front() == 0xBEEF && frame.back() == 0xBEEF);
+    }
+}
+
 int main() {
+    checkFieldCare();
     batteryCalibrationPage();
     checkServiceRecord();
     checkPalettes();

@@ -424,6 +424,29 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
         show(m);
         ppm(dir / (std::string(names[page]) + ".ppm"), data.data(), Width, Height);
     }
+    {
+        Model care = m;
+        care.careReady = true;
+        care.care.chow = 1; care.care.spirit = 3; care.care.energy = 4;
+        care.care.bond = 7;
+        ui.setPage(Page::Avatar);
+        ui.touch(148, 32, care);
+        show(care);
+        ppm(dir / "field-care.ppm", data.data(), Width, Height);
+        ui.touch(148, 180, care);
+        show(care);
+        ppm(dir / "field-care-hunt.ppm", data.data(), Width, Height);
+        ui.touch(48, 220, care);
+        care.care.energy = 1;
+        show(care);
+        ppm(dir / "field-care-low-energy.ppm", data.data(), Width, Height);
+        care.careSaveFailed = true;
+        show(care);
+        ppm(dir / "field-care-save-failed.ppm", data.data(), Width, Height);
+        care.careReady = false;
+        show(care);
+        ppm(dir / "field-care-unavailable.ppm", data.data(), Width, Height);
+    }
     // A timed notice replaces the page caption for eight seconds on the device.
     Model notified = m;
     notified.noticeVisible = true;

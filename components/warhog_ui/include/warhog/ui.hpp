@@ -1,5 +1,6 @@
 #pragma once
 #include "warhog_battery.h"
+#include "warhog/care.hpp"
 #include "warhog/modal.hpp"
 #include "warhog/mode_menu.hpp"
 #include "warhog/palette.hpp"
@@ -64,7 +65,8 @@ uint8_t fontColumn(unsigned char glyph, int column);
 enum class Page : uint8_t { Survey, Avatar, Journal, Settings };
 enum class Action : uint8_t {
     None, PauseResume, Sync, Export, Reincarnate, NextCosmetic, DismissNotice,
-    Configure, SaveConfig, AddWifi, OpenSpectrum, OpenVision, OpenRawVision
+    Configure, SaveConfig, AddWifi, OpenSpectrum, OpenVision, OpenRawVision,
+    Feed, Play, Nap
 };
 enum class FixSource : uint8_t { None, Gnss, Fused, DeadReckoning };
 enum class GpsLink : uint8_t { Starting, Ready, Retrying, TaskFailed };
@@ -99,6 +101,9 @@ struct Model {
     bool timeValid = false;
     bool timeFromGps = false;
     bool reducedMotion = false;
+    CareState care{};
+    bool careReady = false;
+    bool careSaveFailed = false;
     GpsLink gpsLink = GpsLink::Starting;
     FixSource fixSource = FixSource::None;
     uint8_t satellites = 0;
@@ -149,6 +154,7 @@ public:
     Page page() const { return page_; }
     void setPage(Page page) {
         page_ = page; rebirthConfirmation_ = false; recordView_ = RecordView::Closed;
+        careOpen_ = huntingTruffle_ = false; careFeedback_ = nullptr;
         question_.close();
         modes_.close();
     }
@@ -160,6 +166,10 @@ public:
     bool asking() const { return question_.active(); }
     // The mode sheet is up over the page, and takes every tap as a question does.
     bool choosingMode() const { return modes_.active(); }
+    // The operator can see the companion on this page, with no sheet covering him.
+    bool showsSarge() const;
+    // The care owner calls this after accepting and saving an action.
+    void careFinished(CareAction action, bool earnedBond);
     // The companion shown on the survey and companion pages.
     Sarge& sarge() { return sarge_; }
     const Sarge& sarge() const { return sarge_; }
@@ -168,6 +178,11 @@ private:
     bool rebirthConfirmation_ = false;
     enum class RecordView : uint8_t { Closed, List, Award };
     RecordView recordView_ = RecordView::Closed;
+    bool careOpen_ = false;
+    bool huntingTruffle_ = false, truffleFound_ = false;
+    uint8_t trufflePatch_ = 0, triedPatches_ = 0, lastPatch_ = 0;
+    const char* careFeedback_ = nullptr;
+    uint32_t careFrameMs_ = 0, careFeedbackMs_ = 0;
     uint8_t selectedAward_ = 0;
     // The action a yes to the open question issues.
     Modal question_;

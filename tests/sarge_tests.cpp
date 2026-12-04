@@ -1186,6 +1186,82 @@ void checkTouch() {
     assert(rig.count(Classic.pig.body) > 500);
 }
 
+void checkCareReactions() {
+    using warhog::CareAction;
+    Rig rig;
+    rig.quietMoment();
+    for (bool right : {true, false}) {
+        rig.sarge.sniffToward(right);
+        rig.run(400);
+        assert(rig.sarge.gag() == Gag::TrackScent && rig.sarge.facingRight() == right);
+    }
+    rig.sarge.care(CareAction::Feed);
+    assert(rig.sarge.gag() == Gag::EatRation);
+    // An ordinary find leaves him time to eat. Alarms can still take the balloon.
+    rig.discover();
+    rig.frame();
+    assert(rig.sarge.gag() == Gag::EatRation);
+    rig.model.battery.percent = 5;
+    assert(rig.hears(Topic::CriticalBattery, 1000));
+    rig.run(2300);
+    assert(rig.sarge.speaking() && rig.sarge.topic() == Topic::CriticalBattery);
+
+    rig.sarge.care(CareAction::Play);
+    assert(rig.sarge.gag() == Gag::HuntTruffle);
+    rig.sarge.care(CareAction::Nap);
+    assert(rig.until(20000, [&] { return rig.sarge.asleep(); }));
+    rig.run(3000);
+    assert(rig.sarge.asleep());
+    rig.sarge.care(CareAction::Feed);
+    assert(!rig.sarge.asleep() && rig.sarge.gag() == Gag::EatRation);
+
+    // He can nap on the road, then gets up while the receiver still reports movement.
+    rig.model.gpsFresh = true;
+    rig.model.speedKph = 36;
+    rig.frame();
+    assert(rig.sarge.traveling());
+    rig.sarge.care(CareAction::Play);
+    assert(rig.sarge.gag() == Gag::HuntTruffle);
+    rig.sarge.care(CareAction::Nap);
+    assert(rig.until(20000, [&] { return rig.sarge.asleep() && !rig.sarge.traveling(); }));
+    assert(rig.until(4000, [&] { return rig.sarge.traveling() && !rig.sarge.asleep(); }));
+
+    rig.model.reducedMotion = true;
+    rig.frame();
+    rig.draw();
+    const auto still = rig.pixels;
+    for (auto action : {CareAction::Feed, CareAction::Play, CareAction::Nap}) {
+        rig.sarge.sniffToward(false);
+        rig.sarge.care(action);
+        rig.run(2000);
+        rig.draw();
+        assert(rig.pixels == still && rig.sarge.gag() == Gag::None && !rig.sarge.speaking());
+    }
+}
+
+void checkLowNeedRemarks() {
+    const auto firstHint = [](warhog::CareState care, bool ready) {
+        Rig rig;
+        rig.model.care = care;
+        rig.model.careReady = ready;
+        const bool heard = rig.until(45 * 60000, [&] {
+            if (!rig.sarge.speaking()) return false;
+            const auto topic = rig.sarge.topic();
+            return topic == Topic::Peckish || topic == Topic::Restless || topic == Topic::Tired;
+        });
+        return heard ? rig.sarge.topic() : Topic::Count;
+    };
+    warhog::CareState care;
+    assert(firstHint(care, true) == Topic::Count);
+    care.spirit = 1;
+    assert(firstHint(care, true) == Topic::Restless);
+    care.chow = 0;
+    assert(firstHint(care, true) == Topic::Peckish);
+    care.energy = 0;
+    assert(firstHint(care, true) == Topic::Tired);
+    assert(firstHint(care, false) == Topic::Count);
+}
+
 void checkSleepAndTravel() {
     Rig rig;
     // Left alone on a quiet street he dozes off, then wakes at the next network.
@@ -1674,6 +1750,8 @@ int main() {
     checkHeadwearStaysSeatedThroughAlert();
     checkHeadwearStandsToLeave();
     checkTouch();
+    checkCareReactions();
+    checkLowNeedRemarks();
     checkSleepAndTravel();
     checkJumpOnlyHooves();
     checkStillness();

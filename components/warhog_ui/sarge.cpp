@@ -89,7 +89,7 @@ constexpr int NearDbm = -40, FaintDbm = -88;
 constexpr int ScriptTopic = -1, BiomeTopic = -2;
 enum : int {
     Dust, Bang, Heart, Note, Stars, Zed, Waves, Dots, Curse, Achoo, Sweat, Streak, Spinner, Query,
-    Dirt, Gem, Hear, Meteor
+    Dirt, Gem, Hear, Meteor, Crumbs
 };
 enum : int { Flip, Right, Left, Center, TowardSide, Either, Inward, Open };
 enum : int { Nearer, RightEdge, LeftEdge, AnyEdge };
@@ -107,6 +107,8 @@ constexpr Step StrollScript[] = {
 constexpr Step SniffScript[] = {
     {Op::Face, Open}, {Op::Sniff, 1300}, {Op::Emit, Waves}, {Op::Wait, 1350},
     {Op::Say, about(Topic::Sniff), 6}, {Op::End}};
+constexpr Step TrackScentScript[] = {
+    {Op::Sniff, 750}, {Op::Ears, '?', '?'}, {Op::Wait, 800}, {Op::End}};
 constexpr Step LookScript[] = {
     {Op::Eye, 'O'}, {Op::Face, Flip}, {Op::Chance, 40, 1}, {Op::Emit, Query}, {Op::Wait, 520, 500},
     {Op::Face, Flip}, {Op::Wait, 320, 400}, {Op::Reset}, {Op::End}};
@@ -179,6 +181,17 @@ constexpr Step PokeStartledScript[] = {
     {Op::Reset}, {Op::End}};
 constexpr Step PokeAnnoyedScript[] = {
     {Op::Feel, Angry}, {Op::Emit, Curse}, {Op::Jitter, 320, 2}, {Op::Wait, 1000}, {Op::Reset}, {Op::End}};
+// He sniffs the biscuit, takes two bites, then accounts for the crumbs.
+constexpr Step EatRationScript[] = {
+    {Op::Face, Open}, {Op::Sniff, 420}, {Op::Wait, 450}, {Op::Eye, '^'}, {Op::Head, 3},
+    {Op::Nose, 'o', 'o'}, {Op::Emit, Crumbs}, {Op::Wait, 220}, {Op::Nose, '0', '0'}, {Op::Head, 0},
+    {Op::Wait, 240}, {Op::Head, 3}, {Op::Nose, 'o', 'o'}, {Op::Emit, Crumbs}, {Op::Wait, 220},
+    {Op::Head, -1}, {Op::Nose, '0', '0'}, {Op::Tap, 400}, {Op::Wait, 450}, {Op::Reset},
+    {Op::Say, about(Topic::Ration), 99}, {Op::End}};
+// Tuck in and close the eye. Parked, he can keep sleeping. On the road he takes a short break.
+constexpr Step FieldNapScript[] = {
+    {Op::Legs, 0}, {Op::Ears, 'v', 'v'}, {Op::Eye, '-'}, {Op::Wait, 420}, {Op::Hush},
+    {Op::Asleep, 1}, {Op::Reset}, {Op::Emit, Zed}, {Op::Wait, 1600}, {Op::End}};
 // Storms off, sulks out of sight, then checks whether it is safe.
 constexpr Step HideScript[] = {
     {Op::Follow, 0}, {Op::Feel, Angry}, {Op::Say, about(Topic::Hide), 100}, {Op::Hush}, {Op::Side, Nearer},
@@ -220,7 +233,7 @@ constexpr Step DigScript[] = {
     {Op::Wait, 420}, {Op::Emit, Dirt}, {Op::Wait, 420}, {Op::Emit, Dirt}, {Op::Wait, 420}, {Op::Emit, Dirt},
     {Op::Wait, 520}, {Op::Head, 0}, {Op::Pose, 0}, {Op::Eye, '^'}, {Op::Ears, '!', '!'}, {Op::Emit, Gem},
     {Op::Hop, 104}, {Op::Land},
-    {Op::Wait, 520, 300}, {Op::Reset}, {Op::Say, about(Topic::Dig), 45}, {Op::End}};
+    {Op::Wait, 520, 300}, {Op::Reset}, {Op::Say, ScriptTopic, 45}, {Op::End}};
 // A few frames of the wrong characters. He is firmware and it shows.
 constexpr Step GlitchScript[] = {
     {Op::NoBlink, 1}, {Op::Jitter, 560, 2}, {Op::Ears, '#', '%'}, {Op::Eye, '&'}, {Op::Nose, '?', '!'},
@@ -258,6 +271,7 @@ const Step* scriptFor(Gag gag) {
         case Gag::Enter: return EnterScript;
         case Gag::Stroll: return StrollScript;
         case Gag::Sniff: return SniffScript;
+        case Gag::TrackScent: return TrackScentScript;
         case Gag::Look: return LookScript;
         case Gag::Hop: return HopScript;
         case Gag::Yawn: return YawnScript;
@@ -285,13 +299,15 @@ const Step* scriptFor(Gag gag) {
         case Gag::Sulk: return SulkScript;
         case Gag::Salute: return SaluteScript;
         case Gag::TailChase: return TailChaseScript;
-        case Gag::Dig: return DigScript;
+        case Gag::Dig: case Gag::HuntTruffle: return DigScript;
         case Gag::Glitch: return GlitchScript;
         case Gag::Listen: return ListenScript;
         case Gag::Drill: return DrillScript;
         case Gag::Stargaze: return StargazeScript;
         case Gag::AlertNear: return AlertNearScript;
         case Gag::AlertFaint: return AlertFaintScript;
+        case Gag::EatRation: return EatRationScript;
+        case Gag::FieldNap: return FieldNapScript;
         default: return nullptr;
     }
 }
@@ -299,12 +315,21 @@ const Step* scriptFor(Gag gag) {
 bool interruptible(Gag gag) {
     switch (gag) {
         case Gag::Peek: case Gag::Wrap: case Gag::CloseUp: case Gag::Far: case Gag::Trip:
-        case Gag::Hide: case Gag::Enter: case Gag::Doze: return false;
+        case Gag::Hide: case Gag::Enter: case Gag::Doze:
+        case Gag::EatRation: case Gag::FieldNap: case Gag::HuntTruffle: case Gag::TrackScent: return false;
         default: return true;
     }
 }
 void countUp(uint32_t& counter, uint32_t stepMs) {
     counter = counter > 0xF0000000u ? counter : counter + stepMs;
+}
+Topic careHint(const Model& model) {
+    const auto& care = model.care;
+    const uint8_t lowest = std::min({care.chow, care.spirit, care.energy});
+    if (!model.careReady || lowest > 1) return Topic::Count;
+    // At a tie, rest first: it costs him energy to play.
+    if (care.energy == lowest) return Topic::Tired;
+    return care.chow == lowest ? Topic::Peckish : Topic::Restless;
 }
 } // namespace
 
@@ -495,6 +520,7 @@ void Sarge::observe(const Model& model, bool quietly) {
     busy_ = activity == Activity::Exporting || activity == Activity::Saving;
     syncing_ = activity == Activity::Synchronizing || model.uploadBusy;
     gpsFresh_ = model.gpsFresh;
+    careHint_ = careHint(model);
     kph_ = still_ ? 0.0f : std::clamp(kph, 0.0f, 999.0f);
     cosmetic_ = model.journalCountsValid ? model.selectedCosmetic : 0;
     fillFacts(model);
@@ -662,6 +688,25 @@ void Sarge::poke(int sceneX) {
     if (chance(65)) request(Topic::Poke, 2, 3000);
 }
 
+void Sarge::care(CareAction action) {
+    if (still_ || !started_ || parked_) return;
+    stir();
+    switch (action) {
+        case CareAction::Feed: start(Gag::EatRation); break;
+        case CareAction::Play: start(Gag::HuntTruffle); break;
+        case CareAction::Nap:
+            if (!asleep_) start(Gag::FieldNap);
+            break;
+    }
+}
+
+void Sarge::sniffToward(bool right) {
+    if (still_ || !started_ || parked_) return;
+    stir();
+    start(Gag::TrackScent);
+    faceRight_ = right;
+}
+
 void Sarge::perform(Gag gag) {
     if (still_ || !started_ || parked_) return;
     if (gag == Gag::None) { settle(); script_ = nullptr; gag_ = Gag::None; return; }
@@ -697,6 +742,8 @@ void Sarge::getUp() {
 void Sarge::start(Gag gag) {
     const Step* script = scriptFor(gag);
     if (!script) return;
+    if (gag == Gag::Dig) scriptTopic_ = Topic::Dig;
+    if (gag == Gag::HuntTruffle) scriptTopic_ = Topic::Truffle;
     if (script_) settle();
     if (asleep_ && gag != Gag::Wake && gag != Gag::WakeStartled) { wake(); standing_ = true; }
     script_ = script;
@@ -949,7 +996,7 @@ void Sarge::tick(uint32_t stepMs) {
     }
 
     // The receiver's speed sets him travelling. The ground then rolls at his pace.
-    const bool moving = kph_ > 2.0f;
+    const bool moving = kph_ > 2.0f && gag_ != Gag::FieldNap && gag_ != Gag::HuntTruffle;
     if (moving != traveling_) {
         traveling_ = moving;
         if (moving) {
@@ -1204,7 +1251,15 @@ void Sarge::emit(int kind) {
                 addMote(snout + facing * 7.0f, feet + 4.0f, facing * float(random(18, 64)), float(random(64, 118)),
                         480, i & 1 ? "," : ".", InkText, MoteBurst);
             break;
-        case Gem: addMote(snout + facing * 9.0f, feet + 12.0f * scale, 0, 82.0f, 1400, "\x04", InkGold, MotePop); break;
+        case Crumbs:
+            for (int i = 0; i < 3; ++i)
+                addMote(snout + facing * 4.0f, feet + 15.0f * scale, facing * float(random(15, 35)),
+                        float(random(8, 24)), 350, ".", InkGold, MoteBurst);
+            break;
+        case Gem:
+            addMote(snout + facing * 9.0f, feet + 12.0f * scale, 0, 82.0f, 1400,
+                    gag_ == Gag::HuntTruffle ? "\x07" : "\x04", InkGold, MotePop);
+            break;
         case Hear:
             // Wavefronts arriving at ear height, which is the only direction they travel for him.
             for (int i = 0; i < 3; ++i)
@@ -1278,6 +1333,9 @@ Topic Sarge::ambientTopic() {
     if (paused_ && chance(40)) return Topic::Paused;
     if (quiet_ && chance(35)) return Topic::Quiet;
     if (scanning_ && noFixMs_ > 300000 && chance(12)) return Topic::NoGps;
+    // A passing remark while idle, in the slot an ordinary piece of small talk would take.
+    if (careHint_ != Topic::Count && !fault_ && !noJournal_ && !busy_ && !syncing_ &&
+        seen_.batteryBand != 1 && seen_.batteryBand != 2 && chance(20)) return careHint_;
     const int roll = random(0, 99);
     if (roll < 8) return static_cast<Topic>(static_cast<int>(Topic::BiomeBoard) + biomes_[2]);
     if (roll < 15) return Topic::Lore;

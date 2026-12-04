@@ -1,0 +1,181 @@
+#include "care_session.hpp"
+
+#include <cassert>
+#include <cstring>
+#include <vector>
+
+using warhog::CareAction;
+using warhog::CareSession;
+using warhog::CareState;
+
+namespace {
+constexpr uint32_t Minute = 60000;
+struct {
+    std::vector<uint8_t> disk, pending;
+    unsigned sets = 0, commits = 0;
+    bool failInit = false, failOpen = false, failRead = false, failSet = false, failCommit = false;
+} nvs;
+
+void preload(const CareState& state) {
+    const auto bytes = state.encode();
+    nvs.disk.assign(bytes.begin(), bytes.end());
+}
+
+void unchangedWhenUnavailable() {
+    for (unsigned fault = 0; fault < 6; ++fault) {
+        nvs = {};
+        preload(CareState{});
+        switch (fault) {
+            case 0: nvs.failInit = true; break;
+            case 1: nvs.failOpen = true; break;
+            case 2: nvs.failRead = true; break;
+            case 3: ++nvs.disk[0]; break; // Unknown version.
+            case 4: nvs.disk.pop_back(); break;
+            case 5: nvs.disk.push_back(0); break;
+        }
+        const auto original = nvs.disk;
+        CareSession session;
+        session.open();
+        assert(!session.ready());
+        session.tick(0, true);
+        assert(!session.tend(CareAction::Feed));
+        session.tick(60 * Minute, false);
+        assert(nvs.sets == 0 && nvs.commits == 0 && nvs.disk == original);
+    }
+}
+
+void firstCareAndRetry() {
+    nvs = {};
+    {
+        CareSession session;
+        session.open();
+        assert(session.ready());
+        const auto fresh = CareState{}.encode();
+        session.tick(0, true);
+        session.tick(100 * Minute, true);
+        assert(session.state().encode() == fresh && nvs.sets == 0);
+
+        nvs.failSet = true;
+        assert(!session.tend(CareAction::Feed));
+        assert(session.saveFailed() && nvs.commits == 0);
+        nvs.failSet = false;
+        nvs.failCommit = true;
+        assert(!session.tend(CareAction::Feed));
+        assert(session.saveFailed() && nvs.disk.empty() && nvs.commits == 1);
+        session.tick(200 * Minute, true);
+        assert(session.state().encode() == fresh);
+        nvs.failCommit = false;
+        assert(session.tend(CareAction::Feed));
+        assert(!session.saveFailed() && session.state().chow == 5 && session.state().bond == 1);
+        assert(!session.tend(CareAction::Feed) && nvs.sets == 3 && nvs.commits == 2);
+    }
+    CareSession restored;
+    restored.open();
+    assert(restored.ready() && restored.state().chow == 5 && restored.state().bond == 1);
+    restored.tick(60 * Minute, true); // Boot time before the window opens contributes nothing.
+    assert(restored.state().phase == 0);
+}
+
+void foregroundTimeAndCheckpoints() {
+    nvs = {};
+    CareState::Bytes checkpoint;
+    {
+        CareSession session;
+        session.open();
+        session.tick(0, true);
+        assert(session.tend(CareAction::Feed));
+        // Three and a half visible minutes. Save the whole-minute phase on departure.
+        session.tick(210000, false);
+        assert(session.state().phase == 3 && nvs.commits == 2);
+        const uint32_t returned = 210000 + 3 * 24 * 60 * Minute;
+        session.tick(returned, true);
+        assert(session.state().phase == 3 && nvs.commits == 2);
+        // Returning to the companion keeps the half minute. No flash write per frame.
+        for (uint32_t elapsed = 40; elapsed < 270000; elapsed += 40)
+            session.tick(returned + elapsed, true);
+        assert(session.state().phase == 7 && session.state().chow == 5 && nvs.commits == 2);
+        session.tick(returned + 270000, true);
+        assert(session.state().phase == 8 && session.state().chow == 4 && nvs.commits == 3);
+        session.tick(returned + 330000, true);
+        assert(session.state().phase == 9 && nvs.commits == 3);
+        session.tick(returned + 330000, false);
+        checkpoint = session.state().encode();
+        assert(nvs.commits == 4);
+        session.tick(returned + 400000, false);
+        assert(nvs.commits == 4);
+    }
+    CareSession resumed;
+    resumed.open();
+    assert(resumed.ready() && resumed.state().encode() == checkpoint);
+    resumed.tick(0, false);
+    resumed.tick(100 * Minute, true);
+    assert(resumed.state().encode() == checkpoint);
+    resumed.tick(103 * Minute, true);
+    assert(resumed.state().phase == 12 && resumed.state().spirit == 2);
+}
+
+void rolloverAndCheckpointRetry() {
+    nvs = {};
+    CareState prior;
+    prior.phase = 7;
+    prior.bond = 8;
+    preload(prior);
+    CareSession session;
+    session.open();
+    const uint32_t beforeWrap = UINT32_MAX - Minute / 2;
+    session.tick(beforeWrap, true);
+    nvs.failCommit = true;
+    session.tick(beforeWrap + Minute, true);
+    const auto& pig = session.state();
+    assert(pig.phase == 8 && pig.chow == 1 && pig.bond == 8 && session.saveFailed());
+    nvs.failCommit = false;
+    session.tick(beforeWrap + Minute + 40, false);
+    assert(!session.saveFailed() && nvs.commits == 2);
+    const auto bytes = pig.encode();
+    assert(nvs.disk == std::vector<uint8_t>(bytes.begin(), bytes.end()));
+}
+} // namespace
+
+esp_err_t nvs_flash_init() { return nvs.failInit ? ESP_FAIL : ESP_OK; }
+esp_err_t nvs_open(const char* name, int access, nvs_handle_t* handle) {
+    assert(std::strcmp(name, "warhog_care") == 0 && access == NVS_READWRITE);
+    if (nvs.failOpen) return ESP_FAIL;
+    *handle = 1;
+    return ESP_OK;
+}
+void nvs_close(nvs_handle_t handle) {
+    assert(handle == 1);
+    nvs.pending.clear();
+}
+esp_err_t nvs_get_blob(nvs_handle_t handle, const char* key, void* out, size_t* size) {
+    assert(handle == 1 && std::strcmp(key, "companion") == 0);
+    if (nvs.failRead) return ESP_FAIL;
+    if (nvs.disk.empty()) return ESP_ERR_NVS_NOT_FOUND;
+    if (out && nvs.disk.size() > *size) return ESP_FAIL;
+    *size = nvs.disk.size();
+    if (out) std::memcpy(out, nvs.disk.data(), *size);
+    return ESP_OK;
+}
+esp_err_t nvs_set_blob(nvs_handle_t handle, const char* key, const void* src, size_t size) {
+    assert(handle == 1 && std::strcmp(key, "companion") == 0);
+    ++nvs.sets;
+    if (nvs.failSet) return ESP_FAIL;
+    const auto* bytes = static_cast<const uint8_t*>(src);
+    nvs.pending.assign(bytes, bytes + size);
+    return ESP_OK;
+}
+esp_err_t nvs_commit(nvs_handle_t handle) {
+    assert(handle == 1 && !nvs.pending.empty());
+    ++nvs.commits;
+    if (nvs.failCommit) return ESP_FAIL;
+    nvs.disk = nvs.pending;
+    nvs.pending.clear();
+    return ESP_OK;
+}
+
+int main() {
+    unchangedWhenUnavailable();
+    firstCareAndRetry();
+    foregroundTimeAndCheckpoints();
+    rolloverAndCheckpointRetry();
+}

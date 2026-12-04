@@ -1,6 +1,7 @@
 #include "network.hpp"
 #include "analyser_boot.hpp"
 #include "battery_monitor.hpp"
+#include "care_session.hpp"
 #include "pose_sampler.hpp"
 #include "screen_input.hpp"
 #include "storage.hpp"
@@ -438,6 +439,9 @@ void uiTask(void *) {
             vTaskDelay(pdMS_TO_TICKS(40));
         }
     }
+    CareSession care;
+    care.open();
+    if (!care.ready()) ESP_LOGW(Tag, "Companion record unavailable");
     ScreenInput input(nowMs());
     bool findPriorTarget = reopenVision;
     if (reopenVision || listAsked) signalView.open();
@@ -466,7 +470,10 @@ void uiTask(void *) {
                 pendingConfig = {};
             }
         }
-        if (!handoffLine && input.idle(now, timeoutSeconds)) {
+        const bool sleeping = !handoffLine && input.idle(now, timeoutSeconds);
+        care.tick(uint32_t(now), controlsVisible && !sleeping && !editor.active() && !signalView.active() &&
+                  !batteryPage.active() && view.showsSarge());
+        if (sleeping) {
             stopPose();
             if (!blanked) {
                 controlsVisible = false;
@@ -492,6 +499,9 @@ void uiTask(void *) {
             snapshot = model;
         }
         snapshot.battery = battery.status;
+        snapshot.care = care.state();
+        snapshot.careReady = care.ready();
+        snapshot.careSaveFailed = care.saveFailed();
         snapshot.usbHost = battery.usbHost;
         snapshot.reducedMotion = reducedMotion;
         {
@@ -588,7 +598,14 @@ void uiTask(void *) {
                 }
             } else {
                 auto action = view.touch(input.x(), input.y(), snapshot);
-                if (action == ui::Action::OpenVision) {
+                if (action == ui::Action::Feed || action == ui::Action::Play || action == ui::Action::Nap) {
+                    const auto choice = action == ui::Action::Feed ? CareAction::Feed :
+                                        action == ui::Action::Play ? CareAction::Play : CareAction::Nap;
+                    if (care.tend(choice))
+                        view.careFinished(choice, care.state().bond > snapshot.care.bond);
+                    snapshot.care = care.state();
+                    snapshot.careSaveFailed = care.saveFailed();
+                } else if (action == ui::Action::OpenVision) {
                     signalView.open();
                 } else if (action == ui::Action::Configure || action == ui::Action::AddWifi) {
                     Lock l(configMutex);

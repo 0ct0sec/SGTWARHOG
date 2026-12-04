@@ -1,4 +1,5 @@
 #pragma once
+#include "warhog/care.hpp"
 #include "warhog/palette.hpp"
 #include <cstddef>
 #include <cstdint>
@@ -49,7 +50,7 @@ enum class Topic : uint8_t {
     BiomeBoard, BiomeMeadow, BiomeRoad, BiomeWaste,
     Salute, TailChase, Dig, Glitch, Drill, Star,
     Usb, SchemeDaylight, SchemeClassic, WideWindow, NarrowWindow,
-    Clock, Milestone,
+    Clock, Milestone, Ration, Peckish, Restless, Tired, Truffle,
     Count
 };
 // The balloon each line is lettered in.
@@ -106,6 +107,7 @@ enum class Gag : uint8_t {
     Alert, Cheer, PokeHappy, PokeStartled, PokeAnnoyed, Hide,
     Doze, Wake, WakeStartled, Paperwork, Transmit, Sulk,
     Salute, TailChase, Dig, Glitch, Listen, Drill, Stargaze, AlertNear, AlertFaint,
+    EatRation, FieldNap, HuntTruffle, TrackScent,
     Count
 };
 enum class Biome : uint8_t { Board, Meadow, Road, Waste, Count };
@@ -131,6 +133,12 @@ public:
     // A tap on his window. sceneX counts pixels from the window's left edge, and a tap beside
     // him turns him toward it. Negative means the place is not known.
     void poke(int sceneX = -1);
+    // The operator's care was saved. React while the character is on screen.
+    void care(CareAction action);
+    // Choose one of three patches with the same per-boot seed, including in reduced motion.
+    uint8_t hideTruffle() { return static_cast<uint8_t>(random(0, 2)); }
+    // A missed patch gives a directional sniff toward the truffle.
+    void sniffToward(bool right);
     // Starts a routine or a line at once, whatever he was doing.
     void perform(sarge::Gag gag);
     bool say(sarge::Topic topic) { return say(topic, true); }
@@ -261,6 +269,7 @@ private:
     // Context taken from the model.
     Seen seen_{};
     sarge::Facts facts_{};
+    sarge::Topic careHint_ = sarge::Topic::Count;
     char rank_[24] = "", time_[6] = "--:--";
     bool scanning_ = false, paused_ = false, fault_ = false, noJournal_ = false, busy_ = false;
     bool syncing_ = false, loading_ = true, quiet_ = false, quietSaid_ = false, gpsFresh_ = false;

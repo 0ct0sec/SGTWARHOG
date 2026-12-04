@@ -1,0 +1,110 @@
+#include "warhog/care.hpp"
+
+#include <cassert>
+#include <climits>
+#include <cstring>
+
+using warhog::CareAction;
+using warhog::CareState;
+
+namespace {
+
+void actionsAndBond() {
+    CareState pig;
+    const auto fresh = pig.encode();
+    assert(pig.can(CareAction::Feed) && pig.can(CareAction::Play) && pig.can(CareAction::Nap));
+    assert(pig.encode() == fresh);
+    assert(pig.apply(CareAction::Feed) && pig.chow == 5 && pig.bond == 1);
+    assert(pig.apply(CareAction::Play) && pig.spirit == 5 && pig.energy == 3 && pig.bond == 1);
+    assert(pig.apply(CareAction::Nap) && pig.energy == 5 && pig.bond == 1);
+
+    const auto content = pig.encode();
+    for (auto action : {CareAction::Feed, CareAction::Play, CareAction::Nap}) {
+        assert(!pig.can(action) && !pig.apply(action));
+    }
+    assert(!pig.apply(static_cast<CareAction>(255)));
+    assert(pig.encode() == content);
+
+    pig.spirit = 1;
+    pig.energy = 1;
+    assert(!pig.can(CareAction::Play) && !pig.apply(CareAction::Play));
+    assert(pig.spirit == 1 && pig.energy == 1 && pig.bond == 1);
+    pig.energy = 2;
+    assert(pig.apply(CareAction::Play) && pig.energy == 1 && pig.bond == 2);
+    assert(pig.apply(CareAction::Nap) && pig.energy == 5 && pig.bond == 3);
+
+    pig.spirit = 4;
+    pig.energy = 3;
+    assert(pig.apply(CareAction::Play) && pig.energy == 2 && pig.bond == 3);
+    pig.chow = 0;
+    pig.bond = UINT16_MAX;
+    assert(pig.apply(CareAction::Feed) && pig.chow == 5 && pig.bond == UINT16_MAX);
+}
+
+void shiftClock() {
+    CareState pig;
+    pig.chow = pig.spirit = pig.energy = 5;
+    const auto start = pig.encode();
+    pig.advance(0);
+    assert(pig.encode() == start);
+    pig.advance(7);
+    assert(pig.chow == 5 && pig.spirit == 5 && pig.energy == 5);
+    pig.advance(1);
+    assert(pig.chow == 4 && pig.spirit == 5 && pig.energy == 5);
+    pig.advance(4);
+    assert(pig.chow == 4 && pig.spirit == 4 && pig.energy == 5);
+    pig.advance(4);
+    assert(pig.chow == 3 && pig.spirit == 4 && pig.energy == 4);
+    pig.advance(31);
+    assert(pig.phase == 47 && pig.chow == 0 && pig.spirit == 2 && pig.energy == 3);
+    assert(pig.apply(CareAction::Feed));
+    pig.advance(1);
+    assert(pig.phase == 0 && pig.chow == 4 && pig.spirit == 1 && pig.energy == 2);
+    assert(pig.bond == 1);
+
+    pig.advance(47);
+    pig.advance(UINT_MAX);
+    assert(pig.phase == (uint64_t(UINT_MAX) + 47) % 48);
+    assert(pig.chow == 0 && pig.spirit == 0 && pig.energy == 0 && pig.bond == 1);
+}
+
+void savedState() {
+    // Fixture is independent of the encoder. All entries use the V1 byte order.
+    constexpr CareState::Bytes saved{1, 0, 5, 2, 47, 0x34, 0x12};
+    CareState loaded;
+    assert(CareState::decode(saved.data(), saved.size(), loaded));
+    assert(loaded.bond == 0x1234 && loaded.encode() == saved);
+    assert(!CareState::decode(nullptr, saved.size(), loaded));
+    assert(!CareState::decode(saved.data(), saved.size() - 1, loaded));
+    assert(!CareState::decode(saved.data(), saved.size() + 1, loaded));
+    for (unsigned field = 0; field <= 4; ++field) {
+        auto bad = saved;
+        bad[field] = field == 0 ? 2 : field == 4 ? 48 : 6;
+        assert(!CareState::decode(bad.data(), bad.size(), loaded));
+    }
+    assert(loaded.encode() == saved);
+    loaded.advance(1);
+    assert(loaded.phase == 0 && loaded.spirit == 4 && loaded.energy == 1);
+}
+
+void bondTitles() {
+    struct Example { uint16_t bond; const char* title; };
+    constexpr Example examples[] = {
+        {0, "STRANGER"}, {2, "STRANGER"}, {3, "MESS MATE"}, {9, "MESS MATE"},
+        {10, "BUNK MATE"}, {24, "BUNK MATE"}, {25, "OLD GUARD"}, {UINT16_MAX, "OLD GUARD"}
+    };
+    CareState pig;
+    for (const auto& example : examples) {
+        pig.bond = example.bond;
+        assert(std::strcmp(pig.bondTitle(), example.title) == 0);
+    }
+}
+
+} // namespace
+
+int main() {
+    actionsAndBond();
+    shiftClock();
+    savedState();
+    bondTitles();
+}

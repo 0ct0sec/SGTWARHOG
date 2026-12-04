@@ -21,11 +21,14 @@ struct Rect {
 };
 constexpr Rect Pause{232, ActionY, 80, 32};
 constexpr Rect Left{8, ActionY, 148, 32}, Right{164, ActionY, 148, 32};
-constexpr Rect Record{8, ActionY, 96, 32}, Look{112, ActionY, 96, 32}, Rebirth{216, ActionY, 96, 32};
+constexpr Rect ActionLeft{8, ActionY, 96, 32}, ActionCenter{112, ActionY, 96, 32}, ActionRight{216, ActionY, 96, 32};
 constexpr Rect FooterLeft{8, 196, 148, 40}, FooterRight{164, 196, 148, 40};
 constexpr Rect RecordPager{212, 196, 100, 40};
+constexpr Rect CareEntry{108, 18, 80, 30}, CareBack{8, 204, 96, 32};
+constexpr Rect Patches[] = {{8, 164, 96, 36}, {112, 164, 96, 36}, {216, 164, 96, 36}};
 // The sergeant's windows. The frame is one pixel and the companion page adds a nameplate.
 constexpr Rect ReconWindow{168, 52, 144, 85}, HogWindow{8, 50, 304, 96};
+constexpr Rect CareWindow{8, 50, 160, 94};
 constexpr int Nameplate = 12;
 constexpr Rect sceneIn(Rect frame, int plate) {
     return {frame.x + 1, frame.y + 1, frame.w - 2, frame.h - 2 - plate};
@@ -110,6 +113,7 @@ void chrome(Canvas& c, const Model& m, Page page, const ModeMenu& modes) {
     modes.drawKey(c);
     constexpr int right = ModeMenu::BesideKey;
     if (page == Page::Avatar) {
+        button(c, CareEntry, "CARE");
         char tour[20] = "TOUR --";
         if (m.journalCountsValid)
             std::snprintf(tour, sizeof(tour), "TOUR %u%s", unsigned(m.reincarnations) + 1,
@@ -283,11 +287,110 @@ void avatar(Canvas& c, const Model& m, const Sarge& sarge) {
     caption(c, m, loading(m) ? loadCaption(m) : !m.storageReady ? storageFault(m) :
                   working(m) ? state("WORKING / PLEASE WAIT") : state(doing));
     std::snprintf(line, sizeof(line), "%u/%u EARNED", earnedCount(m), AwardCount);
-    companionButton(c, Record, "RECORD", m.journalCountsValid ? line : "UNAVAILABLE", true);
-    companionButton(c, Look, "RESTYLE", m.journalCountsValid ? Cosmetics[std::min<unsigned>(m.selectedCosmetic,7)] : "--",
+    companionButton(c, ActionLeft, "RECORD", m.journalCountsValid ? line : "UNAVAILABLE", true);
+    companionButton(c, ActionCenter, "RESTYLE", m.journalCountsValid ? Cosmetics[std::min<unsigned>(m.selectedCosmetic,7)] : "--",
                     actionAvailable(Action::NextCosmetic,m));
     const char* rebirthDetail = !m.storageReady ? "SD REQUIRED" : m.level < 100 ? "AT LEVEL 100" : "NEXT TOUR";
-    companionButton(c, Rebirth, "REBIRTH", rebirthDetail, actionAvailable(Action::Reincarnate,m));
+    companionButton(c, ActionRight, "REBIRTH", rebirthDetail, actionAvailable(Action::Reincarnate,m));
+}
+void careMeter(Canvas& c, int y, const char* name, unsigned level, bool known) {
+    const auto& p = c.palette();
+    c.text(182, y, name, p.text);
+    char count[8] = "--/5";
+    if (known) std::snprintf(count, sizeof(count), "%u/5", level);
+    textRight(c, 306, y, count, known ? p.text : p.muted);
+    for (unsigned i = 0; i < 5; ++i) {
+        const int x = 182 + int(i) * 25;
+        if (known && i < level) c.fillRect(x, y + 13, 23, 6, p.accent);
+        else c.drawRect(x, y + 13, 23, 6, p.edge);
+    }
+}
+const char* careCue(const CareState& care) {
+    if (care.chow == CareState::Full && care.spirit == CareState::Full && care.energy == CareState::Full)
+        return "ALL SET / SARGE IS AT EASE";
+    if (care.energy < 2 && care.spirit < CareState::Full) return "NAP BEFORE PLAY / PLAY NEEDS 2 ENERGY";
+    if (care.chow <= care.spirit && care.chow <= care.energy) return "CHOW IS LOWEST / OFFER A RATION";
+    if (care.spirit <= care.energy) return "SPIRIT IS LOWEST / PLAY A ROUND";
+    return "ENERGY IS LOWEST / LET HIM NAP";
+}
+void careReadouts(Canvas& c, const Model& m, const Sarge& sarge, const char* heading) {
+    const auto& p = c.palette();
+    drawHeading(c, heading);
+    char bond[24] = "BOND --";
+    if (m.careReady) std::snprintf(bond, sizeof(bond), "BOND %u", unsigned(m.care.bond));
+    textRight(c, 312, 22, bond, p.secondary);
+    textRight(c, 312, 35, m.careReady ? m.care.bondTitle() : "UNAVAILABLE", p.text);
+
+    sargeWindow(c, CareWindow, 0, sarge);
+    c.fillRect(174, 50, 138, 94, p.panel);
+    careMeter(c, 56, "CHOW", m.care.chow, m.careReady);
+    careMeter(c, 86, "SPIRIT", m.care.spirit, m.careReady);
+    careMeter(c, 116, "ENERGY", m.care.energy, m.careReady);
+    button(c, CareBack, "BACK");
+}
+void carePage(Canvas& c, const Model& m, const Sarge& sarge, const char* feedback) {
+    const auto& p = c.palette();
+    careReadouts(c, m, sarge, "FIELD CARE");
+    if (!m.careReady) drawMessage(c, NoticeY, "CARE RECORD UNAVAILABLE");
+    else if (m.careSaveFailed) drawMessage(c, NoticeY, "CARE SAVE FAILED / TRY AGAIN");
+    else if (feedback) drawMessage(c, NoticeY, feedback);
+    else c.text(8, CaptionY, careCue(m.care), p.secondary);
+
+    const bool feed = actionAvailable(Action::Feed, m);
+    const bool play = actionAvailable(Action::Play, m);
+    const bool nap = actionAvailable(Action::Nap, m);
+    const char* playDetail = m.care.spirit == CareState::Full ? "SPIRIT FULL" :
+                             m.care.energy < 2 ? "NEEDS 2 ENERGY" : "COSTS 1 ENERGY";
+    companionButton(c, ActionLeft, "FEED", !m.careReady ? "--" : feed ? "FILL CHOW" : "BELLY FULL", feed);
+    companionButton(c, ActionCenter, "PLAY", m.careReady ? playDetail : "--", play);
+    companionButton(c, ActionRight, "NAP", !m.careReady ? "--" : nap ? "FILL ENERGY" : "RESTED", nap);
+    if (m.careReady && m.care.bond == UINT16_MAX) {
+        c.text(114, 216, "BOND IS AT ITS HIGHEST.", p.text);
+    } else {
+        c.text(114, 210, "FILL A NEED AT 2/5 OR LOWER", p.secondary);
+        c.text(114, 222, "TO EARN ONE BOND.", p.text);
+    }
+}
+// Intact patches have a mound, misses have an open hole, and the find uncovers a truffle.
+void trufflePatch(Canvas& c, unsigned index, bool missed, bool found, bool enabled) {
+    constexpr const char* names[] = {"LEFT", "CENTER", "RIGHT"};
+    const Rect r = Patches[index];
+    const auto& p = c.palette();
+    drawControlSurface(c, r.x, r.y, r.w, r.h, enabled, found);
+    const auto ink = found ? p.onAccent : enabled ? p.accent : p.muted;
+    const int x = r.x + r.w/2, y = r.y + 13;
+    if (found) {
+        c.fillRect(x-5,y-6,9,8,ink);
+        c.fillRect(x-7,y-4,13,4,ink);
+        c.fillRect(x-3,y-4,2,2,p.accent);
+    } else if (missed) {
+        c.drawLine(x-13,y-5,x-6,y+1,ink);
+        c.drawLine(x-6,y+1,x+6,y+1,ink);
+        c.drawLine(x+6,y+1,x+13,y-5,ink);
+    } else {
+        c.fillRect(x-14,y,28,2,ink);
+        c.fillRect(x-9,y-3,18,3,ink);
+        c.fillRect(x-5,y-6,10,3,ink);
+    }
+    const char* label = found ? "RETRY SAVE" : missed ? "EMPTY" : names[index];
+    c.text(x - int(std::strlen(label))*3, r.y + 22, label, found ? p.onAccent : enabled ? p.text : p.muted);
+}
+void truffleHunt(Canvas& c, const Model& m, const Sarge& sarge, uint8_t hidden,
+                 uint8_t tried, uint8_t last, bool found) {
+    careReadouts(c, m, sarge, "TRUFFLE HUNT");
+    const auto& p = c.palette();
+    if (found && m.careSaveFailed) drawMessage(c, NoticeY, "FIND DID NOT SAVE / TAP THE TRUFFLE TO RETRY");
+    else if (found) drawMessage(c, NoticeY, "TRUFFLE FOUND");
+    else if (tried) c.text(8, CaptionY,
+        last < hidden ? "EMPTY / SARGE SNIFFS TO THE RIGHT" : "EMPTY / SARGE SNIFFS TO THE LEFT", p.secondary);
+    else c.text(8, CaptionY, "FIND THE TRUFFLE / PICK A PATCH", p.secondary);
+    for (unsigned i = 0; i < 3; ++i) {
+        const bool missed = (tried & (1u << i)) != 0;
+        const bool winner = found && i == hidden;
+        trufflePatch(c, i, missed, winner, winner || (!found && !missed));
+    }
+    c.text(114, 210, "FINDING IT FILLS SPIRIT", p.secondary);
+    c.text(114, 222, "AND USES 1 ENERGY.", p.text);
 }
 void journalTotal(Canvas& c, int y, const char* title, uint32_t value, bool valid) {
     const auto& colors = c.palette();
@@ -695,6 +798,13 @@ void surveyModes(const Model& m, Mode here, ModeRow* rows) {
 bool spectrumAsks(const Model& m) { return surveyRunning(m); }
 
 bool actionAvailable(Action action, const Model& m) {
+    // Companion saves go to device storage independently of survey work and the SD card.
+    switch (action) {
+        case Action::Feed: return m.careReady && m.care.can(CareAction::Feed);
+        case Action::Play: return m.careReady && m.care.can(CareAction::Play);
+        case Action::Nap: return m.careReady && m.care.can(CareAction::Nap);
+        default: break;
+    }
     if (working(m)) return false;
     if (action==Action::Configure) return true;
     if (action==Action::AddWifi) return !m.wifiConfigured;
@@ -775,11 +885,39 @@ void Canvas::text(int x, int y, const char* value, uint16_t color, int scale) {
 }
 
 
+bool Ui::showsSarge() const {
+    return (page_ == Page::Survey || page_ == Page::Avatar) && !rebirthConfirmation_ &&
+           recordView_ == RecordView::Closed && !question_.active() && !modes_.active();
+}
+void Ui::careFinished(CareAction action, bool earnedBond) {
+    if (!careOpen_) return;
+    switch (action) {
+        case CareAction::Feed: careFeedback_ = earnedBond ? "RATION EATEN / +1 BOND" : "RATION EATEN"; break;
+        case CareAction::Play:
+            huntingTruffle_ = false;
+            careFeedback_ = earnedBond ? "TRUFFLE FOUND / +1 BOND" : "TRUFFLE FOUND";
+            break;
+        case CareAction::Nap: careFeedback_ = earnedBond ? "NAP TAKEN / +1 BOND" : "NAP TAKEN"; break;
+    }
+    careFeedbackMs_ = careFrameMs_;
+    sarge_.care(action);
+}
 void Ui::render(Canvas& c, const Model& m, uint32_t now) {
     topRail(c,m);
     if (rebirthConfirmation_) { rebirth(c,m); return; }
     if (recordView_ == RecordView::List) { achievements(c,m,firstAwardOnPage(selectedAward_)); return; }
     if (recordView_ == RecordView::Award) { awardDetail(c,m,Awards[selectedAward_]); return; }
+    if (careOpen_) {
+        careFrameMs_ = now;
+        if (now - careFeedbackMs_ >= 4500) careFeedback_ = nullptr;
+        const Rect scene = sceneIn(CareWindow, 0);
+        sarge_.scheme(&c.palette() == &Daylight);
+        sarge_.update(m, now, scene.w, scene.h);
+        if (!actionAvailable(Action::Play, m)) huntingTruffle_ = false;
+        if (huntingTruffle_) truffleHunt(c, m, sarge_, trufflePatch_, triedPatches_, lastPatch_, truffleFound_);
+        else carePage(c, m, sarge_, careFeedback_);
+        return;
+    }
     chrome(c,m,page_,modes_);
     // He only lives while one of his windows is on screen. Coming back counts as a visit.
     if (page_ == Page::Survey || page_ == Page::Avatar) {
@@ -801,6 +939,43 @@ void Ui::render(Canvas& c, const Model& m, uint32_t now) {
 }
 Action Ui::touch(int x, int y, const Model& m) {
     if (x<0 || y<0 || x>=Width || y>=Height) return Action::None;
+    if (careOpen_) {
+        if (CareBack.contains(x,y)) {
+            if (huntingTruffle_) huntingTruffle_ = false;
+            else setPage(Page::Avatar);
+            return Action::None;
+        }
+        if (CareWindow.contains(x,y)) sarge_.poke(x - sceneIn(CareWindow, 0).x);
+        if (huntingTruffle_) {
+            if (!actionAvailable(Action::Play, m)) {
+                huntingTruffle_ = false;
+                return Action::None;
+            }
+            for (unsigned i = 0; i < 3; ++i) {
+                if (!Patches[i].contains(x,y)) continue;
+                if (i == trufflePatch_) { truffleFound_ = true; return Action::Play; }
+                if (!truffleFound_ && !(triedPatches_ & (1u << i))) {
+                    triedPatches_ |= uint8_t(1u << i);
+                    lastPatch_ = uint8_t(i);
+                    sarge_.sniffToward(i < trufflePatch_);
+                }
+                break;
+            }
+            return Action::None;
+        }
+        const Action action = ActionLeft.contains(x,y) ? Action::Feed : ActionCenter.contains(x,y) ? Action::Play :
+                              ActionRight.contains(x,y) ? Action::Nap : Action::None;
+        if (action == Action::None || !actionAvailable(action, m)) return Action::None;
+        careFeedback_ = nullptr;
+        if (action == Action::Play) {
+            trufflePatch_ = sarge_.hideTruffle();
+            huntingTruffle_ = true;
+            truffleFound_ = false;
+            triedPatches_ = 0;
+            return Action::None;
+        }
+        return action;
+    }
     if (recordView_ == RecordView::List) {
         const unsigned first = firstAwardOnPage(selectedAward_);
         if (FooterLeft.contains(x,y)) recordView_ = RecordView::Closed;
@@ -856,13 +1031,14 @@ Action Ui::touch(int x, int y, const Model& m) {
             if (ReconWindow.contains(x,y)) sarge_.poke(x - sceneIn(ReconWindow, 0).x);
             break;
         case Page::Avatar:
-            if (HogWindow.contains(x,y)) sarge_.poke(x - sceneIn(HogWindow, Nameplate).x);
-            else if (Record.contains(x,y)) {
+            if (CareEntry.contains(x,y)) careOpen_ = true;
+            else if (HogWindow.contains(x,y)) sarge_.poke(x - sceneIn(HogWindow, Nameplate).x);
+            else if (ActionLeft.contains(x,y)) {
                 selectedAward_ = 0;
                 recordView_ = RecordView::List;
             }
-            else if (Look.contains(x,y) && actionAvailable(Action::NextCosmetic,m)) return Action::NextCosmetic;
-            else if (Rebirth.contains(x,y) && actionAvailable(Action::Reincarnate,m)) rebirthConfirmation_=true;
+            else if (ActionCenter.contains(x,y) && actionAvailable(Action::NextCosmetic,m)) return Action::NextCosmetic;
+            else if (ActionRight.contains(x,y) && actionAvailable(Action::Reincarnate,m)) rebirthConfirmation_=true;
             break;
         case Page::Journal:
         case Page::Settings: {
