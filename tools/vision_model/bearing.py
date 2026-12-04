@@ -1,5 +1,5 @@
 """The bearing as the firmware finds it: signal::BearingFit, reading by reading in fixed
-memory. This file is the reference. components/warhog_core/src/bearing_fit.cpp is written
+memory. This file is the reference. components/warhog_core/src/signal/bearing_fit.cpp is written
 from it, and check_bearing.py holds the two to each other on the model's sweeps.
 
 One number is kept for each five degrees of heading: the mean level read there on the last

@@ -1,4 +1,4 @@
-"""Which beacons were due and not heard: the firmware's BeaconClock (main/beacon_clock.hpp)
+"""Which beacons were due and not heard: the firmware's BeaconClock (analyser/main/vision/beacon_clock.hpp)
 in Python, where its rule was tried on the model's sweeps first.
 
 Every beacon carries the access point's own clock and the interval between beacons, so

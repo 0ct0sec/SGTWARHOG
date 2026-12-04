@@ -1,7 +1,7 @@
 #pragma once
 
 #include "warhog/bearing_fit.hpp"
-#include "warhog/core.hpp"
+#include "warhog/observation.hpp"
 
 namespace warhog::signal {
 

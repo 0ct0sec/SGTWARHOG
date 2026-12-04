@@ -1,4 +1,4 @@
-#include "beacon_clock.hpp"
+#include "vision/beacon_clock.hpp"
 
 #include <cassert>
 #include <initializer_list>

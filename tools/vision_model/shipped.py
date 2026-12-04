@@ -1,5 +1,5 @@
 """The lock as the board ran it at d3e8655: signal::DirectionSweep in
-components/warhog_core/src/signal_plot.cpp, line for line, less the field of cells.
+components/warhog_core/src/signal/signal_plot.cpp, line for line, less the field of cells.
 
 It is the baseline every candidate is scored against. check_shipped.py holds it to the
 C++ on random traces, so a number quoted for "the firmware" is the firmware's.

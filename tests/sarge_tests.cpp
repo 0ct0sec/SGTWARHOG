@@ -1,5 +1,5 @@
 #include "warhog/ui.hpp"
-#include "../components/warhog_ui/sarge_internal.hpp"
+#include "../components/warhog_ui/src/companion/sarge_internal.hpp"
 #include <algorithm>
 #include <array>
 #include <cassert>

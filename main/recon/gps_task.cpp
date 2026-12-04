@@ -1,0 +1,180 @@
+#include "runtime.hpp"
+#include "navigation.hpp"
+#include "warhog/gnss.hpp"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "warhog_board.h"
+#include <ctime>
+#include <inttypes.h>
+#include <sys/time.h>
+
+namespace warhog::recon {
+namespace {
+SemaphoreHandle_t gpsMutex;
+GnssParser gps;
+TrustedClock trustedClock;
+} // namespace
+
+namespace navigation {
+bool initialize() {
+    gpsMutex = xSemaphoreCreateMutex();
+    return gpsMutex != nullptr;
+}
+Capture capture() {
+    Lock l(gpsMutex);
+    return {gps.position(), trustedClock, nowMs()};
+}
+void populate(ui::Model &snapshot) {
+    Lock l(gpsMutex);
+    const auto fixNow = nowMs();
+    const auto &pos = gps.position();
+    snapshot.gpsFresh = pos.usable(fixNow);
+    snapshot.satellites = fixNow >= pos.receivedMs && fixNow - pos.receivedMs <= kPositionMaxAgeMs
+                              ? pos.satellites
+                              : 0;
+    snapshot.fixSource =
+        snapshot.gpsFresh ? static_cast<ui::FixSource>(pos.source) : ui::FixSource::None;
+    snapshot.speedKph = snapshot.gpsFresh ? pos.speedMps * 3.6f : 0;
+    snapshot.accuracyM = snapshot.gpsFresh ? pos.accuracyM : 0;
+    snapshot.accuracyEstimated = snapshot.gpsFresh && pos.accuracyEstimated;
+    const int64_t utc = trustedClock.utc(fixNow);
+    snapshot.timeValid = utc > 0;
+    snapshot.timeFromGps = trustedClock.source(fixNow) == TimeSource::Gnss;
+    if (utc > 0) {
+        time_t t = utc;
+        tm tmUtc{};
+        gmtime_r(&t, &tmUtc);
+        snprintf(snapshot.time, sizeof(snapshot.time), "%02d:%02d", tmUtc.tm_hour, tmUtc.tm_min);
+    }
+}
+bool clockReady() {
+    Lock l(gpsMutex);
+    return trustedClock.utc(nowMs()) > 0;
+}
+void receiveNetworkTime(int64_t utc, uint64_t receivedMs) {
+    Lock l(gpsMutex);
+    if (trustedClock.sync(utc, receivedMs, TimeSource::Ntp)) {
+        timeval tv{};
+        tv.tv_sec = trustedClock.utc(nowMs());
+        settimeofday(&tv, nullptr);
+    }
+}
+} // namespace navigation
+
+void Runtime::publishGpsLink(ui::GpsLink state) {
+    Lock l(modelMutex);
+    model.gpsLink = state;
+}
+
+void Runtime::startGps(const Config &config) {
+    gpsDdc = config.ddc;
+    gpsBaud = config.gpsBaud;
+    ESP_LOGI(Tag, "GPS configured: %s", config.ddc ? "I2C/DDC at 0x42" : "UART");
+    const esp_err_t gpsInit =
+        config.ddc ? warhog_board_gps_ddc_init(0x42) : warhog_board_gps_uart_init(config.gpsBaud);
+    publishGpsLink(gpsInit == ESP_OK ? ui::GpsLink::Ready : ui::GpsLink::Retrying);
+    if (gpsInit != ESP_OK)
+        ESP_LOGW(Tag, "GPS transport unavailable (%s), retrying", esp_err_to_name(gpsInit));
+    if (xTaskCreate([](void *self) { static_cast<Runtime *>(self)->gpsTask(); }, "gps", 6144, this,
+                    5, nullptr) != pdPASS) {
+        publishGpsLink(ui::GpsLink::TaskFailed);
+        ESP_LOGE(Tag, "GPS task allocation failed");
+    }
+}
+
+void Runtime::gpsTask() {
+    uint8_t bytes[256];
+    uint64_t lastUtc = UINT64_MAX;
+    int64_t lastUtcValue = 0;
+    uint16_t lastUtcFraction = 0;
+    uint64_t receivedBytes = 0, lastReport = nowMs();
+    uint32_t readErrors = 0, initErrors = 0;
+    bool transportReady;
+    {
+        Lock l(modelMutex);
+        transportReady = model.gpsLink == ui::GpsLink::Ready;
+    }
+    while (true) {
+        const auto now = nowMs();
+        if (now - lastReport >= 30000) {
+            lastReport = now;
+            uint32_t valid, rejected;
+            {
+                Lock l(gpsMutex);
+                valid = gps.validMessages();
+                rejected = gps.rejectedMessages();
+            }
+            // No coordinates or credentials: retain enough evidence to
+            // distinguish GPS traffic/errors, memory pressure and real resets.
+            // A zero stack figure means that task was never created.
+            ESP_LOGI(
+                Tag,
+                "Health uptime=%" PRIu64 "s gps=%s ready=%d bytes=%" PRIu64 " valid=%" PRIu32
+                " rejected=%" PRIu32 " read_errors=%" PRIu32 " init_errors=%" PRIu32
+                " internal_free=%u internal_min=%u gps_stack_min_bytes=%u"
+                " ui_stack_min_bytes=%u survey_stack_min_bytes=%u pose_stack_min_bytes=%u "
+                "psram_free=%u",
+                now / 1000, gpsDdc ? "ddc" : "uart", int(transportReady), receivedBytes, valid,
+                rejected, readErrors, initErrors,
+                unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                unsigned(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                unsigned(uxTaskGetStackHighWaterMark(nullptr)),
+                unsigned(uiTaskHandle ? uxTaskGetStackHighWaterMark(uiTaskHandle) : 0),
+                unsigned(surveyTaskHandle ? uxTaskGetStackHighWaterMark(surveyTaskHandle) : 0),
+                poseSampler.stackFree(), unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
+        }
+        if (!transportReady) {
+            transportReady = (gpsDdc ? warhog_board_gps_ddc_init(0x42)
+                                     : warhog_board_gps_uart_init(gpsBaud)) == ESP_OK;
+            if (!transportReady) {
+                ++initErrors;
+                vTaskDelay(pdMS_TO_TICKS(2000));
+                continue;
+            }
+            publishGpsLink(ui::GpsLink::Ready);
+            ESP_LOGI(Tag, "GPS transport ready after retry");
+        }
+        int n = gpsDdc ? warhog_board_gps_ddc_read(bytes, sizeof(bytes))
+                       : warhog_board_gps_uart_read(bytes, sizeof(bytes), 30);
+        if (n < 0) {
+            ++readErrors;
+            {
+                Lock l(gpsMutex);
+                gps.resetStream();
+                lastUtc = UINT64_MAX;
+            }
+            if (n == WARHOG_GPS_READ_ERROR) {
+                transportReady = false;
+                publishGpsLink(ui::GpsLink::Retrying);
+                vTaskDelay(pdMS_TO_TICKS(2000));
+                continue;
+            }
+        }
+        if (n > 0) {
+            receivedBytes += unsigned(n);
+            Lock l(gpsMutex);
+            const auto now = nowMs();
+            for (int i = 0; i < n; ++i)
+                gps.feed(bytes[i], now);
+            if (gps.utc() > 0 && (gps.utcReceivedMs() != lastUtc || gps.utc() != lastUtcValue ||
+                                  gps.utcFractionMs() != lastUtcFraction)) {
+                lastUtc = gps.utcReceivedMs();
+                lastUtcValue = gps.utc();
+                lastUtcFraction = gps.utcFractionMs();
+                if (trustedClock.sync(gps.utc(), lastUtc, TimeSource::Gnss, gps.utcFractionMs())) {
+                    timeval tv{};
+                    tv.tv_sec = gps.utc();
+                    tv.tv_usec = gps.utcFractionMs() * 1000;
+                    settimeofday(&tv, nullptr);
+                }
+            }
+        }
+        if (n < 0 || (gpsDdc && n < WARHOG_GPS_DDC_CHUNK))
+            vTaskDelay(pdMS_TO_TICKS(20));
+        else
+            // Drain a full DDC chunk promptly; yield even under continuous
+            // UART traffic so this higher-priority task cannot starve the UI.
+            vTaskDelay(1);
+    }
+}
+} // namespace warhog::recon

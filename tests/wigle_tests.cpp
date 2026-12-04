@@ -1,4 +1,4 @@
-#include "wigle_contract.hpp"
+#include "sync/wigle_contract.hpp"
 #include <cassert>
 #include <iostream>
 #include <limits>
@@ -52,11 +52,11 @@ int main() {
     unsigned number = 99;
     for (double invalid : {-1.0, 1.5, 101.0, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
         cJSON* value = cJSON_CreateNumber(invalid);
-        assert(!unsignedInteger(value, 5, 100, number) && number == 99);
+        assert(!warhog::json::unsignedInteger(value, 5, 100, number) && number == 99);
         cJSON_Delete(value);
     }
     cJSON* value = cJSON_CreateNumber(75);
-    assert(unsignedInteger(value, 5, 100, number) && number == 75);
+    assert(warhog::json::unsignedInteger(value, 5, 100, number) && number == 75);
     cJSON_Delete(value);
     std::cout << "WiGLE receipts: complete JSON, ambiguity, processing identity, numeric bounds passed\n";
 }

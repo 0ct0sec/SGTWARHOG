@@ -8,8 +8,9 @@ compile the port's copied function include as its reference. No donor writes.
 The donor checkout has to be at the pinned revision. To check against a newer
 checkout without touching it, extract the pinned files and pass that directory:
   git -C DONOR archive REVISION src/piglet/avatar.cpp src/piglet/avatar.h \
-      src/ui/display.cpp LICENSE | tar -x -C PINNED
-and copy the font named in donor/provenance.json to the same relative path.
+      src/ui/display.cpp | tar -x -C PINNED
+Copy LICENSE and the font named in donor/provenance.json from the donor
+working tree to the same relative paths. The pinned Windows license has CRLF.
 """
 from pathlib import Path
 import hashlib,json,os,subprocess,sys,tempfile
@@ -25,7 +26,8 @@ s=(donor/'src/piglet/avatar.cpp').read_text(encoding='utf-8-sig')
 def section(a,b): return s[s.index(a):s.index(b)]
 raw=section('static void drawFilledPigLine(', '// Grass animation state')+section('const char* AVATAR_NEUTRAL_R[]', 'void Avatar::init()')+section('void Avatar::drawFrame(', 'void Avatar::setGrassMoving(')
 assert raw==(component/'donor/porkchop_renderer.inc').read_text(), 'Copied source no longer byte-for-byte donor text'
-source=(component/'porkchop.cpp').read_text()
+renderer = component / 'src/companion/porkchop.cpp'
+source = renderer.read_text()
 # The companion's posed sprite needs the port's own adapter. The reference draws the donor path only.
 posed=(source.index('// --- posed sprite begin ---'),source.index('// --- posed sprite end ---'))
 source=source[:posed[0]]+source[posed[1]:]
@@ -55,12 +57,13 @@ public:
     void drawString(const char* s,int x,int y) { for(int i=0;s[i];++i) drawChar(s[i],x+i*6*size,y); }
 };
 ''' +source[end:]
-source=source.replace('#include "donor/porkchop_renderer.inc"','#include "reference.inc"')
+source=source.replace('#include "porkchop_renderer.inc"','#include "reference.inc"')
 source=source.replace('using namespace porkchop;','using namespace reference;')
 source=source.replace('void drawPig(Canvas&','void drawPigReference(Canvas&')
 source=source.replace('void drawPorkchopGrass(Canvas&','void drawPorkchopGrassReference(Canvas&')
 comparison=r'''
-#include "warhog/ui.hpp"
+#include "warhog/canvas.hpp"
+#include "warhog/sarge.hpp"
 #include <array>
 #include <cstdio>
 #include <algorithm>
@@ -93,5 +96,11 @@ with tempfile.TemporaryDirectory(prefix='warhog-porkchop-parity-') as tmp:
     (tmp/'reference.cpp').write_text(source)
     (tmp/'compare.cpp').write_text(comparison)
     exe=tmp/('parity.exe' if os.name=='nt' else 'parity')
-    subprocess.run(['g++','-std=c++17','-O1','-Wall','-Wextra','-Wpedantic','-Werror','-I'+str(component/'include'),'-I'+str(root/'components/warhog_core/include'),'-I'+str(component),'-I'+str(tmp),str(component/'ui.cpp'),str(component/'sarge.cpp'),str(component/'sarge_scene.cpp'),str(component/'sarge_lines.cpp'),str(component/'porkchop.cpp'),str(tmp/'reference.cpp'),str(tmp/'compare.cpp'),'-o',str(exe)],check=True)
+    subprocess.run([
+        'g++', '-std=c++17', '-O1', '-Wall', '-Wextra', '-Wpedantic', '-Werror',
+        '-I' + str(component / 'include'), '-I' + str(root / 'components/warhog_core/include'),
+        '-I' + str(component / 'donor'), '-I' + str(tmp),
+        str(component / 'src/graphics/canvas.cpp'), str(renderer),
+        str(tmp / 'reference.cpp'), str(tmp / 'compare.cpp'), '-o', str(exe),
+    ], check=True)
     subprocess.run([str(exe)],check=True)

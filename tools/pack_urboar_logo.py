@@ -77,4 +77,4 @@ def header(source):
 
 if __name__ == "__main__":
     source = UI / "assets" / "urboar_logo.png"
-    (UI / "urboar_logo_masks.hpp").write_bytes(header(source).encode("ascii"))
+    (UI / "src" / "boot" / "urboar_logo_masks.hpp").write_bytes(header(source).encode("ascii"))

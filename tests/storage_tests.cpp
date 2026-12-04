@@ -1,4 +1,4 @@
-#include "storage.hpp"
+#include "warhog/journal_store.hpp"
 #include <algorithm>
 #include <cassert>
 #include <cerrno>

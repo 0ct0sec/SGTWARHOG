@@ -1,6 +1,6 @@
 #include "warhog/ui.hpp"
 #include "warhog/battery_page.hpp"
-#include "../components/warhog_ui/ui_theme.hpp"
+#include "../components/warhog_ui/src/graphics/theme.hpp"
 #include <algorithm>
 #include <array>
 #include <cassert>

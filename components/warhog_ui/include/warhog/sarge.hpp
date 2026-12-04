@@ -8,6 +8,12 @@ namespace warhog::ui {
 class Canvas;
 struct Model;
 
+// Native-size current M5PORKCHOP renderer. Useful for parity fixtures and previews.
+// mood: 0 neutral, 1 happy, 2 excited, 3 hunting, 4 sleepy, 5 sad, 6 angry.
+void drawPig(Canvas& canvas, int x, int y, uint32_t nowMs, uint8_t mood = 0,
+             bool faceRight = true, bool walking = false, uint8_t cosmetic = 0,
+             bool reducedMotion = false);
+
 // One frame of the character. The geometry is the donor's and these fields pose it.
 struct PigSprite {
     int x = 0, y = 0;            // Screen pixel just below the middle of the belly.

@@ -1,4 +1,4 @@
-#include "battery_log.hpp"
+#include "warhog/device/battery_log.hpp"
 #include <cassert>
 #include <cerrno>
 #include <cstdio>

@@ -1,4 +1,4 @@
-#include "screen_input.hpp"
+#include "warhog/device/screen_input.hpp"
 #include <cassert>
 
 using warhog::ScreenInput;

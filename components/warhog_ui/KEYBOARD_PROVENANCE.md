@@ -1,6 +1,6 @@
 # Pancetta keyboard
 
-The portable keyboard in `keyboard.cpp` adapts the user's HamletPancettaPIG
+The portable keyboard in `src/settings/keyboard.cpp` adapts the user's HamletPancettaPIG
 `src/ui/soft_keyboard.cpp` and `src/ui/soft_keyboard.h`, inspected read-only at
 donor revision `a54bb739f0009c50fbddff870dbc602f542763c9` on 2026-10-13.
 

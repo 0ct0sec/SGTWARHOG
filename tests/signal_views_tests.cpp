@@ -1,6 +1,6 @@
 #include "warhog/signal_views.hpp"
 #include "warhog/spectrum_ui.hpp"
-#include "../components/warhog_ui/ui_theme.hpp"
+#include "../components/warhog_ui/src/graphics/theme.hpp"
 #include <algorithm>
 #include <array>
 #include <cassert>

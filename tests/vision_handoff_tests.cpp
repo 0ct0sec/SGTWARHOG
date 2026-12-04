@@ -1,4 +1,4 @@
-#include "../main/vision_handoff.cpp"
+#include "../components/warhog_device/src/vision_handoff.cpp"
 #include <cassert>
 #include <vector>
 using namespace warhog;

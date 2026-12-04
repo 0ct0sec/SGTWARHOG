@@ -1,6 +1,6 @@
-#include "../main/vision_session.hpp"
-#include "../main/burst_pose.hpp"
-#include "../main/beacon_feed.hpp"
+#include "recon/vision_session.hpp"
+#include "warhog/device/burst_pose.hpp"
+#include "vision/beacon_feed.hpp"
 #include <cassert>
 
 using namespace warhog;

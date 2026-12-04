@@ -1,5 +1,5 @@
 #include "warhog/keyboard.hpp"
-#include "../components/warhog_ui/ui_theme.hpp"
+#include "../components/warhog_ui/src/graphics/theme.hpp"
 #include <array>
 #include <cassert>
 #include <iostream>

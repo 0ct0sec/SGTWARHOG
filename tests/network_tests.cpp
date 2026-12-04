@@ -1,4 +1,4 @@
-#include "network.hpp"
+#include "sync/network.hpp"
 #include "network_fake.hpp"
 #include <cassert>
 #include <filesystem>

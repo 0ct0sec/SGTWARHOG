@@ -1,5 +1,6 @@
 // Host utility: validate the entire journal before publishing a CSV export.
-#include "warhog/core.hpp"
+#include "warhog/csv_export.hpp"
+#include "warhog/survey_engine.hpp"
 
 #include <array>
 #include <cerrno>
