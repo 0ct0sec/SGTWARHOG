@@ -50,7 +50,7 @@ enum class Topic : uint8_t {
     BiomeBoard, BiomeMeadow, BiomeRoad, BiomeWaste,
     Salute, TailChase, Dig, Glitch, Drill, Star,
     Usb, SchemeDaylight, SchemeClassic, WideWindow, NarrowWindow,
-    Clock, Milestone, Ration, Peckish, Restless, Tired, Truffle, Snack,
+    Clock, Milestone, Ration, Peckish, Restless, Tired, Truffle, Snack, WantsScritch, Scritch,
     Count
 };
 // The balloon each line is lettered in.
@@ -107,7 +107,7 @@ enum class Gag : uint8_t {
     Alert, Cheer, PokeHappy, PokeStartled, PokeAnnoyed, Hide,
     Doze, Wake, WakeStartled, Paperwork, Transmit, Sulk,
     Salute, TailChase, Dig, Glitch, Listen, Drill, Stargaze, AlertNear, AlertFaint,
-    EatRation, FieldNap, HuntTruffle, TrackScent,
+    EatRation, FieldNap, HuntTruffle, TrackScent, EarScritch,
     Count
 };
 enum class Biome : uint8_t { Board, Meadow, Road, Waste, Count };
@@ -133,7 +133,7 @@ public:
     // A tap on his window. sceneX counts pixels from the window's left edge, and a tap beside
     // him turns him toward it. Negative means the place is not known.
     void poke(int sceneX = -1);
-    // The operator's care was saved. React while the character is on screen.
+    // Play the character's response to a completed care interaction.
     void care(CareAction action);
     // The operator asked for one of his learned tricks.
     void trick(BondTrick trick);

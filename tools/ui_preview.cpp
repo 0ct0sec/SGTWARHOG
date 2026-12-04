@@ -470,8 +470,16 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
         ppm(dir / "field-care-snack.ppm", data.data(), Width, Height);
         ui.touch(48, 220, tin);
         care.care.energy = 1;
+        care.care.spirit = 0;
         show(care);
+        for (int i = 0; i < 300 && ui.sarge().speaking(); ++i) show(care, 40);
         ppm(dir / "field-care-low-energy.ppm", data.data(), Width, Height);
+        const auto beforeScritch = care.care;
+        if (ui.touch(80, 100, care) != Action::Scritch || !care.care.apply(warhog::CareAction::Scritch))
+            throw std::runtime_error("ear scratch was unavailable");
+        ui.careFinished(warhog::CareAction::Scritch, beforeScritch, care.care);
+        show(care);
+        ppm(dir / "field-care-scritch.ppm", data.data(), Width, Height);
         ui.careActionFailed();
         show(care);
         ppm(dir / "field-care-save-failed.ppm", data.data(), Width, Height);

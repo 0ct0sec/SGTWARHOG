@@ -67,7 +67,7 @@ enum class Page : uint8_t { Survey, Avatar, Journal, Settings };
 enum class Action : uint8_t {
     None, PauseResume, Sync, Export, Reincarnate, NextCosmetic, DismissNotice,
     Configure, SaveConfig, AddWifi, OpenSpectrum, OpenVision, OpenRawVision,
-    Feed, Play, Nap, Snack
+    Feed, Play, Nap, Snack, Scritch
 };
 std::optional<CareAction> asCareAction(Action action);
 enum class FixSource : uint8_t { None, Gnss, Fused, DeadReckoning };
@@ -172,7 +172,7 @@ public:
     bool showsSarge() const;
     // Both kinds of hunt pause the care clock until the round ends.
     bool careClockRuns() const { return showsSarge() && careView_ != CareView::Hunt; }
-    // The care owner calls this after accepting and saving an action.
+    // Show the reaction once any meter change has been saved.
     void careFinished(CareAction action, const CareState& before, const CareState& after);
     void careActionFailed() { careActionFailed_ = true; }
     // The companion shown on the survey and companion pages.

@@ -1195,6 +1195,24 @@ void checkCareReactions() {
         assert(eating.sarge.gag() == Gag::EatRation);
         assert(eating.hears(food == CareAction::Feed ? Topic::Ration : Topic::Snack, 4000));
     }
+    {
+        Rig scritch;
+        scritch.quietMoment();
+        scritch.sarge.care(CareAction::Scritch);
+        assert(scritch.sarge.gag() == Gag::EarScritch);
+        assert(scritch.hears(Topic::Scritch, 3000));
+
+        scritch.sarge.care(CareAction::Nap);
+        assert(scritch.until(20000, [&] { return scritch.sarge.asleep(); }));
+        scritch.sarge.care(CareAction::Scritch);
+        assert(!scritch.sarge.asleep() && scritch.sarge.gag() == Gag::EarScritch);
+        scritch.model.gpsFresh = true;
+        scritch.model.speedKph = 36;
+        scritch.discover();
+        scritch.run(600);
+        assert(scritch.sarge.gag() == Gag::EarScritch && !scritch.sarge.traveling());
+        assert(scritch.until(3000, [&] { return scritch.sarge.traveling(); }));
+    }
     Rig rig;
     rig.quietMoment();
     for (bool right : {true, false}) {
@@ -1242,7 +1260,7 @@ void checkCareReactions() {
     rig.frame();
     rig.draw();
     const auto still = rig.pixels;
-    for (auto action : {CareAction::Feed, CareAction::Play, CareAction::Nap, CareAction::Snack}) {
+    for (auto action : {CareAction::Feed, CareAction::Play, CareAction::Nap, CareAction::Snack, CareAction::Scritch}) {
         rig.sarge.sniffToward(false);
         rig.sarge.care(action);
         rig.run(2000);
@@ -1292,7 +1310,8 @@ void checkLowNeedRemarks() {
         const bool heard = rig.until(45 * 60000, [&] {
             if (!rig.sarge.speaking()) return false;
             const auto topic = rig.sarge.topic();
-            return topic == Topic::Peckish || topic == Topic::Restless || topic == Topic::Tired;
+            return topic == Topic::Peckish || topic == Topic::Restless || topic == Topic::Tired ||
+                   topic == Topic::WantsScritch;
         });
         return heard ? rig.sarge.topic() : Topic::Count;
     };
@@ -1307,7 +1326,7 @@ void checkLowNeedRemarks() {
     care.chow = 4;
     care.spirit = 0;
     care.energy = 1;
-    assert(firstHint(care, true) == Topic::Tired); // A nap makes a round possible.
+    assert(firstHint(care, true) == Topic::WantsScritch);
     assert(firstHint(care, false) == Topic::Count);
 }
 

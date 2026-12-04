@@ -7,7 +7,7 @@
 
 namespace warhog {
 
-enum class CareAction : uint8_t { Feed, Play, Nap, Snack };
+enum class CareAction : uint8_t { Feed, Play, Nap, Snack, Scritch };
 enum class HuntMode : uint8_t { Unavailable, Play, Practice };
 
 enum class BondTrick : uint8_t { Salute, Spin, Moonwalk };
@@ -27,6 +27,7 @@ inline constexpr BondMilestone BondMilestones[] = {
 
 struct CareState {
     static constexpr uint8_t Full = 5;
+    static constexpr uint8_t ComfortSpirit = 3;
     static constexpr uint8_t TinCapacity = 3;
     uint8_t chow = 2, spirit = 3, energy = 4;
     uint16_t bond = 0;

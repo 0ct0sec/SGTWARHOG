@@ -73,7 +73,7 @@ Credentials are plaintext on your removable SD card, including configuration rec
 
 ## Looking after Sarge
 
-Open **WARHOG → CARE**. Sarge arrives with two bars of chow, three of spirit and four of energy. **Feed** him his first ration and watch his chow rise to five. Meeting a need at two bars or lower earns one bond point. Topping up sooner still works.
+Open **WARHOG → CARE**. Sarge arrives with two bars of chow, three of spirit and four of energy. **Feed** him his first ration and watch his chow rise to five. Feeding, playing or napping earns one bond point when the corresponding need is at two bars or lower. Topping up sooner still works.
 
 | Action | What happens |
 | --- | --- |
@@ -81,6 +81,7 @@ Open **WARHOG → CARE**. Sarge arrives with two bars of chow, three of spirit a
 | **Play** | Hunt for a truffle in three patches. A miss gives a directional clue. Sarge needs two energy to start. His meters pause until you leave the hunt. Saving a find fills his spirit, costs one energy and adds a truffle to his tin if there’s room. You can retry a failed save or back out for free. |
 | **Practice** | When spirit is full and Sarge has at least two energy, **Play** becomes **Practice**. Take as long as you like to follow his clues. Practice rounds are free and leave the tin and bond as they were. |
 | **Nap** | Sarge beds down and refills his energy. |
+| **Scratch his ear** | Tap Sarge’s picture on the Field Care screen. He leans into your hand. If his spirit is below three bars, it rises to three, even at zero energy. Once he’s comfortable, you can still scratch his ear just for the reaction. |
 
 His care clock starts with the first saved action. Outside a truffle hunt, chow drops one bar every eight minutes his window is visible, spirit every twelve and energy every sixteen. Close his window, let the screen sleep or power down and the clock pauses. Empty meters recover with the usual care actions.
 

@@ -78,6 +78,25 @@ void tinAndSnacks() {
     assert(pig.apply(CareAction::Snack) && pig.bond == UINT16_MAX);
 }
 
+void scritchUntilComfortable() {
+    for (uint8_t spirit = 0; spirit <= CareState::Full; ++spirit) {
+        CareState pig;
+        pig.spirit = spirit;
+        pig.energy = 0;
+        pig.bond = 24;
+        pig.truffles = 2;
+        pig.phase = 47;
+        const auto before = pig.encode();
+        CareState expected = pig;
+        expected.spirit = std::max<uint8_t>(spirit, 3);
+        assert(pig.can(CareAction::Scritch) == (spirit < 3));
+        assert(pig.encode() == before);
+        assert(pig.apply(CareAction::Scritch) == (spirit < 3));
+        assert(pig.encode() == expected.encode());
+        assert(!pig.apply(CareAction::Scritch) && pig.encode() == expected.encode());
+    }
+}
+
 void actionableAdvice() {
     CareState pig;
     for (pig.chow = 0; pig.chow <= CareState::Full; ++pig.chow) {
@@ -86,6 +105,8 @@ void actionableAdvice() {
                 const auto advice = pig.recommendedAction();
                 if (advice) assert(pig.can(*advice));
                 else assert(pig.chow == 5 && pig.spirit == 5 && pig.energy == 5);
+                const bool needsScritch = pig.spirit < pig.chow && pig.spirit < pig.energy && pig.energy < 2;
+                assert((advice == CareAction::Scritch) == needsScritch);
                 const auto low = pig.recommendedAction(1);
                 if (pig.chow <= 1 || pig.spirit <= 1 || pig.energy <= 1) assert(low == advice);
                 else assert(!low);
@@ -100,7 +121,7 @@ void actionableAdvice() {
     pig.spirit = 0;
     assert(pig.recommendedAction() == CareAction::Play);
     pig.energy = 1;
-    assert(pig.recommendedAction() == CareAction::Nap);
+    assert(pig.recommendedAction() == CareAction::Scritch);
     pig.chow = 0;
     assert(pig.recommendedAction() == CareAction::Feed);
 }
@@ -178,6 +199,7 @@ void bondTitles() {
 int main() {
     actionsAndBond();
     tinAndSnacks();
+    scritchUntilComfortable();
     actionableAdvice();
     shiftClock();
     savedState();

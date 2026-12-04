@@ -181,6 +181,11 @@ constexpr Step PokeStartledScript[] = {
     {Op::Reset}, {Op::End}};
 constexpr Step PokeAnnoyedScript[] = {
     {Op::Feel, Angry}, {Op::Emit, Curse}, {Op::Jitter, 320, 2}, {Op::Wait, 1000}, {Op::Reset}, {Op::End}};
+// He tips one ear into the hand, closes his eye and lets a heart drift up.
+constexpr Step EarScritchScript[] = {
+    {Op::Lean, 1}, {Op::Ears, '^', '^'}, {Op::Brow, '/', '\\'}, {Op::Head, 2}, {Op::Wait, 300},
+    {Op::Eye, '-'}, {Op::Emit, Heart}, {Op::Wait, 680}, {Op::Head, 0}, {Op::Eye, '^'},
+    {Op::Wait, 260}, {Op::Reset}, {Op::Say, about(Topic::Scritch), 99}, {Op::End}};
 // He sniffs the biscuit, takes two bites, then accounts for the crumbs.
 constexpr Step EatRationScript[] = {
     {Op::Face, Open}, {Op::Sniff, 420}, {Op::Wait, 450}, {Op::Eye, '^'}, {Op::Head, 3},
@@ -308,6 +313,7 @@ const Step* scriptFor(Gag gag) {
         case Gag::AlertFaint: return AlertFaintScript;
         case Gag::EatRation: return EatRationScript;
         case Gag::FieldNap: return FieldNapScript;
+        case Gag::EarScritch: return EarScritchScript;
         default: return nullptr;
     }
 }
@@ -320,6 +326,7 @@ Topic careHint(const Model& model) {
         if (action == CareAction::Feed) return Topic::Peckish;
         if (action == CareAction::Play) return Topic::Restless;
         if (action == CareAction::Nap) return Topic::Tired;
+        if (action == CareAction::Scritch) return Topic::WantsScritch;
     }
     return Topic::Count;
 }
@@ -690,6 +697,7 @@ void Sarge::care(CareAction action) {
             scriptTopic_ = Topic::Snack;
             break;
         case CareAction::Play: start(Gag::HuntTruffle); break;
+        case CareAction::Scritch: start(Gag::EarScritch); break;
         case CareAction::Nap:
             if (!asleep_) start(Gag::FieldNap);
             break;
@@ -763,7 +771,7 @@ void Sarge::start(Gag gag, bool calledTrick) {
     if (script_) settle();
     if (asleep_ && gag != Gag::Wake && gag != Gag::WakeStartled) { wake(); standing_ = true; }
     fieldRoutine_ = calledTrick || gag == Gag::EatRation || gag == Gag::TrackScent ||
-                    gag == Gag::FieldNap || gag == Gag::HuntTruffle;
+                    gag == Gag::FieldNap || gag == Gag::HuntTruffle || gag == Gag::EarScritch;
     script_ = script;
     gag_ = gag;
     pc_ = 0;

@@ -105,7 +105,7 @@ groups = {
                               'sarge-country-waste'],
     'Companion': ['field-care', 'field-care-learned', 'field-care-tricks', 'field-care-hunt',
                   'field-care-practice-ready', 'field-care-practice', 'field-care-tin', 'field-care-snack',
-                  'field-care-low-energy', 'field-care-save-failed', 'field-care-unavailable',
+                  'field-care-low-energy', 'field-care-scritch', 'field-care-save-failed', 'field-care-unavailable',
                   'achievements', 'achievements-page-two', 'award-earned', 'award-locked',
                   'rebirth', 'avatar-resting', 'avatar-reduced-motion', 'avatar-sd-unavailable', 'avatar-no-sd',
                   'porkchop-walk', 'porkchop-cosmetics', 'porkchop-atlas'],

@@ -315,6 +315,7 @@ const char* careCue(const CareState& care) {
     if (!action) return "ALL SET / SARGE IS AT EASE";
     if (action == CareAction::Feed) return "CHOW IS LOWEST / OFFER A RATION";
     if (action == CareAction::Play) return "SPIRIT IS LOWEST / PLAY A ROUND";
+    if (action == CareAction::Scritch) return "SPIRIT IS LOWEST / SCRATCH HIS EAR";
     if (!care.can(CareAction::Play) && care.spirit < CareState::Full)
         return "NAP BEFORE PLAY / PLAY NEEDS 2 ENERGY";
     return "ENERGY IS LOWEST / LET HIM NAP";
@@ -327,10 +328,9 @@ void careHeading(Canvas& c, const Model& m, const char* heading) {
     textRight(c, 312, 22, bond, p.secondary);
     textRight(c, 312, 35, m.careReady ? m.care.bondTitle() : "UNAVAILABLE", p.text);
 }
-void careReadouts(Canvas& c, const Model& m, const Sarge& sarge, const char* heading) {
+void careReadouts(Canvas& c, const Model& m, const char* heading) {
     const auto& p = c.palette();
     careHeading(c, m, heading);
-    sargeWindow(c, CareWindow, 0, sarge);
     c.fillRect(174, 50, 138, 94, p.panel);
     careMeter(c, 56, "CHOW", m.care.chow, m.careReady);
     careMeter(c, 86, "SPIRIT", m.care.spirit, m.careReady);
@@ -342,7 +342,14 @@ HuntMode availableHunt(const Model& m) {
 }
 void carePage(Canvas& c, const Model& m, const Sarge& sarge, const char* feedback, bool actionFailed) {
     const auto& p = c.palette();
-    careReadouts(c, m, sarge, "FIELD CARE");
+    careReadouts(c, m, "FIELD CARE");
+    sargeWindow(c, CareWindow, m.careReady ? Nameplate : 0, sarge);
+    if (m.careReady) {
+        const auto scene = sceneIn(CareWindow, Nameplate);
+        const int y = scene.y + scene.h;
+        c.fillRect(scene.x, y, scene.w, Nameplate, p.panel);
+        c.text(scene.x + 4, y + 2, "TAP TO SCRATCH HIS EAR", p.accent);
+    }
     if (!m.careReady) drawMessage(c, NoticeY, "CARE RECORD UNAVAILABLE");
     else if (actionFailed) drawMessage(c, NoticeY, "CARE SAVE FAILED / TRY AGAIN");
     else if (m.careCheckpointFailed) drawMessage(c, NoticeY, "CARE CLOCK SAVE FAILED");
@@ -867,6 +874,7 @@ std::optional<CareAction> asCareAction(Action action) {
         case Action::Play: return CareAction::Play;
         case Action::Nap: return CareAction::Nap;
         case Action::Snack: return CareAction::Snack;
+        case Action::Scritch: return CareAction::Scritch;
         default: return std::nullopt;
     }
 }
@@ -955,7 +963,8 @@ void Canvas::text(int x, int y, const char* value, uint16_t color, int scale) {
 
 void Ui::renderHunt(Canvas& c, const Model& m) const {
     const bool practice = hunt_.mode == HuntMode::Practice;
-    careReadouts(c, m, sarge_, practice ? "PRACTICE HUNT" : "TRUFFLE HUNT");
+    careReadouts(c, m, practice ? "PRACTICE HUNT" : "TRUFFLE HUNT");
+    sargeWindow(c, CareWindow, 0, sarge_);
     const auto& p = c.palette();
     if (hunt_.found && careActionFailed_) drawMessage(c, NoticeY, "FIND DID NOT SAVE / TAP THE TRUFFLE TO RETRY");
     else if (hunt_.found) drawMessage(c, NoticeY, "TRUFFLE FOUND");
@@ -986,6 +995,9 @@ void Ui::careFinished(CareAction action, const CareState& before, const CareStat
             break;
         case CareAction::Nap: result = "NAP TAKEN"; break;
         case CareAction::Snack: result = "TRUFFLE EATEN"; break;
+        case CareAction::Scritch:
+            result = after.spirit > before.spirit ? "SARGE LEANS IN / SPIRIT 3/5" : "SARGE LEANS INTO YOUR HAND.";
+            break;
         default: return;
     }
     careView_ = action == CareAction::Snack ? CareView::Tin : CareView::Home;
@@ -1005,10 +1017,11 @@ void Ui::render(Canvas& c, const Model& m, uint32_t now) {
     if (careView_ != CareView::Closed) {
         careFrameMs_ = now;
         if (now - careFeedbackMs_ >= 4500) careFeedback_[0] = '\0';
-        const Rect scene = sceneIn(careView_ == CareView::Tricks ? HogWindow : CareWindow, 0);
+        if (careView_ == CareView::Hunt && hunt_.mode != availableHunt(m)) careView_ = CareView::Home;
+        const Rect scene = sceneIn(careView_ == CareView::Tricks ? HogWindow : CareWindow,
+                                   careView_ == CareView::Home && m.careReady ? Nameplate : 0);
         sarge_.scheme(&c.palette() == &Daylight);
         sarge_.update(m, now, scene.w, scene.h);
-        if (careView_ == CareView::Hunt && hunt_.mode != availableHunt(m)) careView_ = CareView::Home;
         if (careView_ == CareView::Tricks) trickPage(c, m, sarge_, careFeedback_);
         else if (careView_ == CareView::Tin) tinPage(c, m, sarge_, careFeedback_, careActionFailed_);
         else if (careView_ == CareView::Hunt) renderHunt(c, m);
@@ -1056,7 +1069,15 @@ Action Ui::touch(int x, int y, const Model& m) {
             }
             return Action::None;
         }
-        if (CareWindow.contains(x,y)) sarge_.poke(x - sceneIn(CareWindow, 0).x);
+        if (CareWindow.contains(x,y)) {
+            if (careView_ == CareView::Home && m.careReady) {
+                if (actionAvailable(Action::Scritch, m)) return Action::Scritch;
+                careFinished(CareAction::Scritch, m.care, m.care);
+            } else {
+                sarge_.poke(x - sceneIn(CareWindow, 0).x);
+            }
+            return Action::None;
+        }
         if (careView_ == CareView::Tin) {
             if (GiveSnack.contains(x,y) && actionAvailable(Action::Snack, m)) return Action::Snack;
             return Action::None;

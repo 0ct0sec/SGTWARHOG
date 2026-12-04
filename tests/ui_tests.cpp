@@ -986,6 +986,7 @@ static void checkFieldCare() {
         expectMessage(frame, "CARE RECORD UNAVAILABLE", p);
         expectText(frame, 282, 56, 24, "--/5", p.muted, p.panel);
         assert(ui.showsSarge());
+        assert(ui.touch(80,100,m) == Action::None);
         assert(ui.touch(48,180,m) == Action::None);
         assert(ui.touch(148,180,m) == Action::None);
         assert(ui.touch(248,180,m) == Action::None);
@@ -1030,7 +1031,7 @@ static void checkFieldCare() {
         assert(ui.touch(148,180,m) == Action::None && ui.careClockRuns());
         m.care.spirit = 0;
         ui.render(canvas, m, 5750);
-        expectCaption(frame, "NAP BEFORE PLAY / PLAY NEEDS 2 ENERGY", p);
+        expectCaption(frame, "SPIRIT IS LOWEST / SCRATCH HIS EAR", p);
         m.care.chow = 0; // A ration can meet the equally urgent need right now.
         ui.render(canvas, m, 5760);
         expectCaption(frame, "CHOW IS LOWEST / OFFER A RATION", p);
@@ -1111,6 +1112,70 @@ static void checkFieldCare() {
         ui.setPage(Page::Journal);
         assert(!ui.showsSarge());
         assert(frame.front() == 0xBEEF && frame.back() == 0xBEEF);
+    }
+}
+
+static void checkEarScratches() {
+    using warhog::CareAction;
+    for (bool daylight : {false, true}) {
+        Frame frame{};
+        Canvas canvas(frame.data()+1);
+        canvas.setDaylight(daylight);
+        const auto& p = canvas.palette();
+        Ui ui;
+        Model m;
+        m.reducedMotion = m.careReady = true;
+        m.care.spirit = m.care.energy = 0;
+        ui.setPage(Page::Avatar);
+        ui.touch(148, 32, m);
+        ui.render(canvas, m, 1000);
+        expectText(frame, 13, 133, 138, "TAP TO SCRATCH HIS EAR", p.accent, p.panel);
+
+        assert(ui.touch(175,100,m) == Action::None); // Meter panel beside the window.
+        assert(ui.touch(80,100,m) == Action::Scritch);
+        assert(asCareAction(Action::Scritch) == CareAction::Scritch);
+        ui.careActionFailed();
+        ui.render(canvas, m, 1040);
+        expectMessage(frame, "CARE SAVE FAILED / TRY AGAIN", p);
+        expectText(frame, 288, 86, 18, "0/5", p.text, p.panel);
+
+        assert(ui.touch(80,138,m) == Action::Scritch); // The label belongs to the same target.
+        const auto before = m.care;
+        assert(m.care.apply(CareAction::Scritch));
+        ui.careFinished(CareAction::Scritch, before, m.care);
+        ui.render(canvas, m, 1080);
+        expectMessage(frame, "SARGE LEANS IN / SPIRIT 3/5", p);
+        expectText(frame, 288, 86, 18, "3/5", p.text, p.panel);
+        assert(ui.careClockRuns() && !ui.sarge().speaking());
+
+        assert(ui.touch(80,100,m) == Action::None); // Already comfortable: just the reaction.
+        ui.render(canvas, m, 1120);
+        expectMessage(frame, "SARGE LEANS INTO YOUR HAND.", p);
+        const auto still = frame;
+        ui.render(canvas, m, 1160);
+        assert(frame == still);
+
+        m.care.spirit = 2;
+        m.care.energy = 3;
+        ui.touch(148, 180, m);
+        assert(!ui.careClockRuns() && ui.touch(80,100,m) == Action::None);
+        ui.touch(48, 220, m);
+        ui.touch(264, 220, m); // Tin.
+        assert(ui.touch(80,100,m) == Action::None);
+        ui.touch(48, 220, m);
+        ui.touch(160, 220, m); // Tricks.
+        assert(ui.touch(80,100,m) == Action::None);
+
+        ui.touch(48, 220, m);
+        m.reducedMotion = m.careReady = false;
+        ui.render(canvas, m, 1200);
+        ui.sarge().perform(sarge::Gag::None);
+        assert(ui.touch(80,100,m) == Action::None);
+        assert(ui.sarge().gag() == sarge::Gag::PokeHappy || ui.sarge().gag() == sarge::Gag::PokeStartled);
+        m.careReady = true;
+        m.care.spirit = 4;
+        assert(ui.touch(80,100,m) == Action::None);
+        assert(ui.sarge().gag() == sarge::Gag::EarScritch);
     }
 }
 
@@ -1258,6 +1323,7 @@ static void checkBondTricks() {
 }
 
 int main() {
+    checkEarScratches();
     checkTruffleTin();
     checkBondTricks();
     checkFieldCare();

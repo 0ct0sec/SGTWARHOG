@@ -43,7 +43,7 @@ std::optional<CareAction> CareState::recommendedAction(uint8_t atOrBelow) const 
     // Break ties in favor of rest, then food. Play costs energy.
     if (energy == lowest) return CareAction::Nap;
     if (chow == lowest) return CareAction::Feed;
-    return can(CareAction::Play) ? CareAction::Play : CareAction::Nap;
+    return huntMode() == HuntMode::Unavailable ? CareAction::Scritch : CareAction::Play;
 }
 
 bool CareState::apply(CareAction action) {
@@ -58,6 +58,10 @@ bool CareState::apply(CareAction action) {
             return true;
         case CareAction::Nap:
             return fillNeed(energy, bond);
+        case CareAction::Scritch:
+            if (spirit >= ComfortSpirit) return false;
+            spirit = ComfortSpirit;
+            return true;
         case CareAction::Snack:
             if (truffles == 0 || (chow == Full && energy == Full)) return false;
             --truffles;

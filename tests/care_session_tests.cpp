@@ -91,6 +91,34 @@ void legacySaveAndSnackRetry() {
     assert(restored.ready() && std::vector<uint8_t>(bytes.begin(), bytes.end()) == afterSnack);
 }
 
+void scritchSaveAndRetry() {
+    nvs = {};
+    CareState initial;
+    initial.spirit = 1;
+    initial.energy = 0;
+    initial.truffles = 2;
+    initial.bond = 24;
+    preload(initial);
+    const auto originalDisk = nvs.disk;
+    CareState expected = initial;
+    expected.spirit = 3;
+    {
+        CareSession session;
+        session.open();
+        nvs.failCommit = true;
+        assert(!session.tend(CareAction::Scritch));
+        assert(session.state().encode() == initial.encode() && nvs.disk == originalDisk);
+        nvs.failCommit = false;
+        assert(session.tend(CareAction::Scritch));
+        assert(session.state().encode() == expected.encode());
+    }
+    CareSession restored;
+    restored.open();
+    assert(restored.ready() && restored.state().encode() == expected.encode());
+    assert(!restored.tend(CareAction::Scritch));
+    assert(nvs.sets == 2 && nvs.commits == 2);
+}
+
 void firstCareAndRetry() {
     nvs = {};
     {
@@ -358,6 +386,7 @@ int main() {
     unchangedWhenUnavailable();
     firstCareAndRetry();
     legacySaveAndSnackRetry();
+    scritchSaveAndRetry();
     foregroundTimeAndCheckpoints();
     rolloverAndCheckpointRetry();
     untimedTruffleHunt(false);
