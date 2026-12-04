@@ -1,4 +1,5 @@
 #include "warhog/journal_store.hpp"
+#include "warhog/journal.hpp"
 #include "batch_files.hpp"
 #include <algorithm>
 #include <cerrno>
@@ -21,11 +22,17 @@ MarkerResult createSentMarker(const std::string &csv) {
     const bool closed = close(fd) == 0;
     return synced && closed ? MarkerResult::Created : MarkerResult::Failed;
 }
-bool receiptState(char state) {
-    return state != '\0' && strchr("USPDE", state);
+bool validReceipt(char state, std::string_view transaction) {
+    if (state == '\0' || !strchr("USPDE", state))
+        return false;
+    if (transaction.empty())
+        return state != 'P' && state != 'D';
+    return Receipt::validTransaction(transaction);
 }
-bool transactionName(const std::string &transaction) {
-    if (transaction.size() > 90 || transaction == "-")
+} // namespace
+
+bool Receipt::validTransaction(std::string_view transaction) {
+    if (transaction.empty() || transaction.size() > 90 || transaction == "-")
         return false;
     for (const char c : transaction)
         if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
@@ -33,7 +40,6 @@ bool transactionName(const std::string &transaction) {
             return false;
     return true;
 }
-} // namespace
 
 bool Store::uploadQueue(std::vector<UploadBatch> &queue) const {
     queue.clear();
@@ -159,19 +165,18 @@ Receipt Store::receipt(const Batch &b, bool *readable) const {
     int payloadLength = 0, consumed = 0;
     int fields = sscanf(text, "R1 %c %llu %x %95s%n %x%n", &state, &bytes, &crc, transaction,
                         &payloadLength, &receiptCrc, &consumed);
+    const std::string_view id = strcmp(transaction, "-") == 0 ? "" : transaction;
     if (!ioOk || length == sizeof(text) - 1 || fields != 5 || payloadLength <= 0 || consumed < 0 ||
         size_t(consumed + 1) != length || text[consumed] != '\n' ||
         crc32(reinterpret_cast<const uint8_t *>(text), payloadLength) != receiptCrc ||
-        !receiptState(state) || bytes != b.bytes || crc != b.checksum ||
-        (strcmp(transaction, "-") != 0 && !transactionName(transaction)) ||
-        ((state == 'P' || state == 'D') && strcmp(transaction, "-") == 0)) {
+        !validReceipt(state, id) || bytes != b.bytes || crc != b.checksum) {
         r.state = 'U';
         return r;
     }
     r.state = state;
     r.bytes = size_t(bytes);
     r.checksum = crc;
-    r.transaction = strcmp(transaction, "-") ? transaction : "";
+    r.transaction = id;
     return r;
 }
 bool Store::preserveUploadHistory(const std::vector<UploadBatch> &queue) {
@@ -200,8 +205,7 @@ bool Store::beginUpload(const Batch &b) {
 }
 bool Store::saveReceipt(const Batch &b, const Receipt &r) {
     operationError_.clear();
-    if (!receiptState(r.state) || !transactionName(r.transaction) ||
-        ((r.state == 'P' || r.state == 'D') && r.transaction.empty()))
+    if (!validReceipt(r.state, r.transaction))
         return operationFail("INVALID UPLOAD RECEIPT");
     char line[200];
     int used =

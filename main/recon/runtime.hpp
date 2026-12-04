@@ -1,7 +1,8 @@
 #pragma once
 
+#include "lock.hpp"
 #include "settings_exchange.hpp"
-#include "recon/vision_session.hpp"
+#include "vision_session.hpp"
 #include "warhog/device/battery_monitor.hpp"
 #include "warhog/device/pose_sampler.hpp"
 #include "warhog/boot_screen.hpp"
@@ -12,31 +13,20 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include <cstdio>
+#include <type_traits>
 
 namespace warhog {
 class Store;
 class SurveyEngine;
 struct ExportReport;
 } // namespace warhog
+namespace warhog::ui {
+class SettingsEditor;
+}
 
 namespace warhog::recon {
 inline constexpr char Tag[] = "warhog";
 uint64_t nowMs();
-
-class Lock {
-  public:
-    explicit Lock(SemaphoreHandle_t mutex) : mutex_(mutex) {
-        xSemaphoreTake(mutex_, portMAX_DELAY);
-    }
-    ~Lock() {
-        xSemaphoreGive(mutex_);
-    }
-    Lock(const Lock &) = delete;
-    Lock &operator=(const Lock &) = delete;
-
-  private:
-    SemaphoreHandle_t mutex_;
-};
 
 template <size_t N> void copyText(char (&to)[N], const char *from) {
     std::snprintf(to, N, "%s", from);
@@ -54,12 +44,16 @@ class Runtime {
 
     // The survey, display and pose tasks share one lock for the model, boot and Vision state.
     SemaphoreHandle_t modelMutex = nullptr;
+    struct SurveyCommand {
+        ui::Action action = ui::Action::None;
+        ScanObservation target{};
+    };
+    static_assert(std::is_trivially_copyable_v<SurveyCommand>);
     QueueHandle_t commands = nullptr;
     ui::Model model;
     ui::BootStatus bootStatus{"checking GPS link", 0};
     uint64_t noticeUntilMs = 0;
     VisionSession *vision = nullptr;
-    ScanObservation rawRequest;
     PoseSampler poseSampler;
     BatteryMonitor battery;
 
@@ -75,10 +69,12 @@ class Runtime {
     void publishConfig(const Config &value);
     bool reserveCommand(ui::Action action);
     void releaseCommand();
-    bool enqueueCommand(ui::Action action);
+    bool enqueueCommand(ui::Action action, const ScanObservation &target = {});
 
-    friend class SettingsExchange;
-    SettingsExchange settings{*this};
+    SettingsExchange settings;
+    bool editorOpen = false; // Protected by modelMutex along with sync admission.
+    void openEditor(ui::SettingsEditor &editor, ui::Action action);
+    void handleEditorTouch(ui::SettingsEditor &editor, int x, int y);
     void savePendingConfig(Config &config, bool &homeSeen);
 
     // The survey task owns storage and publishes its results to the model.
@@ -93,7 +89,7 @@ class Runtime {
 
     // Hardware wiring is captured at boot. Parser and trusted-clock access stays in gps_task.cpp.
     bool gpsDdc = true;
-    uint32_t gpsBaud = WARHOG_GPS_DEFAULT_BAUD;
+    uint32_t gpsBaud = 0;
     void startGps(const Config &config);
     void publishGpsLink(ui::GpsLink link);
 };

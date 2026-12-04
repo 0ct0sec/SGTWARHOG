@@ -28,3 +28,5 @@ add_fake_sdk(handoff_sdk vision_handoff_fake.hpp
 add_fake_sdk(receiver_sdk c5_receiver_fake.h
     esp_event.h esp_idf_version.h esp_log.h esp_rom_sys.h esp_timer.h esp_wifi.h
     heap_memory_layout.h nvs_flash.h esp_private/esp_modem_clock.h soc/soc.h)
+
+add_fake_sdk(settings_mutex_sdk settings_mutex_fake.hpp freertos/FreeRTOS.h freertos/semphr.h)

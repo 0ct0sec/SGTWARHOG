@@ -1,16 +1,13 @@
 #pragma once
 
-#include "warhog/ui.hpp"
+#include "warhog/battery_details.hpp"
+#include "warhog/canvas.hpp"
+#include "warhog_battery.h"
 
 namespace warhog::ui {
-enum class BatteryLogState { Starting, NoCard, Error, Host, Recording, Waiting };
-enum class BatterySave { None, Pending, Saved, Failed };
-struct BatteryDetails {
-    BatteryLogState log = BatteryLogState::Starting;
-    BatterySave save = BatterySave::None;
-    uint32_t recordingId = 0, candidateId = 0, candidateSeconds = 0, profileSeconds = 0;
-    bool usingProfile = false;
-};
+using warhog::BatteryDetails;
+using warhog::BatteryLogState;
+using warhog::BatterySave;
 
 class BatteryPage {
 public:

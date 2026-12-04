@@ -37,7 +37,7 @@ bool Runtime::reserveCommand(ui::Action action) {
     const bool allowed = action == ui::Action::SaveConfig
                              ? model.ownerReady && !model.commandPending
                              : ui::actionAvailable(action, model);
-    if (!allowed)
+    if (!allowed || (action == ui::Action::Sync && editorOpen))
         return false;
     model.commandPending = true;
     return true;
@@ -46,7 +46,7 @@ void Runtime::releaseCommand() {
     Lock l(modelMutex);
     model.commandPending = false;
 }
-bool Runtime::enqueueCommand(ui::Action action) {
+bool Runtime::enqueueCommand(ui::Action action, const ScanObservation &target) {
     if (!reserveCommand(action))
         return false;
     if (action == ui::Action::Export) {
@@ -56,7 +56,8 @@ bool Runtime::enqueueCommand(ui::Action action) {
         model.manualExport.updatedMs = nowMs();
         model.manualExport.outcome.reset();
     }
-    if (xQueueSend(commands, &action, 0) == pdTRUE)
+    const SurveyCommand command{action, target};
+    if (xQueueSend(commands, &command, 0) == pdTRUE)
         return true;
     releaseCommand();
     return false;

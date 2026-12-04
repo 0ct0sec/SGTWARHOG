@@ -1,4 +1,5 @@
 #include "warhog/journal_store.hpp"
+#include "warhog/survey_engine.hpp"
 #include <algorithm>
 #include <cassert>
 #include <cerrno>

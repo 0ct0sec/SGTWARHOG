@@ -32,8 +32,7 @@ void populate(ui::Model &snapshot) {
     snapshot.satellites = fixNow >= pos.receivedMs && fixNow - pos.receivedMs <= kPositionMaxAgeMs
                               ? pos.satellites
                               : 0;
-    snapshot.fixSource =
-        snapshot.gpsFresh ? static_cast<ui::FixSource>(pos.source) : ui::FixSource::None;
+    snapshot.fixSource = snapshot.gpsFresh ? pos.source : ui::FixSource::None;
     snapshot.speedKph = snapshot.gpsFresh ? pos.speedMps * 3.6f : 0;
     snapshot.accuracyM = snapshot.gpsFresh ? pos.accuracyM : 0;
     snapshot.accuracyEstimated = snapshot.gpsFresh && pos.accuracyEstimated;
@@ -104,9 +103,16 @@ void Runtime::gpsTask() {
                 valid = gps.validMessages();
                 rejected = gps.rejectedMessages();
             }
+            // Both tasks keep their handles valid for the rest of the boot once published.
+            TaskHandle_t display, survey;
+            {
+                Lock lock(modelMutex);
+                display = uiTaskHandle;
+                survey = surveyTaskHandle;
+            }
             // No coordinates or credentials: retain enough evidence to
             // distinguish GPS traffic/errors, memory pressure and real resets.
-            // A zero stack figure means that task was never created.
+            // A zero stack figure means that task is unavailable.
             ESP_LOGI(
                 Tag,
                 "Health uptime=%" PRIu64 "s gps=%s ready=%d bytes=%" PRIu64 " valid=%" PRIu32
@@ -119,9 +125,9 @@ void Runtime::gpsTask() {
                 unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
                 unsigned(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
                 unsigned(uxTaskGetStackHighWaterMark(nullptr)),
-                unsigned(uiTaskHandle ? uxTaskGetStackHighWaterMark(uiTaskHandle) : 0),
-                unsigned(surveyTaskHandle ? uxTaskGetStackHighWaterMark(surveyTaskHandle) : 0),
-                poseSampler.stackFree(), unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
+                unsigned(display ? uxTaskGetStackHighWaterMark(display) : 0),
+                unsigned(survey ? uxTaskGetStackHighWaterMark(survey) : 0), poseSampler.stackFree(),
+                unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
         }
         if (!transportReady) {
             transportReady = (gpsDdc ? warhog_board_gps_ddc_init(0x42)

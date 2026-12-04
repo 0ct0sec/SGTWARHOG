@@ -1,6 +1,6 @@
 #include "warhog/journal_store.hpp"
 #include "batch_files.hpp"
-#include "warhog/csv_export.hpp"
+#include "warhog/journal.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <climits>
@@ -16,52 +16,13 @@ namespace {
 constexpr uint64_t EventsPerBatch = 256;
 constexpr char EmptyMarker[] = "NO GEOREFERENCED ROWS\n";
 
-bool batchName(const char *name, uint64_t &first, uint64_t &last) {
-    unsigned long long a = 0, b = 0;
-    int used = 0;
-    if (sscanf(name, "survey-%16llx-%16llx.csv%n", &a, &b, &used) != 2 || used == 0 ||
-        name[used] != '\0' || a == 0 || b < a)
-        return false;
-    first = a;
-    last = b;
-    return true;
-}
-bool fingerprint(const std::string &path, size_t &length, uint32_t &checksum) {
-    FILE *f = fopen(path.c_str(), "rb");
-    if (!f)
-        return false;
-    uint32_t crc = 0;
-    uint8_t buf[1024];
-    size_t n;
-    length = 0;
-    while ((n = fread(buf, 1, sizeof(buf), f))) {
-        length += n;
-        crc = crc32(buf, n, crc);
-    }
-    bool ok = !ferror(f);
-    if (fclose(f) != 0)
-        ok = false;
-    checksum = crc;
-    return ok;
-}
-std::string markerName(uint64_t first, uint64_t last) {
-    char name[64];
-    snprintf(name, sizeof(name), "empty-%016llx-%016llx.end", (unsigned long long)first,
-             (unsigned long long)last);
-    return name;
-}
-bool emptyName(const char *name, uint64_t &first, uint64_t &last) {
-    unsigned long long a = 0, b = 0;
-    int used = 0;
-    if (sscanf(name, "empty-%16llx-%16llx.end%n", &a, &b, &used) != 2 || !used ||
-        name[used] != '\0')
-        return false;
-    first = a;
-    last = b;
-    return true;
-}
 bool seekable(uint64_t first) {
     return first != 0 && first - 1 <= uint64_t(LONG_MAX) / kJournalFrameSize;
+}
+// Every name recovered from the card must refer to a bounded, committed range
+// before either the background proof or a requested export can seek into it.
+bool validBatchRange(uint64_t first, uint64_t end, uint64_t lastSequence) {
+    return seekable(first) && end >= first && end - first < EventsPerBatch && end <= lastSequence;
 }
 enum class JournalRead { Ok, Failed, Corrupt };
 JournalRead readJournal(FILE *source, uint64_t sequence, JournalEvent &event) {
@@ -77,8 +38,7 @@ JournalRead readJournal(FILE *source, uint64_t sequence, JournalEvent &event) {
     return JournalRead::Ok;
 }
 JournalRead renderCsv(FILE *source, uint64_t first, uint64_t last, std::string &csv) {
-    if (first - 1 > uint64_t(LONG_MAX) / kJournalFrameSize ||
-        fseek(source, long((first - 1) * kJournalFrameSize), SEEK_SET) != 0)
+    if (!seekable(first) || fseek(source, long((first - 1) * kJournalFrameSize), SEEK_SET) != 0)
         return JournalRead::Failed;
     csv.clear();
     for (uint64_t seq = first; seq <= last; ++seq) {
@@ -96,17 +56,6 @@ JournalRead renderCsv(FILE *source, uint64_t first, uint64_t last, std::string &
         }
     }
     return JournalRead::Ok;
-}
-std::string submissionCsvName(const char *filename) {
-    const char *ext = strstr(filename, ".csv.");
-    if (!ext || strncmp(filename, "survey-", 7) != 0)
-        return {};
-    const char *suffix = ext + 5;
-    for (const char *known : {"receipt", "receipt.tmp", "receipt.bak", "sent"}) {
-        if (strcmp(suffix, known) == 0)
-            return std::string(filename, size_t(ext + 4 - filename));
-    }
-    return {};
 }
 } // namespace
 
@@ -201,9 +150,9 @@ bool Store::proveNextExport(uint64_t last) {
             return finish();
         while (auto *entry = readdir(dir)) {
             Range range;
-            if (batchName(entry->d_name, range.first, range.last))
+            if (parseCsvName(entry->d_name, range.first, range.last))
                 range.marker = false;
-            else if (emptyName(entry->d_name, range.first, range.last))
+            else if (parseMarkerName(entry->d_name, range.first, range.last))
                 range.marker = true;
             else
                 continue;
@@ -219,8 +168,7 @@ bool Store::proveNextExport(uint64_t last) {
         const auto range = unproven_[nextUnproven_++];
         if (proven(range.first, range.last, range.marker))
             continue;
-        if (!seekable(range.first) || range.last < range.first || range.last - range.first >= EventsPerBatch ||
-            range.last > last || fflush(journal_) != 0)
+        if (!validBatchRange(range.first, range.last, last) || fflush(journal_) != 0)
             return finish();
         Batch batch;
         batch.name = csvName(range.first, range.last);
@@ -256,12 +204,12 @@ std::vector<Batch> Store::listBatches(bool &readable, bool withFingerprints,
     errno = 0;
     while (auto *ent = readdir(dir)) {
         Batch b;
-        if (!batchName(ent->d_name, b.first, b.last)) {
+        if (!parseCsvName(ent->d_name, b.first, b.last)) {
             // Note which CSVs have submission files, so the inventory need not
             // probe the card for the four possible names beside every batch.
             const auto csv = evidence ? submissionCsvName(ent->d_name) : std::string();
             Evidence found;
-            if (!csv.empty() && batchName(csv.c_str(), found.first, found.last) &&
+            if (!csv.empty() && parseCsvName(csv.c_str(), found.first, found.last) &&
                 csv == csvName(found.first, found.last)) {
                 found.receipt = csv + ".receipt" == ent->d_name;
                 evidence->push_back(found);
@@ -327,8 +275,7 @@ bool Store::exportJournal(uint64_t last, ExportReport &report) {
     for (const auto &b : exported) {
         // A filename proves a range, not its contents. Validate even never-
         // submitted CSVs against the authoritative journal before sealing it.
-        if (b.last > last || b.last - b.first >= EventsPerBatch ||
-            b.first - 1 > uint64_t(LONG_MAX) / kJournalFrameSize)
+        if (!validBatchRange(b.first, b.last, last))
             return operationFail("CSV JOURNAL MISMATCH");
         // Once per power-up is enough: see Proven.
         if (b.name != csvName(b.first, b.last) || !proven(b.first, b.last, false)) {
@@ -360,7 +307,7 @@ bool Store::exportJournal(uint64_t last, ExportReport &report) {
         const auto csvName = submissionCsvName(e->d_name);
         if (!csvName.empty()) {
             uint64_t first = 0, end = 0;
-            if (!batchName(csvName.c_str(), first, end) || end - first >= EventsPerBatch || end > last) {
+            if (!parseCsvName(csvName.c_str(), first, end) || !validBatchRange(first, end, last)) {
                 closedir(dir);
                 return operationFail("INVALID SUBMISSION RANGE");
             }
@@ -372,9 +319,9 @@ bool Store::exportJournal(uint64_t last, ExportReport &report) {
             continue;
         }
         uint64_t first = 0, end = 0;
-        if (!emptyName(e->d_name, first, end))
+        if (!parseMarkerName(e->d_name, first, end))
             continue;
-        if (!seekable(first) || end < first || end - first >= EventsPerBatch || end > last) {
+        if (!validBatchRange(first, end, last)) {
             closedir(dir);
             return operationFail("INVALID EMPTY EXPORT MARKER");
         }

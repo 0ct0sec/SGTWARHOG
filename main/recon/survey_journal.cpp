@@ -1,5 +1,6 @@
 #include "runtime.hpp"
 #include "warhog/journal_store.hpp"
+#include "warhog/survey_engine.hpp"
 #include <algorithm>
 
 namespace warhog::recon {

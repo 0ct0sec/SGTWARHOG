@@ -1,10 +1,10 @@
 #include "warhog/ui.hpp"
+#include "warhog/progression.hpp"
 #include "warhog/battery_page.hpp"
 #include "warhog/boot_screen.hpp"
 #include "warhog/urboar_logo.hpp"
 #include "warhog/settings.hpp"
 #include "warhog/signal_views.hpp"
-#include "warhog/core.hpp"
 #include "preview_reel.hpp"
 #include <algorithm>
 #include <array>

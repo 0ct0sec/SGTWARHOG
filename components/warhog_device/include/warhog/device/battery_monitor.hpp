@@ -1,10 +1,12 @@
 #pragma once
 
 #include "warhog/device/battery_log.hpp"
-#include "warhog/battery_page.hpp"
+#include "warhog/battery_details.hpp"
+#include "warhog_battery.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
+#include <type_traits>
 
 namespace warhog {
 // The UI owns the gauge. The worker owns every SD handle; its last published
@@ -12,7 +14,7 @@ namespace warhog {
 class BatteryMonitor {
 public:
     warhog_battery_status_t status = WARHOG_BATTERY_UNKNOWN;
-    ui::BatteryDetails details;
+    BatteryDetails details;
     bool usbHost = false;
 
     void start(BatteryMode mode);
@@ -31,9 +33,11 @@ private:
     };
     struct Reply {
         BatteryProfile profile{};
-        ui::BatteryDetails details;
+        BatteryDetails details;
         uint32_t serial = 0;
     };
+    // FreeRTOS copies queue elements as raw bytes.
+    static_assert(std::is_trivially_copyable_v<Request> && std::is_trivially_copyable_v<Reply>);
     void run();
     void applyEstimate();
 

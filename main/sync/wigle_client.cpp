@@ -1,5 +1,7 @@
 #include "sync/wigle_client.hpp"
 #include "sync/wigle_contract.hpp"
+#include "warhog/config.hpp"
+#include "warhog/journal_store.hpp"
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
 #include "mbedtls/base64.h"
@@ -23,7 +25,7 @@ std::string response(esp_http_client_handle_t h) {
     char buf[512];
     int n;
     while ((n = esp_http_client_read(h, buf, sizeof(buf))) > 0) {
-        if (out.size() + size_t(n) > 16384)
+        if (out.size() + size_t(n) > MaxResponseBytes)
             return {};
         out.append(buf, size_t(n));
     }

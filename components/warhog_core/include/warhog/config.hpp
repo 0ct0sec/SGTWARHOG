@@ -30,9 +30,6 @@ struct Config {
     }
 };
 
-// Configuration values are validated without trimming credentials. Failure
-// leaves the caller's active configuration unchanged. Callers serialize SD I/O.
+// Credentials are validated byte-for-byte, including leading and trailing spaces.
 bool validateConfig(const Config &, std::string &error);
-bool loadConfig(Config &, const char *path, std::string &error);
-bool saveConfig(const Config &, const char *path, std::string &error);
 } // namespace warhog

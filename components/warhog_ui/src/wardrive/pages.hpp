@@ -1,5 +1,6 @@
 #pragma once
 #include "warhog/canvas.hpp"
+#include "warhog/sarge.hpp"
 #include "warhog/ui_model.hpp"
 
 namespace warhog::ui::wardrive {

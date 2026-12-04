@@ -10,9 +10,6 @@ namespace warhog {
 constexpr size_t kDefaultIdentityCapacity = 32768;
 
 enum class ObserveResult : uint8_t { Stored, Duplicate, Invalid, StorageError, LedgerFull };
-// Why a durable observation was saved without adding an identity to the ledger.
-// Untracked means the ledger was full, so the identity's history is unknown.
-enum class ObservationUpdate : uint8_t { None, FirstMapped, FirstFused, ReceiverMoved, RadioChanged, Untracked };
 
 class SurveyEngine {
 public:

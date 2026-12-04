@@ -1,5 +1,6 @@
 #include "recon/runtime.hpp"
 #include "recon/navigation.hpp"
+#include "warhog/device/config_store.hpp"
 #include "warhog/device/vision_handoff.hpp"
 #include "warhog_board.h"
 #include "esp_heap_caps.h"
@@ -14,14 +15,25 @@ void Runtime::start() {
     ESP_LOGI(Tag, "Boot reset_reason=%d", int(esp_reset_reason()));
     modelMutex = xSemaphoreCreateMutex();
     const bool gpsReady = navigation::initialize();
-    const bool settingsReady = settings.initialize();
-    commands = xQueueCreate(8, sizeof(ui::Action));
-    if (!modelMutex || !gpsReady || !settingsReady || !commands) {
+    // Admission allows one outstanding command, including its immutable target.
+    commands = xQueueCreate(1, sizeof(SurveyCommand));
+    if (!modelMutex || !gpsReady || !commands) {
         ESP_LOGE(Tag, "Runtime allocation failed");
         return;
     }
     if (warhog_board_init() != ESP_OK) {
         ESP_LOGE(Tag, "Board initialization failed");
+        return;
+    }
+    Config config;
+    std::string configError;
+    if (!loadConfig(config, ConfigPath, configError)) {
+        status(configError.c_str());
+        copyText(model.configError, configError.c_str());
+        ESP_LOGE(Tag, "Invalid configuration; safe defaults in use");
+    }
+    if (!settings.initialize(config)) {
+        ESP_LOGE(Tag, "Settings mutex allocation failed");
         return;
     }
     auto *sessionMemory =
@@ -49,21 +61,14 @@ void Runtime::start() {
             this))
         ESP_LOGE(Tag, "Pose task allocation failed");
     battery.start(BatteryMode::Wardrive);
-    std::string configError;
-    if (!settings.loadAtBoot(configError)) {
-        status(configError.c_str());
-        copyText(model.configError, configError.c_str());
-        ESP_LOGE(Tag, "Invalid configuration; safe defaults in use");
-    }
-    const auto config = settings.saved();
     publishConfig(config);
     if (xTaskCreate([](void *self) { static_cast<Runtime *>(self)->displayTask(); }, "ui", 8192,
-                    this, 3, &uiTaskHandle) != pdPASS)
+                    this, 3, nullptr) != pdPASS)
         ESP_LOGE(Tag, "UI task allocation failed");
     startGps(config);
     publishBoot({"preparing survey", 5});
     if (xTaskCreate([](void *self) { static_cast<Runtime *>(self)->surveyTask(); }, "survey", 12288,
-                    this, 4, &surveyTaskHandle) != pdPASS) {
+                    this, 4, nullptr) != pdPASS) {
         publishBoot({"survey unavailable", 5, ui::BootResult::Failed});
         activity(ui::Activity::RadioError);
         status("SURVEY TASK ALLOCATION FAILED");

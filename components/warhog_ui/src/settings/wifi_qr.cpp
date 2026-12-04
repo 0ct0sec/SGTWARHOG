@@ -1,4 +1,5 @@
 #include "warhog/wifi_qr.hpp"
+#include "warhog/text.hpp"
 #include "warhog/canvas.hpp"
 #include "qr/qrcodegen.h"
 
@@ -19,37 +20,6 @@ bool hex(std::string_view value) {
     return true;
 }
 
-bool printableAscii(std::string_view value) {
-    for (unsigned char c : value) if (c < 0x20 || c > 0x7e) return false;
-    return true;
-}
-
-// SSIDs are byte strings on the wire. QR sharing is restricted to valid UTF-8 text
-// to avoid joining a differently decoded network on another phone.
-bool printableUtf8(std::string_view text) {
-    for (size_t i = 0; i < text.size();) {
-        const uint8_t first = static_cast<uint8_t>(text[i++]);
-        if (first < 0x80) {
-            if (first < 0x20 || first == 0x7f) return false;
-            continue;
-        }
-        int count;
-        uint32_t value;
-        uint32_t minimum;
-        if (first >= 0xc2 && first <= 0xdf) { count = 1; value = first & 0x1f; minimum = 0x80; }
-        else if (first >= 0xe0 && first <= 0xef) { count = 2; value = first & 0x0f; minimum = 0x800; }
-        else if (first >= 0xf0 && first <= 0xf4) { count = 3; value = first & 0x07; minimum = 0x10000; }
-        else return false;
-        if (text.size() - i < static_cast<size_t>(count)) return false;
-        while (count--) {
-            const uint8_t next = static_cast<uint8_t>(text[i++]);
-            if ((next & 0xc0) != 0x80) return false;
-            value = (value << 6) | (next & 0x3f);
-        }
-        if (value < minimum || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) return false;
-    }
-    return true;
-}
 } // namespace
 
 WifiQrStatus buildWifiQrPayload(std::string_view ssid, std::string_view password,
@@ -58,7 +28,7 @@ WifiQrStatus buildWifiQrPayload(std::string_view ssid, std::string_view password
     if (!output || !capacity) return WifiQrStatus::TooLarge;
     erase(output, capacity);
     if (ssid.empty() || ssid.size() > 32) return WifiQrStatus::InvalidSsid;
-    if (!printableUtf8(ssid)) return WifiQrStatus::InvalidUtf8;
+    if (!validUtf8Text(ssid, 32)) return WifiQrStatus::InvalidUtf8;
     const char* type;
     switch (security) {
     case WifiQrSecurity::Open:

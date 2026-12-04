@@ -1,4 +1,7 @@
 #include "sync/network.hpp"
+#include "warhog/config.hpp"
+#include "warhog/journal_store.hpp"
+#include "warhog/survey_engine.hpp"
 #include "network_fake.hpp"
 #include <cassert>
 #include <filesystem>

@@ -1,4 +1,5 @@
 #include "warhog/ui.hpp"
+#include "warhog/progression.hpp"
 #include "layout.hpp"
 #include "pages.hpp"
 #include "graphics/theme.hpp"

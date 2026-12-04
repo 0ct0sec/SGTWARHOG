@@ -7,7 +7,7 @@
 #include "warhog/device/screen_input.hpp"
 #include "warhog/battery_page.hpp"
 #include "warhog/boot_screen.hpp"
-#include "warhog/config.hpp"
+#include "warhog/device/config_store.hpp"
 #include "warhog/spectrum_ui.hpp"
 #include "warhog_board.h"
 #include "c5_receiver.h"
@@ -77,7 +77,7 @@ extern "C" void app_main() {
     if (!poseSampler.begin()) ESP_LOGE("spectrum", "Pose task allocation failed");
     Config preferences;
     std::string error;
-    const bool configValid = !warhog_board_sd_ready() || loadConfig(preferences, "/sdcard/warhog.json", error);
+    const bool configValid = !warhog_board_sd_ready() || loadConfig(preferences, ConfigPath, error);
     if (!configValid) ESP_LOGW("spectrum", "Using display defaults: %s", error.c_str());
     ui::Canvas canvas(pixels);
     canvas.setDaylight(preferences.daylight);

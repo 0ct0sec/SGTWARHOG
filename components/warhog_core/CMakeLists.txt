@@ -1,6 +1,8 @@
 set(core_sources
     src/battery_profile.cpp
     src/care.cpp
+    src/config.cpp
+    src/text.cpp
     src/navigation/gnss.cpp
     src/navigation/navigation.cpp
     src/signal/beacon_vision.cpp

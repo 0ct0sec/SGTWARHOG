@@ -1,5 +1,6 @@
 #pragma once
 #include "warhog/care.hpp"
+#include "warhog/discovery.hpp"
 #include "warhog/palette.hpp"
 #include <cstddef>
 #include <cstdint>
@@ -107,13 +108,6 @@ struct Facts {
     bool analyser = false; // The spectrum analyser image is installed beside this one.
     const char* rank = "";
     const char* time = "--:--";
-};
-// The most recent new identity committed to the journal. Ordinary repeat receptions leave it alone.
-struct Discovery {
-    uint32_t ordinal = 0;
-    uint8_t channel = 0;
-    int8_t rssi = 0;
-    bool hidden = false, positioned = false;
 };
 // Copies a line and fills its %-fields. Returns the length written. The result is terminated.
 size_t expand(const char* pattern, const Facts& facts, char* out, size_t capacity);

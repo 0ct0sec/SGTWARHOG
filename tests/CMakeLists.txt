@@ -48,15 +48,19 @@ target_link_options(battery_log_tests PRIVATE -Wl,--wrap=fsync)
 
 add_contract(wigle wigle_receipts wigle_tests.cpp)
 target_include_directories(wigle_tests PRIVATE ../main ${device_dir}/include)
-target_link_libraries(wigle_tests PRIVATE warhog_test_json)
+target_link_libraries(wigle_tests PRIVATE warhog_test_json warhog_store)
 
 add_contract(network network_lifecycle network_tests.cpp ../main/sync/network.cpp ../main/sync/wigle_client.cpp)
-target_include_directories(network_tests PRIVATE ../main)
-target_link_libraries(network_tests PRIVATE network_sdk warhog_test_config warhog_test_json warhog_store)
+target_include_directories(network_tests PRIVATE ../main ${device_dir}/include)
+target_link_libraries(network_tests PRIVATE network_sdk warhog_test_json warhog_store)
 
 add_contract(config config_persistence config_tests.cpp)
 target_link_libraries(config_tests PRIVATE warhog_test_config)
 target_link_options(config_tests PRIVATE -Wl,--wrap=rename -Wl,--wrap=fsync)
+
+add_contract(settings_exchange settings_save_handoff settings_exchange_tests.cpp ../main/recon/settings_exchange.cpp)
+target_include_directories(settings_exchange_tests PRIVATE ../main)
+target_link_libraries(settings_exchange_tests PRIVATE settings_mutex_sdk warhog_core)
 
 add_contract(screen_input screen_idle_wake screen_input_tests.cpp)
 target_include_directories(screen_input_tests PRIVATE ${device_dir}/include)

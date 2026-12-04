@@ -11,6 +11,8 @@ if(WARHOG_HOST)
   add_subdirectory(tests)
 else()
   set(IDF_TARGET esp32c5)
+  # Resolve Recon from its component dependencies, as the standalone Spectrum project does.
+  set(COMPONENTS main)
   include("$ENV{IDF_PATH}/tools/cmake/version.cmake")
   if("${IDF_VERSION_MAJOR}.${IDF_VERSION_MINOR}.${IDF_VERSION_PATCH}" VERSION_LESS "5.5.5")
     message(FATAL_ERROR "WARHOG needs ESP-IDF v5.5.5 or newer for safe LCD and SD sharing on SPI2.")
@@ -33,8 +35,13 @@ else()
     BUILD_ALWAYS 1 BUILD_BYPRODUCTS "${analyser_bin}" INSTALL_COMMAND "")
   partition_table_add_check_size_target(analyser_fits
     PARTITION_TYPE app PARTITION_SUBTYPE ota_0 BINARY_PATH "${analyser_bin}" DEPENDS warhog_analyser_image)
-  add_custom_target(check_analyser ALL DEPENDS analyser_fits)
+  add_custom_target(check_analyser ALL
+    COMMAND "${CMAKE_COMMAND}" "-DRECON=${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}.bin"
+            "-DSPECTRUM=${analyser_bin}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_handoff.cmake"
+    DEPENDS app analyser_fits
+    COMMENT "Checking the Recon and Spectrum handoff descriptors"
+    VERBATIM)
   esptool_py_flash_to_partition(flash analyser "${analyser_bin}")
-  add_dependencies(flash analyser_fits)
-  add_dependencies(merge-bin analyser_fits blank_ota_data partition_table_bin)
+  add_dependencies(flash check_analyser)
+  add_dependencies(merge-bin check_analyser blank_ota_data partition_table_bin)
 endif()

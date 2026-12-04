@@ -1,9 +1,10 @@
 #pragma once
 #include "warhog_battery.h"
+#include "warhog/care.hpp"
 #include "warhog/csv_export.hpp"
-#include "warhog/survey_engine.hpp"
+#include "warhog/discovery.hpp"
 #include "warhog/mode_menu.hpp"
-#include "warhog/sarge.hpp"
+#include "warhog/observation.hpp"
 #include <optional>
 
 namespace warhog::ui {
@@ -14,7 +15,7 @@ enum class Action : uint8_t {
     Feed, Play, Nap, Snack, Scritch
 };
 std::optional<CareAction> asCareAction(Action action);
-enum class FixSource : uint8_t { None, Gnss, Fused, DeadReckoning };
+using FixSource = PositionSource;
 enum class GpsLink : uint8_t { Starting, Ready, Retrying, TaskFailed };
 enum class Activity : uint8_t { Starting, Surveying, Paused, Exporting, Synchronizing, Saving, RadioError, Retrying };
 struct ExportFeedback {

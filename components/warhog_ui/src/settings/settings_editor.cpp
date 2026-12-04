@@ -1,4 +1,5 @@
 #include "warhog/settings.hpp"
+#include "warhog/text.hpp"
 #include "graphics/theme.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -100,15 +101,10 @@ bool profileValid(const WifiProfile& p, std::string& error) {
     if (!p.password.empty() && (p.password.size() < 8 || p.password.size() > 63)) {
         error = "PASSWORD: EMPTY OR 8-63 BYTES"; return false;
     }
-    for (unsigned char ch : p.password) if (ch < 32 || ch > 126) {
+    if (!printableAscii(p.password)) {
         error = "PASSWORD NEEDS PRINTABLE ASCII"; return false;
     }
-    char payload[WifiQrPayloadCapacity];
-    const auto result = buildWifiQrPayload(p.ssid, p.password, p.password.empty() ? WifiQrSecurity::Open : WifiQrSecurity::Wpa,
-                                          p.hidden, payload, sizeof(payload));
-    volatile char* wipe = payload;
-    for (size_t i = 0; i < sizeof(payload); ++i) wipe[i] = 0;
-    if (result != WifiQrStatus::Ready) { error = "SSID NEEDS VALID UTF-8 TEXT"; return false; }
+    if (!validUtf8Text(p.ssid, 32)) { error = "SSID NEEDS VALID UTF-8 TEXT"; return false; }
     return true;
 }
 } // namespace

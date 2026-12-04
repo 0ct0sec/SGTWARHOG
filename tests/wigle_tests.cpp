@@ -24,10 +24,19 @@ int main() {
     assert(uploadReceipt(200, true, good + "garbage").result == Result::Unknown);
     assert(uploadReceipt(200, true, good + std::string("\0garbage", 8)).result == Result::Unknown);
     assert(uploadReceipt(200, true, good + " \n").result == Result::Accepted);
-    assert(!validTransaction("a/b") && !validTransaction("a\nb"));
-    assert(!validTransaction("-"));
+    // Unknown metadata can contain literal text that resembles a JSON escape.
+    const auto metadata = good.substr(0, good.size() - 1) + R"(,"note":"literal \\u0000"})";
+    assert(uploadReceipt(200, true, metadata).result == Result::Accepted);
+    for (unsigned arrays : {7u, 8u}) {
+        const auto nested = good.substr(0, good.size() - 1) + R"(,"extra":)" +
+                            std::string(arrays, '[') + "0" + std::string(arrays, ']') + "}";
+        assert(uploadReceipt(200, true, nested).result ==
+               (arrays == 7 ? Result::Accepted : Result::Unknown));
+    }
+    assert(!warhog::Receipt::validTransaction("a/b") && !warhog::Receipt::validTransaction("a\nb"));
+    assert(!warhog::Receipt::validTransaction("-"));
     assert(uploadReceipt(200, true, R"({"success":true,"results":{"transids":[{"transId":"-"}]}})").result == Result::Unknown);
-    assert(!validTransaction(std::string(91, 'a').c_str()));
+    assert(!warhog::Receipt::validTransaction(std::string(91, 'a')));
 
     cJSON* doc = parse(R"({"success":true,"results":[{"transid":"abc","status":"D"},{"transid":"other","status":"E"}]})");
     assert(doc && terminalState(doc, "abc") == 'D' && terminalState(doc, "other") == 'E');

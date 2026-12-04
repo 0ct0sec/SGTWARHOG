@@ -9,7 +9,7 @@ commit `3c6d0b3cefb4e049dc337e82237c9644399716a8`. The C encoder is unmodified:
 | `donor/qr/qrcodegen.h` | `c/qrcodegen.h` | `e82df4bff37d18b5863b9e7486fe6bda1b6cda8c3b9ecebfec473907265cb589` |
 
 The upstream MIT notice is retained in both sources and `donor/qr/LICENSE`.
-The host C++ build compiles the compatible C implementation as C++; ESP-IDF compiles it as C.
+The host build and ESP-IDF both compile the encoder as C.
 `src/settings/wifi_qr.cpp` and `include/warhog/wifi_qr.hpp` are the local payload, validation,
 memory-lifetime, and Canvas integration.
 

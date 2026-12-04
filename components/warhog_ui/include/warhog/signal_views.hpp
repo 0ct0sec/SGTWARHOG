@@ -3,7 +3,9 @@
 #include "warhog/signal_plot.hpp"
 #include "warhog/raw_vision.hpp"
 #include "warhog/beacon_vision.hpp"
-#include "warhog/ui.hpp"
+#include "warhog/canvas.hpp"
+#include "warhog/modal.hpp"
+#include "warhog/mode_menu.hpp"
 
 namespace warhog::ui {
 

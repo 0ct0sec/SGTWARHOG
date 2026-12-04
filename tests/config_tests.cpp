@@ -1,4 +1,4 @@
-#include "warhog/config.hpp"
+#include "warhog/device/config_store.hpp"
 #include <cassert>
 #include <cerrno>
 #include <filesystem>

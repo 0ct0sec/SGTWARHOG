@@ -1,8 +1,10 @@
 #include "runtime.hpp"
 #include "navigation.hpp"
 #include "warhog/journal_store.hpp"
+#include "warhog/survey_engine.hpp"
 #include "sync/network.hpp"
 #include "warhog/device/boot_image.hpp"
+#include "warhog/device/config_store.hpp"
 #include "warhog/device/vision_handoff.hpp"
 #include "warhog_board.h"
 #include "esp_log.h"
@@ -12,6 +14,7 @@
 #include <algorithm>
 #include <cstring>
 #include <inttypes.h>
+#include <utility>
 
 namespace warhog::recon {
 namespace {
@@ -71,6 +74,23 @@ bool rememberSpectrumPause() {
 }
 } // namespace
 
+void Runtime::savePendingConfig(Config &config, bool &homeSeen) {
+    activity(ui::Activity::Saving);
+    auto candidate = settings.draft();
+    if (!candidate)
+        return;
+    std::string error;
+    const bool saved = warhog_board_sd_ready() && saveConfig(*candidate, ConfigPath, error);
+    if (saved) {
+        config = std::move(*candidate);
+        homeSeen = false;
+        publishConfig(config);
+        Lock lock(modelMutex);
+        model.configError[0] = '\0';
+    }
+    settings.finishSave({saved, std::move(error)});
+}
+
 // The other image takes over the IMU. Hand it the gyro offset this session measured.
 void Runtime::restartIntoOtherImage() {
     float bias[3];
@@ -111,6 +131,10 @@ void Runtime::scanVisionTarget() {
     vision->end(focus, end, received ? &observation : nullptr);
 }
 void Runtime::surveyTask() {
+    {
+        Lock lock(modelMutex);
+        surveyTaskHandle = xTaskGetCurrentTaskHandle();
+    }
     Config config = settings.saved();
     // Construct after PSRAM is initialized. Exact lifetime identities, no
     // eviction/reward farming; bounded 131072 entries (~3 MiB in PSRAM).
@@ -210,15 +234,16 @@ void Runtime::surveyTask() {
         // The previous dwell may have advanced progression or failed a
         // journal write. Revalidate queued actions against that current state.
         updateModel(engine, store);
-        ui::Action action = ui::Action::None;
-        xQueueReceive(commands, &action, 0);
+        SurveyCommand command;
+        xQueueReceive(commands, &command, 0);
+        auto action = command.action;
         const auto now = nowMs();
         const bool hiddenSync = config.wifi() && config.wifi()->hidden;
         if (config.autoSync && (homeSeen || hiddenSync) &&
             (lastSync == 0 || now - lastSync >= 300000) && action == ui::Action::None) {
             // Serialize with opening the editor; a stale UI snapshot may not
             // start editing while the owner reserves an automatic sync.
-            if (settings.reserveAutoSync())
+            if (reserveCommand(ui::Action::Sync))
                 action = ui::Action::Sync;
         }
         if (action != ui::Action::None && action != ui::Action::SaveConfig) {
@@ -237,11 +262,10 @@ void Runtime::surveyTask() {
         }
         switch (action) {
         case ui::Action::OpenRawVision: {
-            ScanObservation requested;
+            const auto &requested = command.target;
             bool matches;
             {
                 Lock l(modelMutex);
-                requested = rawRequest;
                 const auto *selected = vision->tracker.selected();
                 matches = selected && selected->bssid == requested.bssid &&
                           selected->channel == requested.channel;

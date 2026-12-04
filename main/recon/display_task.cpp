@@ -2,6 +2,7 @@
 #include "navigation.hpp"
 #include "recon/care_session.hpp"
 #include "sync/network.hpp"
+#include "warhog/battery_page.hpp"
 #include "warhog/device/screen_input.hpp"
 #include "warhog/settings.hpp"
 #include "warhog/ui.hpp"
@@ -23,14 +24,54 @@ bool launchStatus(const char *s) {
 }
 } // namespace
 
+void Runtime::openEditor(ui::SettingsEditor &editor, ui::Action action) {
+    {
+        Lock lock(modelMutex);
+        if (!ui::actionAvailable(action, model))
+            return;
+        editorOpen = true;
+    }
+    editor.start(settings.saved(), action == ui::Action::AddWifi
+                                       ? ui::SettingsEditor::Entry::AddWifi
+                                       : ui::SettingsEditor::Entry::Home);
+}
+
+void Runtime::handleEditorTouch(ui::SettingsEditor &editor, int x, int y) {
+    const auto result = editor.touch(x, y);
+    bool ownerReady;
+    {
+        Lock lock(modelMutex);
+        editorOpen = editor.active();
+        ownerReady = model.ownerReady;
+    }
+    if (result != ui::SettingsEditor::Result::Save)
+        return;
+    if (!ownerReady) {
+        editor.saveFinished(false, "STORAGE UNAVAILABLE / RETRY");
+        return;
+    }
+    if (settings.stageDraft(editor.draft())) {
+        if (enqueueCommand(ui::Action::SaveConfig)) {
+            editor.saving();
+            return;
+        }
+        settings.cancelDraft();
+    }
+    editor.saveFinished(false, "BUSY / TRY SAVE AGAIN");
+}
+
 void Runtime::displayTask() {
     auto *pixels = static_cast<uint16_t *>(
         heap_caps_malloc(ui::Width * ui::Height * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (!pixels) {
         ESP_LOGE(Tag, "No framebuffer PSRAM");
-        uiTaskHandle = nullptr; // The health report must not query a deleted task.
         vTaskDelete(nullptr);
         return;
+    }
+    // From here the display task runs for the rest of the boot.
+    {
+        Lock lock(modelMutex);
+        uiTaskHandle = xTaskGetCurrentTaskHandle();
     }
     ui::Canvas canvas(pixels);
     // The companion's state lives in the view. Keep it off this task's stack.
@@ -74,7 +115,7 @@ void Runtime::displayTask() {
     const char *handoffLine = nullptr;
     {
         ui::BootScreen boot(ui::BootMode::Wardrive);
-        const auto prefs = settings.displayPreferences();
+        const auto prefs = settings.readForDisplay().preferences;
         canvas.setDaylight(prefs.daylight);
         while (true) {
             // Journal replay can outlast several sample intervals on a well-used card.
@@ -119,8 +160,14 @@ void Runtime::displayTask() {
         const bool valid = !handoffLine && warhog_board_touch_read(&touch) == ESP_OK;
         const bool tapped =
             input.sample(now, valid, touch.pressed, touch.x, touch.y, controlsVisible);
-        auto [daylight, reducedMotion, brightness, timeoutSeconds] =
-            settings.displayPreferences(&editor);
+        auto [prefs, saveResult] = settings.readForDisplay();
+        auto [daylight, reducedMotion, brightness, timeoutSeconds] = prefs;
+        if (saveResult) {
+            const char *message = saveResult->saved           ? "SETTINGS SAVED"
+                                  : saveResult->error.empty() ? "SD REQUIRED / NOT SAVED"
+                                                              : saveResult->error.c_str();
+            editor.saveFinished(saveResult->saved, message);
+        }
         const bool sleeping = !handoffLine && input.idle(now, timeoutSeconds);
         if (!controlsVisible || sleeping || editor.active() || signalView.active() ||
             batteryPage.active())
@@ -158,7 +205,7 @@ void Runtime::displayTask() {
             snapshot = model;
         }
         snapshot.battery = battery.status;
-        snapshot.recordingVoltage = battery.details.log == ui::BatteryLogState::Recording;
+        snapshot.recordingVoltage = battery.details.log == BatteryLogState::Recording;
         snapshot.usingPackEstimate = battery.details.usingProfile;
         const auto refreshCare = [&] {
             snapshot.care = care.state();
@@ -177,6 +224,7 @@ void Runtime::displayTask() {
                 signal::Bssid selected{};
                 if (signalView.touch(input.x(), input.y(), selected)) {
                     bool accepted = false, handOff = false;
+                    ScanObservation requested;
                     {
                         Lock l(modelMutex);
                         for (unsigned i = 0; i < targetList.count; ++i) {
@@ -195,11 +243,11 @@ void Runtime::displayTask() {
                         handOff = picked && picked->channel != 14 &&
                                   ui::actionAvailable(ui::Action::OpenRawVision, snapshot);
                         if (handOff)
-                            rawRequest = *picked;
+                            requested = *picked;
                     }
                     if (!handOff)
                         signalView.selectionResult(accepted);
-                    else if (enqueueCommand(ui::Action::OpenRawVision))
+                    else if (enqueueCommand(ui::Action::OpenRawVision, requested))
                         openingVision = true;
                     else
                         status("VISION BUSY / TRY AGAIN");
@@ -207,11 +255,7 @@ void Runtime::displayTask() {
                 const auto channel = signalView.takeRawChannel();
                 if (channel && signalSnapshot.hasTarget &&
                     channel == signalSnapshot.target.channel) {
-                    {
-                        Lock l(modelMutex);
-                        rawRequest = signalSnapshot.target;
-                    }
-                    if (!enqueueCommand(ui::Action::OpenRawVision))
+                    if (!enqueueCommand(ui::Action::OpenRawVision, signalSnapshot.target))
                         status("VISION BUSY / TRY AGAIN");
                 }
                 // SPECTRUM on the list's mode sheet, asked about first while the survey runs.
@@ -231,7 +275,7 @@ void Runtime::displayTask() {
                 // A question or the mode sheet takes every tap, the rail above it included.
                 batteryPage.open();
             } else if (editor.active()) {
-                settings.handleEditorTouch(editor, input.x(), input.y());
+                handleEditorTouch(editor, input.x(), input.y());
             } else {
                 auto action = view.touch(input.x(), input.y(), snapshot);
                 if (const auto choice = ui::asCareAction(action)) {
@@ -242,7 +286,7 @@ void Runtime::displayTask() {
                 } else if (action == ui::Action::OpenVision) {
                     signalView.open();
                 } else if (action == ui::Action::Configure || action == ui::Action::AddWifi) {
-                    settings.openEditor(editor, action);
+                    openEditor(editor, action);
                 } else if (action != ui::Action::None && !enqueueCommand(action))
                     status("BUSY / TRY AGAIN");
             }

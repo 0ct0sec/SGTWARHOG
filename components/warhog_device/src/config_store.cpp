@@ -1,4 +1,5 @@
-#include "warhog/config.hpp"
+#include "warhog/device/config_store.hpp"
+#include "warhog/text.hpp"
 #include "warhog/device/json_fields.hpp"
 #include <cerrno>
 #include <cstdio>
@@ -16,96 +17,12 @@ bool fail(std::string &error, const char *message) {
     return false;
 }
 
-bool textValid(const std::string &text, size_t maximum) {
-    if (text.size() > maximum)
-        return false;
-    // Keep credentials byte-exact while excluding control characters and
-    // malformed UTF-8, which cannot be shared reliably with a phone QR reader.
-    for (size_t i = 0; i < text.size();) {
-        const auto c = static_cast<unsigned char>(text[i++]);
-        if (c < 0x20 || c == 0x7f)
-            return false;
-        if (c < 0x80)
-            continue;
-        unsigned remaining = 0;
-        uint32_t code = 0, minimum = 0;
-        if (c >= 0xc2 && c <= 0xdf) {
-            remaining = 1;
-            code = c & 0x1f;
-            minimum = 0x80;
-        } else if (c >= 0xe0 && c <= 0xef) {
-            remaining = 2;
-            code = c & 0x0f;
-            minimum = 0x800;
-        } else if (c >= 0xf0 && c <= 0xf4) {
-            remaining = 3;
-            code = c & 0x07;
-            minimum = 0x10000;
-        } else {
-            return false;
-        }
-        if (remaining > text.size() - i)
-            return false;
-        while (remaining--) {
-            const auto next = static_cast<unsigned char>(text[i++]);
-            if ((next & 0xc0) != 0x80)
-                return false;
-            code = (code << 6) | (next & 0x3f);
-        }
-        if (code < minimum || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff))
-            return false;
-    }
-    return true;
-}
-
-bool passwordValid(const std::string &password) {
-    if (!password.empty() && (password.size() < 8 || password.size() > 63))
-        return false;
-    for (const unsigned char c : password)
-        if (c < 0x20 || c > 0x7e)
-            return false;
-    return true;
-}
-
-bool boundedJson(const std::string &text) {
-    bool inString = false;
-    unsigned depth = 0;
-    for (size_t i = 0; i < text.size(); ++i) {
-        const char c = text[i];
-        if (!c)
-            return false;
-        if (inString) {
-            if (c == '\\' && i + 1 < text.size()) {
-                // cJSON uses C strings and would silently truncate this escape.
-                // An escaped backslash followed by literal u0000 is legitimate.
-                if (text.compare(i, 6, "\\u0000") == 0)
-                    return false;
-                ++i;
-            } else if (c == '"') {
-                inString = false;
-            } else if (static_cast<unsigned char>(c) < 0x20) {
-                return false;
-            }
-        } else if (c == '"') {
-            inString = true;
-        } else if (c == '{' || c == '[') {
-            if (++depth > 8)
-                return false;
-        } else if (c == '}' || c == ']') {
-            if (!depth)
-                return false;
-            --depth;
-        }
-    }
-    return !inString && depth == 0;
-}
-
 bool unambiguous(const cJSON *node) {
     if (cJSON_IsString(node) &&
-        (!node->valuestring || !textValid(node->valuestring, MaxConfigBytes)))
+        (!node->valuestring || !validUtf8Text(node->valuestring, MaxConfigBytes)))
         return false;
     for (auto *item = node->child; item; item = item->next) {
-        if (cJSON_IsObject(node) && (!item->string || !textValid(item->string, MaxConfigBytes) ||
+        if (cJSON_IsObject(node) && (!item->string || !validUtf8Text(item->string, MaxConfigBytes) ||
                                      json::uniqueField(node, item->string) != item))
             return false;
         if (!unambiguous(item))
@@ -118,7 +35,7 @@ bool jsonString(const cJSON *root, const char *key, std::string &value, size_t m
     const auto *v = cJSON_GetObjectItemCaseSensitive(root, key);
     if (!v)
         return true;
-    if (!cJSON_IsString(v) || !v->valuestring || !textValid(v->valuestring, maximum))
+    if (!cJSON_IsString(v) || !v->valuestring || !validUtf8Text(v->valuestring, maximum))
         return false;
     value = v->valuestring;
     return true;
@@ -135,18 +52,15 @@ bool jsonBool(const cJSON *root, const char *key, bool &value) {
 }
 
 bool parseConfig(const std::string &text, Config &config, std::string &error) {
-    if (text.empty() || !boundedJson(text))
+    cJSON *root = json::parseObject(text, MaxConfigBytes);
+    if (!root)
         return fail(error, "INVALID WARHOG.JSON");
-    const char *end = nullptr;
-    cJSON *root = cJSON_ParseWithLengthOpts(text.c_str(), text.size() + 1, &end, true);
     struct Document {
         cJSON *root;
         ~Document() {
             cJSON_Delete(root);
         }
     } document{root};
-    if (!root || end != text.c_str() + text.size() || !cJSON_IsObject(root))
-        return fail(error, "INVALID WARHOG.JSON");
     if (!unambiguous(root))
         return fail(error, "DUPLICATE / INVALID CONFIG FIELD");
     Config parsed;
@@ -282,40 +196,6 @@ bool regularOrMissing(const std::string &path, bool &exists) {
     return errno == ENOENT;
 }
 } // namespace
-
-bool validateConfig(const Config &config, std::string &error) {
-    error.clear();
-    if (config.wifiNetworks.size() > Config::MaxWifiNetworks)
-        return fail(error, "MAXIMUM 5 SAVED NETWORKS");
-    if ((config.wifiNetworks.empty() && config.activeWifi != 0) ||
-        (!config.wifiNetworks.empty() && !config.wifi()))
-        return fail(error, "SELECT A SAVED WI-FI");
-    for (size_t i = 0; i < config.wifiNetworks.size(); ++i) {
-        const auto &wifi = config.wifiNetworks[i];
-        if (wifi.ssid.empty() || !textValid(wifi.ssid, 32))
-            return fail(error, "SSID NEEDS 1-32 UTF-8 BYTES");
-        if (!passwordValid(wifi.password))
-            return fail(error, "PASSWORD: EMPTY OR 8-63 ASCII");
-        for (size_t j = 0; j < i; ++j)
-            if (wifi.ssid == config.wifiNetworks[j].ssid)
-                return fail(error, "WI-FI ALREADY SAVED");
-    }
-    if (!textValid(config.apiName, 128) || config.apiName.find(':') != std::string::npos)
-        return fail(error, "INVALID WIGLE API NAME");
-    if (!textValid(config.apiToken, 128))
-        return fail(error, "INVALID WIGLE API TOKEN");
-    if (config.country.size() != 2 || config.country[0] < 'A' || config.country[0] > 'Z' ||
-        config.country[1] < 'A' || config.country[1] > 'Z')
-        return fail(error, "COUNTRY NEEDS TWO CAPITALS");
-    if (config.gpsBaud != 9600 && config.gpsBaud != 19200 && config.gpsBaud != 38400 &&
-        config.gpsBaud != 57600 && config.gpsBaud != 115200)
-        return fail(error, "GPS BAUD INVALID");
-    if (config.brightness < 5 || config.brightness > 100)
-        return fail(error, "BRIGHTNESS NEEDS 5-100");
-    if (config.screenTimeoutSeconds > Config::MaxScreenTimeoutSeconds)
-        return fail(error, "SCREEN TIMEOUT NEEDS 0-3600 SECONDS");
-    return true;
-}
 
 bool loadConfig(Config &config, const char *path, std::string &error) {
     error.clear();

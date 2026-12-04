@@ -1,14 +1,13 @@
 #pragma once
-#include "warhog/journal_store.hpp"
-#include "warhog/config.hpp"
 #include <cstdint>
 #include <string>
 
 namespace warhog {
+struct Config;
+class Store;
+
 bool radioInit(const Config &);
 bool networkConnected();
-// Called by the single radio/storage owner between completed scans. It always
-// disconnects before return, allowing the automatic survey to resume.
 struct SyncResult {
     std::string message;
 };
@@ -28,6 +27,7 @@ struct NetworkObserver {
             progress(message, context);
     }
 };
+// The radio/storage owner calls this between scans. It disconnects before returning.
 SyncResult synchronize(const Config &, Store &, const NetworkClock &,
                        const NetworkObserver & = {});
 } // namespace warhog

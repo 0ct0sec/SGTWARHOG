@@ -1,7 +1,9 @@
 #pragma once
 
 #include "warhog/spectrum.hpp"
-#include "warhog/ui.hpp"
+#include "warhog/canvas.hpp"
+#include "warhog/mode_menu.hpp"
+#include "warhog_battery.h"
 #include <array>
 
 namespace warhog::ui {

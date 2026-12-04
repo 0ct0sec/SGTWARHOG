@@ -8,7 +8,7 @@ namespace warhog {
 void BatteryMonitor::start(BatteryMode mode) {
     mode_ = mode;
     if (!warhog_board_sd_ready()) {
-        details.log = ui::BatteryLogState::NoCard;
+        details.log = BatteryLogState::NoCard;
         return;
     }
     requests_ = xQueueCreate(6, sizeof(Request));
@@ -27,7 +27,7 @@ void BatteryMonitor::start(BatteryMode mode) {
     if (stopped_) vSemaphoreDelete(stopped_);
     requests_ = replies_ = nullptr;
     stopped_ = nullptr;
-    details.log = ui::BatteryLogState::Error;
+    details.log = BatteryLogState::Error;
     ESP_LOGE("battery", "Could not start SD logger");
 }
 
@@ -46,16 +46,16 @@ void BatteryMonitor::run() {
             return;
         }
         if (request.command == Command::Confirm) {
-            reply.details.save = log.confirm(request.id) ? ui::BatterySave::Saved : ui::BatterySave::Failed;
+            reply.details.save = log.confirm(request.id) ? BatterySave::Saved : BatterySave::Failed;
             reply.serial = request.serial;
         } else {
             host = request.host;
             if (request.gap) log.interrupt();
             log.sample(request.ms, request.mv, host);
         }
-        reply.details.log = !log.ready() ? ui::BatteryLogState::Error :
-                            host ? ui::BatteryLogState::Host :
-                            log.recording() ? ui::BatteryLogState::Recording : ui::BatteryLogState::Waiting;
+        reply.details.log = !log.ready() ? BatteryLogState::Error :
+                            host ? BatteryLogState::Host :
+                            log.recording() ? BatteryLogState::Recording : BatteryLogState::Waiting;
         reply.profile = log.profile();
         reply.details.profileSeconds = reply.profile.durationSeconds;
         reply.details.recordingId = log.recordingId();
@@ -87,7 +87,7 @@ bool BatteryMonitor::poll(uint64_t nowMs) {
         // Sample replies can predate a queued confirmation or a failed
         // enqueue. Only the corresponding confirmation can replace its state.
         if (reply.serial != confirmSerial_) reply.details.save = details.save;
-        if (dropped_) reply.details.log = ui::BatteryLogState::Error;
+        if (dropped_) reply.details.log = BatteryLogState::Error;
         details = reply.details;
         applyEstimate();
     }
@@ -107,7 +107,7 @@ bool BatteryMonitor::poll(uint64_t nowMs) {
         sample.host = usbHost;
         sample.gap = dropped_;
         dropped_ = xQueueSend(requests_, &sample, 0) != pdTRUE;
-        if (dropped_) details.log = ui::BatteryLogState::Error;
+        if (dropped_) details.log = BatteryLogState::Error;
     }
     if (nowMs >= nextLogMs_) {
         ESP_LOGI("battery", "terminal_mv=%u estimate_pct=%d usb_host=%d minutes_remaining=%d pack_eta=%d",
@@ -123,8 +123,8 @@ void BatteryMonitor::confirm(uint32_t candidateId) {
     request.id = candidateId;
     request.serial = ++confirmSerial_;
     if (requests_ && xQueueSend(requests_, &request, 0) == pdTRUE) {
-        details.save = ui::BatterySave::Pending;
-    } else details.save = ui::BatterySave::Failed;
+        details.save = BatterySave::Pending;
+    } else details.save = BatterySave::Failed;
 }
 
 void BatteryMonitor::beforeRestart() {

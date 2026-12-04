@@ -1,5 +1,5 @@
 #include "warhog/ui.hpp"
-#include "warhog/core.hpp"
+#include "warhog/progression.hpp"
 #include "preview_reel.hpp"
 #include <array>
 #include <cstdio>

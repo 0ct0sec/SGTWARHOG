@@ -1,5 +1,7 @@
 #include "sync/network.hpp"
 #include "sync/wigle_client.hpp"
+#include "warhog/config.hpp"
+#include "warhog/journal_store.hpp"
 #include "warhog/navigation.hpp"
 #include "esp_event.h"
 #include "esp_log.h"

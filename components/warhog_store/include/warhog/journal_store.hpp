@@ -1,21 +1,18 @@
 #pragma once
 #include "warhog/csv_export.hpp"
-#include "warhog/survey_engine.hpp"
+#include "warhog/upload_receipt.hpp"
 #include <cstdio>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace warhog {
+class SurveyEngine;
+struct JournalEvent;
+
 struct Batch {
     std::string name;
     uint64_t first = 0, last = 0;
-    size_t bytes = 0;
-    uint32_t checksum = 0;
-};
-struct Receipt {
-    char state = 'N';
-    std::string transaction;
     size_t bytes = 0;
     uint32_t checksum = 0;
 };

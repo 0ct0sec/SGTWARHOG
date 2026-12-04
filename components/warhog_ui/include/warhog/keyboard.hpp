@@ -1,5 +1,5 @@
 #pragma once
-#include "warhog/ui.hpp"
+#include "warhog/canvas.hpp"
 #include <cstddef>
 #include <string>
 

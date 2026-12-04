@@ -1,6 +1,7 @@
 #pragma once
 
 #include "warhog/device/json_fields.hpp"
+#include "warhog/upload_receipt.hpp"
 #include <cstring>
 #include <string>
 
@@ -8,27 +9,9 @@
 // contract, not an HTTP status alone. https://api.wigle.net/swagger.json
 namespace warhog::wigle {
 
+constexpr size_t MaxResponseBytes = 16 * 1024;
 inline cJSON* parse(const std::string& text) {
-    // cJSON exposes strings as C strings; reject encoded NUL instead of
-    // accepting a truncated transaction identity or configuration value.
-    if (text.empty() || text.size() > 16384 || text.find("\\u0000") != std::string::npos) return nullptr;
-    const char* end = nullptr;
-    cJSON* doc = cJSON_ParseWithLengthOpts(text.c_str(), text.size() + 1, &end, true);
-    if (!doc || end != text.c_str() + text.size() || !cJSON_IsObject(doc)) {
-        cJSON_Delete(doc);
-        return nullptr;
-    }
-    return doc;
-}
-
-inline bool validTransaction(const char* id) {
-    // The durable receipt format reserves "-" for an absent transaction.
-    if (!id || !*id || std::strcmp(id, "-") == 0 || std::strlen(id) > 90) return false;
-    for (; *id; ++id) {
-        if (!((*id >= 'a' && *id <= 'z') || (*id >= 'A' && *id <= 'Z') ||
-              (*id >= '0' && *id <= '9') || *id == '-' || *id == '_')) return false;
-    }
-    return true;
+    return json::parseObject(text, MaxResponseBytes);
 }
 
 enum class Result { Unknown, Rejected, Accepted };
@@ -56,7 +39,7 @@ inline UploadReceipt uploadReceipt(int httpStatus, bool bodyComplete,
         // cannot be safely assigned to this local file.
         if (cJSON_IsArray(ids) && cJSON_GetArraySize(ids) == 1) {
             const cJSON* id = json::uniqueField(cJSON_GetArrayItem(ids, 0), "transId");
-            if (cJSON_IsString(id) && validTransaction(id->valuestring)) {
+            if (cJSON_IsString(id) && id->valuestring && Receipt::validTransaction(id->valuestring)) {
                 receipt.result = Result::Accepted;
                 receipt.transaction = id->valuestring;
             }
@@ -69,7 +52,7 @@ inline UploadReceipt uploadReceipt(int httpStatus, bool bodyComplete,
 // Return a terminal state only for one unambiguous exact transaction match.
 // D=processed, E=rejected. Pending/unknown results keep the durable P receipt.
 inline char terminalState(const cJSON* document, const std::string& transaction) {
-    if (!validTransaction(transaction.c_str()) ||
+    if (!Receipt::validTransaction(transaction) ||
         !cJSON_IsTrue(json::uniqueField(document, "success"))) return 0;
     const cJSON* rows = json::uniqueField(document, "results");
     if (!cJSON_IsArray(rows)) return 0;
