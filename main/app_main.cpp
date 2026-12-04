@@ -504,7 +504,7 @@ void uiTask(void *) {
         snapshot.battery = battery.status;
         snapshot.care = care.state();
         snapshot.careReady = care.ready();
-        snapshot.careSaveFailed = care.saveFailed();
+        snapshot.careCheckpointFailed = care.checkpointFailed();
         snapshot.usbHost = battery.usbHost;
         snapshot.reducedMotion = reducedMotion;
         {
@@ -606,6 +606,8 @@ void uiTask(void *) {
                                         action == ui::Action::Play ? CareAction::Play : CareAction::Nap;
                     if (care.tend(choice))
                         view.careFinished(choice, snapshot.care, care.state());
+                    else
+                        view.careActionFailed();
                     snapshot.care = care.state();
                 } else if (action == ui::Action::OpenVision) {
                     signalView.open();
@@ -627,7 +629,7 @@ void uiTask(void *) {
             // Apply the new clock state at the tap timestamp. Even one frame of hunt time
             // could cross a decay boundary between admission and the next input sample.
             tickCare();
-            snapshot.careSaveFailed = care.saveFailed();
+            snapshot.careCheckpointFailed = care.checkpointFailed();
         }
         // Reflect admission and save completion in the frame submitted now,
         // rather than leaving an actionable-looking button for one extra frame.

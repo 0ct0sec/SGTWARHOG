@@ -103,7 +103,7 @@ struct Model {
     bool reducedMotion = false;
     CareState care{};
     bool careReady = false;
-    bool careSaveFailed = false;
+    bool careCheckpointFailed = false;
     GpsLink gpsLink = GpsLink::Starting;
     FixSource fixSource = FixSource::None;
     uint8_t satellites = 0;
@@ -154,7 +154,7 @@ public:
     Page page() const { return page_; }
     void setPage(Page page) {
         page_ = page; rebirthConfirmation_ = false; recordView_ = RecordView::Closed;
-        careView_ = CareView::Closed; careFeedback_[0] = '\0';
+        careView_ = CareView::Closed; careFeedback_[0] = '\0'; careActionFailed_ = false;
         question_.close();
         modes_.close();
     }
@@ -168,10 +168,11 @@ public:
     bool choosingMode() const { return modes_.active(); }
     // The operator can see the companion on this page, with no sheet covering him.
     bool showsSarge() const;
-    // An admitted hunt stays playable at its starting energy until the find saves or the player leaves.
+    // Both kinds of hunt pause the care clock until the round ends.
     bool careClockRuns() const { return showsSarge() && careView_ != CareView::Hunt; }
     // The care owner calls this after accepting and saving an action.
     void careFinished(CareAction action, const CareState& before, const CareState& after);
+    void careActionFailed() { careActionFailed_ = true; }
     // The companion shown on the survey and companion pages.
     Sarge& sarge() { return sarge_; }
     const Sarge& sarge() const { return sarge_; }
@@ -182,9 +183,14 @@ private:
     RecordView recordView_ = RecordView::Closed;
     enum class CareView : uint8_t { Closed, Home, Hunt, Tricks };
     CareView careView_ = CareView::Closed;
-    bool truffleFound_ = false;
-    uint8_t trufflePatch_ = 0, triedPatches_ = 0, lastPatch_ = 0;
+    struct {
+        HuntMode mode = HuntMode::Unavailable;
+        uint8_t hidden = 0, tried = 0, last = 0;
+        bool found = false;
+    } hunt_;
+    void renderHunt(Canvas& canvas, const Model& model) const;
     char careFeedback_[52] = "";
+    bool careActionFailed_ = false;
     uint32_t careFrameMs_ = 0, careFeedbackMs_ = 0;
     uint8_t selectedAward_ = 0;
     // The action a yes to the open question issues.

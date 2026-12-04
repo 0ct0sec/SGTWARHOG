@@ -18,7 +18,7 @@ class CareSession {
     bool tend(CareAction action);
     const CareState &state() const { return state_; }
     bool ready() const { return ready_; }
-    bool saveFailed() const { return saveFailed_; }
+    bool checkpointFailed() const { return checkpointFailed_; }
 
   private:
     bool save(const CareState &candidate);
@@ -26,6 +26,6 @@ class CareSession {
     CareState state_;
     CareState::Bytes saved_{};
     uint32_t lastMs_ = 0, remainderMs_ = 0;
-    bool ready_ = false, started_ = false, clockRunning_ = false, saveFailed_ = false;
+    bool ready_ = false, started_ = false, clockRunning_ = false, checkpointFailed_ = false;
 };
 } // namespace warhog

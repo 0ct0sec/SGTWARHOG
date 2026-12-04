@@ -8,6 +8,7 @@
 namespace warhog {
 
 enum class CareAction : uint8_t { Feed, Play, Nap };
+enum class HuntMode : uint8_t { Unavailable, Play, Practice };
 
 enum class BondTrick : uint8_t { Salute, Spin, Moonwalk };
 
@@ -31,6 +32,7 @@ struct CareState {
     uint8_t phase = 0; // Elapsed active minutes within the shared 48-minute decay cycle.
 
     void advance(unsigned minutes);
+    HuntMode huntMode() const;
     bool can(CareAction action) const;
     bool apply(CareAction action);
     std::optional<CareAction> recommendedAction(uint8_t atOrBelow = Full - 1) const;

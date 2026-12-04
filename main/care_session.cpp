@@ -26,9 +26,8 @@ void CareSession::open() {
 
 bool CareSession::save(const CareState &candidate) {
     const auto bytes = candidate.encode();
-    saveFailed_ = nvs_set_blob(handle_, Key, bytes.data(), bytes.size()) != ESP_OK ||
-                  nvs_commit(handle_) != ESP_OK;
-    if (saveFailed_) return false;
+    if (nvs_set_blob(handle_, Key, bytes.data(), bytes.size()) != ESP_OK ||
+        nvs_commit(handle_) != ESP_OK) return false;
     saved_ = bytes;
     return true;
 }
@@ -49,7 +48,8 @@ void CareSession::tick(uint32_t nowMs, bool clockRunning) {
         }
         // Checkpoint at a meter change and when the care clock pauses.
         // A stationary frame never writes flash. A power cut can only forgive elapsed time.
-        if ((needChanged || !clockRunning) && state_.encode() != saved_) save(state_);
+        if ((needChanged || !clockRunning) && state_.encode() != saved_)
+            checkpointFailed_ = !save(state_);
     }
     clockRunning_ = clockRunning;
 }
@@ -58,6 +58,7 @@ bool CareSession::tend(CareAction action) {
     if (!ready_) return false;
     auto next = state_;
     if (!next.apply(action) || !save(next)) return false;
+    checkpointFailed_ = false; // The action saved the current clock as well.
     state_ = next;
     started_ = true;
     return true;

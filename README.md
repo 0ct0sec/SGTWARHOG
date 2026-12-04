@@ -79,6 +79,7 @@ Open **WARHOG → CARE**. Sarge arrives with two bars of chow, three of spirit a
 | --- | --- |
 | **Feed** | Sarge eats a field ration and fills his chow. |
 | **Play** | Hunt for a truffle in three patches. A miss gives a directional clue. Sarge needs two energy to start. His meters pause until you leave the hunt. Saving a find fills his spirit and costs one energy. You can retry a failed save or back out for free. |
+| **Practice** | When spirit is full and Sarge has at least two energy, **Play** becomes **Practice**. Take as long as you like to follow his clues. A practice find costs no energy, earns no bond and needs no save. |
 | **Nap** | Sarge beds down and refills his energy. |
 
 His care clock starts with the first saved action. Outside a truffle hunt, chow drops one bar every eight minutes his window is visible, spirit every twelve and energy every sixteen. Close his window, let the screen sleep or power down and the clock pauses. Empty meters recover with the usual care actions.

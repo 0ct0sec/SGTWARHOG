@@ -1026,17 +1026,22 @@ static void checkFieldCare() {
         expectCaption(frame, "NAP BEFORE PLAY / PLAY NEEDS 2 ENERGY", p);
         assert(ui.touch(148,180,m) == Action::None);
         assert(ui.touch(248,180,m) == Action::Nap);
+        m.care.spirit = warhog::CareState::Full;
+        assert(ui.touch(148,180,m) == Action::None && ui.careClockRuns());
         m.care.spirit = 0;
         ui.render(canvas, m, 5750);
         expectCaption(frame, "NAP BEFORE PLAY / PLAY NEEDS 2 ENERGY", p);
         m.care.chow = 0; // A ration can meet the equally urgent need right now.
         ui.render(canvas, m, 5760);
         expectCaption(frame, "CHOW IS LOWEST / OFFER A RATION", p);
-        m.careSaveFailed = true;
+        m.careCheckpointFailed = true;
+        ui.render(canvas, m, 5765);
+        expectMessage(frame, "CARE CLOCK SAVE FAILED", p);
+        m.careCheckpointFailed = false;
+        ui.careActionFailed();
         ui.render(canvas, m, 5780);
         expectMessage(frame, "CARE SAVE FAILED / TRY AGAIN", p);
         assert(ui.touch(248,180,m) == Action::Nap); // Retry is possible.
-        m.careSaveFailed = false;
         m.care.chow = m.care.spirit = 5;
         m.care.energy = 4;
         const auto beforeNap = m.care;
@@ -1045,6 +1050,8 @@ static void checkFieldCare() {
         ui.render(canvas, m, 5820);
         expectMessage(frame, "NAP TAKEN", p);
         assert(ui.touch(248,180,m) == Action::None && ui.touch(148,180,m) == Action::None);
+        assert(!ui.careClockRuns());
+        assert(ui.touch(48,220,m) == Action::None && ui.careClockRuns());
         m.care.spirit = 2;
         Sarge reference;
         reference.seed(6174);
@@ -1060,19 +1067,28 @@ static void checkFieldCare() {
         expectText(frame, patchX(miss)-15, 186, 30, "EMPTY", p.muted, p.background);
         assert(ui.touch(patchX(miss),180,m) == Action::None);
         assert(ui.touch(patchX(hidden),180,m) == Action::Play);
-        m.careSaveFailed = true;
+        ui.careActionFailed();
         ui.render(canvas, m, 5850);
         expectMessage(frame, "FIND DID NOT SAVE / TAP THE TRUFFLE TO RETRY", p);
         assert(ui.touch(patchX(miss),180,m) == Action::None);
         assert(ui.touch(patchX(hidden),180,m) == Action::Play);
-        m.careSaveFailed = false;
         const auto beforePlay = m.care;
         assert(m.care.apply(CareAction::Play));
         ui.careFinished(CareAction::Play, beforePlay, m.care);
         ui.render(canvas, m, 5860);
         expectHeading(frame, "FIELD CARE", daylight);
         expectMessage(frame, "TRUFFLE FOUND / +1 BOND", p);
-        assert(ui.touch(148,180,m) == Action::None);
+        // Full spirit opens practice. A find gives feedback directly, including with reduced motion.
+        ui.sarge().seed(6174);
+        assert(ui.touch(148,180,m) == Action::None && !ui.careClockRuns());
+        assert(ui.touch(patchX(miss),180,m) == Action::None);
+        ui.render(canvas, m, 5870);
+        expectCaption(frame, miss < hidden ? "EMPTY / SARGE SNIFFS TO THE RIGHT" :
+                                             "EMPTY / SARGE SNIFFS TO THE LEFT", p);
+        assert(ui.touch(patchX(hidden),180,m) == Action::None && ui.careClockRuns());
+        ui.render(canvas, m, 5880);
+        expectHeading(frame, "FIELD CARE", daylight);
+        expectMessage(frame, "PRACTICE TRUFFLE FOUND", p);
         ui.touch(108, 220, m); // The footer gutter does not hit a tab beneath the care page.
         ui.touch(292, 33, m);
         assert(ui.page() == Page::Avatar && !ui.choosingMode());
@@ -1125,10 +1141,9 @@ static void checkBondTricks() {
             ui.touch(48,220,m);
             assert(ui.touch(48,180,m) == Action::Feed);
             const auto beforeFeed = m.care;
-            m.careSaveFailed = true;
+            ui.careActionFailed();
             ui.render(canvas, m, 1080);
             expectMessage(frame, "CARE SAVE FAILED / TRY AGAIN", p);
-            m.careSaveFailed = false;
             assert(m.care.apply(CareAction::Feed));
             ui.careFinished(CareAction::Feed, beforeFeed, m.care);
             ui.render(canvas, m, 1120);

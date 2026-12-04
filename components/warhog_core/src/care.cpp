@@ -27,6 +27,11 @@ void CareState::advance(unsigned minutes) {
     phase = uint8_t(end % 48);
 }
 
+HuntMode CareState::huntMode() const {
+    if (energy < 2) return HuntMode::Unavailable;
+    return spirit == Full ? HuntMode::Practice : HuntMode::Play;
+}
+
 bool CareState::can(CareAction action) const {
     CareState preview = *this;
     return preview.apply(action);
@@ -46,7 +51,8 @@ bool CareState::apply(CareAction action) {
         case CareAction::Feed:
             return fillNeed(chow, bond);
         case CareAction::Play:
-            if (energy < 2 || !fillNeed(spirit, bond)) return false;
+            if (huntMode() != HuntMode::Play) return false;
+            fillNeed(spirit, bond);
             --energy;
             return true;
         case CareAction::Nap:

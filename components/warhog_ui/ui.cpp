@@ -336,21 +336,26 @@ void careReadouts(Canvas& c, const Model& m, const Sarge& sarge, const char* hea
     careMeter(c, 116, "ENERGY", m.care.energy, m.careReady);
     button(c, CareBack, "BACK");
 }
-void carePage(Canvas& c, const Model& m, const Sarge& sarge, const char* feedback) {
+HuntMode availableHunt(const Model& m) {
+    return m.careReady ? m.care.huntMode() : HuntMode::Unavailable;
+}
+void carePage(Canvas& c, const Model& m, const Sarge& sarge, const char* feedback, bool actionFailed) {
     const auto& p = c.palette();
     careReadouts(c, m, sarge, "FIELD CARE");
     if (!m.careReady) drawMessage(c, NoticeY, "CARE RECORD UNAVAILABLE");
-    else if (m.careSaveFailed) drawMessage(c, NoticeY, "CARE SAVE FAILED / TRY AGAIN");
+    else if (actionFailed) drawMessage(c, NoticeY, "CARE SAVE FAILED / TRY AGAIN");
+    else if (m.careCheckpointFailed) drawMessage(c, NoticeY, "CARE CLOCK SAVE FAILED");
     else if (*feedback) drawMessage(c, NoticeY, feedback);
     else c.text(8, CaptionY, careCue(m.care), p.secondary);
 
     const bool feed = actionAvailable(Action::Feed, m);
-    const bool play = actionAvailable(Action::Play, m);
+    const HuntMode hunt = availableHunt(m);
     const bool nap = actionAvailable(Action::Nap, m);
-    const char* playDetail = m.care.spirit == CareState::Full ? "SPIRIT FULL" :
-                             m.care.energy < 2 ? "NEEDS 2 ENERGY" : "COSTS 1 ENERGY";
+    const char* playDetail = hunt == HuntMode::Practice ? "FREE HUNT" :
+                             hunt == HuntMode::Play ? "COSTS 1 ENERGY" : "NEEDS 2 ENERGY";
     companionButton(c, ActionLeft, "FEED", !m.careReady ? "--" : feed ? "FILL CHOW" : "BELLY FULL", feed);
-    companionButton(c, ActionCenter, "PLAY", m.careReady ? playDetail : "--", play);
+    companionButton(c, ActionCenter, hunt == HuntMode::Practice ? "PRACTICE" : "PLAY",
+                    m.careReady ? playDetail : "--", hunt != HuntMode::Unavailable);
     companionButton(c, ActionRight, "NAP", !m.careReady ? "--" : nap ? "FILL ENERGY" : "RESTED", nap);
     char next[32] = "ALL THREE LEARNED";
     if (const auto* milestone = m.care.nextBondMilestone()) {
@@ -412,23 +417,6 @@ void trufflePatch(Canvas& c, unsigned index, bool missed, bool found, bool enabl
     }
     const char* label = found ? "RETRY SAVE" : missed ? "EMPTY" : names[index];
     c.text(x - int(std::strlen(label))*3, r.y + 22, label, found ? p.onAccent : enabled ? p.text : p.muted);
-}
-void truffleHunt(Canvas& c, const Model& m, const Sarge& sarge, uint8_t hidden,
-                 uint8_t tried, uint8_t last, bool found) {
-    careReadouts(c, m, sarge, "TRUFFLE HUNT");
-    const auto& p = c.palette();
-    if (found && m.careSaveFailed) drawMessage(c, NoticeY, "FIND DID NOT SAVE / TAP THE TRUFFLE TO RETRY");
-    else if (found) drawMessage(c, NoticeY, "TRUFFLE FOUND");
-    else if (tried) c.text(8, CaptionY,
-        last < hidden ? "EMPTY / SARGE SNIFFS TO THE RIGHT" : "EMPTY / SARGE SNIFFS TO THE LEFT", p.secondary);
-    else c.text(8, CaptionY, "FIND THE TRUFFLE / PICK A PATCH", p.secondary);
-    for (unsigned i = 0; i < 3; ++i) {
-        const bool missed = (tried & (1u << i)) != 0;
-        const bool winner = found && i == hidden;
-        trufflePatch(c, i, missed, winner, winner || (!found && !missed));
-    }
-    c.text(114, 210, "FINDING IT FILLS SPIRIT", p.secondary);
-    c.text(114, 222, "AND USES 1 ENERGY.", p.text);
 }
 void journalTotal(Canvas& c, int y, const char* title, uint32_t value, bool valid) {
     const auto& colors = c.palette();
@@ -923,12 +911,31 @@ void Canvas::text(int x, int y, const char* value, uint16_t color, int scale) {
 }
 
 
+void Ui::renderHunt(Canvas& c, const Model& m) const {
+    const bool practice = hunt_.mode == HuntMode::Practice;
+    careReadouts(c, m, sarge_, practice ? "PRACTICE HUNT" : "TRUFFLE HUNT");
+    const auto& p = c.palette();
+    if (hunt_.found && careActionFailed_) drawMessage(c, NoticeY, "FIND DID NOT SAVE / TAP THE TRUFFLE TO RETRY");
+    else if (hunt_.found) drawMessage(c, NoticeY, "TRUFFLE FOUND");
+    else if (hunt_.tried) c.text(8, CaptionY,
+        hunt_.last < hunt_.hidden ? "EMPTY / SARGE SNIFFS TO THE RIGHT" : "EMPTY / SARGE SNIFFS TO THE LEFT", p.secondary);
+    else c.text(8, CaptionY, "FIND THE TRUFFLE / PICK A PATCH", p.secondary);
+    for (unsigned i = 0; i < std::size(Patches); ++i) {
+        const bool missed = (hunt_.tried & (1u << i)) != 0;
+        const bool winner = hunt_.found && i == hunt_.hidden;
+        trufflePatch(c, i, missed, winner, winner || (!hunt_.found && !missed));
+    }
+    c.text(114, 210, practice ? "SPIRIT IS FULL" : "FINDING IT FILLS SPIRIT", p.secondary);
+    c.text(114, 222, practice ? "PRACTICE USES NO ENERGY." : "AND USES 1 ENERGY.", p.text);
+}
+
 bool Ui::showsSarge() const {
     return (page_ == Page::Survey || page_ == Page::Avatar) && !rebirthConfirmation_ &&
            recordView_ == RecordView::Closed && !question_.active() && !modes_.active();
 }
 void Ui::careFinished(CareAction action, const CareState& before, const CareState& after) {
     if (careView_ == CareView::Closed) return;
+    careActionFailed_ = false;
     const char* result;
     switch (action) {
         case CareAction::Feed: result = "RATION EATEN"; break;
@@ -956,10 +963,10 @@ void Ui::render(Canvas& c, const Model& m, uint32_t now) {
         const Rect scene = sceneIn(careView_ == CareView::Tricks ? HogWindow : CareWindow, 0);
         sarge_.scheme(&c.palette() == &Daylight);
         sarge_.update(m, now, scene.w, scene.h);
-        if (careView_ == CareView::Hunt && !actionAvailable(Action::Play, m)) careView_ = CareView::Home;
+        if (careView_ == CareView::Hunt && hunt_.mode != availableHunt(m)) careView_ = CareView::Home;
         if (careView_ == CareView::Tricks) trickPage(c, m, sarge_, careFeedback_);
-        else if (careView_ == CareView::Hunt) truffleHunt(c, m, sarge_, trufflePatch_, triedPatches_, lastPatch_, truffleFound_);
-        else carePage(c, m, sarge_, careFeedback_);
+        else if (careView_ == CareView::Hunt) renderHunt(c, m);
+        else carePage(c, m, sarge_, careFeedback_, careActionFailed_);
         return;
     }
     chrome(c,m,page_,modes_);
@@ -986,6 +993,7 @@ Action Ui::touch(int x, int y, const Model& m) {
     if (careView_ != CareView::Closed) {
         if (CareBack.contains(x,y)) {
             careFeedback_[0] = '\0';
+            careActionFailed_ = false;
             if (careView_ != CareView::Home) careView_ = CareView::Home;
             else setPage(Page::Avatar);
             return Action::None;
@@ -1004,17 +1012,27 @@ Action Ui::touch(int x, int y, const Model& m) {
         }
         if (CareWindow.contains(x,y)) sarge_.poke(x - sceneIn(CareWindow, 0).x);
         if (careView_ == CareView::Hunt) {
-            if (!actionAvailable(Action::Play, m)) {
+            if (hunt_.mode != availableHunt(m)) {
                 careView_ = CareView::Home;
                 return Action::None;
             }
-            for (unsigned i = 0; i < 3; ++i) {
+            for (unsigned i = 0; i < std::size(Patches); ++i) {
                 if (!Patches[i].contains(x,y)) continue;
-                if (i == trufflePatch_) { truffleFound_ = true; return Action::Play; }
-                if (!truffleFound_ && !(triedPatches_ & (1u << i))) {
-                    triedPatches_ |= uint8_t(1u << i);
-                    lastPatch_ = uint8_t(i);
-                    sarge_.sniffToward(i < trufflePatch_);
+                if (i == hunt_.hidden) {
+                    if (hunt_.mode == HuntMode::Play) {
+                        hunt_.found = true;
+                        return Action::Play;
+                    }
+                    careView_ = CareView::Home;
+                    std::snprintf(careFeedback_, sizeof(careFeedback_), "PRACTICE TRUFFLE FOUND");
+                    careFeedbackMs_ = careFrameMs_;
+                    sarge_.care(CareAction::Play);
+                    return Action::None;
+                }
+                if (!hunt_.found && !(hunt_.tried & (1u << i))) {
+                    hunt_.tried |= uint8_t(1u << i);
+                    hunt_.last = uint8_t(i);
+                    sarge_.sniffToward(i < hunt_.hidden);
                 }
                 break;
             }
@@ -1025,17 +1043,19 @@ Action Ui::touch(int x, int y, const Model& m) {
             careFeedback_[0] = '\0';
             return Action::None;
         }
-        const Action action = ActionLeft.contains(x,y) ? Action::Feed : ActionCenter.contains(x,y) ? Action::Play :
-                              ActionRight.contains(x,y) ? Action::Nap : Action::None;
-        if (action == Action::None || !actionAvailable(action, m)) return Action::None;
-        careFeedback_[0] = '\0';
-        if (action == Action::Play) {
-            trufflePatch_ = sarge_.hideTruffle();
+        if (ActionCenter.contains(x,y)) {
+            const auto mode = availableHunt(m);
+            if (mode == HuntMode::Unavailable) return Action::None;
+            hunt_ = {mode, sarge_.hideTruffle()};
             careView_ = CareView::Hunt;
-            truffleFound_ = false;
-            triedPatches_ = 0;
+            careFeedback_[0] = '\0';
+            careActionFailed_ = false;
             return Action::None;
         }
+        const Action action = ActionLeft.contains(x,y) ? Action::Feed : ActionRight.contains(x,y) ? Action::Nap : Action::None;
+        if (action == Action::None || !actionAvailable(action, m)) return Action::None;
+        careFeedback_[0] = '\0';
+        careActionFailed_ = false;
         return action;
     }
     if (recordView_ == RecordView::List) {

@@ -58,16 +58,16 @@ void firstCareAndRetry() {
 
         nvs.failSet = true;
         assert(!session.tend(CareAction::Feed));
-        assert(session.saveFailed() && nvs.commits == 0);
+        assert(!session.checkpointFailed() && nvs.commits == 0);
         nvs.failSet = false;
         nvs.failCommit = true;
         assert(!session.tend(CareAction::Feed));
-        assert(session.saveFailed() && nvs.disk.empty() && nvs.commits == 1);
+        assert(!session.checkpointFailed() && nvs.disk.empty() && nvs.commits == 1);
         session.tick(200 * Minute, true);
         assert(session.state().encode() == fresh);
         nvs.failCommit = false;
         assert(session.tend(CareAction::Feed));
-        assert(!session.saveFailed() && session.state().chow == 5 && session.state().bond == 1);
+        assert(!session.checkpointFailed() && session.state().chow == 5 && session.state().bond == 1);
         assert(!session.tend(CareAction::Feed) && nvs.sets == 3 && nvs.commits == 2);
     }
     CareSession restored;
@@ -128,33 +128,34 @@ void rolloverAndCheckpointRetry() {
     nvs.failCommit = true;
     session.tick(beforeWrap + Minute, true);
     const auto& pig = session.state();
-    assert(pig.phase == 8 && pig.chow == 1 && pig.bond == 8 && session.saveFailed());
+    assert(pig.phase == 8 && pig.chow == 1 && pig.bond == 8 && session.checkpointFailed());
     nvs.failCommit = false;
     session.tick(beforeWrap + Minute + 40, false);
-    assert(!session.saveFailed() && nvs.commits == 2);
+    assert(!session.checkpointFailed() && nvs.commits == 2);
     const auto bytes = pig.encode();
     assert(nvs.disk == std::vector<uint8_t>(bytes.begin(), bytes.end()));
 }
 
-void untimedTruffleHunt() {
+void untimedTruffleHunt(bool practice) {
     using namespace warhog::ui;
     nvs = {};
     CareState initial;
     initial.phase = 15;
-    initial.spirit = initial.energy = 2;
+    initial.spirit = practice ? CareState::Full : 2;
+    initial.energy = 2;
     preload(initial);
     CareSession session;
     session.open();
     Ui view;
     Model model;
     model.careReady = session.ready();
-    model.reducedMotion = true;
+    model.reducedMotion = !practice;
     std::vector<uint16_t> pixels(Width * Height);
     Canvas canvas(pixels.data());
     const auto tick = [&](uint32_t time) {
         session.tick(time, view.careClockRuns());
         model.care = session.state();
-        model.careSaveFailed = session.saveFailed();
+        model.careCheckpointFailed = session.checkpointFailed();
         view.render(canvas, model, time);
     };
 
@@ -174,6 +175,19 @@ void untimedTruffleHunt() {
     assert(view.touch(148, 180, model) == Action::None); // Return with 1 ms left.
     tick(30 * Minute + 1);
     tick(60 * Minute);
+    if (practice) {
+        for (int x : {56, 160, 264}) {
+            assert(view.touch(x, 180, model) == Action::None);
+            if (view.careClockRuns()) break;
+        }
+        assert(view.careClockRuns() && view.sarge().gag() == sarge::Gag::HuntTruffle);
+        tick(60 * Minute);
+        assert(session.state().encode() == initial.encode() && nvs.sets == 0 && nvs.commits == 0);
+        tick(60 * Minute + 1); // The last millisecond on the home page resumes normal decay.
+        assert(session.state().phase == 16 && session.state().energy == 1);
+        return;
+    }
+
     int foundX = 0;
     for (int x : {56, 160, 264}) {
         if (view.touch(x, 180, model) == Action::Play) {
@@ -184,8 +198,9 @@ void untimedTruffleHunt() {
     assert(foundX && !view.careClockRuns());
     nvs.failCommit = true;
     assert(!session.tend(CareAction::Play));
+    view.careActionFailed();
     tick(90 * Minute);
-    assert(session.saveFailed() && session.state().encode() == initial.encode());
+    assert(!session.checkpointFailed() && session.state().encode() == initial.encode());
     assert(view.touch(foundX, 180, model) == Action::Play);
     nvs.failCommit = false;
     assert(session.tend(CareAction::Play));
@@ -195,6 +210,63 @@ void untimedTruffleHunt() {
     tick(90 * Minute);
     tick(90 * Minute + 1);
     assert(session.state().phase == 16 && session.state().energy == 0 && session.state().bond == 1);
+}
+void cancelFailedTruffleFind() {
+    using namespace warhog::ui;
+    for (bool failCheckpoint : {false, true}) {
+        nvs = {};
+        CareState initial;
+        initial.phase = 7;
+        initial.spirit = 2;
+        preload(initial);
+        CareSession session;
+        session.open();
+        Ui view;
+        Model model;
+        model.careReady = session.ready();
+        model.reducedMotion = true;
+        std::vector<uint16_t> pixels(Width * Height);
+        Canvas canvas(pixels.data());
+        const auto refresh = [&](uint32_t time) {
+            session.tick(time, view.careClockRuns());
+            model.care = session.state();
+            model.careCheckpointFailed = session.checkpointFailed();
+            view.render(canvas, model, time);
+        };
+        view.setPage(Page::Avatar);
+        view.touch(148, 32, model);
+        refresh(0);
+        nvs.failCommit = failCheckpoint;
+        refresh(Minute); // The chow change triggers a clock checkpoint.
+        assert(session.checkpointFailed() == failCheckpoint);
+        const auto home = pixels;
+        const auto priorState = session.state().encode();
+        const auto priorDisk = nvs.disk;
+        view.touch(148, 180, model);
+        refresh(Minute);
+        assert(!view.careClockRuns());
+        bool found = false;
+        for (int x : {56, 160, 264}) {
+            if (view.touch(x, 180, model) != Action::Play) continue;
+            nvs.failCommit = true;
+            assert(!session.tend(CareAction::Play));
+            view.careActionFailed();
+            found = true;
+            break;
+        }
+        assert(found);
+        refresh(Minute);
+        const auto commitAttempts = nvs.commits;
+        view.touch(48, 220, model);
+        refresh(Minute);
+        assert(view.careClockRuns() && session.checkpointFailed() == failCheckpoint);
+        assert(pixels == home && session.state().encode() == priorState && nvs.disk == priorDisk);
+        assert(nvs.commits == commitAttempts);
+        view.touch(48, 220, model);
+        view.touch(148, 32, model);
+        refresh(Minute);
+        assert(pixels == home);
+    }
 }
 } // namespace
 
@@ -236,9 +308,11 @@ esp_err_t nvs_commit(nvs_handle_t handle) {
 }
 
 int main() {
+    cancelFailedTruffleFind();
     unchangedWhenUnavailable();
     firstCareAndRetry();
     foregroundTimeAndCheckpoints();
     rolloverAndCheckpointRetry();
-    untimedTruffleHunt();
+    untimedTruffleHunt(false);
+    untimedTruffleHunt(true);
 }
