@@ -87,7 +87,8 @@ void chrome(Canvas& c, const Model& m, Page page, const ModeMenu& modes) {
             std::snprintf(tour, sizeof(tour), "TOUR %u%s", unsigned(m.reincarnations) + 1,
                           m.reincarnations == UINT16_MAX ? "+" : "");
         textRight(c, right, 30, tour, colors.secondary);
-    } else {
+    } else if (page != Page::Survey) {
+        // RECON pairs survey activity with SD logging beside its title.
         const char* activity = activityLabel(m);
         const int x = right - 6 * static_cast<int>(std::strlen(activity));
         // A live survey lights the indicator. Stopped and pending states keep an open outline.

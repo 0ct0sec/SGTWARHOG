@@ -99,7 +99,7 @@ extern "C" void app_main() {
     };
     if (!returnArmed) {
         bootStatus = {"check recon image", 25, ui::BootResult::Failed};
-        screen.setStatus("CHECK RECON IMAGE");
+        screen.setStatus("CHECK RECON IMAGE", ui::SpectrumReceiver::Unavailable);
     }
     drawBoot();
 
@@ -110,7 +110,7 @@ extern "C" void app_main() {
         drawBoot();
     } else if (returnArmed) {
         bootStatus = {"receiver init failed", 25, ui::BootResult::Failed};
-        screen.setStatus("RECEIVER INIT FAILED");
+        screen.setStatus("RECEIVER INIT FAILED", ui::SpectrumReceiver::Unavailable);
     }
     bool configure = receiverReady, tuned = false;
     bool controlsVisible = false, blanked = false;
@@ -173,7 +173,7 @@ extern "C" void app_main() {
                 nextRawPaintMs = 0;
             } else if (action == ui::SpectrumAction::Exit) {
                 if (returnArmed || armReturnToRecon()) restartIntoRecon();
-                screen.setStatus("WARDRIVE BOOT FAILED");
+                screen.setNotice("WARDRIVE BOOT FAILED");
             } else if (action == ui::SpectrumAction::Reconfigure && receiverReady) {
                 acquisition.resetSweep();
                 configure = !screen.sweeping();
@@ -234,7 +234,7 @@ extern "C" void app_main() {
             } else {
                 if (rawMode) raw.setError("TUNE FAILED / CHECK SPECTRUM");
                 if (booting) bootStatus = {"tune failed", 50, ui::BootResult::Failed};
-                screen.setStatus("TUNE FAILED / CHANGE SETUP");
+                screen.setStatus("TUNE FAILED / CHANGE SETUP", ui::SpectrumReceiver::TuneFailed);
             }
         } else if (tuned && (rawMode || !screen.frozen()) && now >= nextCapture) {
             traceUpdated = true;
@@ -260,7 +260,7 @@ extern "C" void app_main() {
                 ++bursts;
                 nextCapture = now + 80;
             } else {
-                screen.setStatus("MISSED CAPTURE / RETRYING");
+                screen.setStatus("MISSED CAPTURE / RETRYING", ui::SpectrumReceiver::Retrying);
                 ++misses;
                 if (booting && misses >= 3 && bootStatus.result == ui::BootResult::Working)
                     bootStatus = {"retrying capture", 75, ui::BootResult::Limited};

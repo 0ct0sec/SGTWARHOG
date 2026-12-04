@@ -13,6 +13,9 @@ constexpr int Margin = 8;
 // second. A tap between them opens the battery page.
 constexpr int RailBatteryX = 78, RailClockX = 234;
 void drawHeading(Canvas& c, const char* title, int y = 26);
+enum class ActivityMark { Running, Paused, Idle };
+// Seven pixels square, aligned beside the acquisition state in both modes.
+void drawActivityMark(Canvas& c, int x, int y, ActivityMark mark, uint16_t ink);
 // The survey rail uses one row with a gauge. The instrument fits the same
 // readings on two rows beside its frequency or setup title.
 void drawBattery(Canvas& c, const warhog_battery_status_t& battery, bool usbHost,

@@ -65,11 +65,12 @@ static void render(const fs::path& path, bool daylight) {
         if (!fft.process(iq.data(), iq.size(), 20000000u, frame)) throw std::runtime_error("Invalid fixture");
         screen.ingest(frame);
     };
-    for (int burst = 0; burst < 40; ++burst) ingest(burst);
     auto capture = [&](const char* name) {
         screen.render(canvas);
         save(path / name, canvas);
     };
+    capture("spectrum-waiting.ppm");
+    for (int burst = 0; burst < 40; ++burst) ingest(burst);
     capture("spectrum-trace.ppm");
     // The mode sheet over the trace: the survey is a restart away and Vision plots this frequency.
     screen.touch(292, 17);
@@ -81,7 +82,7 @@ static void render(const fs::path& path, bool daylight) {
     capture("spectrum-controls.ppm");
     screen.touch(40, 180); // Fixed gain enables its step buttons and restarts the capture.
     capture("spectrum-controls-fixed.ppm");
-    screen.setStatus("TUNE FAILED / CHANGE SETUP");
+    screen.setStatus("TUNE FAILED / CHANGE SETUP", ui::SpectrumReceiver::TuneFailed);
     capture("spectrum-controls-status.ppm");
     screen.touch(240, 220);
     screen.touch(100, 220);
@@ -103,6 +104,8 @@ static void render(const fs::path& path, bool daylight) {
     ingest(32);
     if (!screen.triggerArmed()) throw std::runtime_error("Expected a below-threshold burst");
     capture("spectrum-armed.ppm");
+    screen.setStatus("MISSED CAPTURE / RETRYING", ui::SpectrumReceiver::Retrying);
+    capture("spectrum-retrying.ppm");
     ingest(33, 2.8);
     if (!screen.frozen()) throw std::runtime_error("Expected a single-shot trigger");
     capture("spectrum-triggered.ppm");
@@ -123,8 +126,12 @@ static void render(const fs::path& path, bool daylight) {
             spectrum::Sweep::Dwell dwell;
             if (!fft.processSweep(iq.data(), iq.size(), dwell)) throw std::runtime_error("Invalid sweep fixture");
             screen.finishSweepDwell(&dwell, (sweep.dwellIndex() + 1) * 80);
-            if (!highBand && sweep.dwellIndex() == sweep.dwellCount() / 2)
+            if (!highBand && sweep.dwellIndex() == sweep.dwellCount() / 2) {
                 capture("spectrum-sweep-partial.ppm");
+                screen.touch(180, 220);
+                capture("spectrum-sweep-paused.ppm");
+                screen.touch(180, 220);
+            }
         }
         capture(highBand ? "spectrum-sweep-5g.ppm" : "spectrum-sweep-24g.ppm");
     }

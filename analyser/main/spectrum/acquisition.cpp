@@ -35,7 +35,7 @@ bool SpectrumAcquisition::stepSweep(ui::SpectrumUi& screen) {
     const bool captured = sweep_.tuned && c5_receiver_capture(samples_, Sweep::FftSize) &&
                           processor_.processSweep(samples_, Sweep::FftSize, dwell_);
     if (!captured)
-        screen.setStatus(sweep_.tuned ? "SWEEP CAPTURE MISSED" : "SWEEP TUNE FAILED");
+        screen.setStatus(sweep_.tuned ? "SWEEP CAPTURE MISSED" : "SWEEP TUNE FAILED", ui::SpectrumReceiver::Ready);
     const auto finishedUs = esp_timer_get_time();
     const auto elapsedMs = (finishedUs - sweep_.passStartedUs) / 1000;
     ESP_LOGD("spectrum", "Sweep dwell center=%d MHz at_ms=%lld captured=%d",

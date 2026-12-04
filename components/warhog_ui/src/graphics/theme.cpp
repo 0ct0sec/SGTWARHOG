@@ -1,6 +1,7 @@
 #include "graphics/theme.hpp"
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace warhog::ui {
@@ -14,6 +15,22 @@ void theme::drawHeading(Canvas& c, const char* title, int y) {
     c.fillRect(Margin, y, 3, 14, p.accent);
     c.fillRect(Margin + 3, y, 3, 2, p.accent);
     drawLabel(c, Margin + 10, y, title, p.text);
+}
+
+void theme::drawActivityMark(Canvas& c, int x, int y, ActivityMark mark, uint16_t ink) {
+    switch (mark) {
+        case ActivityMark::Running:
+            for (int dy = -3; dy <= 3; ++dy)
+                c.fillRect(x, y + 3 + dy, 7 - 2 * std::abs(dy), 1, ink);
+            break;
+        case ActivityMark::Paused:
+            c.fillRect(x, y, 2, 7, ink);
+            c.fillRect(x + 5, y, 2, 7, ink);
+            break;
+        case ActivityMark::Idle:
+            c.drawRect(x, y, 7, 7, ink);
+            break;
+    }
 }
 
 int16_t batteryMinutesLeft(const warhog_battery_status_t& battery, bool usbHost) {

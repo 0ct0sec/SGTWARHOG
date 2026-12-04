@@ -18,6 +18,7 @@ struct SpectrumSettings {
 };
 
 enum class SpectrumAction { None, Reconfigure, Exit, OpenRaw };
+enum class SpectrumReceiver { Ready, Retrying, TuneFailed, Unavailable };
 
 // One task owns both capture submission and rendering. Allocate the history
 // with the object, outside the task stack. Rows are successful burst captures.
@@ -36,7 +37,8 @@ public:
         battery_ = battery;
         usbHost_ = usbHost;
     }
-    void setStatus(const char* error);
+    void setStatus(const char* error, SpectrumReceiver receiver = SpectrumReceiver::Ready);
+    void setNotice(const char* message);
     void markGap() { gapPending_ = rows_ != 0; }
     void ingest(const spectrum::Frame& frame);
     void render(Canvas& canvas) const;
@@ -62,6 +64,8 @@ private:
     Capture capture_ = Capture::Live;
     int triggerDbfs_ = 0; // Off until the operator selects a negative threshold.
     bool setup_ = false, iso_ = false, hold_ = false, gapPending_ = false, sweeping_ = false;
+    SpectrumReceiver receiver_ = SpectrumReceiver::Ready;
+    bool retryMessage_ = false;
     char error_[48]{};
     // The way between modes, from the header's corner on every view.
     ModeMenu modes_{ModeMenu::Place::Header};
@@ -73,6 +77,7 @@ private:
     void modeRows(ModeLines& lines) const;
     int visionMHz() const;
     void drawPage(Canvas& canvas) const;
+    void drawAcquisitionStatus(Canvas& canvas) const;
     const spectrum::Frame& row(int age) const;
     void resetCapture();
     SpectrumAction startSweep(bool highBand);

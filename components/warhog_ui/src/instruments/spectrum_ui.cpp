@@ -15,6 +15,8 @@ constexpr int IsoX = 35, IsoWidth = 216, IsoY = 144, IsoRows = 24;
 constexpr int SweepX = 203, SweepEnd = ModeMenu::KeyX - 1, HeaderH = 36, FootY = 200;
 constexpr int SweepBottom = 139, HighBandX = 84, PauseX = 160, TraceButtonX = 240;
 constexpr int StatusY = 185, SetupStatusY = 38;
+constexpr int ActivityX = 37, ActivityEnd = 116, LegendY = 37;
+constexpr int HistoryStatusX = 207, StatusEnd = Width - theme::Margin;
 constexpr int OlderX = 176, NewerX = 247;
 // AUTO PK fills the end of the readout strip. The history steps use both rows beneath it.
 constexpr int AutoPeakX = 258, AutoPeakY = 158, AutoPeakWidth = 58, AutoPeakHeight = 18;
@@ -86,7 +88,8 @@ void liftContour(Canvas& c, int left, int top, int right, int bottom, bool ridge
             behind[behindCount++] = lerp565<IsoRows - 1>(p.muted, p.edge, age);
         }
     }
-    const int look = std::max(0, top - 6);
+    // The status bar uses the same panel ink as the lowest heat step.
+    const int look = std::max(LegendY + 11, top - 6);
     for (int y = look; y <= bottom; ++y) {
         for (int x = left; x <= right; ++x) {
             if (c.readPixel(x, y) != ink) continue;
@@ -246,8 +249,14 @@ void SpectrumUi::setGainMax(int value) {
     gainMax_ = std::clamp(value, 0, 89);
     settings_.gainIndex = std::min(settings_.gainIndex, gainMax_);
 }
-void SpectrumUi::setStatus(const char* error) {
-    std::snprintf(error_, sizeof(error_), "%s", error ? error : "");
+void SpectrumUi::setNotice(const char* message) {
+    std::snprintf(error_, sizeof(error_), "%s", message ? message : "");
+    retryMessage_ = false;
+}
+void SpectrumUi::setStatus(const char* error, SpectrumReceiver receiver) {
+    receiver_ = receiver;
+    setNotice(error);
+    retryMessage_ = receiver == SpectrumReceiver::Retrying;
     if (error_[0]) markGap();
 }
 void SpectrumUi::resetCapture() {
@@ -274,6 +283,9 @@ SpectrumAction SpectrumUi::startSweep(bool highBand) {
     resetCapture();
     sweep_.reset(highBand);
     shownSweepMs_ = 0;
+    // Each dwell tunes independently. A failed trace tune cannot stop a sweep,
+    // but a receiver which never initialized cannot make the first dwell.
+    if (receiver_ != SpectrumReceiver::Unavailable) setStatus(nullptr);
     return SpectrumAction::Reconfigure;
 }
 void SpectrumUi::finishSweepDwell(const spectrum::Sweep::Dwell* dwell, uint64_t passElapsedMs) {
@@ -485,7 +497,8 @@ void SpectrumUi::drawReadouts(Canvas& c) const {
     readoutSurface(c);
     if (!rows_) {
         const char* empty = "WAITING FOR FIRST I/Q BURST";
-        if (error_[0]) empty = "NO BURSTS CAPTURED";
+        if (receiver_ == SpectrumReceiver::Unavailable || receiver_ == SpectrumReceiver::TuneFailed)
+            empty = "NO BURSTS CAPTURED";
         else if (frozen()) empty = "RESUME TO CAPTURE A BURST";
         emptyMeasurement(c, empty);
     } else if (marker_ >= 0) {
@@ -557,7 +570,10 @@ void SpectrumUi::drawSetup(Canvas& c) const {
     const auto& p = c.palette();
     char label[32];
     if (error_[0]) theme::drawMessage(c, SetupStatusY, error_);
-    else c.text(theme::Margin, 40, "CENTRE FREQUENCY", p.secondary);
+    else {
+        c.text(theme::Margin, LegendY + 2, "RX", p.secondary);
+        drawAcquisitionStatus(c);
+    }
     // The frequency, its limits, band and step belong to one tuning control.
     theme::drawControlSurface(c, 4, 52, 312, 70, true, false);
     c.fillRect(8, 86, 304, 1, p.edge);
@@ -565,18 +581,19 @@ void SpectrumUi::drawSetup(Canvas& c) const {
     c.fillRect(247, 56, 1, 24, p.edge);
     c.fillRect(160, 91, 1, 26, p.edge);
     const auto band = bandLimits(settings_.centerMHz);
-    setupStep(c, 5, 52, 66, "-", settings_.centerMHz > band.minMHz);
-    setupStep(c, 249, 52, 66, "+", settings_.centerMHz < band.maxMHz);
+    setupStep(c, 5, 54, 66, "-", settings_.centerMHz > band.minMHz);
+    setupStep(c, 249, 54, 66, "+", settings_.centerMHz < band.maxMHz);
+    centered(c, Width / 2, 54, "CENTRE FREQUENCY", p.secondary);
     std::snprintf(label, sizeof(label), "%d MHz", settings_.centerMHz);
-    theme::drawLabel(c, (Width - theme::labelWidth(label)) / 2, 54, label, p.text);
+    theme::drawLabel(c, (Width - theme::labelWidth(label)) / 2, 63, label, p.text);
     std::snprintf(label, sizeof(label), "%d", band.minMHz);
-    c.text(80, 73, label, p.secondary);
+    c.text(80, 78, label, p.secondary);
     std::snprintf(label, sizeof(label), "%d", band.maxMHz);
-    c.text(217, 73, label, p.secondary);
+    c.text(217, 78, label, p.secondary);
     constexpr int trackLeft = 109, trackSpan = 102;
-    c.fillRect(trackLeft, 76, trackSpan + 1, 1, p.edge);
+    c.fillRect(trackLeft, 81, trackSpan + 1, 1, p.edge);
     const int position = (settings_.centerMHz - band.minMHz) * trackSpan / (band.maxMHz - band.minMHz);
-    c.fillRect(trackLeft + position - 1, 73, 3, 7, p.accent);
+    c.fillRect(trackLeft + position - 1, 78, 3, 7, p.accent);
     setupValue(c, 12, 92, "BAND", settings_.centerMHz < 3000 ? "2.4 GHz" : "5 GHz");
     std::snprintf(label, sizeof(label), "%d MHz", stepMHz_);
     setupValue(c, 168, 92, "TUNING STEP", label);
@@ -618,14 +635,19 @@ void SpectrumUi::drawSweep(Canvas& c) const {
     std::snprintf(label, sizeof(label), "%d MS/s  IF ~%d MHz  FFT %d  %s", spectrum::Sweep::RateMHz,
                   spectrum::Sweep::FilterMHz, spectrum::Sweep::FftSize, settings_.autoGain ? "AGC" : "FIXED");
     c.text(theme::Margin, 5, label, p.muted);
-    c.text(theme::Margin, 39, "dBFS", p.secondary);
-    c.fillRect(44, 37, 268, 11, p.panel);
+    c.text(theme::Margin, LegendY + 2, "dBFS", p.secondary);
+    drawAcquisitionStatus(c);
+    // The dwell and its meter describe the current pass, including while paused.
+    constexpr int passX = 122;
+    c.fillRect(ActivityEnd + 2, LegendY, StatusEnd - ActivityEnd - 2, 11, p.panel);
     std::snprintf(label, sizeof(label), "PASS %u", sweep_.passes() + 1);
-    c.text(48, 39, label, p.secondary);
+    c.text(passX, LegendY + 2, label, p.text);
+    const int dwellX = std::max(180, passX + (int(std::strlen(label)) + 1) * 6);
     std::snprintf(label, sizeof(label), "DWELL %d/%d", sweep_.dwellIndex() + 1, sweep_.dwellCount());
-    c.text(228 - int(std::strlen(label)) * 6, 39, label, p.secondary);
-    if (frozen()) theme::drawBadge(c, 308, 37, "PAUSED");
-    else theme::drawMeter(c, 233, 40, 75, 100 * sweep_.dwellIndex() / sweep_.dwellCount(), true);
+    c.text(dwellX, LegendY + 2, label, p.secondary);
+    const int meterX = dwellX + 13 * 6 + 4; // Space for DWELL 124/124.
+    theme::drawMeter(c, meterX, LegendY + 3, StatusEnd - 4 - meterX,
+                     100 * sweep_.dwellIndex() / sweep_.dwellCount(), true);
 
     constexpr uint8_t missing = SweepBottom + 1;
     std::array<uint8_t, spectrum::Columns> ridge;
@@ -666,7 +688,8 @@ void SpectrumUi::drawSweep(Canvas& c) const {
     } else {
         const char* empty = "NO MEASURABLE PEAK";
         if (!measured) {
-            if (!attempted && !frozen() && !error_[0]) empty = "WAITING FOR FIRST DWELL";
+            if (!attempted && !frozen() && receiver_ != SpectrumReceiver::Unavailable)
+                empty = "WAITING FOR FIRST DWELL";
             else empty = "NO DWELLS CAPTURED";
         }
         emptyMeasurement(c, empty);
@@ -724,6 +747,35 @@ void SpectrumUi::render(Canvas& c) const {
     modes_.render(c, Mode::Spectrum, lines.rows);
 }
 
+void SpectrumUi::drawAcquisitionStatus(Canvas& c) const {
+    const auto& p = c.palette();
+    const bool showTrigger = !sweeping_ && triggerDbfs_;
+    const int right = showTrigger ? HistoryStatusX - 2 : ActivityEnd;
+    c.fillRect(ActivityX, LegendY, right - ActivityX, 11, p.panel);
+    const char* state;
+    auto mark = theme::ActivityMark::Idle;
+    const bool paused = frozen();
+    if (paused) {
+        state = sweeping_ ? "PAUSED" : (capture_ == Capture::Triggered ? "TRIGGERED" : "FROZEN");
+        mark = theme::ActivityMark::Paused;
+        c.fillRect(ActivityX, LegendY, ActivityEnd - ActivityX, 11, p.accent);
+    } else if (receiver_ == SpectrumReceiver::Unavailable || receiver_ == SpectrumReceiver::TuneFailed)
+        state = "RX STOPPED";
+    else if (receiver_ == SpectrumReceiver::Retrying) state = "RETRYING";
+    else if (!sweeping_ && !rows_) state = "WAITING";
+    else {
+        state = sweeping_ ? "SWEEPING" : "LIVE BURSTS";
+        mark = theme::ActivityMark::Running;
+    }
+    theme::drawActivityMark(c, ActivityX + 2, LegendY + 2, mark, paused ? p.onAccent : p.secondary);
+    c.text(ActivityX + 12, LegendY + 2, state, paused ? p.onAccent : p.text);
+    if (showTrigger) {
+        char threshold[20];
+        std::snprintf(threshold, sizeof(threshold), "%s %d dBFS", triggerArmed() ? "ARMED" : "TRIG", triggerDbfs_);
+        c.text(ActivityEnd + 4, LegendY + 2, threshold, triggerArmed() ? p.text : p.secondary);
+    }
+}
+
 void SpectrumUi::drawPage(Canvas& c) const {
     const auto& p = c.palette();
     c.clear();
@@ -748,24 +800,22 @@ void SpectrumUi::drawPage(Canvas& c) const {
     }
     std::snprintf(label, sizeof(label), "%dM FFT%d", settings_.rateMHz, settings_.fftSize);
     c.text(theme::Margin, 5, label, p.muted);
+    if (hold_) {
+        c.fillRect(98, 8, 4, 1, p.secondary);
+        c.fillRect(106, 8, 4, 1, p.secondary);
+        c.text(114, 5, "MAX HOLD", p.secondary);
+    }
     std::snprintf(label, sizeof(label), "%d MHz", settings_.centerMHz);
     theme::drawHeading(c, label, 18);
-    c.text(theme::Margin, 39, "dBFS", p.secondary);
-    if (capture_ == Capture::Triggered) theme::drawBadge(c, 100, 37, "TRIGGERED");
-    else if (frozen()) theme::drawBadge(c, 82, 37, "FROZEN");
-    else if (triggerArmed()) theme::drawBadge(c, 76, 37, "ARMED");
-    else if (error_[0]) c.text(44, 39, rows_ ? "LAST BURST" : "RX STATUS", p.accent);
-    else c.text(44, 39, rows_ ? "LIVE BURSTS" : "WAITING", p.secondary);
-    if (rows_ && row(historyAge_).clipped) theme::drawBadge(c, 159, 37, "CLIP");
-    if (hold_) c.text(174, 39, "MAX", p.secondary);
-    if (triggerDbfs_) {
-        std::snprintf(label, sizeof(label), "TRIG %d dBFS", triggerDbfs_);
-        c.text(222, 39, label, p.secondary);
-    } else {
-        const int capacity = iso_ ? IsoRows : Depth;
-        std::snprintf(label, sizeof(label), "%d/%d BURSTS", std::min(rows_, capacity), capacity);
-        c.text(222, 39, label, p.muted);
-    }
+    c.text(theme::Margin, LegendY + 2, "dBFS", p.secondary);
+    drawAcquisitionStatus(c);
+    c.fillRect(HistoryStatusX, LegendY, StatusEnd - HistoryStatusX, 11, p.panel);
+    const int capacity = iso_ ? IsoRows : Depth;
+    if (rows_ && !frozen() && receiver_ != SpectrumReceiver::Ready)
+        std::snprintf(label, sizeof(label), "LAST BURST");
+    else std::snprintf(label, sizeof(label), "%d/%d BURSTS", std::min(rows_, capacity), capacity);
+    c.text(HistoryStatusX + 2, LegendY + 2, label, p.secondary);
+    if (rows_ && row(historyAge_).clipped) theme::drawBadge(c, StatusEnd, LegendY, "CLIP");
     if (iso_) drawHistory(c); else drawTrace(c);
     drawReadouts(c);
     // A trigger level adds the arming control and shortens the hold label to make room.
@@ -813,7 +863,15 @@ SpectrumAction SpectrumUi::touch(int x, int y) {
             case 2:
                 capture_ = frozen() ? Capture::Live : Capture::Frozen;
                 historyAge_ = 0;
-                if (frozen()) markGap();
+                if (frozen()) {
+                    markGap();
+                    // A held receiver no longer retries. Leave independent notices
+                    // and persistent receiver faults visible.
+                    if (receiver_ == SpectrumReceiver::Retrying) {
+                        receiver_ = SpectrumReceiver::Ready;
+                        if (retryMessage_) setNotice(nullptr);
+                    }
+                }
                 break;
             case 3:
                 if (triggerDbfs_ && x >= ArmX) {

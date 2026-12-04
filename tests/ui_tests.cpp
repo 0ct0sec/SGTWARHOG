@@ -294,6 +294,69 @@ static void checkChannelReadout() {
         expectPanelLabel(frame,148,178,"--",p.muted,p);
         expectText(frame,182,167,42,"",p.secondary,p.panel);
         assert(ui.touch(232,180,m)==Action::PauseResume);
+        m.activity=Activity::Surveying;
+        m.uploadBusy=true;
+        ui.render(canvas,m,0);
+        expectPanelLabel(frame,148,178,"--",p.muted,p);
+        expectText(frame,182,167,42,"",p.secondary,p.panel);
+        m.uploadBusy=false;
+        m.channelIndex=0;
+        ui.render(canvas,m,0);
+        expectPanelLabel(frame,148,178,"--",p.muted,p);
+        expectText(frame,182,167,42,"",p.secondary,p.panel);
+        m.channelIndex=255;
+    }
+}
+
+static void checkSurveyStatus() {
+    Frame frame{}, expected{};
+    Canvas canvas(frame.data()+1), reference(expected.data()+1);
+    Ui ui;
+    for (bool daylight : {false,true}) {
+        canvas.setDaylight(daylight);
+        const auto& p = canvas.palette();
+        Model m;
+        m.reducedMotion = m.noticeVisible = true;
+        std::strcpy(m.status,"SETTINGS UPDATED");
+        const auto check = [&](Activity activity, const char* heading, const char* value,
+                               theme::ActivityMark mark, const char* log, uint16_t logInk) {
+            m.activity = activity;
+            ui.render(canvas,m,0);
+            expectText(frame,98,22,92,heading,p.secondary,p.panel);
+            expectPanelLabel(frame,88,31,value,p.text,p);
+            reference.clear(p.panel);
+            theme::drawActivityMark(reference,88,22,mark,p.accent);
+            sameRegion(frame,expected,88,22,7,7);
+            expectText(frame,204,22,54,"SD LOG",p.secondary,p.panel);
+            expectText(frame,204,35,54,log,logInk,p.panel);
+            assert(canvas.readPixel(193,33)==p.panel && canvas.readPixel(194,33)==p.background);
+            assert(canvas.readPixel(197,33)==p.background && canvas.readPixel(198,33)==p.panel);
+            if (activity != Activity::Synchronizing && !m.uploadBusy) expectMessage(frame,m.status,p);
+        };
+        using Mark = theme::ActivityMark;
+        check(Activity::Starting,"SURVEY","STARTING",Mark::Idle,"--",p.muted);
+        m.ownerReady = m.radioReady = m.scanning = true;
+        check(Activity::Surveying,"SURVEY","SCANNING",Mark::Running,"OFFLINE",p.accent);
+        m.storageReady = true;
+        check(Activity::Surveying,"SURVEY","SCANNING",Mark::Running,"RECORDING",p.text);
+        m.commandPending = true;
+        check(Activity::Surveying,"COMMAND PENDING","SCANNING",Mark::Running,"READY",p.text);
+        check(Activity::Paused,"COMMAND PENDING","PAUSED",Mark::Paused,"IDLE",p.text);
+        check(Activity::Exporting,"SURVEY HELD","EXPORTING",Mark::Paused,"IDLE",p.text);
+        check(Activity::Saving,"SURVEY HELD","SAVING",Mark::Paused,"IDLE",p.text);
+        check(Activity::Synchronizing,"SURVEY HELD","SYNCING",Mark::Paused,"IDLE",p.text);
+        m.commandPending = false;
+        m.uploadBusy = true;
+        check(Activity::Surveying,"SURVEY HELD","SYNCING",Mark::Paused,"IDLE",p.text);
+        m.uploadBusy = false;
+        check(Activity::Paused,"SURVEY","PAUSED",Mark::Paused,"IDLE",p.text);
+        check(Activity::Retrying,"SURVEY","RETRYING",Mark::Idle,"IDLE",p.text);
+        check(Activity::RadioError,"SURVEY","STOPPED",Mark::Idle,"IDLE",p.text);
+        m.scanning = false;
+        check(Activity::Surveying,"SURVEY","WAITING",Mark::Idle,"IDLE",p.text);
+        m.noticeVisible = false;
+        ui.render(canvas,m,0);
+        expectCaption(frame,"WAITING FOR SCAN",p);
     }
 }
 
@@ -335,7 +398,10 @@ static void checkModeSheet() {
             sameRegion(frame,expected,264,18,56,31);
             // What the heading row reads out ends eight columns short of the key.
             int readingX = 264-36;
-            if (tab==1) expectText(frame,readingX,30,36,"TOUR 1",p.secondary,p.background);
+            if (tab == int(Page::Survey)) {
+                expectPanelLabel(frame,88,31,"SCANNING",p.text,p);
+                readingX = 82;
+            } else if (tab==1) expectText(frame,readingX,30,36,"TOUR 1",p.secondary,p.background);
             else {
                 expectText(frame,264-48,30,48,"SCANNING",p.secondary,p.background);
                 for (int y=31; y<36; ++y) for (int x=206; x<211; ++x) assert(canvas.readPixel(x,y)==p.accent);
@@ -1438,6 +1504,7 @@ int main() {
     checkReviewReminder();
     checkBandShare();
     checkChannelReadout();
+    checkSurveyStatus();
     checkModeSheet();
     checkSpectrumQuestion();
     checkCompanionWindows();

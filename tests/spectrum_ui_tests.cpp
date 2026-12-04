@@ -14,6 +14,7 @@
 
 using namespace warhog;
 using ui::SpectrumAction;
+using ui::SpectrumReceiver;
 using ui::SpectrumUi;
 
 namespace {
@@ -49,6 +50,20 @@ void expectLabel(const Pixels& pixels, int x, int y, const char* label, uint16_t
         for (unsigned i = 0; i < std::strlen(label) * 6; ++i) {
             assert(pixels[1 + x + i + (y + j) * ui::Width] == region[i + j * ui::Width]);
         }
+    }
+}
+void expectActivity(const Pixels& pixels, const char* label, ui::theme::ActivityMark mark,
+                    const ui::Palette& p) {
+    using ui::theme::ActivityMark;
+    const bool paused = mark == ActivityMark::Paused;
+    const auto face = paused ? p.accent : p.panel;
+    const auto ink = paused ? p.onAccent : p.secondary;
+    expectLabel(pixels, 49, 39, label, paused ? p.onAccent : p.text, face);
+    // At the center row the play triangle is solid, the pause bars are separated
+    // and the waiting outline has a single pixel at either side.
+    for (int x = 0; x < 7; ++x) {
+        const bool lit = mark == ActivityMark::Running || x == 0 || x == 6 || (paused && (x == 1 || x == 5));
+        assert(pixelAt(pixels, 39 + x, 42) == (lit ? ink : face));
     }
 }
 void expectMeasurement(const Pixels& pixels, const char* source, const char* frequency,
@@ -144,7 +159,7 @@ void historyAndMarkers() {
     const auto frozen = render(screen);
     screen.ingest(signal(177, 39));
     assert(render(screen) == frozen);
-    screen.setStatus("CAPTURE FAILED");
+    screen.setStatus("CAPTURE FAILED", SpectrumReceiver::Retrying);
     expectMessage(render(screen), 185, "CAPTURE FAILED");
     screen.touch(195, 226);
     screen.ingest(signal(177, 39));
@@ -280,9 +295,9 @@ void controlsAndErrorRecovery() {
     for (int i = 0; i < 32; ++i) s.touch(280, 70);
     assert(s.settings().centerMHz == 2483 && s.touch(280, 70) == SpectrumAction::None);
     const auto upperLimit = render(s);
-    assert(pixelAt(upperLimit, 211, 74) == ui::Classic.accent);
-    expectLabel(upperLimit, 80, 73, "2400", ui::Classic.secondary, ui::Classic.panel);
-    expectLabel(upperLimit, 217, 73, "2483", ui::Classic.secondary, ui::Classic.panel);
+    assert(pixelAt(upperLimit, 211, 79) == ui::Classic.accent);
+    expectLabel(upperLimit, 80, 78, "2400", ui::Classic.secondary, ui::Classic.panel);
+    expectLabel(upperLimit, 217, 78, "2483", ui::Classic.secondary, ui::Classic.panel);
     s.touch(30, 104);
     assert(s.settings().centerMHz == 5180);
     for (int i = 0; i < 48; ++i) s.touch(33, 70);
@@ -296,9 +311,10 @@ void controlsAndErrorRecovery() {
         const auto tuned = render(s, daylight);
         assert(tuned[1 + 9 + 60 * ui::Width] == p.background);
         assert(tuned[1 + 254 + 60 * ui::Width] == p.panel);
-        assert(pixelAt(tuned, 109, 74) == p.accent);
-        expectLabel(tuned, 80, 73, "5150", p.secondary, p.panel);
-        expectLabel(tuned, 217, 73, "5895", p.secondary, p.panel);
+        assert(pixelAt(tuned, 109, 79) == p.accent);
+        expectLabel(tuned, 80, 78, "5150", p.secondary, p.panel);
+        expectLabel(tuned, 217, 78, "5895", p.secondary, p.panel);
+        expectLabel(tuned, 112, 54, "CENTRE FREQUENCY", p.secondary, p.panel);
         // The tuning controls share a face above the acquisition and gain rows.
         expectLabel(tuned, 168, 92, "TUNING STEP", p.secondary, p.panel);
         assert(pixelAt(tuned, 160, 86) == p.edge && pixelAt(tuned, 160, 87) == p.panel);
@@ -341,12 +357,15 @@ void controlsAndErrorRecovery() {
     s.setGainMax(40);
     assert(s.settings().gainIndex == 40);
     assert(s.touch(280, 183) == SpectrumAction::None);
-    s.setStatus("INIT FAILED");
+    s.setStatus("INIT FAILED", SpectrumReceiver::Unavailable);
     s.touch(280, 70);
-    expectMessage(render(s), 38, "INIT FAILED");
+    const auto setupFault = render(s);
+    expectMessage(setupFault, 38, "INIT FAILED");
+    expectLabel(setupFault, 112, 54, "CENTRE FREQUENCY", ui::Classic.secondary, ui::Classic.panel);
     s.touch(280, 220);
     const auto changed = render(s);
     expectEmpty(changed, "NO BURSTS CAPTURED", ui::Classic);
+    expectActivity(changed, "RX STOPPED", ui::theme::ActivityMark::Idle, ui::Classic);
     expectMessage(changed, 185, "INIT FAILED");
 }
 // The plot toolbar sizes each button to its label. Drawing and touch share the edges.
@@ -404,7 +423,7 @@ void plotReadoutGroups() {
             expectLabel(view, 222, 177, "30 dB/DIV", p.muted, p.background);
             expectLabel(view, 222, 187, iso ? "1 BURST/RIDGE" : "1 BURST/ROW", p.muted, p.background);
         }
-        s.setStatus("MISSED CAPTURE");
+        s.setStatus("MISSED CAPTURE", SpectrumReceiver::Retrying);
         const auto fault = render(s, daylight);
         expectLabel(fault, 113, 177, "BIN 39.1 kHz", p.secondary, p.background);
         expectLabel(fault, 222, 177, "IF AUTO", p.secondary, p.background);
@@ -414,10 +433,115 @@ void plotReadoutGroups() {
         s.touch(120, 220);
         const auto sweep = render(s, daylight);
         expectLabel(sweep, 8, 39, "dBFS", p.secondary, p.background);
-        expectLabel(sweep, 48, 39, "PASS 1", p.secondary, p.panel);
-        expectLabel(sweep, 162, 39, "DWELL 1/124", p.secondary, p.panel);
+        expectActivity(sweep, "SWEEPING", ui::theme::ActivityMark::Running, p);
+        expectLabel(sweep, 122, 39, "PASS 1", p.text, p.panel);
+        expectLabel(sweep, 180, 39, "DWELL 1/124", p.secondary, p.panel);
         for (int x = 158; x <= 161; ++x) assert(pixelAt(sweep, x, 220) == p.background);
     }
+}
+void acquisitionStatus() {
+    using ui::theme::ActivityMark;
+    for (const bool daylight : {false, true}) {
+        const auto& p = daylight ? ui::Daylight : ui::Classic;
+        SpectrumUi s;
+        expectActivity(render(s, daylight), "WAITING", ActivityMark::Idle, p);
+        s.setStatus("RECEIVER INIT FAILED", SpectrumReceiver::Unavailable);
+        s.touch(210, 15);
+        expectActivity(render(s, daylight), "RX STOPPED", ActivityMark::Idle, p);
+        s.setNotice("WARDRIVE BOOT FAILED");
+        const auto unavailable = render(s, daylight);
+        expectActivity(unavailable, "RX STOPPED", ActivityMark::Idle, p);
+        expectMessage(unavailable, 185, "WARDRIVE BOOT FAILED", p);
+        s.touch(280, 220); // Return to the trace, then simulate a successful tune.
+        s.setStatus(nullptr);
+        auto burst = signal(148, 46);
+        burst.clipped = true;
+        for (int i = 0; i < 32; ++i) s.ingest(burst);
+        s.touch(100, 220); // ISO shows at most 24 ridges.
+        s.touch(240, 220); // Max hold changes the plot legend.
+        s.touch(30, 220);  // Opening the tuning controls keeps acquisition running.
+        s.touch(150, 220);
+        expectActivity(render(s, daylight), "LIVE BURSTS", ActivityMark::Running, p);
+        s.touch(270, 220); // Return to the plot and arm.
+        s.touch(295, 220);
+        const auto armed = render(s, daylight);
+        expectActivity(armed, "LIVE BURSTS", ActivityMark::Running, p);
+        expectLabel(armed, 120, 39, "ARMED -60 dBFS", p.text, p.panel);
+        expectLabel(armed, 209, 39, "24/24 BURSTS", p.secondary, p.panel);
+        expectLabel(armed, 286, 39, "CLIP", p.onAccent, p.accent);
+        expectLabel(armed, 114, 5, "MAX HOLD", p.secondary, p.panel);
+        s.setNotice("WARDRIVE BOOT FAILED");
+        expectActivity(render(s, daylight), "LIVE BURSTS", ActivityMark::Running, p);
+        s.setStatus("MISSED CAPTURE", SpectrumReceiver::Retrying);
+        const auto missed = render(s, daylight);
+        expectActivity(missed, "RETRYING", ActivityMark::Idle, p);
+        expectLabel(missed, 209, 39, "LAST BURST", p.secondary, p.panel);
+        expectLabel(missed, 120, 39, "ARMED -60 dBFS", p.text, p.panel);
+        s.ingest(burst);
+        const auto hit = render(s, daylight);
+        expectActivity(hit, "TRIGGERED", ActivityMark::Paused, p);
+        expectLabel(hit, 120, 39, "TRIG -60 dBFS", p.secondary, p.panel);
+        s.touch(32, 220);
+        expectActivity(render(s, daylight), "TRIGGERED", ActivityMark::Paused, p);
+        s.touch(210, 15);
+        s.touch(120, 220); // Five GHz covers 124 dwells.
+        spectrum::Sweep::Dwell dwell{};
+        for (int i = 0; i < 123; ++i) s.finishSweepDwell(&dwell, i * 30);
+        const auto running = render(s, daylight);
+        expectActivity(running, "SWEEPING", ActivityMark::Running, p);
+        expectLabel(running, 180, 39, "DWELL 124/124", p.secondary, p.panel);
+        assert(pixelAt(running, 265, 41) == p.accent);
+        s.touch(200, 220);
+        const auto paused = render(s, daylight);
+        expectActivity(paused, "PAUSED", ActivityMark::Paused, p);
+        for (int y = 37; y < 48; ++y)
+            for (int x = 118; x < 312; ++x)
+                assert(pixelAt(running, x, y) == pixelAt(paused, x, y));
+        s.touch(200, 220);
+        s.finishSweepDwell(&dwell, 3720);
+        const auto next = render(s, daylight);
+        expectLabel(next, 122, 39, "PASS 2", p.text, p.panel);
+        expectLabel(next, 180, 39, "DWELL 1/124", p.secondary, p.panel);
+        expectLabel(next, 8, 177, "SHOWN PASS", p.secondary, p.panel);
+        expectLabel(next, 74, 177, "1", p.text, p.panel);
+    }
+}
+void freezeBetweenRetries() {
+    using ui::theme::ActivityMark;
+    for (const bool rearm : {false, true}) {
+        SpectrumUi s;
+        const auto& p = ui::Classic;
+        s.ingest(signal(148, 10));
+        s.ingest(signal(149, 11));
+        s.touch(30, 220);
+        s.touch(150, 220); // Set the trigger to -60 dBFS.
+        s.touch(270, 220);
+        s.setStatus("MISSED CAPTURE / RETRYING", SpectrumReceiver::Retrying);
+        s.touch(185, 220);
+        const auto held = render(s);
+        expectActivity(held, "FROZEN", ActivityMark::Paused, p);
+        s.touch(195, 192);
+        const auto old = render(s);
+        expectLabel(old, 8, 177, "1 BURST AGO", p.text, p.panel);
+        expectLabel(old, 8, 187, "AGC G10", p.secondary, p.panel);
+        s.touch(rearm ? 295 : 185, 220);
+        assert(!s.frozen() && s.triggerArmed() == rearm);
+        expectActivity(render(s), "LIVE BURSTS", ActivityMark::Running, p);
+        s.ingest(signal(150, 12));
+        assert(s.frozen() == rearm);
+        assert(pixelAt(render(s), 31, 114) == p.text); // The next burst still records the gap.
+    }
+    SpectrumUi s;
+    s.setStatus("MISSED CAPTURE / RETRYING", SpectrumReceiver::Retrying);
+    s.setNotice("WARDRIVE BOOT FAILED");
+    s.touch(185, 220);
+    expectMessage(render(s), 185, "WARDRIVE BOOT FAILED");
+    s.touch(185, 220);
+    s.setStatus("RECEIVER INIT FAILED", SpectrumReceiver::Unavailable);
+    s.touch(185, 220);
+    expectMessage(render(s), 185, "RECEIVER INIT FAILED");
+    s.touch(185, 220);
+    expectActivity(render(s), "RX STOPPED", ActivityMark::Idle, ui::Classic);
 }
 void rankedPeaks() {
     SpectrumUi s;
@@ -446,7 +570,7 @@ void rankedPeaks() {
     assert(pixelAt(full, 37 + 60 - 2, 51) == ui::Classic.secondary); // Crossbar of the T.
     for (int x : {37 + 60, 37 + 140})
         for (int dx = -3; dx <= 3; ++dx)
-            for (int row = 47; row < 50; ++row)
+            for (int row = 48; row < 50; ++row)
                 assert(pixelAt(full, x + dx, row) == ui::Classic.background);
 }
 void isoMarkerAndFrozenFault() {
@@ -457,13 +581,13 @@ void isoMarkerAndFrozenFault() {
     s.touch(105, 226); // ISO
     s.touch(40, 100);  // Pixel 5 combines columns 5 and 6. Only 6 contains the peak.
     s.touch(195, 226);
-    s.setStatus("CAPTURE FAILED");
+    s.setStatus("CAPTURE FAILED", SpectrumReceiver::Retrying);
     for (bool daylight : {false, true}) {
         const auto& p = daylight ? ui::Daylight : ui::Classic;
         const auto frame = render(s, daylight);
         expectMeasurement(frame, "MARK", "2402.469", "-9", p);
-        expectLabel(frame, 44, 39, "FROZEN", p.onAccent, p.accent);
-        expectLabel(frame, 133, 39, "CLIP", p.onAccent, p.accent);
+        expectActivity(frame, "FROZEN", ui::theme::ActivityMark::Paused, p);
+        expectLabel(frame, 286, 39, "CLIP", p.onAccent, p.accent);
         expectMessage(frame, 185, "CAPTURE FAILED", p);
     }
 }
@@ -495,7 +619,7 @@ void inspectFrozenWaterfall() {
         expectMeasurement(previous, "PEAK", "2412.781", "-8.7", p);
         expectLabel(previous, 8, 177, "1 BURST AGO", p.text, p.panel);
         expectLabel(previous, 8, 187, "AGC G38", p.secondary, p.panel);
-        expectLabel(previous, 133, 39, "CLIP", p.onAccent, p.accent);
+        expectLabel(previous, 286, 39, "CLIP", p.onAccent, p.accent);
         assert(pixelAt(previous, 294, 115) == p.text);
         s.touch(275, 192);
         assert(render(s, daylight) == newest);
@@ -509,14 +633,14 @@ void inspectFrozenWaterfall() {
     expectLabel(earlier, 8, 187, "AGC G38", p.secondary, p.panel);
     expectLabel(earlier, 87, 177, "MED -93.7 dBFS", p.secondary);
     expectLabel(earlier, 87, 187, "+85 dB VS MED", p.text);
-    expectLabel(earlier, 133, 39, "CLIP", p.onAccent, p.accent);
+    expectLabel(earlier, 286, 39, "CLIP", p.onAccent, p.accent);
     assert(earlier[1 + 31 + 115 * ui::Width] == p.text);
     assert(earlier[1 + 294 + 115 * ui::Width] == p.text);
     s.touch(120, 165); // Reading the frequency, median or gain must preserve this burst.
     s.touch(280, 178);
     s.touch(30, 192);
     assert(render(s) == earlier);
-    s.setStatus("CAPTURE FAILED");
+    s.setStatus("CAPTURE FAILED", SpectrumReceiver::Retrying);
     const auto fault = render(s);
     expectLabel(fault, 8, 177, "1 BURST AGO", p.text, p.panel);
     expectLabel(fault, 87, 177, "AGC G38", p.secondary);
@@ -590,7 +714,7 @@ void singleShot() {
     burst.hasPeak = false;
     s.ingest(burst);
     assert(s.triggerArmed());
-    s.setStatus("MISSED CAPTURE");
+    s.setStatus("MISSED CAPTURE", SpectrumReceiver::Retrying);
     assert(s.triggerArmed());
     burst.hasPeak = true;
     burst.peakDbfs = -60.01f;
@@ -601,7 +725,7 @@ void singleShot() {
     s.ingest(burst);
     assert(s.frozen() && !s.triggerArmed());
     const auto hit = render(s);
-    expectLabel(hit, 44, 39, "TRIGGERED", p.onAccent, p.accent);
+    expectActivity(hit, "TRIGGERED", ui::theme::ActivityMark::Paused, p);
     expectMeasurement(hit, "PEAK", "2415.281", "-60.0", p);
     s.ingest(signal(80, 33));
     assert(render(s) == hit);
@@ -638,7 +762,7 @@ void singleShot() {
     s.touch(30, 220);
     assert(s.touch(280, 70) == SpectrumAction::Reconfigure);
     assert(!s.triggerArmed() && !s.frozen() && s.triggerDbfs() == -60);
-    s.setStatus("TUNE FAILED / CHANGE SETUP");
+    s.setStatus("TUNE FAILED / CHANGE SETUP", SpectrumReceiver::TuneFailed);
     s.touch(270, 220);
     s.touch(295, 220);
     assert(!s.triggerArmed()); // No working acquisition on this tuning.
@@ -731,13 +855,14 @@ void sweepPeakAtPlotEdge() {
     SpectrumUi s;
     s.touch(210, 15);
     spectrum::Sweep::Dwell dwell{};
+    const auto empty = render(s);
     dwell[dwell.size() - 128] = 1.f; // -5 MHz from the first LO, at the lower band limit.
     s.finishSweepDwell(&dwell, 1000);
     // A full-scale peak keeps its chevron inside the frame, so nothing reaches the legend row.
     const auto view = render(s);
     assert(view[1 + 34 + 51 * ui::Width] == ui::Classic.text);
     for (int x = 34; x <= 43; ++x)
-        for (int y = 36; y < 50; ++y) assert(view[1 + x + y * ui::Width] == ui::Classic.background);
+        for (int y = 36; y < 50; ++y) assert(pixelAt(view, x, y) == pixelAt(empty, x, y));
     assert(s.touch(34, 51) == SpectrumAction::Reconfigure); // Outer tip of the peak chevron.
     assert(!s.sweeping() && s.settings().centerMHz == 2401);
 }
@@ -815,12 +940,13 @@ void emptyAndHeldReadouts() {
         expectEmpty(render(s, daylight), "RESUME TO CAPTURE A BURST", p);
         s.touch(185, 220);
         s.ingest(signal(160, 12));
-        s.setStatus("MISSED CAPTURE / RETRYING");
+        s.setStatus("MISSED CAPTURE / RETRYING", SpectrumReceiver::Retrying);
         const auto last = render(s, daylight);
-        expectLabel(last, 44, 39, "LAST BURST", p.accent, p.background);
+        expectActivity(last, "RETRYING", ui::theme::ActivityMark::Idle, p);
+        expectLabel(last, 209, 39, "LAST BURST", p.secondary, p.panel);
         expectMessage(last, 185, "MISSED CAPTURE / RETRYING", p);
         s.ingest(signal(161, 12));
-        expectLabel(render(s, daylight), 44, 39, "LIVE BURSTS", p.secondary, p.background);
+        expectActivity(render(s, daylight), "LIVE BURSTS", ui::theme::ActivityMark::Running, p);
 
         s.touch(210, 15);
         for (bool high : {false, true}) {
@@ -837,6 +963,7 @@ void emptyAndHeldReadouts() {
             sweep = render(s, daylight);
             expectEmpty(sweep, "NO DWELLS CAPTURED", p);
             expectMessage(sweep, 185, "MISSED DWELL", p);
+            expectActivity(sweep, "SWEEPING", ui::theme::ActivityMark::Running, p);
             spectrum::Sweep::Dwell silence{};
             s.finishSweepDwell(&silence, 80);
             sweep = render(s, daylight);
@@ -1036,6 +1163,8 @@ int main() {
     isoMarkerAndFrozenFault();
     toolbarEdges();
     plotReadoutGroups();
+    acquisitionStatus();
+    freezeBetweenRetries();
     inspectFrozenWaterfall();
     peakAtPeriodicBoundary();
     singleShot();
