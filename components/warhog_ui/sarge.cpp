@@ -768,10 +768,20 @@ void Sarge::start(Gag gag, bool calledTrick) {
     if (gag == Gag::Dig) scriptTopic_ = Topic::Dig;
     if (gag == Gag::HuntTruffle) scriptTopic_ = Topic::Truffle;
     if (gag == Gag::EatRation) scriptTopic_ = Topic::Ration;
+    const bool fieldRoutine = calledTrick || gag == Gag::EatRation || gag == Gag::TrackScent ||
+                              gag == Gag::FieldNap || gag == Gag::HuntTruffle || gag == Gag::EarScritch;
+    if (fieldRoutine) {
+        // Bring his snout and ears back into view if he was roaming at the edge.
+        home_ = 0;
+        // He breaks off ordinary chatter to answer the operator. Important news keeps its balloon.
+        if (linePriority_ < 3) {
+            if (speaking_) hush();
+            mouthRestMs_ = 0;
+        }
+    }
     if (script_) settle();
     if (asleep_ && gag != Gag::Wake && gag != Gag::WakeStartled) { wake(); standing_ = true; }
-    fieldRoutine_ = calledTrick || gag == Gag::EatRation || gag == Gag::TrackScent ||
-                    gag == Gag::FieldNap || gag == Gag::HuntTruffle || gag == Gag::EarScritch;
+    fieldRoutine_ = fieldRoutine;
     script_ = script;
     gag_ = gag;
     pc_ = 0;
@@ -1504,6 +1514,7 @@ void Sarge::speech(uint32_t stepMs) {
     if (best >= 0) {
         const Wish wish = wishes_[best];
         const bool urgent = wish.priority >= 3;
+        if (fieldRoutine_ && !urgent) return;
         const bool dream = wish.topic == Topic::Dream;
         if (dream != asleep_ && !urgent) {
             // A dream needs a sleeper, and a sleeper only dreams.

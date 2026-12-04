@@ -50,6 +50,9 @@ static void expectMessage(const Frame& actual, const char* text, const Palette& 
     canvas.text(15,151,text,p.text);
     sameRegion(actual,expected,8,149,304,12);
 }
+static void expectCareClockTag(const Frame& frame, const Palette& p) {
+    expectText(frame, 164, 29, 78, "CLOCK UNSAVED", p.onAccent, p.accent);
+}
 // Decode the RGB565 framebuffer exactly as the preview does, then linearize sRGB.
 static double luminance(uint16_t pixel) {
     const auto linear = [](int code, int maxCode) {
@@ -1037,7 +1040,8 @@ static void checkFieldCare() {
         expectCaption(frame, "CHOW IS LOWEST / OFFER A RATION", p);
         m.careCheckpointFailed = true;
         ui.render(canvas, m, 5765);
-        expectMessage(frame, "CARE CLOCK SAVE FAILED", p);
+        expectCareClockTag(frame, p);
+        expectCaption(frame, "CHOW IS LOWEST / OFFER A RATION", p);
         m.careCheckpointFailed = false;
         ui.careActionFailed();
         ui.render(canvas, m, 5780);
@@ -1085,13 +1089,21 @@ static void checkFieldCare() {
         ui.sarge().seed(6174);
         assert(ui.touch(148,180,m) == Action::None && !ui.careClockRuns());
         assert(ui.touch(patchX(miss),180,m) == Action::None);
+        m.careCheckpointFailed = true;
+        m.care.bond = UINT16_MAX; // The longest title and bond count still fit around the tag.
         ui.render(canvas, m, 5870);
+        expectHeading(frame, "PRACTICE HUNT", daylight, 153);
+        expectCareClockTag(frame, p);
+        expectText(frame, 252, 22, 60, "BOND 65535", p.secondary, p.background);
         expectCaption(frame, miss < hidden ? "EMPTY / SARGE SNIFFS TO THE RIGHT" :
                                              "EMPTY / SARGE SNIFFS TO THE LEFT", p);
+        expectText(frame, 114, 222, 198, "THE FIND STAYS IN THE FIELD.", p.text, p.background);
         assert(ui.touch(patchX(hidden),180,m) == Action::None && ui.careClockRuns());
         ui.render(canvas, m, 5880);
-        expectHeading(frame, "FIELD CARE", daylight);
+        expectHeading(frame, "FIELD CARE", daylight, 153);
+        expectCareClockTag(frame, p);
         expectMessage(frame, "PRACTICE TRUFFLE FOUND", p);
+        m.careCheckpointFailed = false;
         assert(m.care.truffles == 1);
         ui.touch(108, 220, m); // The footer gutter does not hit a tab beneath the care page.
         ui.touch(292, 33, m);
@@ -1112,6 +1124,35 @@ static void checkFieldCare() {
         ui.setPage(Page::Journal);
         assert(!ui.showsSarge());
         assert(frame.front() == 0xBEEF && frame.back() == 0xBEEF);
+    }
+}
+
+static void checkCareRecovery() {
+    for (bool daylight : {false, true}) {
+        Frame frame{};
+        Canvas canvas(frame.data()+1);
+        canvas.setDaylight(daylight);
+        // A failed save can arrive on Home, in a hunt or in the tin. The clock
+        // can also fail while Sarge is showing a trick.
+        for (auto entry : {std::pair{0, 0}, {148, 180}, {264, 220}, {160, 220}}) {
+            Ui ui;
+            Model m;
+            m.careReady = m.reducedMotion = true;
+            m.care.bond = 25;
+            m.care.truffles = 1;
+            ui.setPage(Page::Avatar);
+            ui.touch(148, 32, m);
+            ui.touch(entry.first, entry.second, m);
+            m.careReady = false;
+            m.careRecoveryPending = true;
+            ui.careActionFailed();
+            ui.render(canvas, m, 1000);
+            expectMessage(frame, "RESTART TO RECOVER CARE RECORD", canvas.palette());
+            assert(ui.careClockRuns()); // An open hunt returns to Home.
+            for (int x : {48, 148, 248}) assert(ui.touch(x, 180, m) == Action::None);
+            ui.render(canvas, m, 1040);
+            expectMessage(frame, "RESTART TO RECOVER CARE RECORD", canvas.palette());
+        }
     }
 }
 
@@ -1211,10 +1252,18 @@ static void checkTruffleTin() {
         expectSnackButton("TIN EMPTY", false);
         assert(ui.careClockRuns() && ui.touch(160,180,m) == Action::None);
 
+        m.care.spirit = warhog::CareState::Full;
+        ui.render(canvas, m, 1050);
+        expectCaption(frame, "PLAY CAN STOCK THE TIN WHEN SPIRIT DROPS", p);
+        m.care.energy = 1;
+        ui.render(canvas, m, 1060);
+        expectCaption(frame, "LET SARGE NAP BEFORE HUNTING FOR TRUFFLES", p);
+        m.care.energy = 4;
         m.care.truffles = 2;
         const auto beforeSnack = m.care;
         ui.render(canvas, m, 1080);
         expectText(frame, 288, 56, 18, "2/3", p.text, p.panel);
+        expectCaption(frame, "GIVE SARGE A TRUFFLE FROM THE TIN", p);
         expectSnackButton("USE 1 TRUFFLE", true);
         assert(ui.touch(48,220,m) == Action::None);
         ui.render(canvas, m, 1120);
@@ -1222,13 +1271,16 @@ static void checkTruffleTin() {
         ui.touch(264,220,m);
         assert(ui.touch(160,180,m) == Action::Snack);
         ui.careActionFailed();
+        m.careCheckpointFailed = true;
         ui.render(canvas, m, 1160);
-        expectHeading(frame, "TRUFFLE TIN", daylight);
+        expectHeading(frame, "TRUFFLE TIN", daylight, 153);
+        expectCareClockTag(frame, p);
         expectMessage(frame, "SNACK DID NOT SAVE / TAP GIVE SNACK TO RETRY", p);
         expectText(frame, 288, 56, 18, "2/3", p.text, p.panel);
         assert(m.care.encode() == beforeSnack.encode());
         assert(ui.touch(160,180,m) == Action::Snack);
         assert(m.care.apply(CareAction::Snack));
+        m.careCheckpointFailed = false;
         ui.careFinished(CareAction::Snack, beforeSnack, m.care);
         ui.render(canvas, m, 1200);
         expectHeading(frame, "TRUFFLE TIN", daylight);
@@ -1247,19 +1299,19 @@ static void checkTruffleTin() {
         expectSnackButton("TIN EMPTY", false);
         assert(m.care.truffles == 0 && m.care.chow == 5 && m.care.bond == 1);
 
-        m.care.truffles = 1;
-        ui.render(canvas, m, 1780);
+        m.care.truffles = warhog::CareState::TinCapacity;
+        ui.render(canvas, m, 6500); // The last snack notice has expired.
+        expectCaption(frame, "SARGE IS FULL / SAVE HIS SNACK FOR LATER", p);
         expectSnackButton("CHOW AND ENERGY FULL", false);
-        assert(ui.touch(160,180,m) == Action::None && m.care.truffles == 1);
+        assert(ui.touch(160,180,m) == Action::None && m.care.truffles == warhog::CareState::TinCapacity);
 
         ui.touch(48,220,m);
-        m.care.truffles = warhog::CareState::TinCapacity;
         m.care.bond = 24;
         m.care.spirit = 2;
         const auto beforeFullTinHunt = m.care;
         assert(m.care.apply(CareAction::Play));
         ui.careFinished(CareAction::Play, beforeFullTinHunt, m.care);
-        ui.render(canvas, m, 1820);
+        ui.render(canvas, m, 6540);
         expectMessage(frame, "FOUND / TIN FULL / OLD GUARD / MOONWALK LEARNED", p);
     }
 }
@@ -1310,11 +1362,14 @@ static void checkBondTricks() {
             expectCaption(frame, "PICK A TRICK FOR SARGE", p);
             assert(restored.careClockRuns());
             assert(restored.touch(unlock.keyX,180,m) == Action::None);
+            m.careCheckpointFailed = true;
             restored.render(canvas, m, 2040);
+            expectCareClockTag(frame, p);
             expectMessage(frame, unlock.performed, p);
             const auto still = frame;
             restored.render(canvas, m, 3000);
             assert(frame == still);
+            m.careCheckpointFailed = false;
             restored.touch(48,220,m);
             restored.render(canvas, m, 3040);
             expectHeading(frame, "FIELD CARE", daylight);
@@ -1323,6 +1378,7 @@ static void checkBondTricks() {
 }
 
 int main() {
+    checkCareRecovery();
     checkEarScratches();
     checkTruffleTin();
     checkBondTricks();

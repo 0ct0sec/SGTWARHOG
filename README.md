@@ -89,7 +89,7 @@ Open **WARHOG → CARE → TIN** to see how many truffles Sarge has saved. The t
 
 Open **WARHOG → CARE → TRICKS** to see what Sarge has learned. At **3 bond** he becomes a **Mess Mate** and salutes on request. At **10** a **Bunk Mate** will spin after his tail. At **25** the **Old Guard** knows the moonwalk. Tap any learned trick to see it again for free. With **Reduced motion**, a caption describes his response.
 
-Sarge keeps his tin, bond and tricks through reboots and reincarnation. An older care save starts with an empty tin and keeps its meters and earned tricks. Care uses device flash and works without an SD card. Survey XP still comes from discoveries.
+Sarge keeps his tin, bond and tricks through reboots and reincarnation. An older care save starts with an empty tin and keeps its meters and earned tricks. Care uses device flash and works without an SD card. If `CLOCK UNSAVED` appears, Sarge will try to save his clock again on the next active minute or when you leave his window. If Field Care says `RESTART TO RECOVER CARE RECORD`, restart the unit and check his meters and tin before repeating the action. Survey XP still comes from discoveries.
 
 ## Progress and reincarnation
 

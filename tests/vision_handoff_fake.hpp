@@ -3,12 +3,13 @@
 #include <cstdint>
 
 #define RTC_NOINIT_ATTR
-enum { ESP_OK, ESP_FAIL, ESP_ERR_NVS_NOT_FOUND };
+enum { ESP_OK, ESP_FAIL, ESP_ERR_NVS_NOT_FOUND, ESP_ERR_NVS_REMOVE_FAILED };
 enum { ESP_RST_SW, ESP_RST_BROWNOUT, ESP_RST_WDT };
 enum { ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, ESP_PARTITION_SUBTYPE_APP_OTA_0 };
 constexpr int NVS_READWRITE = 1;
 using esp_err_t = int;
 using nvs_handle_t = int;
+enum nvs_type_t { NVS_TYPE_U8 = 0x01, NVS_TYPE_BLOB = 0x42 };
 struct esp_image_header_t { uint8_t bytes[24]; };
 struct esp_image_segment_header_t { uint8_t bytes[8]; };
 struct esp_app_desc_t { char project_name[32]; uint8_t app_elf_sha256[32], unused[192]; };
@@ -24,6 +25,7 @@ uint32_t esp_random();
 esp_err_t nvs_flash_init();
 esp_err_t nvs_open(const char*, int, nvs_handle_t*);
 void nvs_close(nvs_handle_t);
+esp_err_t nvs_find_key(nvs_handle_t, const char*, nvs_type_t*);
 esp_err_t nvs_set_blob(nvs_handle_t, const char*, const void*, size_t);
 esp_err_t nvs_get_blob(nvs_handle_t, const char*, void*, size_t*);
 esp_err_t nvs_erase_key(nvs_handle_t, const char*);

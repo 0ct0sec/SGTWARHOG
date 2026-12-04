@@ -1188,11 +1188,28 @@ void checkTouch() {
 
 void checkCareReactions() {
     using warhog::CareAction;
+    // Let him wander before a scratch. By the time he leans in, his ears fit the care window.
+    for (uint32_t seed = 1; seed <= 12; ++seed) {
+        Rig roaming(seed);
+        roaming.width = 158;
+        roaming.height = 80;
+        roaming.run(9000 + seed * 4500);
+        roaming.sarge.care(CareAction::Scritch);
+        roaming.run(400);
+        assert(roaming.count(Classic.pig.body) > 1000);
+        for (int y = Rig::Margin; y < Rig::Margin + roaming.height; ++y) {
+            assert(roaming.canvas.readPixel(Rig::Margin, y) != Classic.pig.body);
+            assert(roaming.canvas.readPixel(Rig::Margin + roaming.width - 1, y) != Classic.pig.body);
+        }
+    }
     for (auto food : {CareAction::Feed, CareAction::Snack}) {
         Rig eating;
         eating.quietMoment();
+        assert(eating.sarge.say(Topic::Peckish));
         eating.sarge.care(food);
-        assert(eating.sarge.gag() == Gag::EatRation);
+        assert(eating.sarge.gag() == Gag::EatRation && !eating.sarge.speaking());
+        // A pause during the meal waits until he has given his answer.
+        eating.model.activity = Activity::Paused;
         assert(eating.hears(food == CareAction::Feed ? Topic::Ration : Topic::Snack, 4000));
     }
     {
@@ -1232,7 +1249,8 @@ void checkCareReactions() {
     assert(rig.sarge.speaking() && rig.sarge.topic() == Topic::CriticalBattery);
 
     rig.sarge.care(CareAction::Play);
-    assert(rig.sarge.gag() == Gag::HuntTruffle);
+    assert(rig.sarge.gag() == Gag::HuntTruffle && rig.sarge.topic() == Topic::CriticalBattery &&
+           rig.sarge.speaking());
     rig.sarge.care(CareAction::Nap);
     assert(rig.until(20000, [&] { return rig.sarge.asleep(); }));
     rig.run(3000);
@@ -1280,7 +1298,10 @@ void checkBondTricks() {
     rig.quietMoment();
     rig.model.gpsFresh = true;
     for (const auto& example : examples) {
+        rig.silence();
+        assert(rig.sarge.say(Topic::Idle));
         rig.sarge.trick(example.trick);
+        assert(!rig.sarge.speaking());
         rig.model.speedKph = 36;
         rig.discover();
         ++rig.model.level;

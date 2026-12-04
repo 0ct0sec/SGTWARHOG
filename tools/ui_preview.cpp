@@ -427,19 +427,32 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     {
         Model care = m;
         care.careReady = true;
-        care.care.chow = 1; care.care.spirit = 3; care.care.energy = 4;
+        care.care.chow = 1; care.care.spirit = 2; care.care.energy = 4;
         care.care.bond = 9;
         ui.setPage(Page::Avatar);
         ui.touch(148, 32, care);
         show(care);
         ppm(dir / "field-care.ppm", data.data(), Width, Height);
+        // Stage a miss on the left and a find in the center in both palettes.
+        ui.sarge().seed(6174);
         ui.touch(148, 180, care);
+        care.careCheckpointFailed = true; // Simulate the checkpoint at hunt entry failing.
         show(care);
         ppm(dir / "field-care-hunt.ppm", data.data(), Width, Height);
-        ui.touch(48, 220, care);
-        const auto beforeFeed = care.care;
-        if (ui.touch(48, 180, care) == Action::Feed && care.care.apply(warhog::CareAction::Feed))
-            ui.careFinished(warhog::CareAction::Feed, beforeFeed, care.care);
+        if (ui.touch(56, 180, care) != Action::None || ui.careClockRuns())
+            throw std::runtime_error("expected an empty patch");
+        show(care);
+        ppm(dir / "field-care-hunt-clue.ppm", data.data(), Width, Height);
+        if (ui.touch(160, 180, care) != Action::Play)
+            throw std::runtime_error("expected a truffle in the center patch");
+        ui.careActionFailed();
+        show(care);
+        ppm(dir / "field-care-hunt-retry.ppm", data.data(), Width, Height);
+        const auto beforeFind = care.care;
+        if (ui.touch(160, 180, care) != Action::Play || !care.care.apply(warhog::CareAction::Play))
+            throw std::runtime_error("could not retry the truffle find");
+        care.careCheckpointFailed = false; // The find also saves the clock.
+        ui.careFinished(warhog::CareAction::Play, beforeFind, care.care);
         show(care);
         ppm(dir / "field-care-learned.ppm", data.data(), Width, Height);
         ui.touch(160, 220, care);
@@ -447,45 +460,49 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
         show(care, 880);
         ppm(dir / "field-care-tricks.ppm", data.data(), Width, Height);
         ui.touch(48, 220, care);
-        Model practice = care;
-        practice.care.spirit = warhog::CareState::Full;
-        show(practice);
+        show(care);
         ppm(dir / "field-care-practice-ready.ppm", data.data(), Width, Height);
-        ui.touch(148, 180, practice);
+        ui.touch(148, 180, care);
         if (ui.careClockRuns()) throw std::runtime_error("practice hunt did not open");
-        show(practice);
+        show(care);
         ppm(dir / "field-care-practice.ppm", data.data(), Width, Height);
-        ui.touch(48, 220, practice);
-        Model tin = care;
-        tin.care.chow = 1;
-        tin.care.truffles = 2;
-        ui.touch(264, 220, tin);
-        show(tin);
+        ui.touch(48, 220, care);
+        ui.touch(264, 220, care);
+        show(care);
         ppm(dir / "field-care-tin.ppm", data.data(), Width, Height);
-        const auto beforeSnack = tin.care;
-        if (ui.touch(160, 180, tin) != Action::Snack || !tin.care.apply(warhog::CareAction::Snack))
+        const auto beforeSnack = care.care;
+        if (ui.touch(160, 180, care) != Action::Snack || !care.care.apply(warhog::CareAction::Snack))
             throw std::runtime_error("truffle snack was unavailable");
-        ui.careFinished(warhog::CareAction::Snack, beforeSnack, tin.care);
-        show(tin);
+        ui.careFinished(warhog::CareAction::Snack, beforeSnack, care.care);
+        show(care);
         ppm(dir / "field-care-snack.ppm", data.data(), Width, Height);
-        ui.touch(48, 220, tin);
+        ui.touch(48, 220, care);
         care.care.energy = 1;
         care.care.spirit = 0;
         show(care);
-        for (int i = 0; i < 300 && ui.sarge().speaking(); ++i) show(care, 40);
         ppm(dir / "field-care-low-energy.ppm", data.data(), Width, Height);
         const auto beforeScritch = care.care;
-        if (ui.touch(80, 100, care) != Action::Scritch || !care.care.apply(warhog::CareAction::Scritch))
+        if (ui.touch(80, 100, care) != Action::Scritch)
             throw std::runtime_error("ear scratch was unavailable");
-        ui.careFinished(warhog::CareAction::Scritch, beforeScritch, care.care);
-        show(care);
-        ppm(dir / "field-care-scritch.ppm", data.data(), Width, Height);
         ui.careActionFailed();
         show(care);
         ppm(dir / "field-care-save-failed.ppm", data.data(), Width, Height);
-        care.careReady = false;
+        if (ui.touch(80, 100, care) != Action::Scritch || !care.care.apply(warhog::CareAction::Scritch))
+            throw std::runtime_error("could not retry the ear scratch");
+        ui.careFinished(warhog::CareAction::Scritch, beforeScritch, care.care);
         show(care);
+        ppm(dir / "field-care-scritch.ppm", data.data(), Width, Height);
+        Ui unavailable;
+        unavailable.setPage(Page::Avatar);
+        care.careReady = false;
+        // Show the error with Sarge settled in his window after startup.
+        for (uint32_t at = 0; at < 5000; at += 40) unavailable.render(c, care, at);
+        unavailable.touch(148, 32, care);
+        unavailable.render(c, care, 5000);
         ppm(dir / "field-care-unavailable.ppm", data.data(), Width, Height);
+        care.careRecoveryPending = true;
+        unavailable.render(c, care, 5040);
+        ppm(dir / "field-care-recovery.ppm", data.data(), Width, Height);
     }
     // A timed notice replaces the page caption for eight seconds on the device.
     Model notified = m;

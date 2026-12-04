@@ -17,15 +17,18 @@ class CareSession {
     void tick(uint32_t nowMs, bool clockRunning);
     bool tend(CareAction action);
     const CareState &state() const { return state_; }
-    bool ready() const { return ready_; }
+    bool ready() const { return storage_ == Storage::Ready; }
+    bool recoveryPending() const { return storage_ == Storage::RecoveryPending; }
     bool checkpointFailed() const { return checkpointFailed_; }
 
   private:
+    enum class Storage : uint8_t { Unavailable, Ready, RecoveryPending };
     bool save(const CareState &candidate);
     nvs_handle_t handle_ = 0;
     CareState state_;
     CareState::Bytes saved_{};
     uint32_t lastMs_ = 0, remainderMs_ = 0;
-    bool ready_ = false, started_ = false, clockRunning_ = false, checkpointFailed_ = false;
+    Storage storage_ = Storage::Unavailable;
+    bool started_ = false, clockRunning_ = false, checkpointFailed_ = false;
 };
 } // namespace warhog

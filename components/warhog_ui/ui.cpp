@@ -323,6 +323,8 @@ const char* careCue(const CareState& care) {
 void careHeading(Canvas& c, const Model& m, const char* heading) {
     const auto& p = c.palette();
     drawHeading(c, heading);
+    // Keep the hunt clue, reaction or retry instruction readable while the clock is unsaved.
+    if (m.careReady && m.careCheckpointFailed) drawBadge(c, 244, 27, "CLOCK UNSAVED");
     char bond[24] = "BOND --";
     if (m.careReady) std::snprintf(bond, sizeof(bond), "BOND %u", unsigned(m.care.bond));
     textRight(c, 312, 22, bond, p.secondary);
@@ -340,6 +342,9 @@ void careReadouts(Canvas& c, const Model& m, const char* heading) {
 HuntMode availableHunt(const Model& m) {
     return m.careReady ? m.care.huntMode() : HuntMode::Unavailable;
 }
+void careUnavailable(Canvas& c, const Model& m) {
+    drawMessage(c, NoticeY, m.careRecoveryPending ? "RESTART TO RECOVER CARE RECORD" : "CARE RECORD UNAVAILABLE");
+}
 void carePage(Canvas& c, const Model& m, const Sarge& sarge, const char* feedback, bool actionFailed) {
     const auto& p = c.palette();
     careReadouts(c, m, "FIELD CARE");
@@ -350,9 +355,8 @@ void carePage(Canvas& c, const Model& m, const Sarge& sarge, const char* feedbac
         c.fillRect(scene.x, y, scene.w, Nameplate, p.panel);
         c.text(scene.x + 4, y + 2, "TAP TO SCRATCH HIS EAR", p.accent);
     }
-    if (!m.careReady) drawMessage(c, NoticeY, "CARE RECORD UNAVAILABLE");
+    if (!m.careReady) careUnavailable(c, m);
     else if (actionFailed) drawMessage(c, NoticeY, "CARE SAVE FAILED / TRY AGAIN");
-    else if (m.careCheckpointFailed) drawMessage(c, NoticeY, "CARE CLOCK SAVE FAILED");
     else if (*feedback) drawMessage(c, NoticeY, feedback);
     else c.text(8, CaptionY, careCue(m.care), p.secondary);
 
@@ -378,7 +382,7 @@ void trickPage(Canvas& c, const Model& m, const Sarge& sarge, const char* feedba
     const auto& p = c.palette();
     careHeading(c, m, "BOND TRICKS");
     sargeWindow(c, HogWindow, 0, sarge);
-    if (!m.careReady) drawMessage(c, NoticeY, "CARE RECORD UNAVAILABLE");
+    if (!m.careReady) careUnavailable(c, m);
     else if (*feedback) drawMessage(c, NoticeY, feedback);
     else c.text(8, CaptionY, m.care.bond >= BondMilestones[0].bond ?
                 "PICK A TRICK FOR SARGE" : "NO TRICKS LEARNED YET", p.secondary);
@@ -410,6 +414,16 @@ void drawTruffle(Canvas& c, int x, int y, uint16_t ink, uint16_t background) {
     c.fillRect(x-7,y-4,13,4,ink);
     c.fillRect(x-3,y-4,2,2,background);
 }
+const char* tinCue(const CareState& care, bool canSnack) {
+    if (care.truffles)
+        return canSnack ? "GIVE SARGE A TRUFFLE FROM THE TIN" : "SARGE IS FULL / SAVE HIS SNACK FOR LATER";
+    switch (care.huntMode()) {
+        case HuntMode::Unavailable: return "LET SARGE NAP BEFORE HUNTING FOR TRUFFLES";
+        case HuntMode::Practice: return "PLAY CAN STOCK THE TIN WHEN SPIRIT DROPS";
+        case HuntMode::Play: return "PLAY TO FIND TRUFFLES FOR THE TIN";
+    }
+    return "";
+}
 void tinPage(Canvas& c, const Model& m, const Sarge& sarge, const char* feedback, bool actionFailed) {
     const auto& p = c.palette();
     careHeading(c, m, "TRUFFLE TIN");
@@ -427,13 +441,12 @@ void tinPage(Canvas& c, const Model& m, const Sarge& sarge, const char* feedback
     careMeter(c, 97, "CHOW", m.care.chow, m.careReady);
     careMeter(c, 120, "ENERGY", m.care.energy, m.careReady);
 
-    if (!m.careReady) drawMessage(c, NoticeY, "CARE RECORD UNAVAILABLE");
-    else if (actionFailed) drawMessage(c, NoticeY, "SNACK DID NOT SAVE / TAP GIVE SNACK TO RETRY");
-    else if (m.careCheckpointFailed) drawMessage(c, NoticeY, "CARE CLOCK SAVE FAILED");
-    else if (*feedback) drawMessage(c, NoticeY, feedback);
-    else c.text(8, CaptionY, "PLAY TO FIND TRUFFLES FOR THE TIN", p.secondary);
-
     const bool canSnack = actionAvailable(Action::Snack, m);
+    if (!m.careReady) careUnavailable(c, m);
+    else if (actionFailed) drawMessage(c, NoticeY, "SNACK DID NOT SAVE / TAP GIVE SNACK TO RETRY");
+    else if (*feedback) drawMessage(c, NoticeY, feedback);
+    else c.text(8, CaptionY, tinCue(m.care, canSnack), p.secondary);
+
     const char* detail = !m.careReady ? "UNAVAILABLE" : !m.care.truffles ? "TIN EMPTY" :
                          canSnack ? "USE 1 TRUFFLE" : "CHOW AND ENERGY FULL";
     companionButton(c, GiveSnack, "GIVE SNACK", detail, canSnack);
@@ -976,8 +989,8 @@ void Ui::renderHunt(Canvas& c, const Model& m) const {
         const bool winner = hunt_.found && i == hunt_.hidden;
         trufflePatch(c, i, missed, winner, winner || (!hunt_.found && !missed));
     }
-    c.text(114, 210, practice ? "SPIRIT IS FULL" : "FINDING IT FILLS SPIRIT", p.secondary);
-    c.text(114, 222, practice ? "PRACTICE USES NO ENERGY." : "AND USES 1 ENERGY.", p.text);
+    c.text(114, 210, practice ? "PRACTICE USES NO ENERGY." : "FINDING IT FILLS SPIRIT", p.secondary);
+    c.text(114, 222, practice ? "THE FIND STAYS IN THE FIELD." : "AND USES 1 ENERGY.", p.text);
 }
 
 bool Ui::showsSarge() const {

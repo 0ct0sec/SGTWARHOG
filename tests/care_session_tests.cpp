@@ -12,9 +12,11 @@ using warhog::CareState;
 namespace {
 constexpr uint32_t Minute = 60000;
 struct {
-    std::vector<uint8_t> disk, pending;
+    std::vector<uint8_t> disk, pending, recovery;
+    nvs_type_t type = NVS_TYPE_BLOB;
     unsigned sets = 0, commits = 0;
     bool failInit = false, failOpen = false, failRead = false, failSet = false, failCommit = false;
+    bool failRemove = false;
 } nvs;
 
 void preload(const CareState& state) {
@@ -23,7 +25,7 @@ void preload(const CareState& state) {
 }
 
 void unchangedWhenUnavailable() {
-    for (unsigned fault = 0; fault < 8; ++fault) {
+    for (unsigned fault = 0; fault < 9; ++fault) {
         nvs = {};
         preload(CareState{});
         switch (fault) {
@@ -35,6 +37,7 @@ void unchangedWhenUnavailable() {
             case 5: nvs.disk.push_back(0); break;
             case 6: nvs.disk.back() = CareState::TinCapacity + 1; break;
             case 7: nvs.disk = {1, 2, 5, 6, 14, 0, 0}; break; // Invalid V1 energy.
+            case 8: nvs.type = NVS_TYPE_U8; nvs.disk = {42}; break;
         }
         const auto original = nvs.disk;
         CareSession session;
@@ -210,6 +213,57 @@ void rolloverAndCheckpointRetry() {
     assert(nvs.disk == std::vector<uint8_t>(bytes.begin(), bytes.end()));
 }
 
+void retryAfterLastMeterDrops() {
+    nvs = {};
+    CareState prior;
+    prior.phase = 7;
+    prior.chow = 1;
+    prior.spirit = prior.energy = 0;
+    preload(prior);
+    CareSession session;
+    session.open();
+    session.tick(0, true);
+    nvs.failCommit = true;
+    session.tick(Minute, true);
+    assert(session.state().chow == 0 && session.checkpointFailed() && nvs.commits == 1);
+    session.tick(2 * Minute, true);
+    session.tick(3 * Minute - 1, true);
+    assert(session.checkpointFailed() && nvs.commits == 2);
+    nvs.failCommit = false;
+    session.tick(3 * Minute, true);
+    const auto bytes = session.state().encode();
+    assert(!session.checkpointFailed() && nvs.commits == 3);
+    assert(nvs.disk == std::vector<uint8_t>(bytes.begin(), bytes.end()));
+    session.tick(4 * Minute, true);
+    assert(nvs.commits == 3);
+}
+
+void recoverPartialBlobReplacement() {
+    nvs = {};
+    CareState initial;
+    initial.truffles = 2;
+    initial.bond = 24;
+    preload(initial);
+    auto expected = initial;
+    assert(expected.apply(CareAction::Snack));
+    {
+        CareSession session;
+        session.open();
+        session.tick(0, true);
+        nvs.failRemove = true;
+        assert(!session.tend(CareAction::Snack) && !session.ready() && session.recoveryPending());
+        nvs.failRemove = false;
+        session.open();
+        session.tick(20 * Minute, false);
+        assert(!session.tend(CareAction::Snack) && nvs.sets == 1);
+    }
+    // On reboot NVS finishes replacing the old value before care reads it.
+    nvs.disk = nvs.recovery;
+    CareSession restored;
+    restored.open();
+    assert(restored.ready() && restored.state().encode() == expected.encode());
+}
+
 void untimedTruffleHunt(bool practice) {
     using namespace warhog::ui;
     nvs = {};
@@ -355,10 +409,16 @@ void nvs_close(nvs_handle_t handle) {
     assert(handle == 1);
     nvs.pending.clear();
 }
+esp_err_t nvs_find_key(nvs_handle_t handle, const char* key, nvs_type_t* type) {
+    assert(handle == 1 && std::strcmp(key, "companion") == 0);
+    if (nvs.disk.empty()) return ESP_ERR_NVS_NOT_FOUND;
+    if (type) *type = nvs.type;
+    return ESP_OK;
+}
 esp_err_t nvs_get_blob(nvs_handle_t handle, const char* key, void* out, size_t* size) {
     assert(handle == 1 && std::strcmp(key, "companion") == 0);
     if (nvs.failRead) return ESP_FAIL;
-    if (nvs.disk.empty()) return ESP_ERR_NVS_NOT_FOUND;
+    if (nvs.disk.empty() || nvs.type != NVS_TYPE_BLOB) return ESP_ERR_NVS_NOT_FOUND;
     if (out && nvs.disk.size() > *size) return ESP_FAIL;
     *size = nvs.disk.size();
     if (out) std::memcpy(out, nvs.disk.data(), *size);
@@ -369,6 +429,10 @@ esp_err_t nvs_set_blob(nvs_handle_t handle, const char* key, const void* src, si
     ++nvs.sets;
     if (nvs.failSet) return ESP_FAIL;
     const auto* bytes = static_cast<const uint8_t*>(src);
+    if (nvs.failRemove) {
+        nvs.recovery.assign(bytes, bytes + size);
+        return ESP_ERR_NVS_REMOVE_FAILED;
+    }
     nvs.pending.assign(bytes, bytes + size);
     return ESP_OK;
 }
@@ -389,6 +453,8 @@ int main() {
     scritchSaveAndRetry();
     foregroundTimeAndCheckpoints();
     rolloverAndCheckpointRetry();
+    retryAfterLastMeterDrops();
+    recoverPartialBlobReplacement();
     untimedTruffleHunt(false);
     untimedTruffleHunt(true);
 }

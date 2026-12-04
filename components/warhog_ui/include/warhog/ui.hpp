@@ -105,6 +105,7 @@ struct Model {
     bool reducedMotion = false;
     CareState care{};
     bool careReady = false;
+    bool careRecoveryPending = false;
     bool careCheckpointFailed = false;
     GpsLink gpsLink = GpsLink::Starting;
     FixSource fixSource = FixSource::None;
