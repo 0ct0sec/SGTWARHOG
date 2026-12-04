@@ -1,5 +1,6 @@
 #pragma once
 #include "warhog/battery_profile.hpp"
+#include <atomic>
 #include <cstdint>
 #include <string>
 
@@ -11,7 +12,10 @@ enum class BatteryMode { Wardrive, Spectrum };
 class BatteryLog {
 public:
     BatteryLog(const char* directory, BatteryMode mode);
-    bool sample(uint64_t nowMs, uint16_t freshMv, bool usbHost);
+    // A mode exit may cancel boot-time history recovery. Active samples and
+    // the interruption marker still follow the normal durable write path.
+    bool sample(uint64_t nowMs, uint16_t freshMv, bool usbHost,
+                const std::atomic_bool* stopRecovery = nullptr);
     bool interrupt();
     bool confirm(uint32_t expectedId);
     bool ready() const { return ready_; }
@@ -38,8 +42,8 @@ private:
     std::string slotPath(bool accepted, unsigned slot) const;
     bool loadSlots(bool accepted, Snapshot& best);
     bool saveSlot(bool accepted, Snapshot& previous, uint32_t id, const BatteryProfile& profile);
-    bool initialize();
-    bool recover(uint32_t id, const std::string& path);
+    bool initialize(const std::atomic_bool* stopRecovery);
+    bool recover(uint32_t id, const std::string& path, const std::atomic_bool* stopRecovery);
     bool start(uint64_t nowMs, uint16_t mv);
 };
 } // namespace warhog

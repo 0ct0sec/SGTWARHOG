@@ -3,6 +3,7 @@
 #include "driver/usb_serial_jtag.h"
 #include "esp_log.h"
 #include "freertos/task.h"
+#include "sdkconfig.h"
 
 namespace warhog {
 void BatteryMonitor::start(BatteryMode mode) {
@@ -13,25 +14,25 @@ void BatteryMonitor::start(BatteryMode mode) {
     }
     requests_ = xQueueCreate(6, sizeof(Request));
     replies_ = xQueueCreate(1, sizeof(Reply));
-    stopped_ = xSemaphoreCreateBinary();
+    stopped_ = xQueueCreate(1, sizeof(bool));
     auto worker = [](void* context) {
         auto& monitor = *static_cast<BatteryMonitor*>(context);
-        monitor.run();
-        xSemaphoreGive(monitor.stopped_);
+        const bool closed = monitor.run();
+        xQueueSend(monitor.stopped_, &closed, 0);
         vTaskDelete(nullptr);
     };
     if (requests_ && replies_ && stopped_ &&
         xTaskCreate(worker, "battery_sd", 6144, this, 2, nullptr) == pdPASS) return;
     if (requests_) vQueueDelete(requests_);
     if (replies_) vQueueDelete(replies_);
-    if (stopped_) vSemaphoreDelete(stopped_);
+    if (stopped_) vQueueDelete(stopped_);
     requests_ = replies_ = nullptr;
     stopped_ = nullptr;
     details.log = BatteryLogState::Error;
     ESP_LOGE("battery", "Could not start SD logger");
 }
 
-void BatteryMonitor::run() {
+bool BatteryMonitor::run() {
     BatteryLog log("/sdcard/battery", mode_);
     Reply reply;
     Request request{};
@@ -39,11 +40,9 @@ void BatteryMonitor::run() {
     for (;;) {
         if (xQueueReceive(requests_, &request, portMAX_DELAY) != pdTRUE) continue;
         if (request.command == Command::Stop) {
-            if (!log.interrupt()) {
-                vTaskDelay(pdMS_TO_TICKS(100));
-                if (!log.interrupt()) ESP_LOGW("battery", "SD failed to mark mode exit");
-            }
-            return;
+            if (log.interrupt()) return true;
+            vTaskDelay(pdMS_TO_TICKS(100));
+            return log.interrupt();
         }
         if (request.command == Command::Confirm) {
             reply.details.save = log.confirm(request.id) ? BatterySave::Saved : BatterySave::Failed;
@@ -51,7 +50,7 @@ void BatteryMonitor::run() {
         } else {
             host = request.host;
             if (request.gap) log.interrupt();
-            log.sample(request.ms, request.mv, host);
+            log.sample(request.ms, request.mv, host, &stopping_);
         }
         reply.details.log = !log.ready() ? BatteryLogState::Error :
                             host ? BatteryLogState::Host :
@@ -77,6 +76,11 @@ void BatteryMonitor::applyEstimate() {
         status.minutes_remaining = minutes;
         details.usingProfile = true;
     }
+}
+
+bool BatteryMonitor::submit(const Request& request) {
+    std::lock_guard lock(submissions_);
+    return requests_ && !stopping_.load() && xQueueSend(requests_, &request, 0) == pdTRUE;
 }
 
 bool BatteryMonitor::poll(uint64_t nowMs) {
@@ -106,7 +110,7 @@ bool BatteryMonitor::poll(uint64_t nowMs) {
         sample.mv = haveFresh_ ? status.millivolts : 0;
         sample.host = usbHost;
         sample.gap = dropped_;
-        dropped_ = xQueueSend(requests_, &sample, 0) != pdTRUE;
+        dropped_ = !submit(sample);
         if (dropped_) details.log = BatteryLogState::Error;
     }
     if (nowMs >= nextLogMs_) {
@@ -122,18 +126,31 @@ void BatteryMonitor::confirm(uint32_t candidateId) {
     Request request{Command::Confirm};
     request.id = candidateId;
     request.serial = ++confirmSerial_;
-    if (requests_ && xQueueSend(requests_, &request, 0) == pdTRUE) {
+    if (submit(request)) {
         details.save = BatterySave::Pending;
     } else details.save = BatterySave::Failed;
 }
 
 void BatteryMonitor::beforeRestart() {
     if (!requests_) return;
+    const TickType_t started = xTaskGetTickCount();
+    // History can take longer to enumerate than the entire mode switch. Let
+    // the worker leave that scan, then drain accepted writes in FIFO order.
+    {
+        std::lock_guard lock(submissions_);
+        stopping_.store(true);
+    }
     const Request stop{Command::Stop};
-    // Normal handoffs close the session explicitly. On a failed card the
-    // per-row sync leaves the same recovery boundary as an unexpected reset.
-    if (xQueueSend(requests_, &stop, pdMS_TO_TICKS(1000)) != pdTRUE ||
-        xSemaphoreTake(stopped_, pdMS_TO_TICKS(3000)) != pdTRUE)
+    bool closed = false;
+    // Allow an in-flight FatFS call and the marker retry to finish. A wedged
+    // card still has the last synced row as its recovery boundary.
+    if (xQueueSend(requests_, &stop, pdMS_TO_TICKS(CONFIG_FATFS_TIMEOUT_MS)) != pdTRUE ||
+        xQueueReceive(stopped_, &closed, pdMS_TO_TICKS(2 * CONFIG_FATFS_TIMEOUT_MS + 1000)) != pdTRUE)
         ESP_LOGW("battery", "SD logger did not acknowledge mode exit");
+    else if (!closed)
+        ESP_LOGW("battery", "SD failed to mark mode exit");
+    else
+        ESP_LOGI("battery", "SD logger closed for mode exit in %lu ms",
+                 static_cast<unsigned long>(pdTICKS_TO_MS(xTaskGetTickCount() - started)));
 }
 } // namespace warhog

@@ -18,6 +18,9 @@ constexpr char Header[] = "event,elapsed_s,terminal_mv\n";
 constexpr char Interrupted[] = "interrupted,,\n";
 constexpr uint64_t MaxGapMs = uint64_t(BatteryProfileBuilder::MaxGapSeconds) * 1000;
 constexpr uint32_t MaxId = 99999999;
+bool stopping(const std::atomic_bool* stopRecovery) {
+    return stopRecovery && stopRecovery->load();
+}
 const char* modeName(BatteryMode mode) {
     return mode == BatteryMode::Wardrive ? "wardrive" : "spectrum";
 }
@@ -161,7 +164,7 @@ bool BatteryLog::saveSlot(bool accepted, Snapshot& previous, uint32_t id, const 
     previous = {profile, id, slot};
     return true;
 }
-bool BatteryLog::recover(uint32_t id, const std::string& path) {
+bool BatteryLog::recover(uint32_t id, const std::string& path, const std::atomic_bool* stopRecovery) {
     int fd = open(path.c_str(), O_RDWR);
     const bool writable = fd >= 0;
     if (!writable && (errno == EACCES || errno == EROFS)) fd = open(path.c_str(), O_RDONLY);
@@ -174,7 +177,7 @@ bool BatteryLog::recover(uint32_t id, const std::string& path) {
     char line[64];
     BatteryProfileBuilder builder;
     eligible = fgets(line, sizeof(line), file) && strcmp(line, Header) == 0;
-    while (eligible) {
+    while (eligible && !stopping(stopRecovery)) {
         if (!fgets(line, sizeof(line), file)) break;
         // A read-only archive retains its torn row. The tail check above
         // already established that it is a prefix of a sample record.
@@ -184,11 +187,12 @@ bool BatteryLog::recover(uint32_t id, const std::string& path) {
         eligible = parseSample(line, seconds, mv) && builder.add(seconds, mv);
     }
     const bool readable = !ferror(file);
-    if (fclose(file) || !readable) return false;
+    if (fclose(file) || !readable || stopping(stopRecovery)) return false;
     BatteryProfile result{};
     return !eligible || !builder.finish(result) || saveSlot(false, candidate_, id, result);
 }
-bool BatteryLog::initialize() {
+bool BatteryLog::initialize(const std::atomic_bool* stopRecovery) {
+    if (stopping(stopRecovery)) return false;
     if (mkdir(directory_.c_str(), 0775) && errno != EEXIST) return false;
     Snapshot candidate, accepted;
     if (!loadSlots(false, candidate) || !loadSlots(true, accepted)) return false;
@@ -197,7 +201,9 @@ bool BatteryLog::initialize() {
     uint32_t latestCsv = 0;
     std::string latestName;
     errno = 0;
-    while (const auto* entry = readdir(dir)) {
+    while (!stopping(stopRecovery)) {
+        const auto* entry = readdir(dir);
+        if (!entry) break;
         if (entry->d_type == DT_DIR) continue;
         const auto id = sessionId(entry->d_name, mode_);
         if (id > latestCsv) {
@@ -206,11 +212,11 @@ bool BatteryLog::initialize() {
         }
     }
     const bool listed = errno == 0;
-    if (closedir(dir) || !listed) return false;
+    if (closedir(dir) || !listed || stopping(stopRecovery)) return false;
     candidate_ = candidate;
     accepted_ = accepted;
     const auto saved = std::max(candidate_.id, accepted_.id);
-    if (latestCsv > saved && !recover(latestCsv, directory_ + "/" + latestName)) return false;
+    if (latestCsv > saved && !recover(latestCsv, directory_ + "/" + latestName, stopRecovery)) return false;
     newestId_ = std::max(latestCsv, saved);
     initialized_ = true;
     return true;
@@ -248,8 +254,8 @@ bool BatteryLog::interrupt() {
     }
     return ready_;
 }
-bool BatteryLog::sample(uint64_t nowMs, uint16_t freshMv, bool usbHost) {
-    if (!initialized_ && !initialize()) return ready_ = false;
+bool BatteryLog::sample(uint64_t nowMs, uint16_t freshMv, bool usbHost, const std::atomic_bool* stopRecovery) {
+    if (!initialized_ && !initialize(stopRecovery)) return ready_ = false;
     if (activeId_ && (interrupted_ || usbHost || nowMs < lastMs_ || nowMs - lastMs_ > MaxGapMs)) {
         if (!interrupt()) return false;
     }

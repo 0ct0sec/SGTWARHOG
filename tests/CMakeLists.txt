@@ -44,7 +44,7 @@ target_link_options(storage_tests PRIVATE -Wl,--wrap=fopen)
 add_contract(battery_log battery_session_storage battery_log_tests.cpp ${device_dir}/src/battery_log.cpp)
 target_include_directories(battery_log_tests PRIVATE ${device_dir}/include)
 target_link_libraries(battery_log_tests PRIVATE warhog_core)
-target_link_options(battery_log_tests PRIVATE -Wl,--wrap=fsync)
+target_link_options(battery_log_tests PRIVATE -Wl,--wrap=fsync -Wl,--wrap=readdir -Wl,--wrap=fgets)
 
 add_contract(wigle wigle_receipts wigle_tests.cpp)
 target_include_directories(wigle_tests PRIVATE ../main ${device_dir}/include)

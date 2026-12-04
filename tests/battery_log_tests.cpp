@@ -1,8 +1,12 @@
 #include "warhog/device/battery_log.hpp"
+#include <atomic>
 #include <cassert>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <dirent.h>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -13,6 +17,11 @@ namespace fs = std::filesystem;
 namespace {
 bool failSync = false;
 unsigned syncCalls = 0;
+enum class StopDuring { None, Directory, Csv };
+StopDuring stopDuring = StopDuring::None;
+std::atomic_bool stopRecovery{false};
+int interruptedFd = -1;
+bool reachedEnd = false;
 constexpr bool Host = true, NoHost = false;
 std::string contents(const fs::path& path) {
     std::ifstream f(path);
@@ -82,6 +91,46 @@ void interruption(const fs::path& dir) {
     BatteryLog after(dir.c_str(), BatteryMode::Wardrive);
     assert(after.sample(0, 0, Host) && !after.candidateId() && !after.profile().valid());
 }
+void modeExitRetries(const fs::path& dir, BatteryMode mode, const char* filename) {
+    BatteryLog log(dir.c_str(), mode);
+    fullRun(log); // Without a mode-exit marker, this discharge qualifies as a cutoff candidate.
+    const unsigned before = syncCalls;
+    failSync = true;
+    assert(!log.interrupt() && !log.ready());
+    failSync = false;
+    assert(log.interrupt() && log.ready() && !log.recording());
+    assert(syncCalls == before + 2);
+
+    const auto csv = dir / filename;
+    const auto rows = contents(csv);
+    const std::string marker = "interrupted,,\n";
+    assert(rows.rfind(marker) == rows.size() - marker.size());
+    assert(log.interrupt() && syncCalls == before + 2 && contents(csv) == rows);
+
+    BatteryLog reboot(dir.c_str(), mode);
+    assert(reboot.sample(0, 4000, Host) && !reboot.candidateId());
+}
+void interruptRecovery(const fs::path& dir) {
+    BatteryLog discharge(dir.c_str(), BatteryMode::Wardrive);
+    fullRun(discharge);
+    const auto csv = dir / "wardrive-00000001.csv";
+    const auto rows = contents(csv);
+    for (auto point : {StopDuring::Directory, StopDuring::Csv}) {
+        BatteryLog recovering(dir.c_str(), BatteryMode::Wardrive);
+        stopDuring = point;
+        interruptedFd = -1;
+        reachedEnd = false;
+        stopRecovery = false;
+        assert(!recovering.sample(0, 4000, Host, &stopRecovery));
+        stopDuring = StopDuring::None;
+        assert(stopRecovery && !reachedEnd && interruptedFd >= 0);
+        assert(fcntl(interruptedFd, F_GETFD) == -1 && errno == EBADF);
+        assert(!recovering.candidateId() && contents(csv) == rows);
+        assert(!fs::exists(dir / "wardrive-candidate.a") && !fs::exists(dir / "wardrive-candidate.b"));
+    }
+    BatteryLog reboot(dir.c_str(), BatteryMode::Wardrive);
+    assert(reboot.sample(0, 4000, Host) && reboot.candidateId() == 1 && reboot.candidateSeconds() == 1200);
+}
 void damagedRuns(const fs::path& root) {
     for (const char* damage : {"i", "interrupted,", "sample,garbage", "sample,1210,3450\nbad\n"}) {
         const auto dir = root / ("damaged-" + std::to_string(syncCalls));
@@ -134,6 +183,30 @@ void firstSampleAndDirectoryScan(const fs::path& dir) {
     assert(contents(dir / "wardrive-00000004.csv") == "event,elapsed_s,terminal_mv\nsample,0,3890\n");
 }
 } // namespace
+extern "C" dirent* __real_readdir(DIR*);
+extern "C" dirent* __wrap_readdir(DIR* dir) {
+    auto* entry = __real_readdir(dir);
+    if (stopDuring == StopDuring::Directory) {
+        if (!entry) reachedEnd = true;
+        else if (!stopRecovery) {
+            interruptedFd = dirfd(dir);
+            stopRecovery = true;
+        }
+    }
+    return entry;
+}
+extern "C" char* __real_fgets(char*, int, FILE*);
+extern "C" char* __wrap_fgets(char* line, int length, FILE* file) {
+    auto* row = __real_fgets(line, length, file);
+    if (stopDuring == StopDuring::Csv) {
+        if (!row) reachedEnd = true;
+        else if (!stopRecovery && std::strncmp(row, "sample,", 7) == 0) {
+            interruptedFd = fileno(file);
+            stopRecovery = true;
+        }
+    }
+    return row;
+}
 extern "C" int __real_fsync(int);
 extern "C" int __wrap_fsync(int fd) {
     ++syncCalls;
@@ -145,6 +218,9 @@ int main() {
     const fs::path root = mkdtemp(temp);
     rebootAndConfirm(root / "reboot");
     interruption(root / "interrupt");
+    modeExitRetries(root / "mode-exit", BatteryMode::Wardrive, "wardrive-00000001.csv");
+    modeExitRetries(root / "mode-exit", BatteryMode::Spectrum, "spectrum-00000001.csv");
+    interruptRecovery(root / "stop-recovery");
     damagedRuns(root);
     slotsAndUniqueFiles(root / "slots");
     firstSampleAndDirectoryScan(root / "first-sample");

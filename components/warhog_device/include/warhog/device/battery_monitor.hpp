@@ -5,7 +5,8 @@
 #include "warhog_battery.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
-#include "freertos/semphr.h"
+#include <atomic>
+#include <mutex>
 #include <type_traits>
 
 namespace warhog {
@@ -38,12 +39,14 @@ private:
     };
     // FreeRTOS copies queue elements as raw bytes.
     static_assert(std::is_trivially_copyable_v<Request> && std::is_trivially_copyable_v<Reply>);
-    void run();
+    bool run();
+    bool submit(const Request& request);
     void applyEstimate();
 
     BatteryMode mode_ = BatteryMode::Wardrive;
-    QueueHandle_t requests_ = nullptr, replies_ = nullptr;
-    SemaphoreHandle_t stopped_ = nullptr;
+    QueueHandle_t requests_ = nullptr, replies_ = nullptr, stopped_ = nullptr;
+    std::mutex submissions_;
+    std::atomic_bool stopping_{false};
     BatteryProfile profile_{};
     uint64_t nextSampleMs_ = 0, nextLogMs_ = 0;
     uint32_t confirmSerial_ = 0;
