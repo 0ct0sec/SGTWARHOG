@@ -26,6 +26,9 @@ constexpr BandLimits bandLimits(int centerMHz) {
 // Each pixel on the front ridge represents a half-open group of spectrum columns.
 constexpr int isoColumnStart(int dx) { return dx * spectrum::Columns / (IsoWidth + 1); }
 static_assert(IsoWidth + 1 <= spectrum::Columns);
+const int8_t* isoPeakColumn(const int8_t* values, int dx) {
+    return std::max_element(values + isoColumnStart(dx), values + isoColumnStart(dx + 1));
+}
 // Plot toolbar edges. Each label keeps the same clearance, so the widths follow the words.
 constexpr int Tool[] = {0, 70, 140, 222, Width};
 constexpr int ArmX = 271;
@@ -398,10 +401,7 @@ void SpectrumUi::drawHistory(Canvas& c) const {
         std::array<uint8_t, IsoWidth + 1> ridge;
         for (int dx = 0; dx <= IsoWidth; ++dx) {
             // Preserve a one-column spike when compressing onto the front edge.
-            const int first = isoColumnStart(dx);
-            const int past = isoColumnStart(dx + 1);
-            const int db = *std::max_element(values + first, values + past);
-            ridge[dx] = base - level(db, h);
+            ridge[dx] = base - level(*isoPeakColumn(values, dx), h);
         }
         if (age == 0) fillSpectrum(c, ridge, IsoX, IsoY - h, IsoY);
         const auto ridgeInk = age == 0 ? p.text : age % 4 == 0 ? p.secondary
@@ -414,7 +414,8 @@ void SpectrumUi::drawHistory(Canvas& c) const {
             const int bottom = std::min(std::max(previous, y), int(horizon[x]) - 1);
             if (top <= bottom)
                 c.drawLine(x, top, x, bottom, ridgeInk);
-            horizon[x] = std::min(horizon[x], int16_t(y));
+            // A descending edge occupies this column all the way up to the previous height.
+            horizon[x] = std::min(horizon[x], int16_t(top));
             previous = y;
         }
     }
@@ -423,13 +424,6 @@ void SpectrumUi::drawHistory(Canvas& c) const {
             return IsoX + ((bin + 1) * (IsoWidth + 1) - 1) / spectrum::Columns;
         };
         const auto& front = row(0);
-        if (hold_) {
-            for (int i = 1; i < spectrum::Columns; ++i) {
-                if (maximum_[i] > front.dbfs[i] || maximum_[i - 1] > front.dbfs[i - 1])
-                    holdSegment(c, xFor(i - 1), IsoY - level(maximum_[i - 1], h),
-                                xFor(i), IsoY - level(maximum_[i], h));
-            }
-        }
         if (front.hasPeak && front.peakCount) {
             const int peak = peakColumn(front.peakOffsetHz);
             if (peakColumn(front.peaks[0].offsetHz) == peak)
@@ -437,8 +431,23 @@ void SpectrumUi::drawHistory(Canvas& c) const {
         }
         if (marker_ >= 0)
             c.drawRect(xFor(marker_) - 2, IsoY - level(front.dbfs[marker_], h) - 2, 5, 5, p.text);
+        liftContour(c, IsoX, IsoY - h, IsoX + IsoWidth, IsoY, true);
+        if (hold_) {
+            // Hold uses the same columns as the front ridge. Paint it after the halo
+            // so a one-pixel difference survives, keeping the live ridge and marks on top.
+            int previous = IsoY - level(*isoPeakColumn(maximum_.data(), 0), h);
+            for (int dx = 0; dx <= IsoWidth; ++dx) {
+                const int x = IsoX + dx;
+                const int y = IsoY - level(*isoPeakColumn(maximum_.data(), dx), h);
+                if (previous != y || (x & 7) < 4) {
+                    for (int py = std::min(previous, y); py <= std::max(previous, y); ++py) {
+                        if (c.readPixel(x, py) != p.text) c.drawPixel(x, py, p.secondary);
+                    }
+                }
+                previous = y;
+            }
+        }
     }
-    liftContour(c, IsoX, IsoY - h, IsoX + IsoWidth, IsoY, true);
     c.text(theme::Margin, 51, "PAST", p.muted);
     c.text(theme::Margin, 136, "NOW", p.text);
     heatKey(c, 62, Depth);
@@ -764,9 +773,7 @@ SpectrumAction SpectrumUi::touch(int x, int y) {
             if (iso_ && y <= IsoY && x >= IsoX && x <= IsoX + IsoWidth) {
                 const auto& values = row(0).dbfs;
                 const int dx = x - IsoX;
-                const auto peak = std::max_element(values + isoColumnStart(dx),
-                                                   values + isoColumnStart(dx + 1));
-                marker_ = int(peak - values);
+                marker_ = int(isoPeakColumn(values, dx) - values);
             }
             if (!iso_ && x >= X && x <= LastX) {
                 if (y >= WaterY) {

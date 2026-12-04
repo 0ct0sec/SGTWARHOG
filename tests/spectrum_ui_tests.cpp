@@ -8,6 +8,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <iostream>
+#include <iterator>
 #include <set>
 #include <utility>
 
@@ -239,6 +240,32 @@ void traceHeatFill() {
     assert(pixelAt(older, x, 74) != pixelAt(older, x + 20, 74));
     assert(pixelAt(older, x, 114) == pixelAt(live, x, 114));
     assert(pixelAt(older, x, 115) == pixelAt(live, x, 115));
+}
+void isoHoldAtLiveRidge() {
+    SpectrumUi screen;
+    screen.touch(270, 226); // Max hold.
+    screen.touch(105, 226); // Isometric history.
+    spectrum::Frame burst{};
+    std::fill_n(burst.dbfs, 190, -41);
+    std::fill(burst.dbfs + 190, std::end(burst.dbfs), -60);
+    screen.ingest(burst);
+    std::fill_n(burst.dbfs, 100, -45);
+    std::fill(burst.dbfs + 100, burst.dbfs + 220, -42);
+    std::fill(burst.dbfs + 220, std::end(burst.dbfs), -90);
+    screen.ingest(burst);
+    screen.touch(98, 100); // The marker crosses the retained plateau at x=96.
+    for (bool daylight : {false, true}) {
+        const auto& p = daylight ? ui::Daylight : ui::Classic;
+        const auto frame = render(screen, daylight);
+        // A one-pixel difference remains visible, including the break in the hold line.
+        assert(pixelAt(frame, 80, 123) == p.secondary && pixelAt(frame, 85, 123) == p.background);
+        assert(pixelAt(frame, 80, 124) == p.text && pixelAt(frame, 80, 125) == p.background);
+        assert(pixelAt(frame, 96, 123) == p.text);
+        // -41 and -42 dBFS round to the same display height on this part of the plateau.
+        assert(pixelAt(frame, 160, 123) == p.text);
+        // The descending front edge spans both the historical ridge and the held slope.
+        for (int y = 123; y <= 144; ++y) assert(pixelAt(frame, 222, y) == p.text);
+    }
 }
 void controlsAndErrorRecovery() {
     SpectrumUi s;
@@ -661,6 +688,7 @@ void sweepHeatCoverage() {
     for (bool daylight : {false, true}) {
         const auto blank = render(empty, daylight);
         const auto view = render(sampled, daylight);
+        const auto& p = daylight ? ui::Daylight : ui::Classic;
         for (int col : {20, 60}) {
             const int x = 37 + col;
             assert(pixelAt(view, x, 82) != pixelAt(blank, x, 82));
@@ -668,9 +696,14 @@ void sweepHeatCoverage() {
             assert(pixelAt(view, x, 82) != pixelAt(view, x, 120));
         }
         for (int col = 0; col < spectrum::Columns; ++col) {
-            if (sampled.sweep().column(col).frequencyKHz) continue;
+            const bool measured = sampled.sweep().column(col).frequencyKHz != 0;
+            const int x = 37 + col;
+            assert(pixelAt(view, x, 141) == p.background && pixelAt(view, x, 145) == p.background);
+            for (int y = 142; y <= 144; ++y)
+                assert(pixelAt(view, x, y) == (measured ? p.secondary : p.edge));
+            if (measured) continue;
             for (int y = 64; y < 139; ++y)
-                assert(pixelAt(view, 37 + col, y) == pixelAt(blank, 37 + col, y));
+                assert(pixelAt(view, x, y) == pixelAt(blank, x, y));
         }
     }
 }
@@ -910,6 +943,7 @@ int main() {
     historyAndMarkers();
     waterfallScale();
     traceHeatFill();
+    isoHoldAtLiveRidge();
     controlsAndErrorRecovery();
     rankedPeaks();
     isoMarkerAndFrozenFault();
