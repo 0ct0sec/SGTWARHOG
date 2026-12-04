@@ -21,7 +21,6 @@ struct UploadBatch {
     Batch batch;
     Receipt receipt;
 };
-enum class ExportOutcome { EmptyJournal, NoEligibleRows, UpToDate, Written };
 struct ExportReport {
     ExportOutcome outcome = ExportOutcome::EmptyJournal;
     size_t filesWritten = 0; // Includes restored CSVs. Empty-range markers are excluded.

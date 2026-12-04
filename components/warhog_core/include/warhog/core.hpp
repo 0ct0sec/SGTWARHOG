@@ -12,6 +12,7 @@ constexpr uint64_t kPositionMaxAgeMs = 2500;
 constexpr size_t kDefaultIdentityCapacity = 32768;
 enum class PositionSource : uint8_t { None, Gnss, Fused, DeadReckoning };
 enum class TimeSource : uint8_t { None, Ntp, Gnss };
+enum class ExportOutcome : uint8_t { EmptyJournal, NoEligibleRows, UpToDate, Written, Failed };
 enum class Auth : uint8_t { Open, Wep, Wpa, Wpa2, WpaWpa2, Enterprise, Wpa3, Wpa2Wpa3, Unknown };
 
 struct Position {
@@ -128,12 +129,15 @@ struct JournalEvent {
 // writes after ambiguous I/O until replay/recovery reconciles the journal.
 using JournalWriter = bool (*)(const JournalEvent&, void*);
 enum class ObserveResult : uint8_t { Stored, Duplicate, Invalid, StorageError, LedgerFull };
+// Why a durable observation was saved without adding an identity to the ledger.
+// Untracked means the ledger was full, so the identity's history is unknown.
+enum class ObservationUpdate : uint8_t { None, FirstMapped, FirstFused, ReceiverMoved, RadioChanged, Untracked };
 
 class SurveyEngine {
 public:
     explicit SurveyEngine(size_t identityCapacity = kDefaultIdentityCapacity);
     ObserveResult observe(const ScanObservation&, const Position&, const TrustedClock&,
-                          uint64_t capturedMs, JournalWriter, void* context);
+                          uint64_t capturedMs, JournalWriter, void* context, ObservationUpdate* update = nullptr);
     bool reincarnate(JournalWriter, void* context);
     bool selectCosmetic(uint8_t cosmetic, JournalWriter, void* context);
     // Replay strictly ordered valid journal events, from sequence 1. A gap,

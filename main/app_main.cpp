@@ -111,6 +111,11 @@ void surveyActivity(bool radioReady, bool paused) {
 }
 void publishConfig(const Config &value) {
     Lock l(modelMutex);
+    model.reducedMotion = value.reducedMotion;
+    if (value.reducedMotion) {
+        model.manualExport.outcome.reset();
+        model.backgroundExport.outcome.reset();
+    }
     const auto *wifi = value.wifi();
     model.wifiConfigured = wifi != nullptr;
     copy(model.syncSsid, wifi ? wifi->ssid.c_str() : "");
@@ -136,6 +141,13 @@ void releaseCommand() {
 bool enqueueCommand(ui::Action action) {
     if (!reserveCommand(action))
         return false;
+    if (action == ui::Action::Export) {
+        // Supersede the prior AAR result even if the owner subsequently declines the command.
+        Lock l(modelMutex);
+        ++model.manualExport.attempt;
+        model.manualExport.updatedMs = nowMs();
+        model.manualExport.outcome.reset();
+    }
     if (xQueueSend(commands, &action, 0) == pdTRUE)
         return true;
     releaseCommand();
@@ -164,16 +176,28 @@ void publishBoot(ui::BootStatus state) {
     Lock l(modelMutex);
     bootStatus = state;
 }
+ExportOutcome runExport(Store &store, uint64_t lastSequence, ExportReport &report, bool manual) {
+    const auto outcome = store.exportBatches(lastSequence, &report) ? report.outcome : ExportOutcome::Failed;
+    Lock l(modelMutex);
+    if (!model.reducedMotion) {
+        auto &feedback = manual ? model.manualExport : model.backgroundExport;
+        if (!manual)
+            ++feedback.attempt;
+        feedback.outcome = outcome;
+        feedback.updatedMs = nowMs();
+    }
+    return outcome;
+}
 bool exportCsv(Store &store, uint64_t lastSequence, bool manual) {
     ExportReport report;
-    if (!store.exportBatches(lastSequence, &report)) {
+    const auto outcome = runExport(store, lastSequence, report, manual);
+    char written[32];
+    const char *message = "JOURNAL EMPTY / NO CSV";
+    switch (outcome) {
+    case ExportOutcome::Failed:
         status(store.error().c_str());
         networkProgress(store.error().c_str(), nullptr);
         return false;
-    }
-    char written[32];
-    const char *message = "JOURNAL EMPTY / NO CSV";
-    switch (report.outcome) {
     case ExportOutcome::Written:
         snprintf(written, sizeof(written), "%zu CSV FILE%s SAVED", report.filesWritten,
                  report.filesWritten == 1 ? "" : "S");
@@ -471,6 +495,8 @@ void uiTask(void *) {
             }
         }
         const bool sleeping = !handoffLine && input.idle(now, timeoutSeconds);
+        if (!controlsVisible || sleeping || editor.active() || signalView.active() || batteryPage.active())
+            view.sarge().windowVisible(false);
         const auto tickCare = [&] {
             care.tick(uint32_t(now), controlsVisible && !sleeping && !editor.active() &&
                       !signalView.active() && !batteryPage.active() && view.careClockRuns());
@@ -502,6 +528,8 @@ void uiTask(void *) {
             snapshot = model;
         }
         snapshot.battery = battery.status;
+        snapshot.recordingVoltage = battery.details.log == ui::BatteryLogState::Recording;
+        snapshot.usingPackEstimate = battery.details.usingProfile;
         const auto refreshCare = [&] {
             snapshot.care = care.state();
             snapshot.careReady = care.ready();
@@ -692,7 +720,7 @@ void uiTask(void *) {
             editor.render(canvas);
         } else {
             canvas.setDaylight(daylight);
-            view.render(canvas, snapshot, uint32_t(now));
+            view.render(canvas, snapshot, now);
         }
         controlsVisible = present(brightness);
         if (controlsVisible && handoffLine) {
@@ -978,7 +1006,8 @@ void surveyTask(void *) {
                 activity(ui::Activity::Exporting);
                 networkProgress("PREPARING CSV EXPORTS", nullptr);
                 lastExportAttempt = engine.sequence();
-                if (!store.exportBatches(engine.sequence())) {
+                ExportReport report;
+                if (runExport(store, lastExportAttempt, report, false) == ExportOutcome::Failed) {
                     status(store.error().c_str());
                     networkProgress(store.error().c_str(), nullptr);
                     receiptCounts(store);
@@ -1095,9 +1124,9 @@ void surveyTask(void *) {
                 const auto obs = scanObservation(ap);
                 if (config.wifi() && config.wifi()->ssid == obs.ssid.data())
                     homeSeen = true;
-                const auto networksBefore = engine.progress().totalNetworks;
                 const bool couldRecord = store.ready();
-                auto result = engine.observe(obs, position, clock, captured, Store::append, &store);
+                ObservationUpdate update;
+                auto result = engine.observe(obs, position, clock, captured, Store::append, &store, &update);
                 {
                     Lock l(modelMutex);
                     vision->tracker.observe(obs, captured);
@@ -1107,8 +1136,18 @@ void surveyTask(void *) {
                     model.lastUnchanged = result == ObserveResult::Duplicate;
                     model.lastChannel = uint8_t(obs.channel);
                     model.lastRssi = int8_t(obs.rssi);
-                    if (engine.progress().totalNetworks > networksBefore)
-                        model.lastDiscoveryMs = uint32_t(captured);
+                    if (result == ObserveResult::Duplicate) {
+                        ++model.unchangedThisBoot;
+                    } else if (update != ObservationUpdate::None) {
+                        ++model.updatesThisBoot;
+                        model.lastUpdate = update;
+                    } else if (result == ObserveResult::Stored) {
+                        const auto &record = engine.lastRecord();
+                        ++model.discoveriesThisBoot;
+                        model.discovery = {engine.progress().totalNetworks, uint8_t(record.radio.channel),
+                                           int8_t(record.radio.rssi), !record.radio.ssid[0],
+                                           record.position.valid};
+                    }
                 }
                 if (result == ObserveResult::LedgerFull)
                     status("IDENTITY LEDGER FULL");

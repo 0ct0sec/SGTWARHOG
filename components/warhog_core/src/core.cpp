@@ -239,13 +239,15 @@ size_t SurveyEngine::findIdentity(uint64_t key) const {
 }
 ObserveResult SurveyEngine::observe(const ScanObservation& scan, const Position& position,
                                    const TrustedClock& clock, uint64_t nowMs,
-                                   JournalWriter writer, void* context) {
+                                   JournalWriter writer, void* context, ObservationUpdate* update) {
+    if (update) *update = ObservationUpdate::None;
     if (!scan.valid() || sequence_ == UINT64_MAX) return ObserveResult::Invalid;
     const uint64_t key = bssidKey(scan);
     const size_t index = findIdentity(key);
     const bool existing = index != kNoIdentity;
     JournalEvent event;
     event.rewardEligible = existing || !ledgerFull();
+    ObservationUpdate reason = event.rewardEligible ? ObservationUpdate::None : ObservationUpdate::Untracked;
     event.sequence = sequence_ + 1;
     event.record.radio = scan;
     event.record.capturedMs = nowMs;
@@ -267,10 +269,15 @@ ObserveResult SurveyEngine::observe(const ScanObservation& scan, const Position&
         // mapped. Keep that first proof so its achievement can be durable.
         const bool newlyFused = event.record.exportable() &&
             event.record.position.source == PositionSource::Fused && !(progress_.achievements & FusedTrail);
-        if (!moved && !newlyLocated && !newlyFused && identity.radioHash == radioHash(scan)) return ObserveResult::Duplicate;
+        if (newlyLocated) reason = ObservationUpdate::FirstMapped;
+        else if (newlyFused) reason = ObservationUpdate::FirstFused;
+        else if (moved) reason = ObservationUpdate::ReceiverMoved;
+        else if (identity.radioHash != radioHash(scan)) reason = ObservationUpdate::RadioChanged;
+        else return ObserveResult::Duplicate;
     }
     if (!writer || !writer(event, context)) return ObserveResult::StorageError;
     apply(event);
+    if (update) *update = reason;
     return ObserveResult::Stored;
 }
 bool SurveyEngine::validEvent(const JournalEvent& e) const {

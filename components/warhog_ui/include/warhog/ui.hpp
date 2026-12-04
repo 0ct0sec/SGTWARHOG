@@ -1,6 +1,7 @@
 #pragma once
 #include "warhog_battery.h"
 #include "warhog/care.hpp"
+#include "warhog/core.hpp"
 #include "warhog/modal.hpp"
 #include "warhog/mode_menu.hpp"
 #include "warhog/palette.hpp"
@@ -73,8 +74,15 @@ std::optional<CareAction> asCareAction(Action action);
 enum class FixSource : uint8_t { None, Gnss, Fused, DeadReckoning };
 enum class GpsLink : uint8_t { Starting, Ready, Retrying, TaskFailed };
 enum class Activity : uint8_t { Starting, Surveying, Paused, Exporting, Synchronizing, Saving, RadioError, Retrying };
+struct ExportFeedback {
+    uint64_t updatedMs = 0;
+    // A manual request advances this when admitted. Background work advances it on completion.
+    uint32_t attempt = 0;
+    std::optional<ExportOutcome> outcome;
+};
 struct Model {
     Activity activity = Activity::Starting;
+    ExportFeedback manualExport, backgroundExport;
     bool ownerReady = false;
     bool spectrumInstalled = false;
     bool rawVisionInstalled = false;
@@ -115,6 +123,8 @@ struct Model {
     uint8_t selectedCosmetic = 0;
     warhog_battery_status_t battery = WARHOG_BATTERY_UNKNOWN;
     bool usbHost = false;
+    bool recordingVoltage = false;
+    bool usingPackEstimate = false;
     uint16_t reincarnations = 0;
     uint32_t unlockedCosmetics = 1;
     uint64_t achievements = 0;
@@ -126,7 +136,10 @@ struct Model {
     uint32_t processingFiles = 0;
     uint32_t reviewFiles = 0;
     uint32_t uploadedFiles = 0;
-    uint32_t lastDiscoveryMs = 0;
+    uint32_t discoveriesThisBoot = 0;
+    sarge::Discovery discovery{};
+    uint32_t unchangedThisBoot = 0, updatesThisBoot = 0;
+    ObservationUpdate lastUpdate = ObservationUpdate::None;
     float speedKph = 0;
     float accuracyM = 0;
     char time[6] = "--:--";
@@ -140,6 +153,9 @@ struct Model {
     // Shown until the survey task reports. The owner adds the replay percentage.
     char loadStatus[32] = "LOADING JOURNAL / PLEASE WAIT";
 };
+
+// Runtime the battery rail can show, in minutes. Negative means unavailable.
+int16_t batteryMinutesLeft(const warhog_battery_status_t& battery, bool usbHost);
 
 // The renderer and input dispatcher share the same availability decisions.
 bool actionAvailable(Action action, const Model& model);
@@ -161,7 +177,7 @@ public:
         question_.close();
         modes_.close();
     }
-    void render(Canvas& canvas, const Model& model, uint32_t nowMs);
+    void render(Canvas& canvas, const Model& model, uint64_t nowMs);
     // Call once on touch release; touch controller handles contact/drag rejection.
     Action touch(int x, int y, const Model& model);
     // A question is up over the page. It takes every tap until it is answered, so the

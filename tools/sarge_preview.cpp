@@ -66,6 +66,8 @@ struct Stage {
         m.battery.percent = 65;
         m.networks24 = 1284;
         m.networks5 = 637;
+        m.discoveriesThisBoot = 1;
+        m.discovery = {m.networks24 + m.networks5, m.lastChannel, m.lastRssi, false, false};
         m.geotagged = 1830;
         m.observations = 8192;
         m.unlockedCosmetics = 0xFF;
@@ -86,7 +88,8 @@ struct Stage {
     // A new network reaches the ledger.
     void discover() {
         ++model.networks24;
-        model.lastDiscoveryMs = now ? now : 1;
+        ++model.discoveriesThisBoot;
+        model.discovery = {model.networks24 + model.networks5, model.lastChannel, model.lastRssi, false, model.gpsFresh};
     }
 };
 

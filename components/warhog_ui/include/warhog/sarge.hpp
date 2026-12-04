@@ -38,10 +38,14 @@ namespace sarge {
 enum class Topic : uint8_t {
     Boot, Loading, Return, Idle, Scan, Lore,
     Found, FoundFirst, FoundStrong, FoundWeak, FoundFive, FoundOdd, FoundDfs, FoundHidden, FoundMany,
+    FoundWithPosition, FoundWithoutPosition,
+    KnownUnchanged, KnownFirstPosition, KnownFused, KnownMoved, KnownRadioChanged, ObservationSaved,
     Quiet, Move, Fast, Ludicrous, EightyEight, Stop,
-    GpsBack, GpsLost, NoGps, DeadReckoning, ClockSet,
-    Paused, Resumed, Export, Saving, Sync, SyncDone, SdFault, RadioFault, Retry, LedgerFull,
-    LowBattery, CriticalBattery, PowerBack,
+    GpsBack, GpsLost, NoGps, FusedFix, DeadReckoning, ClockSet,
+    Paused, Resumed, Export, Saving, Sync, SyncDone, ReceiptReview, ReceiptProcessing, ReceiptReady, ReceiptProcessed,
+    ExportWritten, ExportCurrent, ExportNoEligible, ExportEmpty, ExportFailed,
+    SdFault, RadioFault, Retry, LedgerFull,
+    LowBattery, CriticalBattery, PowerBack, VoltageLog, RateEstimate, PackEstimate,
     Sleep, Dream, Wake, Poke, PokeMany, PokeAsleep,
     LevelUp, NewRank, Award, Rebirth,
     LookClassic, LookRose, LookIce, LookGold, LookFedora, LookHype, LookCrown, LookAscended,
@@ -93,9 +97,17 @@ struct Facts {
     uint16_t kph = 0, tour = 1;
     uint8_t level = 1, satellites = 0, channel = 0, scanChannel = 0, rssi = 0;
     int8_t battery = -1;
+    int16_t runtimeMinutes = -1;
     bool analyser = false; // The spectrum analyser image is installed beside this one.
     const char* rank = "";
     const char* time = "--:--";
+};
+// The most recent new identity committed to the journal. Ordinary repeat receptions leave it alone.
+struct Discovery {
+    uint32_t ordinal = 0;
+    uint8_t channel = 0;
+    int8_t rssi = 0;
+    bool hidden = false, positioned = false;
 };
 // Copies a line and fills its %-fields. Returns the length written. The result is terminated.
 size_t expand(const char* pattern, const Facts& facts, char* out, size_t capacity);
@@ -123,7 +135,11 @@ public:
     // The device seeds this once from its hardware generator. A host keeps the fixed default.
     void seed(uint32_t value);
     // Advances to nowMs for a scene of this size in pixels. Reads the model for his context.
-    void update(const Model& model, uint32_t nowMs, int sceneWidth, int sceneHeight);
+    void update(const Model& model, uint64_t nowMs, int sceneWidth, int sceneHeight);
+    void windowVisible(bool visible) {
+        windowVisible_ = visible;
+        if (!visible) watchedExports_ = false;
+    }
     // Draws the scene, the companion and his balloon. Nothing lands outside the rectangle.
     void draw(Canvas& canvas, int x, int y, int width, int height) const;
     // Foreground of the window: the restyle on screen. Reduced motion holds HYPE on its first ink.
@@ -171,7 +187,8 @@ private:
     // The model values whose changes he reacts to.
     struct Seen {
         uint64_t achievements = 0;
-        uint32_t networks = 0, lastDiscoveryMs = 0, rank = 0;
+        uint32_t networks = 0, discoveries = 0, rank = 0;
+        uint32_t unchanged = 0, updates = 0;
         int16_t minuteOfDay = -1;
         uint16_t tour = 0;
         uint8_t activity = 0, level = 0, cosmetic = 0, batteryBand = 0, speedBand = 0, uptimeBand = 0;
@@ -182,6 +199,7 @@ private:
         sarge::Topic topic;
         uint8_t priority;
         uint32_t leftMs;
+        sarge::Discovery discovery;
     };
     enum class Mood : uint8_t { Content, Working, Happy, Excited, Sleepy, Sad, Angry, Weary };
 
@@ -192,6 +210,7 @@ private:
     void begin();
     void park();
     void observe(const Model& model, bool quietly);
+    void observeExports(const Model& model, uint64_t frameMs, bool baseline);
     void fillFacts(const Model& model);
     void tick(uint32_t stepMs);
     void direct(uint32_t stepMs);
@@ -219,10 +238,11 @@ private:
     void addMote(float x, float y, float vx, float vy, uint16_t lifeMs, const char* glyph, uint8_t ink, uint8_t kind);
     void moveMotes(uint32_t stepMs);
 
-    void request(sarge::Topic topic, uint8_t priority, uint32_t patienceMs = 12000);
-    bool say(sarge::Topic topic, bool allowRepeat);
-    bool known(const char* pattern) const;
-    bool sayText(const char* pattern, sarge::Topic topic, sarge::Voice voice);
+    void request(sarge::Topic topic, uint8_t priority, uint32_t patienceMs = 12000, sarge::Discovery discovery = {});
+    bool say(sarge::Topic topic, bool allowRepeat) { return say(topic, allowRepeat, facts_); }
+    bool say(sarge::Topic topic, bool allowRepeat, const sarge::Facts& facts);
+    bool known(const char* pattern, const sarge::Facts& facts) const;
+    bool sayText(const char* pattern, sarge::Topic topic, sarge::Voice voice, const sarge::Facts& facts);
     bool nextBeat(bool first = false);
     bool tallBeat() const;
     void hush();
@@ -274,16 +294,23 @@ private:
     Seen seen_{};
     sarge::Facts facts_{};
     sarge::Topic careHint_ = sarge::Topic::Count;
+    sarge::Topic positionTopic_ = sarge::Topic::Count;
+    bool recordingVoltage_ = false, usingPackEstimate_ = false;
+    sarge::Topic receiptTopic_ = sarge::Topic::Count;
+    sarge::Topic exportTopic_ = sarge::Topic::Count;
+    uint32_t exportAttempt_ = 0, toldExport_ = 0;
+    uint32_t backgroundExport_ = 0;
+    bool windowVisible_ = true, watchedExports_ = false, reportingManualExport_ = false;
     char rank_[24] = "", time_[6] = "--:--";
     bool scanning_ = false, paused_ = false, fault_ = false, noJournal_ = false, busy_ = false;
     bool syncing_ = false, loading_ = true, quiet_ = false, quietSaid_ = false, gpsFresh_ = false;
-    bool deadReckoning_ = false, said88_ = false, lowWarned_ = false, criticalWarned_ = false;
+    bool said88_ = false, lowWarned_ = false, criticalWarned_ = false;
     uint8_t cosmetic_ = 0, pokes_ = 0, burst_ = 0;
     // Milliseconds since each event. They start long ago.
-    uint32_t sincePoke_ = 1000000, sinceFind_ = 1000000, sinceAlert_ = 1000000, sinceFoundLine_ = 1000000;
+    uint32_t sincePoke_ = 1000000, sinceFind_ = 1000000, sinceAlert_ = 1000000, sinceCaptureLine_ = 1000000;
     uint32_t sinceMoveLine_ = 1000000, sinceGpsLine_ = 1000000, burstMs_ = 1000000;
     uint32_t sinceUsbLine_ = 1000000, sinceWindowLine_ = 1000000;
-    uint32_t movedMs_ = 0, noFixMs_ = 0, quietMs_ = 0, foundGapMs_ = 0;
+    uint32_t movedMs_ = 0, noFixMs_ = 0, quietMs_ = 0, captureLineGapMs_ = 0, familiarLeftMs_ = 0;
 
     // Scenery. Each stretch of the world keeps the biome chosen when it came into range.
     int32_t segment_ = 0;

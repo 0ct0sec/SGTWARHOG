@@ -29,6 +29,8 @@ Model surveying() {
     m.networks5 = 637;
     m.lastChannel = 6;
     m.lastRssi = -62;
+    m.discoveriesThisBoot = 1;
+    m.discovery = {m.networks24 + m.networks5, m.lastChannel, m.lastRssi, false, false};
     m.battery.percent = 65;
     std::strcpy(m.time, "14:32");
     std::strcpy(m.title, "SIGNAL SGT");
@@ -75,9 +77,10 @@ struct Rig {
         return static_cast<int>(std::count(pixels.begin(), pixels.end(), color));
     }
     // A new network reaches the ledger.
-    void discover() {
+    void discover(bool positioned = false, bool hidden = false) {
         ++model.networks24;
-        model.lastDiscoveryMs = now;
+        ++model.discoveriesThisBoot;
+        model.discovery = {model.networks24 + model.networks5, model.lastChannel, model.lastRssi, hidden, positioned};
     }
     // Lets him finish what he is saying.
     void silence() {
@@ -136,7 +139,7 @@ void checkLine(const char* pattern, const Facts& worst) {
     for (const char* at = pattern; *at; ++at) {
         if (*at != '%') continue;
         ++at;
-        assert(*at && std::strchr("nxlopskmbchrtua%", *at)); // Only fields that expand() knows.
+        assert(*at && std::strchr("nxlopskmbechrtua%", *at)); // Only fields that expand() knows.
     }
     char expanded[200];
     const size_t length = expand(pattern, worst, expanded, sizeof(expanded));
@@ -157,6 +160,7 @@ void checkPool() {
     worst.channel = worst.scanChannel = 177;
     worst.rssi = 127;
     worst.battery = 100;
+    worst.runtimeMinutes = INT16_MAX;
     worst.rank = "WIRELESS WARRANT ACTUAL";
     worst.time = "23:59";
     std::set<std::string> seen;
@@ -167,6 +171,8 @@ void checkPool() {
         checkLine(line.text, worst);
         assert(seen.insert(line.text).second); // No line twice.
         ++perTopic[static_cast<size_t>(line.topic)];
+        if (line.topic == Topic::Sync)
+            assert(std::count(line.text, line.text + std::strlen(line.text), '|') == 2);
         // A look is chosen on the page with the wide window, whose rows hold 26 characters. A line
         // that greets headwear keeps to one row a beat there, so its balloon clears what it is about.
         if (line.topic == Topic::LookFedora || line.topic == Topic::LookCrown || line.topic == Topic::LookAscended)
@@ -183,6 +189,8 @@ void checkPool() {
     // Small talk has to last, or he repeats himself within the hour.
     assert(perTopic[static_cast<size_t>(Topic::Idle)] >= 60);
     assert(perTopic[static_cast<size_t>(Topic::Found)] >= 10);
+    for (Topic topic : {Topic::ReceiptReview, Topic::ReceiptProcessing, Topic::ReceiptReady, Topic::ReceiptProcessed})
+        assert(perTopic[static_cast<size_t>(topic)] >= 3);
     assert(LineCount >= 250);
     uint32_t previous = 0;
     for (size_t i = 0; i < MilestoneCount; ++i) {
@@ -197,6 +205,43 @@ void checkPool() {
         assert(minutes.insert(ClockLines[i].hour * 60 + ClockLines[i].minute).second);
         checkLine(ClockLines[i].text, worst);
         assert(seen.insert(ClockLines[i].text).second);
+    }
+}
+
+void checkLineRotation() {
+    // These GPS lines have distinct opening beats. Some require a satellite count.
+    unsigned withoutCount = 0, withCount = 0;
+    for (size_t i = 0; i < LineCount; ++i) {
+        if (Lines[i].topic != Topic::GpsBack) continue;
+        if (std::strstr(Lines[i].text, "%s")) ++withCount;
+        else ++withoutCount;
+    }
+    assert(withoutCount >= 2 && withCount >= 1);
+    for (uint32_t seed = 1; seed <= 8; ++seed) {
+        Rig rig(seed);
+        rig.model.gpsFresh = true;
+        rig.model.fixSource = FixSource::Gnss;
+        rig.frame();
+        const auto next = [&] {
+            assert(rig.sarge.say(Topic::GpsBack));
+            return std::string(rig.sarge.speech());
+        };
+        std::vector<std::string> first;
+        for (unsigned i = 0; i < withoutCount; ++i) {
+            const auto line = next();
+            assert(std::find(first.begin(), first.end(), line) == first.end());
+            first.push_back(line);
+        }
+        // Even after the history wraps, a repeated request gets the least recent choice.
+        for (unsigned i = 0; i < 50; ++i) assert(next() == first[i % first.size()]);
+        rig.model.satellites = 9;
+        rig.frame();
+        // Newly eligible lines all get a turn before any of the old ones comes back.
+        for (unsigned i = 0; i < withCount; ++i) {
+            const auto line = next();
+            assert(std::find(first.begin(), first.end(), line) == first.end());
+            first.push_back(line);
+        }
     }
 }
 
@@ -221,6 +266,7 @@ void checkWrap() {
     facts.satellites = 14;
     facts.kph = 100;
     facts.battery = 9;
+    facts.runtimeMinutes = 75;
     facts.channel = 6;
     facts.scanChannel = 44;
     facts.rssi = 71;
@@ -235,6 +281,7 @@ void checkWrap() {
     assert(expands("%n %x %l %o %s", "1337 539 42 3 14"));
     assert(expands("%k KM/H %m M", "100 KM/H 4 M")); // 27.8 m/s for 140 ms.
     assert(expands("%b%% CH%c CH%h -%r DBM", "9% CH6 CH44 -71 DBM"));
+    assert(expands("ABOUT %e MINUTES", "ABOUT 75 MINUTES"));
     assert(expands("%p AT %t UP %uH", "SIGNAL SGT AT 13:37 UP 2H"));
     assert(expands("NO FIELDS", "NO FIELDS") && expands("ODD %q FIELD%", "ODD  FIELD"));
     facts.battery = -1;
@@ -419,6 +466,122 @@ void checkBootAndSpeech() {
     assert(topics.size() >= 2);
 }
 
+void checkDiscoveryContext() {
+    bool withPosition = false, withoutPosition = false, heardBurst = false, heardQueuedChannel = false;
+    for (uint32_t seed = 1; seed <= 120 && !(withPosition && withoutPosition && heardBurst && heardQueuedChannel); ++seed) {
+        Rig rig(seed);
+        const bool positioned = seed % 2 == 0;
+        // The current GPS fix can differ from the fix committed with the observation.
+        rig.model.gpsFresh = !positioned;
+        rig.quietMoment();
+        rig.discover(positioned);
+        rig.model.lastRssi = -30; // A strong duplicate was the last AP returned by the dwell.
+        std::strcpy(rig.model.lastSsid, "<HIDDEN>");
+        rig.frame();
+        assert(rig.sarge.gag() == Gag::Alert);
+        assert(rig.sarge.topic() != Topic::FoundHidden && rig.sarge.topic() != Topic::FoundStrong);
+        assert(rig.sarge.topic() != (positioned ? Topic::FoundWithoutPosition : Topic::FoundWithPosition));
+        if (rig.sarge.speaking() && rig.sarge.topic() == Topic::FoundWithPosition) withPosition = true;
+        if (rig.sarge.speaking() && rig.sarge.topic() == Topic::FoundWithoutPosition) withoutPosition = true;
+
+        if (!heardBurst) {
+            Rig batch(seed);
+            batch.quietMoment();
+            for (int i = 0; i < 6; ++i) batch.discover();
+            heardBurst = batch.hears(Topic::FoundMany, 4000);
+        }
+        if (!heardQueuedChannel) {
+            Rig queued(seed);
+            queued.quietMoment();
+            // A short balloon holds the remark in the queue while the next discovery comes in.
+            for (unsigned attempt = 0; attempt < 100; ++attempt) {
+                assert(queued.sarge.say(Topic::Found));
+                if (!std::strcmp(queued.sarge.speech(), "BINGO.")) break;
+            }
+            assert(!std::strcmp(queued.sarge.speech(), "BINGO."));
+            queued.model.lastChannel = 3;
+            queued.discover();
+            queued.frame();
+            queued.model.lastChannel = 11;
+            queued.discover();
+            if (queued.hears(Topic::FoundOdd, 4000)) {
+                assert(std::strstr(queued.sarge.speech(), "CHANNEL 3"));
+                heardQueuedChannel = true;
+            }
+        }
+    }
+    assert(withPosition && withoutPosition && heardBurst && heardQueuedChannel);
+}
+
+void checkSurveyRecordRemarks() {
+    using warhog::ObservationUpdate;
+    const std::pair<ObservationUpdate, Topic> examples[] = {
+        {ObservationUpdate::FirstMapped, Topic::KnownFirstPosition},
+        {ObservationUpdate::FirstFused, Topic::KnownFused},
+        {ObservationUpdate::ReceiverMoved, Topic::KnownMoved},
+        {ObservationUpdate::RadioChanged, Topic::KnownRadioChanged},
+        {ObservationUpdate::Untracked, Topic::ObservationSaved}
+    };
+    for (const auto& [reason, expected] : examples) {
+        bool heardReason = false;
+        for (uint32_t seed = 1; seed <= 12 && !heardReason; ++seed) {
+            Rig rig(seed);
+            rig.quietMoment();
+            ++rig.model.updatesThisBoot;
+            rig.model.lastUpdate = reason;
+            // A duplicate later in the same dwell owns the RECON row.
+            ++rig.model.unchangedThisBoot;
+            rig.model.lastUnchanged = true;
+            rig.model.lastSaved = false;
+            assert(rig.until(400, [&] { return rig.sarge.speaking(); }));
+            assert(rig.sarge.topic() == expected || rig.sarge.topic() == Topic::ObservationSaved);
+            heardReason = rig.sarge.topic() == expected;
+            assert(rig.sarge.gag() != Gag::Alert);
+            rig.silence();
+            ++rig.model.updatesThisBoot;
+            assert(!rig.hears(expected, 1000)); // Several appends share the discovery remark cooldown.
+        }
+        assert(heardReason);
+    }
+
+    for (bool sameFrame : {true, false}) {
+        Rig fused;
+        fused.quietMoment();
+        ++fused.model.updatesThisBoot;
+        fused.model.lastUpdate = ObservationUpdate::FirstFused;
+        if (!sameFrame) fused.frame();
+        fused.model.achievements |= warhog::FusedTrail;
+        assert(fused.hears(Topic::KnownFused, 1000));
+        assert(fused.sarge.gag() == Gag::Cheer);
+        assert(!fused.hears(Topic::Award, 12000));
+    }
+
+    Rig rig;
+    rig.model.speedKph = 8; // Walk so spontaneous naps don't affect the speech count.
+    rig.model.gpsFresh = true;
+    rig.model.unchangedThisBoot = 17;
+    rig.model.lastUnchanged = true;
+    rig.model.updatesThisBoot = 4;
+    rig.model.lastUpdate = ObservationUpdate::ReceiverMoved;
+    // A sticky last-reception row and counts already on screen are not new events.
+    assert(!rig.until(4 * 60000, [&] {
+        return rig.sarge.speaking() && (rig.sarge.topic() == Topic::KnownUnchanged ||
+               rig.sarge.topic() == Topic::KnownMoved || rig.sarge.topic() == Topic::ObservationSaved);
+    }));
+    unsigned remarks = 0;
+    bool wasRemarking = false;
+    for (int frame = 0; frame < 10 * 60000 / int(FrameMs); ++frame) {
+        if (frame % 5 == 0) ++rig.model.unchangedThisBoot;
+        rig.frame();
+        const bool remarking = rig.sarge.speaking() && rig.sarge.topic() == Topic::KnownUnchanged;
+        if (remarking && !wasRemarking) ++remarks;
+        wasRemarking = remarking;
+    }
+    assert(remarks > 0 && remarks <= 22);
+    rig.run(45000);
+    assert(!rig.hears(Topic::KnownUnchanged, 3 * 60000)); // Receptions stopped, the old row is still up.
+}
+
 void checkReactions() {
     {
         // A new network always gives him a start. A remark follows some of the time.
@@ -431,7 +594,8 @@ void checkReactions() {
             const Topic said = rig.sarge.topic();
             return rig.sarge.speaking() &&
                    (said == Topic::Found || said == Topic::FoundStrong || said == Topic::FoundWeak || said == Topic::FoundFive ||
-                    said == Topic::FoundOdd || said == Topic::FoundDfs || said == Topic::FoundHidden || said == Topic::FoundMany);
+                    said == Topic::FoundOdd || said == Topic::FoundDfs || said == Topic::FoundHidden || said == Topic::FoundMany ||
+                    said == Topic::FoundWithPosition || said == Topic::FoundWithoutPosition);
         };
         bool remarked = rig.until(600, remarking);
         for (int find = 0; find < 12 && !remarked; ++find) {
@@ -574,6 +738,17 @@ void checkReactions() {
         rig.model.activity = Activity::RadioError;
         rig.model.radioReady = false;
         assert(rig.hears(Topic::RadioFault, 600));
+    }
+    {
+        // A short sync can finish while Sarge is still reading a promotion.
+        Rig rig;
+        rig.quietMoment();
+        ++rig.model.level;
+        assert(rig.hears(Topic::LevelUp, 600));
+        rig.model.activity = Activity::Synchronizing;
+        rig.frame();
+        rig.model.activity = Activity::Surveying;
+        assert(!rig.hears(Topic::Sync, 12000));
     }
     {
         // A pause line waiting behind a promotion is stale when the screen wakes to an active survey.
@@ -1351,6 +1526,225 @@ void checkLowNeedRemarks() {
     assert(firstHint(care, false) == Topic::Count);
 }
 
+void checkReceiptRemarks() {
+    Rig rig;
+    rig.run(1500);
+    // The operator returns from AAR with fresh counts. A discovery each minute keeps him awake.
+    const auto onReturn = [&] {
+        rig.now += 6000;
+        rig.frame();
+        uint32_t nextFind = rig.now + 60000;
+        const bool heard = rig.until(20 * 60000, [&] {
+            if (rig.now >= nextFind) {
+                rig.discover();
+                nextFind = rig.now + 60000;
+            }
+            if (!rig.sarge.speaking()) return false;
+            const Topic topic = rig.sarge.topic();
+            return topic == Topic::ReceiptReview || topic == Topic::ReceiptProcessing ||
+                   topic == Topic::ReceiptReady || topic == Topic::ReceiptProcessed;
+        });
+        return heard ? rig.sarge.topic() : Topic::Count;
+    };
+    rig.model.receiptCountsValid = true;
+    rig.model.reviewFiles = rig.model.processingFiles = rig.model.queuedFiles = rig.model.uploadedFiles = 1;
+    assert(onReturn() == Topic::ReceiptReview);
+    rig.model.reviewFiles = 0;
+    assert(onReturn() == Topic::ReceiptProcessing);
+    rig.model.processingFiles = 0;
+    assert(onReturn() == Topic::ReceiptReady);
+    rig.model.queuedFiles = 0;
+    assert(onReturn() == Topic::ReceiptProcessed);
+    rig.model.uploadedFiles = 0;
+    assert(onReturn() == Topic::Count);
+    rig.model.reviewFiles = 1;
+    rig.model.receiptCountsValid = false;
+    assert(onReturn() == Topic::Count);
+    rig.model.receiptCountsValid = true;
+    rig.model.storageReady = false;
+    assert(onReturn() == Topic::Count);
+}
+
+void checkBatteryAndPositionRemarks() {
+    Rig rig;
+    rig.model.gpsLink = GpsLink::Ready;
+    rig.model.gpsFresh = true;
+    rig.model.fixSource = FixSource::Gnss;
+    rig.model.speedKph = 8; // Keep him walking through several ordinary small-talk slots.
+    const auto onReturn = [&] {
+        rig.now += 6000;
+        rig.frame();
+        const bool heard = rig.until(12 * 60000, [&] {
+            if (!rig.sarge.speaking()) return false;
+            const auto topic = rig.sarge.topic();
+            return topic == Topic::VoltageLog || topic == Topic::PackEstimate || topic == Topic::RateEstimate ||
+                   topic == Topic::FusedFix || topic == Topic::DeadReckoning;
+        });
+        return heard ? rig.sarge.topic() : Topic::Count;
+    };
+    rig.model.battery = {3850, 60, WARHOG_BATTERY_TREND_FALLING, 75};
+    assert(onReturn() == Topic::RateEstimate);
+    rig.model.usingPackEstimate = true;
+    assert(onReturn() == Topic::PackEstimate);
+    rig.model.battery.minutes_remaining = -1;
+    rig.model.recordingVoltage = true;
+    assert(onReturn() == Topic::VoltageLog);
+    // A host can appear between SD worker replies. Both runtime and logging chatter go quiet.
+    rig.model.battery.minutes_remaining = 75;
+    rig.model.usbHost = true;
+    assert(onReturn() == Topic::Count);
+    rig.model.usbHost = rig.model.recordingVoltage = false;
+    rig.model.battery.trend = WARHOG_BATTERY_TREND_RISING;
+    assert(onReturn() == Topic::Count);
+    rig.model.battery.millivolts = 0;
+    rig.model.battery.trend = WARHOG_BATTERY_TREND_STEADY;
+    assert(onReturn() == Topic::Count);
+
+    rig.model.fixSource = FixSource::Fused;
+    assert(onReturn() == Topic::FusedFix);
+    rig.model.fixSource = FixSource::DeadReckoning;
+    assert(onReturn() == Topic::DeadReckoning);
+    rig.model.gpsFresh = false;
+    rig.model.speedKph = 0;
+    assert(onReturn() == Topic::Count);
+}
+
+void checkManualExportRemarks() {
+    using warhog::ExportOutcome;
+    {
+        Ui ui;
+        auto model = surveying();
+        std::array<uint16_t, Width * Height> pixels{};
+        Canvas canvas(pixels.data());
+        ui.render(canvas, model, 1000);
+        assert(ui.touch(200, 225, model) == Action::None && ui.page() == Page::Journal);
+        assert(ui.touch(40, 180, model) == Action::Export);
+        model.manualExport = {1100, 1, ExportOutcome::Written};
+        ui.render(canvas, model, 8000);
+        assert(!ui.sarge().speaking());
+        assert(ui.touch(40, 225, model) == Action::None && ui.page() == Page::Survey);
+        ui.render(canvas, model, 8040);
+        ui.render(canvas, model, 8080);
+        assert(ui.sarge().speaking() && ui.sarge().topic() == Topic::ExportWritten);
+    }
+    const auto report = [](Rig& rig, ExportOutcome outcome) {
+        rig.model.manualExport = {rig.now, rig.model.manualExport.attempt + 1, outcome};
+    };
+    const auto hearsResult = [](Rig& rig, uint32_t limit) {
+        return rig.until(limit, [&] {
+            return rig.sarge.speaking() && rig.sarge.topic() >= Topic::ExportWritten &&
+                   rig.sarge.topic() <= Topic::ExportFailed;
+        });
+    };
+
+    Rig rig;
+    // The operator can export before Sarge has ever been visible, or between two visits.
+    for (const auto& example : {std::pair{ExportOutcome::Written, Topic::ExportWritten},
+                                {ExportOutcome::UpToDate, Topic::ExportCurrent},
+                                {ExportOutcome::NoEligibleRows, Topic::ExportNoEligible},
+                                {ExportOutcome::EmptyJournal, Topic::ExportEmpty},
+                                {ExportOutcome::Failed, Topic::ExportFailed}}) {
+        report(rig, example.first);
+        rig.now += 6000;
+        assert(hearsResult(rig, 1000) && rig.sarge.topic() == example.second);
+        rig.silence();
+        rig.now += 5000;
+        assert(!hearsResult(rig, 3000));
+    }
+
+    // A newer manual request invalidates an old answer, even while the old balloon is up.
+    report(rig, ExportOutcome::Written);
+    assert(hearsResult(rig, 12000));
+    ++rig.model.manualExport.attempt;
+    rig.model.manualExport.outcome.reset();
+    assert(!hearsResult(rig, 1000));
+    rig.model.manualExport.updatedMs = rig.now;
+    rig.model.manualExport.outcome = ExportOutcome::Failed;
+    assert(hearsResult(rig, 1000) && rig.sarge.topic() == Topic::ExportFailed);
+
+    rig.silence();
+    ++rig.model.level;
+    assert(rig.hears(Topic::LevelUp, 600));
+    report(rig, ExportOutcome::EmptyJournal);
+    rig.frame();
+    report(rig, ExportOutcome::UpToDate);
+    rig.now += 5000;
+    assert(hearsResult(rig, 1000) && rig.sarge.topic() == Topic::ExportCurrent);
+
+    report(rig, ExportOutcome::Written);
+    rig.now += 30000;
+    assert(!hearsResult(rig, 3000)); // Expired off screen.
+    report(rig, ExportOutcome::Written);
+    rig.model.reducedMotion = true;
+    rig.frame();
+    rig.model.reducedMotion = false;
+    assert(!hearsResult(rig, 15000)); // Enabling motion never replays a suppressed result.
+
+    // A full wrap of the animation clock cannot make an old AAR result recent again.
+    Rig longUptime;
+    report(longUptime, ExportOutcome::Written);
+    for (uint64_t frame = (uint64_t{1} << 32) + longUptime.now, end = frame + 2000; frame < end; frame += FrameMs) {
+        longUptime.sarge.update(longUptime.model, frame, NarrowW, NarrowH);
+        assert(!longUptime.sarge.speaking() || longUptime.sarge.topic() != Topic::ExportWritten);
+    }
+}
+
+void checkBackgroundExportRemarks() {
+    using warhog::ExportOutcome;
+    Rig rig;
+    const auto finish = [&](ExportOutcome outcome) {
+        rig.model.backgroundExport = {rig.now, rig.model.backgroundExport.attempt + 1, outcome};
+    };
+    finish(ExportOutcome::EmptyJournal);
+    assert(!rig.hears(Topic::ExportEmpty, 25000)); // No report from before his first frame.
+    rig.quietMoment();
+    finish(ExportOutcome::Written);
+    assert(rig.hears(Topic::ExportWritten, 1000));
+    rig.silence();
+    assert(!rig.hears(Topic::ExportWritten, 6000));
+
+    // A quick look at AAR is shorter than his normal animation gap. He still missed the export.
+    rig.sarge.windowVisible(false);
+    finish(ExportOutcome::Failed);
+    rig.now += 400;
+    rig.sarge.windowVisible(true);
+    assert(!rig.hears(Topic::ExportFailed, 6000));
+    rig.quietMoment();
+    assert(rig.sarge.say(Topic::Sync)); // A background report waits only four seconds.
+    finish(ExportOutcome::NoEligibleRows);
+    assert(!rig.hears(Topic::ExportNoEligible, 15000));
+
+    // An AAR request (and its answer) owns the next export remark.
+    rig.quietMoment();
+    rig.model.manualExport = {rig.now, 1, std::nullopt};
+    finish(ExportOutcome::UpToDate);
+    assert(!rig.hears(Topic::ExportCurrent, 1000));
+    rig.model.manualExport = {rig.now, 1, ExportOutcome::Failed};
+    assert(rig.hears(Topic::ExportFailed, 2000));
+    rig.silence();
+    finish(ExportOutcome::EmptyJournal);
+    assert(!rig.hears(Topic::ExportEmpty, 6000));
+
+    // Two snapshots can arrive in the same animation tick. Catch an actual queued start
+    // remark, then finish the same export before speech has a chance to deliver it.
+    bool exercised = false;
+    for (uint32_t seed = 1; seed <= 32 && !exercised; ++seed) {
+        Rig started(seed), completed(seed);
+        for (Rig* run : {&started, &completed}) {
+            run->quietMoment();
+            run->sarge.update(run->model, run->now, NarrowW, NarrowH);
+            run->model.activity = Activity::Exporting;
+            run->sarge.update(run->model, run->now, NarrowW, NarrowH);
+        }
+        if (!started.hears(Topic::Export, 1000)) continue;
+        exercised = true;
+        completed.model.backgroundExport = {completed.now, 1, ExportOutcome::UpToDate};
+        assert(completed.hears(Topic::ExportCurrent, 1000));
+        assert(!completed.hears(Topic::Export, 5000));
+    }
+    assert(exercised);
+}
+
 void checkSleepAndTravel() {
     Rig rig;
     // Left alone on a quiet street he dozes off, then wakes at the next network.
@@ -1763,7 +2157,11 @@ void checkLongRun() {
         both([&](Rig& rig) {
             Model& m = rig.model;
             switch (event) {
-                case 0: case 1: rig.discover(); m.lastChannel = static_cast<uint8_t>(pick % 180); m.lastRssi = static_cast<int8_t>(-20 - int(pick % 90)); break;
+                case 0: case 1:
+                    m.lastChannel = static_cast<uint8_t>(pick % 180);
+                    m.lastRssi = static_cast<int8_t>(-20 - int(pick % 90));
+                    rig.discover(m.gpsFresh);
+                    break;
                 case 2: case 3: rig.sarge.poke(); break;
                 case 4: m.gpsFresh = pick % 3 != 0; m.speedKph = pick % 4 ? float(pick % 170) : 0.0f; break;
                 case 5: m.speedKph = 0; break;
@@ -1818,6 +2216,7 @@ void checkLongRun() {
 
 int main() {
     checkPool();
+    checkLineRotation();
     checkWrap();
     checkSpriteMatchesDonorPath();
     checkTailsJoinBody();
@@ -1825,6 +2224,8 @@ int main() {
     checkCloudsAreSolid();
     checkHoofTipPixels();
     checkBootAndSpeech();
+    checkDiscoveryContext();
+    checkSurveyRecordRemarks();
     checkReactions();
     checkDelivery();
     checkOperator();
@@ -1842,6 +2243,10 @@ int main() {
     checkCareReactions();
     checkBondTricks();
     checkLowNeedRemarks();
+    checkReceiptRemarks();
+    checkManualExportRemarks();
+    checkBackgroundExportRemarks();
+    checkBatteryAndPositionRemarks();
     checkSleepAndTravel();
     checkJumpOnlyHooves();
     checkStillness();

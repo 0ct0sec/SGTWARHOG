@@ -661,6 +661,11 @@ void theme::drawHeading(Canvas& c, const char* title, int y) {
     drawLabel(c, Margin + 10, y, title, p.text);
 }
 
+int16_t batteryMinutesLeft(const warhog_battery_status_t& battery, bool usbHost) {
+    if (!battery.millivolts || usbHost || battery.trend == WARHOG_BATTERY_TREND_RISING) return -1;
+    return battery.minutes_remaining;
+}
+
 void theme::drawBattery(Canvas& c, const warhog_battery_status_t& battery, bool usbHost,
                         int x, int y, bool stacked) {
     const auto& p = c.palette();
@@ -685,8 +690,8 @@ void theme::drawBattery(Canvas& c, const warhog_battery_status_t& battery, bool 
     const char* detail = usbHost ? "USB HOST" : "";
     char remaining[16];
     if (battery.millivolts) {
-        if (!usbHost && battery.trend != WARHOG_BATTERY_TREND_RISING && battery.minutes_remaining >= 0) {
-            const int minutes = battery.minutes_remaining;
+        const int minutes = batteryMinutesLeft(battery, usbHost);
+        if (minutes >= 0) {
             if (minutes < 100) std::snprintf(remaining, sizeof(remaining), "~%dm LEFT", minutes);
             else if (minutes < 600) std::snprintf(remaining, sizeof(remaining), "~%dh%02d LEFT", minutes / 60, minutes % 60);
             else std::snprintf(remaining, sizeof(remaining), "~%dh LEFT", minutes / 60);
@@ -1022,7 +1027,9 @@ void Ui::careFinished(CareAction action, const CareState& before, const CareStat
     careFeedbackMs_ = careFrameMs_;
     sarge_.care(action);
 }
-void Ui::render(Canvas& c, const Model& m, uint32_t now) {
+void Ui::render(Canvas& c, const Model& m, uint64_t frameMs) {
+    const uint32_t now = static_cast<uint32_t>(frameMs);
+    sarge_.windowVisible(showsSarge());
     topRail(c,m);
     if (rebirthConfirmation_) { rebirth(c,m); return; }
     if (recordView_ == RecordView::List) { achievements(c,m,firstAwardOnPage(selectedAward_)); return; }
@@ -1034,7 +1041,7 @@ void Ui::render(Canvas& c, const Model& m, uint32_t now) {
         const Rect scene = sceneIn(careView_ == CareView::Tricks ? HogWindow : CareWindow,
                                    careView_ == CareView::Home && m.careReady ? Nameplate : 0);
         sarge_.scheme(&c.palette() == &Daylight);
-        sarge_.update(m, now, scene.w, scene.h);
+        sarge_.update(m, frameMs, scene.w, scene.h);
         if (careView_ == CareView::Tricks) trickPage(c, m, sarge_, careFeedback_);
         else if (careView_ == CareView::Tin) tinPage(c, m, sarge_, careFeedback_, careActionFailed_);
         else if (careView_ == CareView::Hunt) renderHunt(c, m);
@@ -1046,7 +1053,7 @@ void Ui::render(Canvas& c, const Model& m, uint32_t now) {
     if (page_ == Page::Survey || page_ == Page::Avatar) {
         const Rect scene = page_ == Page::Survey ? sceneIn(ReconWindow, 0) : sceneIn(HogWindow, Nameplate);
         sarge_.scheme(&c.palette() == &Daylight);
-        sarge_.update(m, now, scene.w, scene.h);
+        sarge_.update(m, frameMs, scene.w, scene.h);
     }
     switch (page_) {
         case Page::Survey: survey(c,m,sarge_); break;

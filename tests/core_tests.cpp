@@ -195,16 +195,22 @@ void journalAndRewards() {
     TrustedClock clock;
     Journal journal;
     auto s = scan(1);
+    ObservationUpdate update = ObservationUpdate::RadioChanged;
     journal.fail = true;
-    CHECK(engine.observe(s, {}, clock, 1000, Journal::write, &journal) == ObserveResult::StorageError);
+    CHECK(engine.observe(s, {}, clock, 1000, Journal::write, &journal, &update) == ObserveResult::StorageError);
+    CHECK(update == ObservationUpdate::None);
     CHECK(engine.progress().xp == 0 && engine.sequence() == 0 && engine.identityCount() == 0);
     journal.fail = false;
-    CHECK(engine.observe(s, {}, clock, 1000, Journal::write, &journal) == ObserveResult::Stored);
+    CHECK(engine.observe(s, {}, clock, 1000, Journal::write, &journal, &update) == ObserveResult::Stored);
+    CHECK(update == ObservationUpdate::None); // A newly credited identity uses the discovery event.
     CHECK(engine.progress().xp == 10 && engine.progress().totalNetworks == 1);
     CHECK(!journal.events.back().record.exportable());
-    CHECK(engine.observe(s, {}, clock, 2000, Journal::write, &journal) == ObserveResult::Duplicate);
+    s.rssi = -42; // A variation in strength alone does not write another record.
+    CHECK(engine.observe(s, fix(2000), clock, 2000, Journal::write, &journal, &update) == ObserveResult::Duplicate);
+    CHECK(update == ObservationUpdate::None); // A position without UTC cannot map this identity yet.
     CHECK(clock.sync(1791892800, 2000, TimeSource::Ntp));
-    CHECK(engine.observe(s, fix(2000), clock, 2000, Journal::write, &journal) == ObserveResult::Stored);
+    CHECK(engine.observe(s, fix(2000), clock, 2000, Journal::write, &journal, &update) == ObserveResult::Stored);
+    CHECK(update == ObservationUpdate::FirstMapped);
     CHECK(engine.progress().xp == 10 && engine.progress().geoNetworks == 1);
     CHECK(journal.events.back().record.exportable());
     const auto intact = encodeEvent(journal.events.back());
@@ -220,9 +226,14 @@ void journalAndRewards() {
     }
     CHECK(!journal.events.front().record.exportable());
     auto moved = fix(3000); moved.latitude += 0.001;
-    CHECK(engine.observe(s, moved, clock, 3000, Journal::write, &journal) == ObserveResult::Stored);
+    CHECK(engine.observe(s, moved, clock, 3000, Journal::write, &journal, &update) == ObserveResult::Stored);
+    CHECK(update == ObservationUpdate::ReceiverMoved);
     CHECK(engine.progress().xp == 10 && engine.progress().geoNetworks == 1);
-    CHECK(engine.observe(s, moved, clock, 3000, Journal::write, &journal) == ObserveResult::Duplicate);
+    CHECK(engine.observe(s, moved, clock, 3000, Journal::write, &journal, &update) == ObserveResult::Duplicate);
+    CHECK(update == ObservationUpdate::None);
+    s.channel = 11;
+    CHECK(engine.observe(s, moved, clock, 3000, Journal::write, &journal, &update) == ObserveResult::Stored);
+    CHECK(update == ObservationUpdate::RadioChanged);
     auto high = scan(2, 36); high.auth = Auth::Wpa3;
     CHECK(engine.observe(high, fix(3000), clock, 3000, Journal::write, &journal) == ObserveResult::Stored);
     CHECK(engine.progress().xp == 28);
@@ -241,13 +252,16 @@ void journalAndRewards() {
     }
     CHECK(restored.progress().xp == engine.progress().xp);
     CHECK(!restored.replay(journal.events.back()));
-    CHECK(restored.observe(scan(1), fix(4000), clock, 4000, Journal::write, &journal) == ObserveResult::Stored); // moved back
+    // Both the receiver position and channel changed since the last saved record, including after replay.
+    CHECK(restored.observe(scan(1), fix(4000), clock, 4000, Journal::write, &journal, &update) == ObserveResult::Stored);
+    CHECK(update == ObservationUpdate::ReceiverMoved);
     CHECK(restored.progress().xp == 28);
     CHECK(restored.observe(scan(3), {}, clock, 4000, Journal::write, &journal) == ObserveResult::Stored);
     CHECK(restored.observe(scan(4), {}, clock, 4000, Journal::write, &journal) == ObserveResult::Stored);
     CHECK(restored.ledgerFull());
     const auto xp = restored.progress().xp;
-    CHECK(restored.observe(scan(5), fix(5000), clock, 5000, Journal::write, &journal) == ObserveResult::Stored);
+    CHECK(restored.observe(scan(5), fix(5000), clock, 5000, Journal::write, &journal, &update) == ObserveResult::Stored);
+    CHECK(update == ObservationUpdate::Untracked);
     CHECK(!journal.events.back().rewardEligible);
     CHECK(restored.progress().xp == xp && restored.identityCount() == 4);
     CHECK(restored.observationCount() == restored.sequence());
@@ -257,7 +271,8 @@ void journalAndRewards() {
     for (const auto& e : journal.events) CHECK(larger.replay(e));
     CHECK(larger.progress().xp == xp && larger.identityCount() == 4);
     s.bssid[0] |= 1;
-    CHECK(restored.observe(s, {}, clock, 6000, Journal::write, &journal) == ObserveResult::Invalid);
+    CHECK(restored.observe(s, {}, clock, 6000, Journal::write, &journal, &update) == ObserveResult::Invalid);
+    CHECK(update == ObservationUpdate::None);
 }
 
 void exportPolicy() {
@@ -286,15 +301,19 @@ void fusedAchievementAdmission() {
     CHECK(engine.observe(scan(1), fix(1000), clock, 1000, Journal::write, &journal) == ObserveResult::Stored);
     auto fused = fix(1100);
     fused.source = PositionSource::Fused;
+    ObservationUpdate update = ObservationUpdate::FirstMapped;
     journal.fail = true;
-    CHECK(engine.observe(scan(1), fused, clock, 1100, Journal::write, &journal) == ObserveResult::StorageError);
+    CHECK(engine.observe(scan(1), fused, clock, 1100, Journal::write, &journal, &update) == ObserveResult::StorageError);
+    CHECK(update == ObservationUpdate::None);
     CHECK(!(engine.progress().achievements & FusedTrail));
     CHECK(engine.sequence() == 1 && engine.progress().xp == 10);
     journal.fail = false;
-    CHECK(engine.observe(scan(1), fused, clock, 1100, Journal::write, &journal) == ObserveResult::Stored);
+    CHECK(engine.observe(scan(1), fused, clock, 1100, Journal::write, &journal, &update) == ObserveResult::Stored);
+    CHECK(update == ObservationUpdate::FirstFused);
     CHECK(engine.progress().achievements & FusedTrail);
     CHECK(engine.progress().xp == 10 && engine.progress().geoNetworks == 1);
-    CHECK(engine.observe(scan(1), fused, clock, 1100, Journal::write, &journal) == ObserveResult::Duplicate);
+    CHECK(engine.observe(scan(1), fused, clock, 1100, Journal::write, &journal, &update) == ObserveResult::Duplicate);
+    CHECK(update == ObservationUpdate::None);
     SurveyEngine restored(4);
     for (const auto& event : journal.events) CHECK(restored.replay(event));
     CHECK(restored.progress().achievements == engine.progress().achievements);

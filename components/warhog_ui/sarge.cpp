@@ -75,6 +75,7 @@ constexpr float Gravity = 900.0f;
 constexpr float SquashStiffness = 330.0f, SquashDamping = 11.0f;
 constexpr float EarStiffness = 210.0f, EarDamping = 7.5f;
 constexpr uint32_t TickMs = 16, GapMs = 4000, DrowsyAfterMs = 240000, QuietAfterMs = 150000;
+constexpr uint32_t FamiliarMemoryMs = 35000;
 constexpr float PigWidth = 74.0f; // In his usual plane, tucked tail included.
 constexpr int StepBlocks = 6;     // The body travels this far over one planted foot.
 constexpr float SeatedCompression = 0.12f;
@@ -330,6 +331,37 @@ Topic careHint(const Model& model) {
     }
     return Topic::Count;
 }
+Topic receiptTopic(const Model& model) {
+    if (!model.storageReady || !model.receiptCountsValid) return Topic::Count;
+    if (model.reviewFiles) return Topic::ReceiptReview;
+    if (model.processingFiles) return Topic::ReceiptProcessing;
+    if (model.queuedFiles) return Topic::ReceiptReady;
+    if (model.uploadedFiles) return Topic::ReceiptProcessed;
+    return Topic::Count;
+}
+bool exportResultTopic(Topic topic) {
+    return topic >= Topic::ExportWritten && topic <= Topic::ExportFailed;
+}
+Topic exportTopic(ExportOutcome outcome) {
+    switch (outcome) {
+        case ExportOutcome::Written: return Topic::ExportWritten;
+        case ExportOutcome::UpToDate: return Topic::ExportCurrent;
+        case ExportOutcome::NoEligibleRows: return Topic::ExportNoEligible;
+        case ExportOutcome::EmptyJournal: return Topic::ExportEmpty;
+        case ExportOutcome::Failed: return Topic::ExportFailed;
+    }
+    return Topic::Count;
+}
+Topic savedObservationTopic(ObservationUpdate reason) {
+    switch (reason) {
+        case ObservationUpdate::FirstMapped: return Topic::KnownFirstPosition;
+        case ObservationUpdate::FirstFused: return Topic::KnownFused;
+        case ObservationUpdate::ReceiverMoved: return Topic::KnownMoved;
+        case ObservationUpdate::RadioChanged: return Topic::KnownRadioChanged;
+        case ObservationUpdate::Untracked: return Topic::ObservationSaved;
+        default: return Topic::Count;
+    }
+}
 } // namespace
 
 void Sarge::seed(uint32_t value) { rng_ = value ? value : 0x5A17C0DEu; }
@@ -346,7 +378,8 @@ uint16_t Sarge::restyle(const Palette& palette) const {
     return restyleInk(palette.pig, cosmetic_, still_ ? 0u : nowMs_);
 }
 
-void Sarge::update(const Model& model, uint32_t nowMs, int sceneWidth, int sceneHeight) {
+void Sarge::update(const Model& model, uint64_t frameMs, int sceneWidth, int sceneHeight) {
+    const uint32_t nowMs = static_cast<uint32_t>(frameMs);
     sceneWidth = std::clamp(sceneWidth, 48, 400);
     sceneHeight = std::clamp(sceneHeight, 48, 240);
     const bool first = !started_;
@@ -365,7 +398,9 @@ void Sarge::update(const Model& model, uint32_t nowMs, int sceneWidth, int scene
     viewHeight_ = static_cast<int16_t>(sceneHeight);
     nowMs_ = nowMs;
     still_ = model.reducedMotion;
-    observe(model, first || gap || parked_);
+    const bool baseline = first || gap || parked_;
+    observe(model, baseline);
+    observeExports(model, frameMs, baseline);
     started_ = true;
     if (still_) { park(); return; }
     if (first || parked_) { begin(); return; }
@@ -378,6 +413,7 @@ void Sarge::update(const Model& model, uint32_t nowMs, int sceneWidth, int scene
         hush();
         // These reactions belonged to the last visible state of the survey.
         wishCount_ = 0;
+        burst_ = 0;
         mouthRestMs_ = 0;
         for (auto& mote : motes_) mote.lifeMs = 0;
         for (auto& print : prints_) print.leftMs = 0;
@@ -414,6 +450,34 @@ void Sarge::update(const Model& model, uint32_t nowMs, int sceneWidth, int scene
     }
 }
 
+void Sarge::observeExports(const Model& model, uint64_t frameMs, bool baseline) {
+    // AAR has no companion window. Keep its latest answer available across a page gap, but
+    // never finish reporting the old attempt once the operator requests another.
+    const auto& result = model.manualExport;
+    if (reportingManualExport_ && (result.attempt != toldExport_ || !result.outcome))
+        hush();
+    exportAttempt_ = result.attempt;
+    if (still_ && result.outcome) toldExport_ = exportAttempt_;
+    const bool recentManual = result.attempt && (frameMs < result.updatedMs || frameMs - result.updatedMs < 30000);
+    exportTopic_ = recentManual && result.outcome && frameMs >= result.updatedMs && exportAttempt_ != toldExport_
+                 ? exportTopic(*result.outcome) : Topic::Count;
+    const auto& background = model.backgroundExport;
+    const bool finished = background.attempt != backgroundExport_;
+    const bool watching = watchedExports_ && windowVisible_ && !baseline && !still_;
+    // Drop a superseded background answer and any "exporting" remark left behind the result.
+    for (uint8_t i = 0; i < wishCount_;) {
+        const auto topic = wishes_[i].topic;
+        if ((exportResultTopic(topic) && (finished || recentManual || !watching)) ||
+            (topic == Topic::Export && (finished || exportTopic_ != Topic::Count || model.activity != Activity::Exporting)))
+            wishes_[i] = wishes_[--wishCount_];
+        else ++i;
+    }
+    if (finished && watching && !recentManual && background.outcome)
+        request(exportTopic(*background.outcome), 1, 4000);
+    backgroundExport_ = background.attempt;
+    watchedExports_ = windowVisible_ && !still_;
+}
+
 void Sarge::begin() {
     parked_ = false;
     if (!worldMade_) {
@@ -431,7 +495,7 @@ void Sarge::begin() {
     chatterMs_ = static_cast<uint32_t>(random(9000, 17000));
     bigInMs_ = static_cast<uint32_t>(random(20000, 45000));
     home_ = 0;
-    drowsyMs_ = 0; quietMs_ = 0;
+    drowsyMs_ = 0; quietMs_ = 0; burst_ = 0;
     mouthRestMs_ = 0;
     scriptTopic_ = Topic::Boot;
     start(Gag::Enter);
@@ -456,17 +520,23 @@ void Sarge::park() {
     script_ = nullptr; gag_ = Gag::None;
 }
 
+static void fillDiscoveryFacts(Facts& facts, const Discovery& found) {
+    facts.networks = found.ordinal;
+    facts.channel = found.channel;
+    facts.rssi = found.rssi < 0 ? static_cast<uint8_t>(-found.rssi) : 0;
+}
+
 void Sarge::fillFacts(const Model& model) {
+    fillDiscoveryFacts(facts_, model.discovery);
     facts_.networks = model.networks24 + model.networks5;
     facts_.uptimeMinutes = nowMs_ / 60000u;
     facts_.kph = static_cast<uint16_t>(std::clamp(model.speedKph, 0.0f, 999.0f) + 0.5f);
     facts_.tour = static_cast<uint16_t>(std::min<uint32_t>(model.reincarnations + 1u, 65535u));
     facts_.level = model.level;
     facts_.satellites = model.satellites;
-    facts_.channel = model.lastChannel;
     facts_.scanChannel = model.scanChannel;
-    facts_.rssi = static_cast<uint8_t>(model.lastRssi < 0 ? -static_cast<int>(model.lastRssi) : 0);
     facts_.battery = model.battery.percent;
+    facts_.runtimeMinutes = batteryMinutesLeft(model.battery, model.usbHost);
     facts_.analyser = model.spectrumInstalled;
     std::snprintf(rank_, sizeof(rank_), "%.*s", static_cast<int>(sizeof(model.title) - 1), model.title);
     std::snprintf(time_, sizeof(time_), "%.*s", static_cast<int>(sizeof(model.time) - 1), model.time);
@@ -491,7 +561,9 @@ void Sarge::observe(const Model& model, bool quietly) {
     now.tour = model.reincarnations;
     now.achievements = model.achievements;
     now.networks = model.networks24 + model.networks5;
-    now.lastDiscoveryMs = model.lastDiscoveryMs;
+    now.discoveries = model.discoveriesThisBoot;
+    now.unchanged = model.unchangedThisBoot;
+    now.updates = model.updatesThisBoot;
     now.rank = hash(0, 0);
     for (size_t i = 0; i < sizeof(model.title) && model.title[i]; ++i)
         now.rank = hash(static_cast<int32_t>(now.rank), static_cast<unsigned char>(model.title[i]));
@@ -519,13 +591,25 @@ void Sarge::observe(const Model& model, bool quietly) {
     busy_ = activity == Activity::Exporting || activity == Activity::Saving;
     syncing_ = activity == Activity::Synchronizing || model.uploadBusy;
     gpsFresh_ = model.gpsFresh;
+    const Topic previousPosition = positionTopic_;
+    positionTopic_ = Topic::Count;
+    if (model.gpsFresh && model.gpsLink == GpsLink::Ready) {
+        if (model.fixSource == FixSource::Fused) positionTopic_ = Topic::FusedFix;
+        if (model.fixSource == FixSource::DeadReckoning) positionTopic_ = Topic::DeadReckoning;
+    }
+    // The logger publishes its state asynchronously. A new USB connection pauses it.
+    recordingVoltage_ = model.recordingVoltage && model.battery.millivolts && !model.usbHost;
+    usingPackEstimate_ = model.usingPackEstimate;
     careHint_ = careHint(model);
+    receiptTopic_ = receiptTopic(model);
     kph_ = still_ ? 0.0f : std::clamp(kph, 0.0f, 999.0f);
     cosmetic_ = model.journalCountsValid ? model.selectedCosmetic : 0;
     fillFacts(model);
 
     const Seen before = seen_;
     seen_ = now;
+    if (quietly || still_ || !scanning_) familiarLeftMs_ = 0;
+    else if (now.unchanged != before.unchanged) familiarLeftMs_ = FamiliarMemoryMs;
     if (quietly || still_) return;
 
     if (now.activity != before.activity) {
@@ -547,13 +631,17 @@ void Sarge::observe(const Model& model, bool quietly) {
     if (now.ledgerFull && !before.ledgerFull) request(Topic::LedgerFull, 3);
 
     const bool career = now.countsValid && before.countsValid;
-    if (now.lastDiscoveryMs != before.lastDiscoveryMs && now.lastDiscoveryMs) {
+    const bool discovered = now.discoveries > before.discoveries;
+    Topic captureTopic = Topic::Count;
+    if (discovered) {
+        const auto& found = model.discovery;
+        const uint32_t added = now.discoveries - before.discoveries;
         stir();
         sinceFind_ = 0; quietMs_ = 0;
-        burst_ = burstMs_ < 20000 ? static_cast<uint8_t>(std::min(burst_ + 1, 50)) : 1;
-        if (burst_ == 1) burstMs_ = 0;
+        if (burstMs_ >= 20000 || !burst_) { burstMs_ = 0; burst_ = 0; }
+        burst_ = static_cast<uint8_t>(std::min<uint32_t>(burst_ + added, 50));
         // How loud it was decides how he takes it. Zero is a strength nobody measured.
-        const int dbm = model.lastRssi;
+        const int dbm = found.rssi;
         const bool loud = dbm < 0 && dbm >= NearDbm, faint = dbm <= FaintDbm;
         if (asleep_ && !fieldRoutine_) { scriptTopic_ = Topic::Wake; start(Gag::WakeStartled); }
         else if (sinceAlert_ > 3500 && interruptible() && !traveling_) {
@@ -561,23 +649,31 @@ void Sarge::observe(const Model& model, bool quietly) {
             start(loud ? Gag::AlertNear : faint ? Gag::AlertFaint : Gag::Alert);
         } else emit(Bang);
         Topic topic = Topic::Found;
-        const uint8_t channel = model.lastChannel;
-        if (career && before.networks == 0) topic = Topic::FoundFirst;
+        const uint8_t channel = found.channel;
+        if (found.ordinal == added) topic = Topic::FoundFirst;
         else if (burst_ >= 6) { topic = Topic::FoundMany; burst_ = 0; }
         else if (chance(45)) {
-            if (!std::strcmp(model.lastSsid, "<HIDDEN>")) topic = Topic::FoundHidden;
+            if (found.hidden) topic = Topic::FoundHidden;
             else if (loud) topic = Topic::FoundStrong;
             else if (faint) topic = Topic::FoundWeak;
             else if (channel >= 52 && channel <= 144) topic = Topic::FoundDfs;
             else if (channel > 14) topic = Topic::FoundFive;
             else if (channel >= 2 && channel <= 13 && channel != 6 && channel != 11) topic = Topic::FoundOdd;
         }
-        if (topic == Topic::FoundFirst) request(topic, 3);
-        else if (sinceFoundLine_ > foundGapMs_ && chance(65)) {
-            sinceFoundLine_ = 0;
-            foundGapMs_ = static_cast<uint32_t>(random(30000, 70000));
-            request(topic, 2, 4000);
-        }
+        if (topic == Topic::Found && chance(35))
+            topic = found.positioned ? Topic::FoundWithPosition : Topic::FoundWithoutPosition;
+        if (topic == Topic::FoundFirst) request(topic, 3, 12000, found);
+        else captureTopic = topic;
+    } else if (now.updates != before.updates && scanning_ && !fault_ && !noJournal_ && !asleep_) {
+        captureTopic = savedObservationTopic(model.lastUpdate);
+    }
+    // One remark budget for durable captures, however many APs a dwell returns.
+    if (captureTopic != Topic::Count && sinceCaptureLine_ > captureLineGapMs_ && (!discovered || chance(65))) {
+        if (!discovered && captureTopic != Topic::KnownFused && chance(25)) captureTopic = Topic::ObservationSaved;
+        sinceCaptureLine_ = 0;
+        captureLineGapMs_ = static_cast<uint32_t>(random(30000, 70000));
+        // An update can earn an award of its own. Leave time to finish the award's balloon.
+        request(captureTopic, 2, discovered ? 4000 : 12000, discovered ? model.discovery : Discovery{});
     }
     if (career && now.networks > before.networks) {
         for (size_t i = 0; i < MilestoneCount; ++i) {
@@ -593,7 +689,17 @@ void Sarge::observe(const Model& model, bool quietly) {
         promoted = now.rank != before.rank;
         request(promoted ? Topic::NewRank : Topic::LevelUp, 3);
     }
-    if (career && (now.achievements & ~before.achievements)) { cheer = true; promoted = false; request(Topic::Award, 3); }
+    const uint64_t earned = now.achievements & ~before.achievements;
+    if (career && earned) {
+        cheer = true;
+        promoted = false;
+        // The first saved fused fix on a familiar network explains its own award.
+        // Progress and the observation can arrive in the same frame or in successive ones.
+        const Topic award = (earned & FusedTrail) && model.lastUpdate == ObservationUpdate::FirstFused
+                            ? Topic::KnownFused : Topic::Award;
+        if (award == Topic::KnownFused && speaking_ && topic_ == award) linePriority_ = 3;
+        else request(award, 3);
+    }
     if (career && now.tour > before.tour) { cheer = true; promoted = false; request(Topic::Rebirth, 3); }
     // A level is cheered. A new rank on its own is received at attention.
     if (cheer && !fieldRoutine_) { stir(); start(promoted ? Gag::Salute : Gag::Cheer); }
@@ -604,9 +710,8 @@ void Sarge::observe(const Model& model, bool quietly) {
         sinceGpsLine_ = 0;
         request(now.gpsFresh ? Topic::GpsBack : Topic::GpsLost, 1, 8000);
     }
-    if (model.gpsFresh && model.fixSource == FixSource::DeadReckoning && !deadReckoning_ && chance(50))
+    if (positionTopic_ == Topic::DeadReckoning && previousPosition != positionTopic_ && chance(50))
         request(Topic::DeadReckoning, 1, 8000);
-    deadReckoning_ = model.gpsFresh && model.fixSource == FixSource::DeadReckoning;
     if (now.timeValid && !before.timeValid && chance(60)) request(Topic::ClockSet, 1, 8000);
     if (now.usbHost && !before.usbHost && sinceUsbLine_ > 60000 && chance(70)) {
         sinceUsbLine_ = 0;
@@ -1010,7 +1115,8 @@ void Sarge::tick(uint32_t stepMs) {
     for (auto& print : prints_)
         print.leftMs = print.leftMs > stepMs ? static_cast<uint16_t>(print.leftMs - stepMs) : 0;
     countUp(sincePoke_, stepMs); countUp(sinceFind_, stepMs); countUp(sinceAlert_, stepMs);
-    countUp(sinceFoundLine_, stepMs); countUp(sinceMoveLine_, stepMs); countUp(sinceGpsLine_, stepMs);
+    countUp(sinceCaptureLine_, stepMs); countUp(sinceMoveLine_, stepMs); countUp(sinceGpsLine_, stepMs);
+    drain(familiarLeftMs_);
     countUp(burstMs_, stepMs); countUp(sinceUsbLine_, stepMs); countUp(sinceWindowLine_, stepMs);
     if (spins_) {
         spinMs_ += stepMs;
@@ -1052,8 +1158,9 @@ void Sarge::tick(uint32_t stepMs) {
             emit(chance(22) ? Sweat : Streak);
         }
     }
-    quiet_ = scanning_ && quietMs_ > QuietAfterMs;
-    if (scanning_) countUp(quietMs_, stepMs);
+    if (scanning_ && seen_.countsValid && !fault_ && !noJournal_ && !seen_.ledgerFull) countUp(quietMs_, stepMs);
+    else quietMs_ = 0;
+    quiet_ = quietMs_ > QuietAfterMs;
     if (quiet_ && !quietSaid_) { quietSaid_ = true; request(Topic::Quiet, 1, 20000); }
     if (!quiet_) quietSaid_ = false;
     if (gpsFresh_) noFixMs_ = 0;
@@ -1347,7 +1454,7 @@ void Sarge::moveMotes(uint32_t stepMs) {
 }
 
 // Queues a line. A stronger wish replaces the weakest when the queue is full.
-void Sarge::request(Topic topic, uint8_t priority, uint32_t patienceMs) {
+void Sarge::request(Topic topic, uint8_t priority, uint32_t patienceMs, Discovery discovery) {
     if (still_) return;
     Wish* slot = nullptr;
     for (uint8_t i = 0; i < wishCount_; ++i) if (wishes_[i].topic == topic) slot = &wishes_[i];
@@ -1359,19 +1466,35 @@ void Sarge::request(Topic topic, uint8_t priority, uint32_t patienceMs) {
             if (slot->priority > priority) return;
         }
     }
-    *slot = Wish{topic, priority, patienceMs};
+    *slot = Wish{topic, priority, patienceMs, discovery};
 }
 Topic Sarge::ambientTopic() {
     if (loading_) return Topic::Loading;
     if (fault_ && chance(35)) return Topic::RadioFault;
     if (noJournal_ && chance(25)) return Topic::SdFault;
+    // Read the same snapshot as the panel when a small-talk slot opens, even on the road.
+    // Each eligible subject gets one place, so a busy receipt list cannot crowd out the GPS.
+    const bool calm = !fault_ && !noJournal_ && !busy_ && !syncing_ &&
+                      seen_.batteryBand != 1 && seen_.batteryBand != 2;
+    if (calm) {
+        // A familiar beacon can supply ordinary small talk. It never wakes him or queues a balloon per AP.
+        if (familiarLeftMs_ && chance(quiet_ ? 45 : 30)) {
+            familiarLeftMs_ = 0;
+            return Topic::KnownUnchanged;
+        }
+        Topic choices[] = {receiptTopic_, positionTopic_, recordingVoltage_ ? Topic::VoltageLog : Topic::Count,
+                           facts_.runtimeMinutes < 0 ? Topic::Count :
+                           usingPackEstimate_ ? Topic::PackEstimate : Topic::RateEstimate};
+        const auto end = std::remove(std::begin(choices), std::end(choices), Topic::Count);
+        const int count = static_cast<int>(end - std::begin(choices));
+        if (count && chance(35)) return choices[random(0, count - 1)];
+    }
     if (traveling_) return chance(65) ? (kph_ > 50.0f ? Topic::Fast : Topic::Move) : Topic::Idle;
     if (paused_ && chance(40)) return Topic::Paused;
     if (quiet_ && chance(35)) return Topic::Quiet;
     if (scanning_ && noFixMs_ > 300000 && chance(12)) return Topic::NoGps;
     // A passing remark while idle, in the slot an ordinary piece of small talk would take.
-    if (careHint_ != Topic::Count && !fault_ && !noJournal_ && !busy_ && !syncing_ &&
-        seen_.batteryBand != 1 && seen_.batteryBand != 2 && chance(20)) return careHint_;
+    if (careHint_ != Topic::Count && calm && chance(20)) return careHint_;
     const int roll = random(0, 99);
     if (roll < 8) return static_cast<Topic>(static_cast<int>(Topic::BiomeBoard) + biomes_[2]);
     if (roll < 15) return Topic::Lore;
@@ -1380,6 +1503,7 @@ Topic Sarge::ambientTopic() {
 }
 void Sarge::hush() {
     speaking_ = false;
+    reportingManualExport_ = false;
     beat_[0] = 0;
     beatLength_ = shown_ = 0;
     breathMs_ = 0;
@@ -1428,23 +1552,24 @@ bool Sarge::tallBeat() const {
     return wrap(beat_, beatLength_, std::clamp((viewWidth_ - 12) / 6, 8, 26), block) && block.rows >= (headwear ? 2 : 3);
 }
 // False for a line that quotes a value he does not have.
-bool Sarge::known(const char* pattern) const {
+bool Sarge::known(const char* pattern, const Facts& facts) const {
     for (const char* at = pattern; at && *at; ++at) {
         if (*at != '%' || !*++at) continue;
-        const bool unknown = (*at == 'h' && !facts_.scanChannel) || (*at == 'c' && !facts_.channel) ||
-                             (*at == 's' && !facts_.satellites) || (*at == 'b' && facts_.battery < 0) ||
-                             ((*at == 'k' || *at == 'm') && !facts_.kph) || (*at == 'p' && !rank_[0]) ||
-                             (*at == 'a' && !facts_.analyser) || (*at == 'r' && !facts_.rssi) ||
-                             (*at == 't' && (time_[0] < '0' || time_[0] > '9'));
+        const bool unknown = (*at == 'h' && !facts.scanChannel) || (*at == 'c' && !facts.channel) ||
+                             (*at == 's' && !facts.satellites) || (*at == 'b' && facts.battery < 0) ||
+                             (*at == 'e' && facts.runtimeMinutes < 0) ||
+                             ((*at == 'k' || *at == 'm') && !facts.kph) || (*at == 'p' && !facts.rank[0]) ||
+                             (*at == 'a' && !facts.analyser) || (*at == 'r' && !facts.rssi) ||
+                             (*at == 't' && (facts.time[0] < '0' || facts.time[0] > '9'));
         if (unknown) return false;
     }
     return true;
 }
-bool Sarge::sayText(const char* pattern, Topic topic, Voice voice) {
-    if (!known(pattern)) return false;
+bool Sarge::sayText(const char* pattern, Topic topic, Voice voice, const Facts& facts) {
+    if (!known(pattern, facts)) return false;
     // Expanded apart from the line on display, which stays up if this one does not fit.
     char* const expanded = scratch_;
-    const size_t length = expand(pattern, facts_, expanded, sizeof(scratch_));
+    const size_t length = expand(pattern, facts, expanded, sizeof(scratch_));
     if (!length || still_) return false;
     // Every beat has to fit the narrowest window, whichever page is showing.
     for (size_t at = 0; at < length;) {
@@ -1457,36 +1582,51 @@ bool Sarge::sayText(const char* pattern, Topic topic, Voice voice) {
     std::memcpy(line_, expanded, length + 1);
     lineAt_ = 0;
     topic_ = topic;
+    reportingManualExport_ = false;
     voice_ = voice;
     speaking_ = false;
     return nextBeat(true);
 }
-bool Sarge::say(Topic topic, bool allowRepeat) {
+bool Sarge::say(Topic topic, bool allowRepeat, const Facts& facts) {
     if (still_ || !started_) return false;
-    uint16_t count = 0;
-    for (size_t i = 0; i < LineCount; ++i) if (Lines[i].topic == topic && known(Lines[i].text)) ++count;
-    if (!count) return false;
-    uint16_t chosen = 0;
-    bool fresh = false;
-    // Prefer a line he has not used lately.
-    for (int attempt = 0; attempt < 8; ++attempt) {
-        int skip = random(0, count - 1);
-        for (size_t i = 0; i < LineCount; ++i) {
-            if (Lines[i].topic != topic || !known(Lines[i].text)) continue;
-            if (!skip--) { chosen = static_cast<uint16_t>(i); break; }
+    const int history = static_cast<int>(std::size(recent_));
+    const auto ageOf = [&](size_t i) {
+        // Search back from the newest entry: the same line can be in the history twice.
+        int age = 0;
+        while (age < history && recent_[(recentAt_ + history - 1 - age) % history] != i + 1) ++age;
+        return age;
+    };
+    size_t chosen = LineCount;
+    int freshCount = 0, oldestAge = -1;
+    for (size_t i = 0; i < LineCount; ++i) {
+        if (Lines[i].topic != topic || !known(Lines[i].text, facts)) continue;
+        const int age = ageOf(i);
+        if (age == history) {
+            ++freshCount;
+        } else if (allowRepeat && age > oldestAge) {
+            oldestAge = age;
+            chosen = i;
         }
-        fresh = true;
-        for (const uint16_t used : recent_) if (used == chosen + 1) fresh = false;
-        if (fresh) break;
     }
-    if (!fresh && !allowRepeat) return false;
+    if (freshCount) {
+        int skip = random(0, freshCount - 1);
+        for (size_t i = 0; i < LineCount; ++i) {
+            if (Lines[i].topic != topic || !known(Lines[i].text, facts) || ageOf(i) != history) continue;
+            if (!skip--) { chosen = i; break; }
+        }
+    }
+    if (chosen == LineCount || !sayText(Lines[chosen].text, topic, Lines[chosen].voice, facts)) return false;
     recent_[recentAt_] = static_cast<uint16_t>(chosen + 1);
-    recentAt_ = static_cast<uint8_t>((recentAt_ + 1) % (sizeof(recent_) / sizeof(recent_[0])));
-    return sayText(Lines[chosen].text, topic, Lines[chosen].voice);
+    recentAt_ = static_cast<uint8_t>((recentAt_ + 1) % history);
+    return true;
 }
 void Sarge::speech(uint32_t stepMs) {
     for (uint8_t i = 0; i < wishCount_;) {
-        if (wishes_[i].leftMs > stepMs) { wishes_[i].leftMs -= stepMs; ++i; }
+        const auto topic = wishes_[i].topic;
+        const bool stale = (topic == Topic::Sync && !syncing_) || (topic == Topic::SyncDone && syncing_) ||
+                           (topic == Topic::DeadReckoning && positionTopic_ != topic) ||
+                           (topic == Topic::Quiet && !quiet_);
+        if (!stale && wishes_[i].leftMs > stepMs) { wishes_[i].leftMs -= stepMs; ++i; }
         else wishes_[i] = wishes_[--wishCount_];
     }
     int best = -1;
@@ -1511,6 +1651,20 @@ void Sarge::speech(uint32_t stepMs) {
     }
     if (mouthRestMs_ > stepMs) mouthRestMs_ -= stepMs;
     else mouthRestMs_ = 0;
+    if (exportTopic_ != Topic::Count && windowVisible_ && !fieldRoutine_ && (best < 0 || wishes_[best].priority < 2)) {
+        if (asleep_) {
+            scriptTopic_ = Topic::Wake;
+            start(Gag::Wake);
+            runScript(0);
+        }
+        if (say(exportTopic_, true)) {
+            linePriority_ = 2;
+            reportingManualExport_ = true;
+            toldExport_ = exportAttempt_;
+            exportTopic_ = Topic::Count;
+        }
+        return;
+    }
     if (best >= 0) {
         const Wish wish = wishes_[best];
         const bool urgent = wish.priority >= 3;
@@ -1524,8 +1678,12 @@ void Sarge::speech(uint32_t stepMs) {
             bool said;
             if (wish.topic == Topic::Milestone || wish.topic == Topic::Clock) {
                 const char*& text = wish.topic == Topic::Milestone ? milestoneText_ : clockText_;
-                said = text && sayText(text, wish.topic, Voice::Say);
+                said = text && sayText(text, wish.topic, Voice::Say, facts_);
                 text = nullptr;
+            } else if (wish.discovery.ordinal) {
+                Facts atCapture = facts_;
+                fillDiscoveryFacts(atCapture, wish.discovery);
+                said = say(wish.topic, true, atCapture);
             } else said = say(wish.topic, true);
             if (said) linePriority_ = wish.priority;
             return;
