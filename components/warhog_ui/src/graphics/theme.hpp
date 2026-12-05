@@ -40,6 +40,7 @@ struct RailItem {
     int x;
     const char* label;
     bool active = false, enabled = true;
+    const char* activeHint = nullptr; // A second line on the selected tab.
 };
 // The whole bottom rail from y down. A cell with a tab stands alone: the dividers on
 // either side of it are left out.

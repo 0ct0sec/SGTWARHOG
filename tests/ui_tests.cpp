@@ -340,6 +340,7 @@ static void checkSurveyStatus() {
         };
         using Mark = theme::ActivityMark;
         check(Activity::Starting,"SURVEY","STARTING",Mark::Idle,"--",p.muted);
+        check(Activity::RadioError,"SURVEY","STOPPED",Mark::Idle,"--",p.muted);
         m.ownerReady = m.radioReady = m.scanning = true;
         check(Activity::Surveying,"SURVEY","SCANNING",Mark::Running,"OFFLINE",p.accent);
         m.storageReady = true;
@@ -356,7 +357,7 @@ static void checkSurveyStatus() {
         m.uploadBusy = false;
         check(Activity::Paused,"SURVEY","PAUSED",Mark::Paused,"IDLE",p.text);
         check(Activity::Retrying,"SURVEY","RETRYING",Mark::Idle,"IDLE",p.text);
-        check(Activity::RadioError,"SURVEY","STOPPED",Mark::Idle,"IDLE",p.text);
+        check(Activity::RadioError,"RADIO FAULT","STOPPED",Mark::Idle,"IDLE",p.text);
         m.scanning = false;
         check(Activity::Surveying,"SURVEY","WAITING",Mark::Idle,"IDLE",p.text);
         m.noticeVisible = false;
@@ -679,6 +680,24 @@ static void checkSyncControl() {
     check("SYNC WIGLE", Action::Sync);
     m.storageReady = false;
     check("SYNC TIME", Action::Sync);
+
+    ui.setPage(Page::Journal);
+    m.storageReady = true;
+    for (bool daylight : {false, true}) {
+        canvas.setDaylight(daylight);
+        reference.setDaylight(daylight);
+        for (bool radioReady : {false, true}) {
+            m.radioReady = radioReady;
+            m.activity = radioReady ? Activity::Surveying : Activity::RadioError;
+            ui.render(canvas, m, 0);
+            reference.clear();
+            theme::drawButton(reference,8,164,148,32,"EXPORT CSV",true,!radioReady);
+            theme::drawButton(reference,164,164,148,32,"SYNC WIGLE",radioReady,true);
+            sameRegion(actual,expected,8,164,304,32);
+            assert(ui.touch(40,180,m) == Action::Export);
+            assert(ui.touch(240,180,m) == (radioReady ? Action::Sync : Action::None));
+        }
+    }
 }
 
 struct CompanionWindow {
@@ -1150,6 +1169,8 @@ static void checkFieldCare() {
         ui.render(canvas, m, 1040);
         expectHeading(frame, "TRUFFLE HUNT", daylight);
         expectCaption(frame, "FIND THE TRUFFLE / PICK A PATCH", p);
+        expectText(frame, 114, 210, 198, "A FIND FILLS SPIRIT FOR 1 ENERGY.", p.secondary, p.background);
+        expectText(frame, 114, 222, 198, "THE TRUFFLE GOES IN THE TIN.", p.text, p.background);
         assert(ui.showsSarge());
         assert(ui.touch(48,220,m) == Action::None);
         assert(ui.touch(248,180,m) == Action::Nap);
@@ -1462,6 +1483,11 @@ static void checkTruffleTin() {
         ui.touch(48,220,m);
         m.care.bond = 24;
         m.care.spirit = 2;
+        ui.touch(148,180,m);
+        ui.render(canvas, m, 6520);
+        expectHeading(frame, "TRUFFLE HUNT", daylight);
+        expectText(frame, 114, 210, 198, "A FIND FILLS SPIRIT FOR 1 ENERGY.", p.secondary, p.background);
+        expectText(frame, 114, 222, 198, "TIN FULL. THE TRUFFLE STAYS HERE.", p.text, p.background);
         const auto beforeFullTinHunt = m.care;
         assert(m.care.apply(CareAction::Play));
         ui.careFinished(CareAction::Play, beforeFullTinHunt, m.care);
@@ -1745,8 +1771,10 @@ int main() {
     expectStatus(Activity::Surveying,"PASSIVE SURVEY / RECORDING TO SD",false);
     m.commandPending=true;
     expectStatus(Activity::Surveying,"WORKING / PLEASE WAIT",false);
-    m.commandPending=false; m.ownerReady=false;
+    m.commandPending=false;
     expectStatus(Activity::RadioError,"RADIO UNAVAILABLE / SURVEY STOPPED",true);
+    m.ownerReady=false;
+    expectStatus(Activity::RadioError,"SURVEY TASK UNAVAILABLE",true);
     // Before the survey task reports, the SD state is unknown rather than failed.
     m.storageReady=m.journalCountsValid=false;
     for (Page page : {Page::Survey,Page::Avatar,Page::Journal}) {

@@ -92,11 +92,11 @@ groups = {
     'Survey and journal': ['first-boot', 'survey-quiet', 'survey-notice', 'survey-working', 'paused', 'syncing',
                            'survey-unchanged', 'survey-ascended',
                            'survey-sd-error', 'survey-radio-error', 'survey-retrying',
-                           'journal-notice', 'journal-loading', 'journal-exporting',
+                           'journal-notice', 'journal-loading', 'journal-exporting', 'journal-radio-offline',
                            'journal-max-counters', 'journal-unavailable-counts', 'journal-no-sd'],
     'Vision': ['vision-targets', 'vision-targets-page-two', 'vision-targets-empty', 'vision-targets-opening',
                'vision-rad', 'vision-rad-faint', 'vision-rad-old-lock',
-               'vision-rad-no-pose', 'vision-thru', 'vision-thru-out-of-view',
+               'vision-rad-no-pose', 'vision-thru', 'vision-thru-held', 'vision-thru-out-of-view',
                'vision-iq-waiting', 'vision-iq-rad', 'vision-iq-thru',
                'vision-both-waiting', 'vision-both-rad', 'vision-both-raw-rad', 'vision-both-thru', 'vision-both-lost'],
     # The one way between Wardrive, Vision and Spectrum, from a key in the same corner.
@@ -114,7 +114,7 @@ groups = {
                               'sarge-talk', 'sarge-talk-wide', 'sarge-beats', 'sarge-shout', 'sarge-looks',
                               'sarge-country-board', 'sarge-country-meadow', 'sarge-country-road',
                               'sarge-country-waste'],
-    'Companion': ['field-care', 'field-care-hunt', 'field-care-hunt-clue', 'field-care-hunt-retry',
+    'Companion': ['field-care', 'field-care-hunt', 'field-care-hunt-full-tin', 'field-care-hunt-clue', 'field-care-hunt-retry',
                   'field-care-learned', 'field-care-tricks',
                   'field-care-practice-ready', 'field-care-practice', 'field-care-tin', 'field-care-snack',
                   'field-care-low-energy', 'field-care-save-failed', 'field-care-scritch',
@@ -132,7 +132,7 @@ groups = {
     # Rendered by spectrum_preview into the same directory.
     'Spectrum': ['spectrum-waiting', 'spectrum-trace', 'spectrum-live-marker', 'spectrum-sweep-partial',
                  'spectrum-sweep-paused', 'spectrum-sweep-24g', 'spectrum-sweep-5g',
-                 'spectrum-isometric', 'spectrum-frozen', 'spectrum-history-marker',
+                 'spectrum-isometric', 'spectrum-frozen', 'spectrum-history-marker', 'spectrum-history-peak',
                  'spectrum-armed', 'spectrum-retrying', 'spectrum-triggered', 'spectrum-status',
                  'spectrum-controls', 'spectrum-controls-fixed', 'spectrum-controls-status'],
 }

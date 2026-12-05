@@ -82,7 +82,7 @@ static void render(const fs::path& path, bool daylight) {
     capture("spectrum-controls.ppm");
     screen.touch(40, 180); // Fixed gain enables its step buttons and restarts the capture.
     capture("spectrum-controls-fixed.ppm");
-    screen.setStatus("TUNE FAILED / CHANGE SETUP", ui::SpectrumReceiver::TuneFailed);
+    screen.setTuneFailed();
     capture("spectrum-controls-status.ppm");
     screen.touch(240, 220);
     screen.touch(100, 220);
@@ -109,6 +109,9 @@ static void render(const fs::path& path, bool daylight) {
     ingest(33, 2.8);
     if (!screen.frozen()) throw std::runtime_error("Expected a single-shot trigger");
     capture("spectrum-triggered.ppm");
+    screen.touch(200, 188); // OLDER keeps the trigger frozen while inspecting the previous burst.
+    capture("spectrum-history-peak.ppm");
+    screen.touch(286, 167); // LATEST returns to the trigger burst.
     screen.touch(210, 18);
     for (bool highBand : {false, true}) {
         if (highBand) screen.touch(120, 220);

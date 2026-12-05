@@ -226,8 +226,10 @@ void Ui::renderHunt(Canvas& c, const Model& m) const {
         const bool winner = hunt_.found && i == hunt_.hidden;
         trufflePatch(c, i, missed, winner, winner || (!hunt_.found && !missed));
     }
-    c.text(114, 210, practice ? "PRACTICE USES NO ENERGY." : "FINDING IT FILLS SPIRIT", p.secondary);
-    c.text(114, 222, practice ? "THE FIND STAYS IN THE FIELD." : "AND USES 1 ENERGY.", p.text);
+    c.text(114, 210, practice ? "PRACTICE USES NO ENERGY." : "A FIND FILLS SPIRIT FOR 1 ENERGY.", p.secondary);
+    const char* storage = m.care.truffles < CareState::TinCapacity ?
+        "THE TRUFFLE GOES IN THE TIN." : "TIN FULL. THE TRUFFLE STAYS HERE.";
+    c.text(114, 222, practice ? "THE FIND STAYS IN THE FIELD." : storage, p.text);
 }
 
 void Ui::clearCareFeedback() {

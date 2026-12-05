@@ -34,6 +34,7 @@ struct Model {
     bool rawVisionInstalled = false;
     bool radioReady = false;
     bool commandPending = false;
+    Action pendingAction = Action::None;
     bool wifiConfigured = false;
     bool wigleConfigured = false;
     bool journalCountsValid = false;

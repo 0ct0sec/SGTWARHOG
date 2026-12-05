@@ -38,6 +38,7 @@ public:
         usbHost_ = usbHost;
     }
     void setStatus(const char* error, SpectrumReceiver receiver = SpectrumReceiver::Ready);
+    void setTuneFailed();
     void setNotice(const char* message);
     void markGap() { gapPending_ = rows_ != 0; }
     void ingest(const spectrum::Frame& frame);
@@ -87,6 +88,7 @@ private:
     void drawHistory(Canvas& canvas) const;
     void drawSetup(Canvas& canvas) const;
     void drawReadouts(Canvas& canvas) const;
+    const char* readoutButtonLabel() const;
     int peakColumn(float offsetHz) const;
     int level(int db, int height) const;
 };

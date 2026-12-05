@@ -25,7 +25,8 @@ void surveyLog(Canvas& c, const Model& m) {
 
 // A held, failing or stopped survey never falls back to a recording claim.
 Caption surveyCaption(const Model& m) {
-    if (m.activity == Activity::RadioError) return fault("RADIO UNAVAILABLE / SURVEY STOPPED");
+    if (m.activity == Activity::RadioError)
+        return fault(m.ownerReady ? "RADIO UNAVAILABLE / SURVEY STOPPED" : "SURVEY TASK UNAVAILABLE");
     if (m.activity == Activity::Exporting) return state("EXPORTING CSV / SURVEY HELD");
     if (m.activity == Activity::Saving) return state("SAVING CHANGES / SURVEY HELD");
     if (m.activity == Activity::Starting && m.journalCountsValid) return state("STARTING RADIO");

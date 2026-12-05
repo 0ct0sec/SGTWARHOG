@@ -30,7 +30,7 @@ void Runtime::publishConfig(const Config &value) {
     model.wigleConfigured = value.credentials();
     copyText(model.uploadStatus, !model.wifiConfigured    ? "TIME SYNC AND UPLOAD USE WI-FI"
                                  : !model.wigleConfigured ? "ADD A WIGLE KEY FOR UPLOADS"
-                                                          : "WIGLE READY TO SYNC");
+                                                          : "WI-FI AND WIGLE KEY SAVED");
 }
 bool Runtime::reserveCommand(ui::Action action) {
     Lock l(modelMutex);
@@ -40,11 +40,13 @@ bool Runtime::reserveCommand(ui::Action action) {
     if (!allowed || (action == ui::Action::Sync && editorOpen))
         return false;
     model.commandPending = true;
+    model.pendingAction = action;
     return true;
 }
 void Runtime::releaseCommand() {
     Lock l(modelMutex);
     model.commandPending = false;
+    model.pendingAction = ui::Action::None;
 }
 bool Runtime::enqueueCommand(ui::Action action, const ScanObservation &target) {
     if (!reserveCommand(action))

@@ -82,9 +82,6 @@ void Runtime::displayTask() {
     static signal::TargetList targetList;
     uint64_t targetListAt = 0;
     bool poseRunning = false;
-    // A pick was handed to the survey owner, which restarts into the Spectrum image. So
-    // was SPECTRUM from the list's mode sheet.
-    bool openingVision = false, openingSpectrum = false;
     HandsetMotion handsetMotion;
     auto stopPose = [&]() {
         if (!poseRunning)
@@ -247,9 +244,7 @@ void Runtime::displayTask() {
                     }
                     if (!handOff)
                         signalView.selectionResult(accepted);
-                    else if (enqueueCommand(ui::Action::OpenRawVision, requested))
-                        openingVision = true;
-                    else
+                    else if (!enqueueCommand(ui::Action::OpenRawVision, requested))
                         status("VISION BUSY / TRY AGAIN");
                 }
                 const auto channel = signalView.takeRawChannel();
@@ -259,12 +254,8 @@ void Runtime::displayTask() {
                         status("VISION BUSY / TRY AGAIN");
                 }
                 // SPECTRUM on the list's mode sheet, asked about first while the survey runs.
-                if (signalView.takeSpectrum()) {
-                    if (enqueueCommand(ui::Action::OpenSpectrum))
-                        openingSpectrum = true;
-                    else
-                        status("BUSY / TRY AGAIN");
-                }
+                if (signalView.takeSpectrum() && !enqueueCommand(ui::Action::OpenSpectrum))
+                    status("BUSY / TRY AGAIN");
             } else if (batteryPage.active()) {
                 const uint32_t run = batteryPage.touch(input.x(), input.y(), battery.details);
                 if (run)
@@ -300,6 +291,9 @@ void Runtime::displayTask() {
         {
             Lock l(modelMutex);
             snapshot.commandPending = model.commandPending;
+            snapshot.pendingAction = model.pendingAction;
+            snapshot.noticeVisible = model.noticeVisible;
+            copyText(snapshot.status, model.status);
         }
         if (!signalView.active())
             stopPose();
@@ -334,14 +328,13 @@ void Runtime::displayTask() {
             const bool rawAvailable = signalSnapshot.hasTarget &&
                                       signalSnapshot.target.channel != 14 &&
                                       ui::actionAvailable(ui::Action::OpenRawVision, snapshot);
-            // The request stands until the owner restarts the unit or says why it cannot.
-            if (!snapshot.commandPending)
-                openingVision = openingSpectrum = false;
-            const char *launchNotice = snapshot.noticeVisible && launchStatus(snapshot.status)
-                                           ? snapshot.status
-                                       : openingVision   ? "OPENING VISION / SURVEY HELD"
-                                       : openingSpectrum ? "OPENING SPECTRUM / SURVEY HELD"
-                                                         : nullptr;
+            std::optional<ui::Mode> opening;
+            if (snapshot.pendingAction == ui::Action::OpenRawVision)
+                opening = ui::Mode::Vision;
+            else if (snapshot.pendingAction == ui::Action::OpenSpectrum)
+                opening = ui::Mode::Spectrum;
+            const char *launchNotice =
+                snapshot.noticeVisible && launchStatus(snapshot.status) ? snapshot.status : nullptr;
             signalView.setReducedMotion(reducedMotion);
             // A pick restarts the unit into the Spectrum image whenever that image can take it.
             signalView.setHandoff(ui::actionAvailable(ui::Action::OpenRawVision, snapshot),
@@ -351,7 +344,7 @@ void Runtime::displayTask() {
             ui::ModeRow modeRows[ui::ModeCount];
             ui::surveyModes(snapshot, ui::Mode::Vision, modeRows);
             signalView.setModes(modeRows, ui::spectrumAsks(snapshot));
-            signalView.render(canvas, signalSnapshot, targetList, rawAvailable, launchNotice);
+            signalView.render(canvas, signalSnapshot, targetList, rawAvailable, launchNotice, opening);
         } else if (batteryPage.active()) {
             canvas.setDaylight(daylight);
             batteryPage.render(canvas, battery.details, false, battery.status, battery.usbHost);

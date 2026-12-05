@@ -86,9 +86,10 @@ void journal(Canvas& c, const Model& m) {
     }
     caption(c,m,loading(m) ? loadCaption(m) : !m.storageReady ? storageFault(m) :
                 Caption{m.uploadStatus,sizeof(m.uploadStatus),false});
-    button(c,Left,"EXPORT CSV",actionAvailable(Action::Export,m));
     const auto sync = syncControl(m);
-    button(c,Right,sync.label,actionAvailable(sync.action,m),true);
+    const bool canSync = actionAvailable(sync.action, m);
+    button(c,Left,"EXPORT CSV",actionAvailable(Action::Export,m),!canSync);
+    button(c,Right,sync.label,canSync,true);
 }
 void comms(Canvas& c, const Model& m) {
     const auto syncSsid = m.wifiConfigured ? bounded(m.syncSsid, sizeof(m.syncSsid)) : std::string_view{};

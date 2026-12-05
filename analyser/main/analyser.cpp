@@ -234,7 +234,7 @@ extern "C" void app_main() {
             } else {
                 if (rawMode) raw.setError("TUNE FAILED / CHECK SPECTRUM");
                 if (booting) bootStatus = {"tune failed", 50, ui::BootResult::Failed};
-                screen.setStatus("TUNE FAILED / CHANGE SETUP", ui::SpectrumReceiver::TuneFailed);
+                screen.setTuneFailed();
             }
         } else if (tuned && (rawMode || !screen.frozen()) && now >= nextCapture) {
             traceUpdated = true;

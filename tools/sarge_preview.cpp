@@ -76,7 +76,7 @@ struct Stage {
         std::strcpy(m.title, "SIGNAL SGT");
         std::strcpy(m.lastSsid, "COFFEE_AND_POOR_DECISIONS");
         std::strcpy(m.storageStatus, "SD JOURNAL OK");
-        std::strcpy(m.uploadStatus, "WIGLE READY TO SYNC");
+        std::strcpy(m.uploadStatus, "WI-FI AND WIGLE KEY SAVED");
     }
     void frame() {
         ui.render(canvas, model, now);

@@ -75,11 +75,10 @@ void check(bool daylight) {
     assert(views.touch(12, 85, requested) && requested == list.rows[1].bssid);
     views.selectionResult(false);
     assert(views.wantsTargets());
-    // The list carries the owner's notice in its caption row: a pick on its way to the
-    // Spectrum image, or why it could not go. A pick that expired says so first.
+    // The list carries the owner's failure in its caption row. A pick that expired says so first.
     views.render(c, s, list);
     const auto expired = a;
-    views.render(c, s, list, false, "OPENING VISION / SURVEY HELD");
+    views.render(c, s, list, false, "VISION BOOT FAILED / RETRY");
     assert(a == expired);
     {
         SignalViews fresh;
@@ -87,7 +86,7 @@ void check(bool daylight) {
         fresh.render(c, s, list);
         const auto plain = a;
         assert(!equalArea(plain, expired, 8, 189, 304, 12));
-        fresh.render(c, s, list, false, "OPENING VISION / SURVEY HELD");
+        fresh.render(c, s, list, false, "VISION BOOT FAILED / RETRY");
         assert(!equalArea(plain, a, 8, 189, 304, 12) && !equalArea(expired, a, 16, 189, 296, 12));
         assert(equalArea(plain, a, 0, 0, 320, 189) && equalArea(plain, a, 0, 204, 320, 36));
         fresh.render(c, s, list, false, "");
@@ -223,8 +222,8 @@ void postureSwitch() {
         s.pose.ms = ms;
         s.pose.pitchDeg = incline;
         views.render(c, s, list);
-        const bool rad = c.readPixel(250, 210) == c.palette().accent;
-        assert(rad != (c.readPixel(170, 210) == c.palette().accent));
+        const bool rad = c.readPixel(228, 213) == c.palette().accent;
+        assert(rad != (c.readPixel(121, 213) == c.palette().accent));
         return rad;
     };
     views.open();
@@ -271,6 +270,16 @@ void rawField(bool daylight) {
     views.touchRaw(201, 220);
     views.renderRaw(c, s);
     const Frame empty = frame;
+    Frame reference{};
+    Canvas chart(reference.data() + 1);
+    const auto& p = c.palette();
+    chart.clear(p.panel);
+    chart.text(224, 113, "0", p.secondary);
+    chart.text(212, 133, "-90", p.secondary);
+    assert(equalArea(frame, reference, 212, 113, 19, 28));
+    assert(equalArea(frame, reference, 234, 116, 71, 21)); // No trace before a burst.
+    chart.text(212, 144, "PEAK -- dBFS", p.muted);
+    assert(equalArea(frame, reference, 212, 144, 94, 8));
     s.hasBurst = s.fresh = true;
     s.acDbfs = -42; s.peakDbfs = -51;
     s.ageMs = 24; s.gainIndex = 41;
@@ -281,6 +290,9 @@ void rawField(bool daylight) {
     s.sampleCount = 8;
     views.renderRaw(c, s);
     const Frame live = frame;
+    chart.clear(p.panel);
+    chart.text(212, 144, "PEAK -51 dBFS", p.text);
+    assert(equalArea(frame, reference, 212, 144, 94, 8));
     // The two different measured inclines at the SAME yaw remain separate.
     assert(!equalArea(empty, live, 131, 72, 18, 17));
     assert(!equalArea(empty, live, 131, 136, 18, 17));
@@ -595,6 +607,19 @@ void plotRail(bool daylight) {
     Frame frame{};
     Canvas c(frame.data() + 1);
     c.setDaylight(daylight);
+    const auto viewHint = [&](int center, const char* status, const char* action) {
+        Frame expected{};
+        Canvas ref(expected.data() + 1);
+        const auto& p = c.palette();
+        ref.fillRect(0, 0, 160, 17, p.panel);
+        ref.text(8, 5, status, p.secondary);
+        assert(equalArea(frame, expected, 0, 0, 160, 17));
+        const char* plot = center == 267 ? "RAD" : "THRU";
+        ref.fillRect(center - 40, 209, 80, 26, p.accent);
+        theme::drawLabel(ref, center == 267 ? 250 : 138, 209, plot, p.onAccent);
+        ref.text(center - int(std::strlen(action)) * 3, 227, action, p.onAccent);
+        assert(equalArea(frame, expected, center - 40, 209, 80, 26));
+    };
     const auto large = [&](int x0, int x1) {
         for (int x = x0; x < x1; ++x)
             for (int y = 216; y < 218; ++y)
@@ -622,6 +647,7 @@ void plotRail(bool daylight) {
     // neighbour's label is not counted.
     assert(large(18, 90) && large(140, 180)); // TARGETS and THRU
     assert(c.readPixel(230, 222) == c.palette().accent); // RAD is on show
+    viewHint(267, "VISION / AUTO TILT", "TAP TO HOLD");
     views.touch(106, 220, chosen);
     assert(views.wantsTargets());
     pick();
@@ -629,7 +655,10 @@ void plotRail(bool daylight) {
     assert(views.active() && !views.wantsTargets());
     views.render(c, s, list);
     assert(c.readPixel(120, 222) == c.palette().accent && c.readPixel(230, 222) == c.palette().panel);
+    viewHint(160, "VISION / MANUAL VIEW", "TAP FOR AUTO");
     views.touch(213, 220, chosen); // its last: the same tab again hands the choice back to the tilt
+    views.render(c, s, list);
+    viewHint(160, "VISION / AUTO TILT", "TAP TO HOLD");
     views.touch(214, 220, chosen); // RAD's first
     views.render(c, s, list);
     assert(c.readPixel(120, 222) == c.palette().panel && c.readPixel(230, 222) == c.palette().accent);
@@ -645,9 +674,14 @@ void plotRail(bool daylight) {
     views.openRaw();
     views.renderRaw(c, burst);
     assert(large(18, 90) && large(140, 180)); // The instrument image's plot has the same rail.
+    viewHint(267, "VISION / AUTO TILT", "TAP TO HOLD");
     assert(views.touchRaw(106, 220) == RawAction::Targets && views.active());
     assert(views.touchRaw(107, 220) == RawAction::None && views.active());
+    views.renderRaw(c, burst);
+    viewHint(160, "VISION / MANUAL VIEW", "TAP FOR AUTO");
     assert(views.touchRaw(0, 239) == RawAction::Targets && views.touchRaw(319, 204) == RawAction::None);
+    views.renderRaw(c, burst);
+    viewHint(267, "VISION / MANUAL VIEW", "TAP FOR AUTO");
 }
 
 // A sweep is read back against the live pose. Without one its totals are unknown, which the
@@ -1543,11 +1577,11 @@ void listOrder() {
     assert(says("PICKED NETWORK IS ON PAGE 1") && !marked(0) && !marked(1));
     // A notice has the same band, and stands there alone: the strip is as it is drawn
     // with nothing picked.
-    views.render(c, s, list, false, "OPENING VISION / SURVEY HELD");
+    views.render(c, s, list, false, "VISION BOOT FAILED / RETRY");
     assert(!says("PICKED NETWORK IS ON PAGE 1") && !says("") && c.readPixel(8, 189) == c.palette().accent);
     const Frame noticed = frame;
     s.hasTarget = false;
-    views.render(c, s, list, false, "OPENING VISION / SURVEY HELD");
+    views.render(c, s, list, false, "VISION BOOT FAILED / RETRY");
     assert(equalArea(noticed, frame, 0, 188, Width, 16));
     // With nothing picked there is nothing to find.
     views.render(c, s, list);
@@ -1803,7 +1837,57 @@ void leavingWardrive(bool daylight) {
     assert(a.front() == 0xBEEF && a.back() == 0xBEEF && b.front() == 0xBEEF && b.back() == 0xBEEF);
 }
 
+void pendingLaunch(bool daylight) {
+    Frame frame{}, expected{};
+    Canvas c(frame.data() + 1), reference(expected.data() + 1);
+    c.setDaylight(daylight);
+    reference.setDaylight(daylight);
+    const auto& p = c.palette();
+    SignalViews views;
+    SignalViews::Bssid picked{};
+    const auto list = targets();
+    signal::Snapshot s;
+    views.open();
+    views.setHandoff(true);
+    views.render(c, s, list);
+    assert(!views.touch(16, 60, picked) && views.asking());
+    assert(views.touch(ProceedX, AnswerY, picked) && picked == list.rows[0].bssid);
+    s.hasTarget = true;
+    s.target = list.rows[0];
+    views.setHandoff(false); // The accepted command owns the survey until it finishes.
+    views.render(c, s, list, false, "VISION BOOT FAILED / RETRY", Mode::Vision);
+    const auto pending = frame;
+    assert(c.readPixel(10, 59) == p.accent && c.readPixel(297, 62) == p.panel);
+    reference.fillRect(0, 204, Width, 36, p.panel);
+    theme::drawLabel(reference, 12, 207, "OPENING VISION", p.text);
+    reference.text(12, 227, "RESTART REQUESTED", p.secondary);
+    assert(equalArea(frame, expected, 12, 207, 200, 28));
+    for (auto tap : {std::pair{16, 95}, {KeyX, KeyY}, {240, 220}}) {
+        assert(!views.touch(tap.first, tap.second, picked));
+        assert(picked == s.target.bssid && views.wantsTargets() && !views.choosingMode());
+    }
+    views.render(c, s, list, false, nullptr, Mode::Vision);
+    assert(frame == pending);
+    views.render(c, s, list, false, "VISION BOOT FAILED / RETRY");
+    theme::drawMessage(reference, 189, "VISION BOOT FAILED / RETRY");
+    assert(equalArea(frame, expected, 8, 189, 304, 12));
+    assert(views.touch(16, 95, picked) && picked == list.rows[1].bssid);
+    views.selectionResult(true);
+    s.target = list.rows[1];
+    for (Mode opening : {Mode::Vision, Mode::Spectrum}) {
+        views.render(c, s, list, true, nullptr, opening);
+        assert(!views.touch(200, 32, picked) && !views.asking());
+        assert(!views.touch(KeyX, KeyY, picked) && !views.choosingMode());
+        assert(!views.touch(45, 219, picked) && !views.wantsTargets());
+        assert(!views.takeRawChannel() && !views.takeSpectrum());
+    }
+    views.render(c, s, list, true, "ANALYSER IMAGE UNAVAILABLE");
+    assert(!views.touch(45, 219, picked) && views.wantsTargets());
+}
+
 int main() {
+    pendingLaunch(false);
+    pendingLaunch(true);
     listOrder();
     emptyList(false);
     emptyList(true);

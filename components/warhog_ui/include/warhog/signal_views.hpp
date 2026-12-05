@@ -6,6 +6,7 @@
 #include "warhog/canvas.hpp"
 #include "warhog/modal.hpp"
 #include "warhog/mode_menu.hpp"
+#include <optional>
 
 namespace warhog::ui {
 
@@ -41,9 +42,9 @@ public:
     bool active() const { return view_ != View::Closed; }
     bool wantsTargets() const { return view_ == View::Targets; }
     // rawAvailable puts the way into the Spectrum image's Vision beside a plot drawn here.
-    // The notice stands in the caption row of the list or of the plot.
+    // A reserved launch replaces navigation until the survey owner releases it.
     void render(Canvas& canvas, const signal::Snapshot& snapshot, const signal::TargetList& list,
-                bool rawAvailable = false, const char* notice = nullptr);
+                bool rawAvailable = false, const char* notice = nullptr, std::optional<Mode> opening = std::nullopt);
     // The Spectrum image's Vision. Its mode sheet leads back to the survey image or on to
     // the trace, and TARGETS in its rail to the survey image's list.
     // With a watched network it is one page for two readings
@@ -65,6 +66,7 @@ private:
     View view_ = View::Closed, lastPlot_ = View::Rad, candidate_ = View::Closed;
     unsigned page_ = 0, pages_ = 0, rows_ = 0;
     bool expired_ = false, automatic_ = true, reducedMotion_ = false;
+    bool launchPending_ = false;
     // Which of the two readings is plotted, and whether the last page drawn offered the choice.
     bool plotNetwork_ = true, bothShown_ = false;
     uint16_t shownChannel_ = 0, requestedChannel_ = 0;

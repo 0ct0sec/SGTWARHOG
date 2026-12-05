@@ -18,8 +18,8 @@ constexpr int StatusY = 185, SetupStatusY = 38;
 constexpr int ActivityX = 37, ActivityEnd = 116, LegendY = 37;
 constexpr int HistoryStatusX = 207, StatusEnd = Width - theme::Margin;
 constexpr int OlderX = 176, NewerX = 247;
-// AUTO PK fills the end of the readout strip. The history steps use both rows beneath it.
-constexpr int AutoPeakX = 258, AutoPeakY = 158, AutoPeakWidth = 58, AutoPeakHeight = 18;
+// AUTO PK or LATEST fills the end of the readout strip, above the history steps.
+constexpr int ReadoutButtonX = 258, ReadoutButtonY = 158, ReadoutButtonWidth = 58, ReadoutButtonHeight = 18;
 constexpr int BrowseY = 179;
 struct BandLimits { int minMHz, maxMHz; };
 constexpr BandLimits bandLimits(int centerMHz) {
@@ -248,6 +248,9 @@ void grid(Canvas& c, int bottom, int floorDb) {
 void SpectrumUi::setGainMax(int value) {
     gainMax_ = std::clamp(value, 0, 89);
     settings_.gainIndex = std::min(settings_.gainIndex, gainMax_);
+}
+void SpectrumUi::setTuneFailed() {
+    setStatus("TUNE FAILED / CHANGE CENTRE FREQUENCY TO RETRY", SpectrumReceiver::TuneFailed);
 }
 void SpectrumUi::setNotice(const char* message) {
     std::snprintf(error_, sizeof(error_), "%s", message ? message : "");
@@ -501,6 +504,12 @@ void SpectrumUi::drawHistory(Canvas& c) const {
     axis(c, IsoX, IsoWidth, settings_.centerMHz, settings_.rateMHz);
 }
 
+const char* SpectrumUi::readoutButtonLabel() const {
+    if (!rows_) return nullptr;
+    if (marker_ >= 0) return "AUTO PK";
+    return historyAge_ ? "LATEST" : nullptr;
+}
+
 void SpectrumUi::drawReadouts(Canvas& c) const {
     char label[64];
     const auto& p = c.palette();
@@ -519,12 +528,13 @@ void SpectrumUi::drawReadouts(Canvas& c) const {
         const double mhz = settings_.centerMHz +
             settings_.rateMHz * (double(bin) / settings_.fftSize - 0.5);
         measurement(c, "MARK", mhz, frame.dbfs[marker_], true);
-        // Return to the strongest peak of the newest burst.
-        theme::drawButton(c, AutoPeakX + 1, AutoPeakY + 1, AutoPeakWidth - 2, AutoPeakHeight - 2,
-                          "AUTO PK", true, false, true);
     } else if (frame.hasPeak) {
         measurement(c, "PEAK", settings_.centerMHz + frame.peakOffsetHz * 1e-6, frame.peakDbfs, false);
     } else emptyMeasurement(c, "NO MEASURABLE PEAK");
+
+    if (const char* button = readoutButtonLabel())
+        theme::drawButton(c, ReadoutButtonX + 1, ReadoutButtonY + 1, ReadoutButtonWidth - 2,
+                          ReadoutButtonHeight - 2, button, true, false, true);
 
     const char* mode = settings_.autoGain ? "AGC" : "FIX";
     char gain[20];
@@ -916,8 +926,8 @@ SpectrumAction SpectrumUi::touch(int x, int y) {
         } else if (rows_ && frozen() && !iso_ && !error_[0] &&
                    y >= BrowseY && x >= OlderX) {
             historyAge_ = std::clamp(historyAge_ + (x < NewerX ? 1 : -1), 0, rows_ - 1);
-        } else if (rows_ && marker_ >= 0 && x >= AutoPeakX && x < AutoPeakX + AutoPeakWidth &&
-                   y >= AutoPeakY && y < AutoPeakY + AutoPeakHeight) {
+        } else if (readoutButtonLabel() && x >= ReadoutButtonX && x < ReadoutButtonX + ReadoutButtonWidth &&
+                   y >= ReadoutButtonY && y < ReadoutButtonY + ReadoutButtonHeight) {
             marker_ = -1;
             historyAge_ = 0;
         }

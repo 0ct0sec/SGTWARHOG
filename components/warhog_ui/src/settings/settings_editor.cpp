@@ -125,7 +125,7 @@ void SettingsEditor::start(const Config& config, Entry entry) {
     screen_ = Screen::Home;
     active_ = true;
     saving_ = selectProfile_ = false;
-    notice_.clear(); qrSsid_.clear();
+    notice_.clear(); saveError_.clear(); qrSsid_.clear();
     keyboard_.stop(); qr_.clear(); question_.close();
     if (entry == Entry::AddWifi && draft_.wifiNetworks.size() < Config::MaxWifiNetworks)
         addWifi();
@@ -140,13 +140,20 @@ void SettingsEditor::addWifi() {
 void SettingsEditor::close() {
     keyboard_.stop(); qr_.clear(); question_.close();
     original_ = {}; draft_ = {}; profile_ = {};
-    notice_.clear(); qrSsid_.clear(); active_ = saving_ = selectProfile_ = false;
+    notice_.clear(); saveError_.clear(); qrSsid_.clear(); active_ = saving_ = selectProfile_ = false;
 }
 void SettingsEditor::saveFinished(bool success, const char* message) {
     if (!active_) return;
     saving_ = false;
+    if (!success) {
+        saveError_ = message && *message ? message : "SAVE FAILED";
+        notice_.clear();
+        return;
+    }
+    saveError_.clear();
     notice_ = message ? message : "";
-    if (success) { original_ = draft_; screen_ = Screen::Home; }
+    original_ = draft_;
+    screen_ = Screen::Home;
 }
 void SettingsEditor::edit(Field field) {
     field_ = field;
@@ -323,9 +330,12 @@ void SettingsEditor::render(Canvas& c) const {
                       unsigned(draft_.brightness));
         c.text(288 - int(std::strlen(label))*6,DisplayRowY+12,label,colors.secondary);
         if (!saving_) chevron(c,299,DisplayRowY+12);
-        // Until something changes, closing is the expected next step.
-        button(c,8,FooterY,148,changed ? "CANCEL" : "CLOSE",!saving_,!changed);
-        button(c,164,FooterY,148,changed ? "SAVE CHANGES" : "SAVE TO SD",!saving_,changed);
+        const bool retry = !saveError_.empty();
+        if (retry) notice = saveError_.c_str();
+        const bool preferSave = changed || retry;
+        button(c,8,FooterY,148,changed ? "CANCEL" : "CLOSE",!saving_,!preferSave);
+        button(c,164,FooterY,148,retry ? "RETRY SAVE" : changed ? "SAVE CHANGES" : "SAVE TO SD",
+               !saving_,preferSave);
         break;
     }
     case Screen::Display: {

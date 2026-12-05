@@ -1,4 +1,5 @@
 #include "warhog/settings.hpp"
+#include "../components/warhog_ui/src/graphics/theme.hpp"
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -48,13 +49,20 @@ static void expectText(const SettingsEditor& editor, int x, int y, const char* t
         for (int px = x; px < x + width; ++px)
             assert(actual[1 + py * Width + px] == expected[1 + py * Width + px]);
 }
-// The filled footer button is the expected next step: CLOSE until a draft
-// changes, then SAVE CHANGES. An inverse UNSAVED tag marks the changed draft.
-static void assertFooter(const SettingsEditor& editor, bool changed) {
+static void assertFooter(const SettingsEditor& editor, bool changed, bool retry = false) {
     const auto& p = editor.draft().daylight ? Daylight : Classic;
-    assert(pixel(editor, 12, 200) == (changed ? p.panel : p.accent));
-    assert(pixel(editor, 168, 200) == (changed ? p.accent : p.panel));
-    assert(pixel(editor, 266, 4) == (changed ? p.accent : p.background));
+    const auto actual = frame(editor);
+    Frame expected{};
+    Canvas canvas(expected.data() + 1);
+    canvas.setDaylight(editor.draft().daylight);
+    canvas.clear();
+    const bool preferSave = changed || retry;
+    theme::drawButton(canvas, 8, 196, 148, 40, changed ? "CANCEL" : "CLOSE", true, !preferSave);
+    theme::drawButton(canvas, 164, 196, 148, 40, retry ? "RETRY SAVE" : changed ? "SAVE CHANGES" : "SAVE TO SD",
+                      true, preferSave);
+    const int footer = 1 + 196 * Width;
+    assert(std::equal(actual.begin() + footer, actual.end() - 1, expected.begin() + footer));
+    assert(actual[1 + 4 * Width + 266] == (changed ? p.accent : p.background));
 }
 static bool isQr(const SettingsEditor& editor) {
     const auto pixels = frame(editor);
@@ -191,6 +199,17 @@ int main() {
     assert(frame(editor) == home && same(editor.draft(), source));
     assert(!editor.dirty());
     assert(editor.touch(180,210) == Result::Save); // explicit recovery write of unchanged defaults is allowed
+    editor.saveFinished(false, "STORAGE UNAVAILABLE / RETRY");
+    assertFooter(editor, false, true);
+    wifi(editor); back(editor);
+    expectText(editor, 15, 183, "STORAGE UNAVAILABLE / RETRY", Classic.text, Classic.panel);
+    assertFooter(editor, false, true);
+    assert(editor.touch(180,210) == Result::Save);
+    editor.saving();
+    expectText(editor, 15, 183, "SAVING TO SD...", Classic.text, Classic.panel);
+    editor.saveFinished(true, "SAVED");
+    expectText(editor, 15, 183, "SAVED", Classic.text, Classic.panel);
+    assertFooter(editor, false);
 
     // Cancel only the SSID field, then keep the profile: the original survives.
     wifi(editor); profile(editor, 0);
@@ -229,6 +248,7 @@ int main() {
     assert(editor.active() && same(editor.draft(), selection) && frame(editor) == pending);
     editor.saveFinished(false, "SD WRITE FAILED");
     assert(editor.active() && editor.dirty() && same(editor.draft(), selection));
+    assertFooter(editor, true, true);
     const auto failure = frame(editor);
     tap(editor, 160, 180);
     assert(frame(editor) == failure); // inert touches cannot erase a save failure

@@ -620,14 +620,25 @@ void inspectFrozenWaterfall() {
         expectLabel(previous, 8, 177, "1 BURST AGO", p.text, p.panel);
         expectLabel(previous, 8, 187, "AGC G38", p.secondary, p.panel);
         expectLabel(previous, 286, 39, "CLIP", p.onAccent, p.accent);
+        expectLabel(previous, 269, 163, "LATEST", p.text, p.panel);
         assert(pixelAt(previous, 294, 115) == p.text);
         s.touch(275, 192);
         assert(render(s, daylight) == newest);
+        for (int step = 0; step < 31; ++step) s.touch(195, 192);
+        const auto oldest = render(s, daylight);
+        expectLabel(oldest, 8, 177, "31 BURSTS AGO", p.text, p.panel);
+        s.touch(250, 166); // The measurement beside LATEST keeps the selected burst.
+        assert(render(s, daylight) == oldest);
+        s.touch(275, 166);
+        assert(s.frozen() && render(s, daylight) == newest);
+        for (int y = 159; y < 175; ++y)
+            for (int x = 259; x < 315; ++x) assert(pixelAt(newest, x, y) == p.panel);
     }
     s.touch(37 + 138, 115); // Pick the spike one burst before the newest.
     const auto& p = ui::Classic;
     const auto earlier = render(s);
     expectMeasurement(earlier, "MARK", "2412.820", "-9", p);
+    expectLabel(earlier, 266, 163, "AUTO PK", p.text, p.panel);
     // Both readout rows end left of the history steps, which start at x=176.
     expectLabel(earlier, 8, 177, "1 BURST AGO", p.text, p.panel);
     expectLabel(earlier, 8, 187, "AGC G38", p.secondary, p.panel);
@@ -801,11 +812,17 @@ void singleShot() {
     s.touch(30, 220);
     assert(s.touch(280, 70) == SpectrumAction::Reconfigure);
     assert(!s.triggerArmed() && !s.frozen() && s.triggerDbfs() == -60);
-    s.setStatus("TUNE FAILED / CHANGE SETUP", SpectrumReceiver::TuneFailed);
+    s.setTuneFailed();
+    const char* retry = "TUNE FAILED / CHANGE CENTRE FREQUENCY TO RETRY";
+    expectMessage(render(s), 38, retry);
     s.touch(270, 220);
+    expectMessage(render(s), 185, retry);
     s.touch(295, 220);
     assert(!s.triggerArmed()); // No working acquisition on this tuning.
+    s.setNotice("WARDRIVE BOOT FAILED");
+    expectMessage(render(s), 185, "WARDRIVE BOOT FAILED");
     s.touch(30, 220);
+    expectMessage(render(s), 38, "WARDRIVE BOOT FAILED");
     for (int threshold : {-50, -40, -30, -20, -10, 0}) {
         assert(s.touch(150, 220) == SpectrumAction::None);
         assert(s.triggerDbfs() == threshold);

@@ -181,6 +181,11 @@ void theme::drawRail(Canvas& c, int y, const RailItem* items, int count) {
         const int drawn = large ? width : int(std::strlen(item.label))*6;
         // The tab is inset three pixels, less where its label needs three clear pixels each side.
         const int inset = std::clamp((w - drawn)/2 - 3, 1, 3);
+        if (item.active && item.activeHint) {
+            drawStackedButton(c, x + inset, y + 4, w - 2*inset, h - 8, item.label, item.activeHint,
+                              item.enabled, true, false);
+            continue;
+        }
         if (tabbed(i))
             drawControlSurface(c, x + inset, y + 4, w - 2*inset, h - 8, item.enabled, true);
         const uint16_t ink = !item.enabled ? p.muted : item.active ? p.onAccent : p.secondary;

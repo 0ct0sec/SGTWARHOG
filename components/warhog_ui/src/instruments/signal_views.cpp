@@ -634,7 +634,7 @@ const char* orientationCue(Cue& out, const signal::DirectionPlot& s, const Drawn
     return out;
 }
 
-void drawPlotFooter(Canvas& c, bool radar) {
+void drawPlotFooter(Canvas& c, bool radar, bool automatic) {
     const auto& p = c.palette();
     c.text(8, 193, radar ? "RELATIVE YAW / STRONGER PLOTS CLOSER" : "RELATIVE YAW / TILT CHANGE", p.secondary);
     // The key the heat is read against, a block for each step above the floor.
@@ -643,8 +643,10 @@ void drawPlotFooter(Canvas& c, bool radar) {
     for (int step = 1; step < int(heat.size()); ++step)
         c.fillRect(KeyX + (step - 1) * KeyStep, 193, KeyStep, 7, heat[step]);
     c.text(KeyX + 15 * KeyStep + 3, 193, "HI", p.secondary);
-    // The rail holds Vision's own pages. The mode key leads everywhere else.
-    const theme::RailItem rail[] = {{0, "TARGETS"}, {RailThru, "THRU", !radar}, {RailRad, "RAD", radar}};
+    // The selected plot tab names the action a second tap will take.
+    const char* action = automatic ? "TAP TO HOLD" : "TAP FOR AUTO";
+    const theme::RailItem rail[] = {{0, "TARGETS"}, {RailThru, "THRU", !radar, true, action},
+                                    {RailRad, "RAD", radar, true, action}};
     theme::drawRail(c, Footer, rail, 3);
 }
 
@@ -669,7 +671,6 @@ void drawPlots(Canvas& c, const signal::Snapshot& s, bool radar, bool rawAvailab
         orientationCue(cue, s, drawn);
     if (notice && *notice) theme::drawMessage(c, 178, notice);
     else c.text(8, 180, state, p.text);
-    drawPlotFooter(c, radar);
 }
 
 void drawRawEvidence(Canvas& c, const signal::RawSnapshot& s) {
@@ -688,10 +689,14 @@ void drawRawEvidence(Canvas& c, const signal::RawSnapshot& s) {
         c.text(212, 87, label, p.secondary);
     }
     c.fillRect(212, 100, 94, 1, p.edge);
-    c.text(212, 104, "FFT -90..0 dBFS", p.secondary);
+    c.text(212, 104, "BURST FFT", p.secondary);
+    c.text(282, 104, "dBFS", p.secondary);
     // Each column covers the same bandwidth. Digital silence and a missing
     // burst are distinguishable: the latter has no trace at all.
-    constexpr int left = 213, right = 304, top = 114, bottom = 136;
+    constexpr int left = 234, right = 304, top = 116, bottom = 136;
+    static_assert(right - left + 1 >= signal::RawFftColumns);
+    c.text(224, top - 3, "0", p.secondary);
+    c.text(212, bottom - 3, "-90", p.secondary);
     c.drawLine(left, bottom + 1, right, bottom + 1, p.edge);
     c.drawLine((left + right) / 2, bottom + 1, (left + right) / 2, bottom + 3, p.secondary);
     if (s.hasBurst) {
@@ -702,9 +707,9 @@ void drawRawEvidence(Canvas& c, const signal::RawSnapshot& s) {
             if (i) c.drawLine(oldX, oldY, x, y, s.fresh ? p.accent : p.muted);
             oldX = x; oldY = y;
         }
-        std::snprintf(label, sizeof(label), "PK %.0f dBFS", double(s.peakDbfs));
-        c.text(212, 144, label, ink);
     }
+    if (s.hasBurst) std::snprintf(label, sizeof(label), "PEAK %.0f dBFS", double(s.peakDbfs));
+    c.text(212, 144, s.hasBurst ? label : "PEAK -- dBFS", ink);
     drawSweepTotals(c, s);
 }
 
@@ -746,7 +751,7 @@ void topRail(Canvas& c, const signal::DirectionPlot& s, bool targets, bool autom
     c.clear();
     c.fillRect(0, 0, Width, 17, p.panel);
     c.text(8, 5, targets ? "WARDRIVE / VISION" :
-           automatic ? "VISION / AUTO TILT" : "MANUAL / TAP TAB FOR AUTO", p.secondary);
+           automatic ? "VISION / AUTO TILT" : "VISION / MANUAL VIEW", p.secondary);
     if (targets) return;
     char pose[36] = "REL YAW --  TILT --";
     if (s.poseFresh)
@@ -764,6 +769,7 @@ void SignalViews::open() {
     automatic_ = true;
     candidate_ = View::Closed;
     expired_ = false;
+    launchPending_ = false;
     shownChannel_ = requestedChannel_ = 0;
     question_.close();
     modes_.close();
@@ -880,7 +886,8 @@ void SignalViews::drawTargets(Canvas& c, const signal::Snapshot& s, const signal
         const auto& ap = list.rows[index];
         const int y = ListY + int(row) * RowStep;
         shown_[row] = ap;
-        theme::drawControlSurface(c, 8, y, 304, RowHeight, true, false);
+        if (launchPending_) c.fillRect(8, y, 304, RowHeight, p.panel);
+        else theme::drawControlSurface(c, 8, y, 304, RowHeight, true, false);
         if (s.hasTarget && ap.bssid == s.target.bssid) c.fillRect(10, y + 4, 3, RowHeight - 8, p.accent);
         theme::drawText(c, 16, y + 5, name(ap), 34, p.text);
         char address[18];
@@ -892,13 +899,14 @@ void SignalViews::drawTargets(Canvas& c, const signal::Snapshot& s, const signal
         Since age;
         since(age, list.agesMs[index]);
         c.text(288 - int(std::strlen(age)) * 6, y + 19, age, p.secondary);
-        theme::drawChevron(c, 297, y + 12, p.secondary);
+        if (!launchPending_) theme::drawChevron(c, 297, y + 12, p.secondary);
     }
     if (!rows_) {
         c.fillRect(8, ListY, 304, 124, p.panel);
         theme::drawLabel(c, 16, 85, "NO NETWORKS YET", p.text);
         c.text(16, 111, "TARGETS APPEAR AS THE SURVEY HEARS THEM.", p.secondary);
     }
+    if (launchPending_) return;
     // A pick that could not be taken says so first. Otherwise the owner's word on the
     // one that was: opening, or why it did not.
     if (expired_) theme::drawMessage(c, 189, "TARGET EXPIRED / CHOOSE ANOTHER");
@@ -922,14 +930,27 @@ void SignalViews::drawTargets(Canvas& c, const signal::Snapshot& s, const signal
 }
 
 void SignalViews::render(Canvas& c, const signal::Snapshot& s, const signal::TargetList& list,
-                         bool rawAvailable, const char* notice) {
+                         bool rawAvailable, const char* notice, std::optional<Mode> opening) {
     if (!active()) return;
-    updatePosture(s);
+    launchPending_ = opening.has_value();
+    if (!launchPending_) updatePosture(s);
     topRail(c, s, wantsTargets(), automatic_);
-    shownChannel_ = !wantsTargets() && rawAvailable && s.hasTarget ? s.target.channel : 0;
+    shownChannel_ = !wantsTargets() && !launchPending_ && rawAvailable && s.hasTarget ? s.target.channel : 0;
     if (shownChannel_) plotted_ = s.target;
     if (wantsTargets()) drawTargets(c, s, list, notice);
-    else drawPlots(c, s, view_ == View::Rad, shownChannel_ != 0, notice, reducedMotion_);
+    else {
+        const bool radar = view_ == View::Rad;
+        drawPlots(c, s, radar, shownChannel_ != 0, launchPending_ ? nullptr : notice, reducedMotion_);
+        if (!launchPending_) drawPlotFooter(c, radar, automatic_);
+    }
+    if (opening) {
+        const auto& p = c.palette();
+        c.fillRect(0, Footer, Width, Height - Footer, p.panel);
+        c.fillRect(0, Footer, 3, Height - Footer, p.accent);
+        theme::drawLabel(c, 12, Footer + 3, *opening == Mode::Vision ? "OPENING VISION" : "OPENING SPECTRUM", p.text);
+        c.text(12, Footer + 23, "RESTART REQUESTED", p.secondary);
+        return;
+    }
     modes_.drawKey(c);
     // The list and the plot go on under a sheet: the survey runs until the answer.
     modes_.render(c, Mode::Vision, modeRows_);
@@ -1009,7 +1030,7 @@ void SignalViews::renderRaw(Canvas& c, const signal::RawSnapshot& s, const char*
         !s.poseFresh ? "HOLD STILL / FIRST ZERO FLAT, SCREEN UP FOR 1 SEC" : sweepCue;
     if (captureError && *captureError) theme::drawMessage(c, 178, captureError);
     else c.text(8, 180, cue, p.text);
-    drawPlotFooter(c, radar);
+    drawPlotFooter(c, radar, automatic_);
     modes_.drawKey(c);
     // Both other modes are a tap away from here: the survey by a restart, the trace at once.
     std::snprintf(traceLine_, sizeof(traceLine_), "TRACE THE BAND AT %d MHz", s.centerMHz);
@@ -1054,9 +1075,10 @@ uint16_t SignalViews::takeRawChannel() {
 }
 
 bool SignalViews::touch(int x, int y, Bssid& selected) {
-    if (!active() || x < 0 || x >= Width || y < 0 || y >= Height) return false;
+    if (!active() || launchPending_ || x < 0 || x >= Width || y < 0 || y >= Height) return false;
     if (question_.active()) {
         if (question_.touch(x, y, canHandOff()) != Modal::Answer::Proceed) return false;
+        expired_ = false;
         switch (askedOf_) {
             case Asked::Spectrum: spectrumChosen_ = true; return false;
             case Asked::Plot: requestedChannel_ = asked_.channel; return false;
@@ -1072,6 +1094,7 @@ bool SignalViews::touch(int x, int y, Bssid& selected) {
             return false;
         case ModeMenu::Pick::Spectrum:
             // A paused or stopped survey has nothing to lose to the instrument.
+            expired_ = false;
             if (!spectrumAsks_) spectrumChosen_ = true;
             else {
                 askedOf_ = Asked::Spectrum;

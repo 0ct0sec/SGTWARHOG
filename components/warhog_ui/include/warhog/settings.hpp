@@ -16,7 +16,7 @@ public:
     const Config& draft() const { return draft_; }
     Result touch(int x, int y);
     void render(Canvas& canvas) const;
-    void saving() { saving_ = true; notice_ = "SAVING TO SD..."; }
+    void saving() { saving_ = true; saveError_.clear(); notice_ = "SAVING TO SD..."; }
     void saveFinished(bool success, const char* message);
 private:
     enum class Screen { Home, Display, WifiList, WifiEdit, Wigle, Qr };
@@ -39,6 +39,6 @@ private:
     Field field_ = Field::Ssid;
     size_t index_ = 0;
     bool active_ = false, saving_ = false, selectProfile_ = false;
-    std::string notice_, qrSsid_;
+    std::string notice_, saveError_, qrSsid_;
 };
 } // namespace warhog::ui

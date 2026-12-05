@@ -34,7 +34,10 @@ void surveyActivity(Canvas& c, const Model& m, int x) {
             activity = m.uploadBusy ? "SYNCING" : activityLabel(m);
             mark = ActivityMark::Paused;
             break;
-        case Activity::RadioError: activity = "STOPPED"; break;
+        case Activity::RadioError:
+            if (m.ownerReady && !m.commandPending) heading = "RADIO FAULT";
+            activity = "STOPPED";
+            break;
         case Activity::Retrying: activity = "RETRYING"; break;
         case Activity::Starting: break;
     }

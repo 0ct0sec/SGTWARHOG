@@ -157,8 +157,9 @@ static void visionPreview(const std::filesystem::path& dir, Canvas& c,
         throw std::runtime_error("Vision preview could not pick its target");
     // A pick goes to the Spectrum image. The list marks it and says so until the unit restarts.
     tracker.snapshot(now, {}, snapshot);
-    views.render(c, snapshot, tracker.targets(now), false, "OPENING VISION / SURVEY HELD");
+    views.render(c, snapshot, tracker.targets(now), false, nullptr, Mode::Vision);
     save("vision-targets-opening");
+    views.render(c, snapshot, tracker.targets(now));
     // A page on, the mark is out of sight, and the line under the rows says where it is.
     views.touch(240, 220, picked);
     views.render(c, snapshot, tracker.targets(now));
@@ -207,6 +208,7 @@ static void visionPreview(const std::filesystem::path& dir, Canvas& c,
         save("vision-rad-faint");
     }
     views.touch(200, 220, picked); // THRU, held
+    shoot("vision-thru-held", {true, 1, 30.f, 50.f, now});
     views.touch(200, 220, picked); // and back to following the tilt
     shoot("vision-thru", {true, 1, 30.f, 50.f, now});
     shoot("vision-thru-out-of-view", {true, 1, 200.f, 50.f, now});
@@ -380,7 +382,7 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     std::strcpy(m.title, "SIGNAL SGT");
     std::strcpy(m.lastSsid, "COFFEE_AND_POOR_DECISIONS");
     std::strcpy(m.storageStatus, "SD JOURNAL OK");
-    std::strcpy(m.uploadStatus, "WIGLE READY TO SYNC");
+    std::strcpy(m.uploadStatus, "WI-FI AND WIGLE KEY SAVED");
     std::strcpy(m.status, "SURVEY RESUMED");
     {
         // RECON five seconds after it opens, before the sergeant has said anything. The
@@ -429,6 +431,14 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
         ppm(dir / (std::string(names[page]) + ".ppm"), data.data(), Width, Height);
     }
     {
+        Model offline = m;
+        offline.radioReady = offline.scanning = false;
+        offline.activity = Activity::RadioError;
+        ui.setPage(Page::Journal);
+        ui.render(c, offline, clock);
+        ppm(dir / "journal-radio-offline.ppm", data.data(), Width, Height);
+    }
+    {
         Model care = m;
         care.careReady = true;
         care.care.chow = 1; care.care.spirit = 2; care.care.energy = 4;
@@ -443,6 +453,11 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
         care.careCheckpointFailed = true; // Simulate the checkpoint at hunt entry failing.
         show(care);
         ppm(dir / "field-care-hunt.ppm", data.data(), Width, Height);
+        Model fullTin = care;
+        fullTin.care.truffles = warhog::CareState::TinCapacity;
+        fullTin.careCheckpointFailed = false;
+        ui.render(c, fullTin, clock);
+        ppm(dir / "field-care-hunt-full-tin.ppm", data.data(), Width, Height);
         if (ui.touch(56, 180, care) != Action::None || ui.careClockRuns())
             throw std::runtime_error("expected an empty patch");
         show(care);
