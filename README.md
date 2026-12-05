@@ -12,7 +12,7 @@ Porkchop, promoted to road duty. A touch companion and automatic dual-band Wi-Fi
 4. Open **RECON** to see discoveries as they come in. New networks feed progression. A location fix is optional for discovery. WiGLE CSV requires fresh usable coordinates and valid UTC from GPS or NTP.
 5. Tap **AAR LOG → Export CSV** to write eligible observations to `/warhog`. The result shows how many CSVs were saved, when existing files are current, or when the journal has no eligible rows. **Sync WiGLE** sends ready files over saved Wi-Fi. Survey resumes after synchronization.
 
-The four tabs are **RECON** for the survey, **WARHOG** for the companion, **AAR LOG** for the after-action report log and **COMMS** for connection settings. The three-bar mode key in the corner of each main page opens [Vision](#vision) or [Spectrum](#spectrum).
+The four tabs are **RECON** for the survey, **WARHOG** for the companion, **AAR LOG** for the after-action report log and **COMMS** for connection settings. Tap **MODE** in the upper-right corner to open [Vision](#vision) or [Spectrum](#spectrum). **CLOSE** returns to the current page.
 
 ### Battery
 

@@ -363,6 +363,7 @@ void SpectrumUi::drawTrace(Canvas& c) const {
     }
     if (rows_) {
         const auto& frame = row(historyAge_);
+        Clipped plot(c, X, TraceTop, spectrum::Columns, h + 1);
         if (hold_) {
             int previous = TraceBottom - level(maximum_[0], h);
             for (int i = 1; i < spectrum::Columns; ++i) {
@@ -468,8 +469,10 @@ void SpectrumUi::drawHistory(Canvas& c) const {
         const auto& front = row(0);
         if (front.hasPeak && front.peakCount) {
             const int peak = peakColumn(front.peakOffsetHz);
-            if (peakColumn(front.peaks[0].offsetHz) == peak)
+            if (peakColumn(front.peaks[0].offsetHz) == peak) {
+                Clipped frontColumns(c, IsoX, TraceTop, IsoWidth + 1, IsoY - TraceTop + 1);
                 marker(c, xFor(peak), IsoY - level(front.dbfs[peak], h), p.text);
+            }
         }
         if (marker_ >= 0) {
             Clipped frontRidge(c, IsoX, IsoY - h, IsoWidth + 1, h + 1);
@@ -691,7 +694,10 @@ void SpectrumUi::drawSweep(Canvas& c) const {
     readoutSurface(c);
     if (markedPeak) {
         const auto& peak = sweep_.column(strongest);
-        marker(c, X + strongest, SweepBottom - level(peak.dbfs, SweepBottom - TraceTop), p.text);
+        {
+            Clipped plot(c, X, TraceTop, spectrum::Columns, SweepBottom - TraceTop + 1);
+            marker(c, X + strongest, SweepBottom - level(peak.dbfs, SweepBottom - TraceTop), p.text);
+        }
         measurement(c, "PEAK", peak.frequencyKHz / 1000.0, peak.dbfs, true);
     } else {
         const char* empty = "NO MEASURABLE PEAK";

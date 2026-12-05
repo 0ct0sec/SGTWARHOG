@@ -545,6 +545,19 @@ Drawn drawThru(Canvas& c, const Layer& layer, const Layer* also, const char* tit
     return drawn;
 }
 
+void drawSweepTotals(Canvas& c, const signal::DirectionPlot& s) {
+    const auto& p = c.palette();
+    const auto ink = s.poseFresh ? p.text : p.muted;
+    constexpr int left = 213, right = 305;
+    char count[8], value[16];
+    c.text(left, 155, "SECTORS", p.secondary);
+    std::snprintf(value, sizeof(value), "%s/12", sweepCount(count, s, s.occupiedSectors));
+    c.text(right - int(std::strlen(value)) * 6, 155, value, ink);
+    c.text(left, 166, "ARC", p.secondary);
+    std::snprintf(value, sizeof(value), "%s DEG", sweepCount(count, s, s.bearing.arcDeg));
+    c.text(right - int(std::strlen(value)) * 6, 166, value, ink);
+}
+
 void drawEvidence(Canvas& c, const signal::Snapshot& s) {
     const auto& p = c.palette();
     constexpr int x = 206, left = 213, right = 304, trendY = 122;
@@ -575,11 +588,7 @@ void drawEvidence(Canvas& c, const signal::Snapshot& s) {
         else c.drawPixel(xx, yy, p.accent);
         previousX = xx; previousY = yy;
     }
-    char total[8];
-    std::snprintf(text, sizeof(text), "SECTORS  %s/12", sweepCount(total, s, s.occupiedSectors));
-    c.text(left, 148, text, p.secondary);
-    std::snprintf(text, sizeof(text), "ARC  %s DEG", sweepCount(total, s, s.bearing.arcDeg));
-    c.text(left, 162, text, p.secondary);
+    drawSweepTotals(c, s);
 }
 
 // The field is titled for its source only where a page has two of them to tell apart.
@@ -696,11 +705,7 @@ void drawRawEvidence(Canvas& c, const signal::RawSnapshot& s) {
         std::snprintf(label, sizeof(label), "PK %.0f dBFS", double(s.peakDbfs));
         c.text(212, 144, label, ink);
     }
-    char total[8];
-    std::snprintf(label, sizeof(label), "SEC %s/12", sweepCount(total, s, s.occupiedSectors));
-    c.text(212, 155, label, p.secondary);
-    std::snprintf(label, sizeof(label), "ARC %s DEG", sweepCount(total, s, s.bearing.arcDeg));
-    c.text(212, 166, label, p.secondary);
+    drawSweepTotals(c, s);
 }
 
 // Both readings of the one Vision, the network's above the raw one. An accent bar stands
@@ -733,11 +738,7 @@ void drawBothEvidence(Canvas& c, const signal::RawSnapshot& raw, const signal::B
     c.text(left, 131, text, p.secondary);
     c.fillRect(left, 143, right - left + 1, 1, p.edge);
     const signal::DirectionPlot& plotted = networkPlotted ? static_cast<const signal::DirectionPlot&>(net) : raw;
-    char total[8];
-    std::snprintf(text, sizeof(text), "SECTORS  %s/12", sweepCount(total, plotted, plotted.occupiedSectors));
-    c.text(left, 150, text, p.secondary);
-    std::snprintf(text, sizeof(text), "ARC  %s DEG", sweepCount(total, plotted, plotted.bearing.arcDeg));
-    c.text(left, 163, text, p.secondary);
+    drawSweepTotals(c, plotted);
 }
 
 void topRail(Canvas& c, const signal::DirectionPlot& s, bool targets, bool automatic) {

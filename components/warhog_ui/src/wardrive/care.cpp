@@ -17,20 +17,24 @@ constexpr Rect TrickKeys[] = {ActionLeft, ActionCenter, ActionRight};
 static_assert(std::size(TrickKeys) == std::size(BondMilestones));
 constexpr Rect Patches[] = {{8, 164, 96, 36}, {112, 164, 96, 36}, {216, 164, 96, 36}};
 constexpr Rect CareWindow{8, 50, 160, 94};
+void careCount(Canvas& c, int y, unsigned value, unsigned capacity, bool known) {
+    char count[12];
+    if (known) std::snprintf(count, sizeof(count), "%u/%u", value, capacity);
+    else std::snprintf(count, sizeof(count), "--/%u", capacity);
+    textRight(c, 306, y, count, known ? c.palette().text : c.palette().muted);
+}
 void careMeter(Canvas& c, int y, const char* name, unsigned level, bool known) {
     const auto& p = c.palette();
     c.text(182, y, name, p.text);
-    char count[8] = "--/5";
-    if (known) std::snprintf(count, sizeof(count), "%u/5", level);
-    textRight(c, 306, y, count, known ? p.text : p.muted);
-    for (unsigned i = 0; i < 5; ++i) {
+    careCount(c, y, level, CareState::Full, known);
+    if (!known) return;
+    for (unsigned i = 0; i < CareState::Full; ++i) {
         const int x = 182 + int(i) * 25;
-        if (known && i < level) c.fillRect(x, y + 13, 23, 6, p.accent);
+        if (i < level) c.fillRect(x, y + 13, 23, 6, p.accent);
         else c.drawRect(x, y + 13, 23, 6, p.edge);
     }
 }
-const char* careCue(const CareState& care) {
-    const auto action = care.recommendedAction();
+const char* careCue(const CareState& care, std::optional<CareAction> action) {
     if (!action) return "ALL SET / SARGE IS AT EASE";
     if (action == CareAction::Feed) return "CHOW IS LOWEST / OFFER A RATION";
     if (action == CareAction::Play) return "SPIRIT IS LOWEST / PLAY A ROUND";
@@ -73,28 +77,32 @@ void careDestination(Canvas& c, Rect r, const char* name, const char* detail, bo
 }
 void carePage(Canvas& c, const Model& m, const Sarge& sarge, const char* feedback, bool actionFailed) {
     const auto& p = c.palette();
+    const auto recommended = m.careReady && !actionFailed && !*feedback ? m.care.recommendedAction() : std::nullopt;
     careReadouts(c, m, "FIELD CARE");
     sargeWindow(c, CareWindow, m.careReady ? Nameplate : 0, sarge);
     if (m.careReady) {
         const auto scene = sceneIn(CareWindow, Nameplate);
         const int y = scene.y + scene.h;
-        c.fillRect(scene.x, y, scene.w, Nameplate, p.panel);
-        c.text(scene.x + 4, y + 2, "TAP TO SCRATCH HIS EAR", p.accent);
+        const bool scratch = recommended == CareAction::Scritch;
+        c.fillRect(scene.x, y, scene.w, Nameplate, scratch ? p.accent : p.panel);
+        c.text(scene.x + 4, y + 2, "TAP TO SCRATCH HIS EAR", scratch ? p.onAccent : p.accent);
     }
     if (!m.careReady) careUnavailable(c, m);
     else if (actionFailed) drawMessage(c, NoticeY, "CARE SAVE FAILED / TRY AGAIN");
     else if (*feedback) drawMessage(c, NoticeY, feedback);
-    else c.text(8, CaptionY, careCue(m.care), p.secondary);
+    else c.text(8, CaptionY, careCue(m.care, recommended), p.secondary);
 
     const bool feed = actionAvailable(Action::Feed, m);
     const HuntMode hunt = availableHunt(m);
     const bool nap = actionAvailable(Action::Nap, m);
     const char* playDetail = hunt == HuntMode::Practice ? "FREE HUNT" :
                              hunt == HuntMode::Play ? "COSTS 1 ENERGY" : "NEEDS 2 ENERGY";
-    companionButton(c, ActionLeft, "FEED", !m.careReady ? "--" : feed ? "FILL CHOW" : "BELLY FULL", feed);
+    companionButton(c, ActionLeft, "FEED", !m.careReady ? "--" : feed ? "FILL CHOW" : "BELLY FULL",
+                    feed, recommended == CareAction::Feed);
     companionButton(c, ActionCenter, hunt == HuntMode::Practice ? "PRACTICE" : "PLAY",
-                    m.careReady ? playDetail : "--", hunt != HuntMode::Unavailable);
-    companionButton(c, ActionRight, "NAP", !m.careReady ? "--" : nap ? "FILL ENERGY" : "RESTED", nap);
+                    m.careReady ? playDetail : "--", hunt != HuntMode::Unavailable, recommended == CareAction::Play);
+    companionButton(c, ActionRight, "NAP", !m.careReady ? "--" : nap ? "FILL ENERGY" : "RESTED",
+                    nap, recommended == CareAction::Nap);
     char next[20] = "ALL LEARNED";
     if (const auto* milestone = m.care.nextBondMilestone()) {
         std::snprintf(next, sizeof(next), "NEXT AT %u BOND", unsigned(milestone->bond));
@@ -156,13 +164,11 @@ void tinPage(Canvas& c, const Model& m, const Sarge& sarge, const char* feedback
     sargeWindow(c, CareWindow, 0, sarge);
     c.fillRect(174, 50, 138, 43, p.panel);
     c.text(182, 56, "STORED", p.secondary);
-    char count[12] = "--";
-    if (m.careReady) std::snprintf(count, sizeof(count), "%u/%u", unsigned(m.care.truffles), unsigned(CareState::TinCapacity));
-    textRight(c, 306, 56, count, m.careReady ? p.text : p.muted);
-    for (unsigned i = 0; i < CareState::TinCapacity; ++i) {
+    careCount(c, 56, m.care.truffles, CareState::TinCapacity, m.careReady);
+    for (unsigned i = 0; m.careReady && i < CareState::TinCapacity; ++i) {
         const int x = 182 + int(i) * 43;
         c.drawRect(x, 69, 37, 22, p.edge);
-        if (m.careReady && i < m.care.truffles) drawTruffle(c, x + 19, 82, p.accent, p.panel);
+        if (i < m.care.truffles) drawTruffle(c, x + 19, 82, p.accent, p.panel);
     }
     c.fillRect(174, 96, 138, 48, p.panel);
     careMeter(c, 99, "CHOW", m.care.chow, m.careReady);
@@ -176,7 +182,7 @@ void tinPage(Canvas& c, const Model& m, const Sarge& sarge, const char* feedback
 
     const char* detail = !m.careReady ? "UNAVAILABLE" : !m.care.truffles ? "TIN EMPTY" :
                          canSnack ? "USE 1 TRUFFLE" : "CHOW AND ENERGY FULL";
-    companionButton(c, GiveSnack, "GIVE SNACK", detail, canSnack);
+    companionButton(c, GiveSnack, "GIVE SNACK", detail, canSnack, true);
     button(c, CareBack, "BACK");
     c.text(114, 210, "EACH SNACK RESTORES UP TO", p.secondary);
     c.text(114, 222, "+2 CHOW AND +1 ENERGY.", p.text);

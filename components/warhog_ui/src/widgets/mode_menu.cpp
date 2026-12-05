@@ -1,7 +1,6 @@
 #include "warhog/mode_menu.hpp"
 #include "warhog/canvas.hpp"
 #include "graphics/theme.hpp"
-#include <cstring>
 
 namespace warhog::ui {
 namespace {
@@ -9,8 +8,6 @@ struct Key { int y, height; };
 constexpr Key keyAt(ModeMenu::Place place) {
     return place == ModeMenu::Place::Page ? Key{19, 29} : Key{4, 27};
 }
-// Three bars, sixteen pixels wide and two tall, five rows apart.
-constexpr int BarWidth = 16, BarHeight = 2, BarStep = 5, BarsHeight = 2 * BarStep + BarHeight;
 // The rows stand as the target list's do. The heading keeps the question sheet's place
 // above its card: 22 rows above the first row, under a rule and nine clear rows.
 constexpr int RowX = 8, RowWidth = 304, RowHeight = 33, RowStep = 35, FirstRow = 131;
@@ -20,10 +17,6 @@ static_assert(FirstRow + int(ModeCount - 1) * RowStep + RowHeight <= Height - 6)
 constexpr int TextX = 18, NameY = 4, LineY = 22, TagRight = 302, ChevronX = 297;
 
 int rowY(unsigned row) { return FirstRow + int(row) * RowStep; }
-void bars(Canvas& c, int x, int y, int height, uint16_t ink) {
-    const int left = x + (ModeMenu::KeyWidth - BarWidth) / 2, top = y + (height - BarsHeight) / 2;
-    for (int bar = 0; bar < 3; ++bar) c.fillRect(left, top + bar * BarStep, BarWidth, BarHeight, ink);
-}
 } // namespace
 
 const char* ModeMenu::name(Mode mode) {
@@ -38,9 +31,16 @@ const char* ModeMenu::name(Mode mode) {
 void ModeMenu::drawKey(Canvas& c) const {
     const auto& p = c.palette();
     const Key key = keyAt(place_);
-    // Filled while its sheet is up: a tap on it changes nothing but the sheet.
-    theme::drawControlSurface(c, KeyX, key.y, KeyWidth, key.height, true, open_);
-    bars(c, KeyX, key.y, key.height, open_ ? p.onAccent : p.text);
+    if (open_) {
+        theme::drawButton(c, KeyX, key.y, KeyWidth, key.height, "CLOSE", true, true, true);
+        return;
+    }
+    theme::drawControlSurface(c, KeyX, key.y, KeyWidth, key.height, true, false);
+    // Eight rows for the menu mark, three clear rows, then the MODE label.
+    const int top = key.y + (key.height - 19) / 2;
+    for (int bar = 0; bar < 3; ++bar)
+        c.fillRect(KeyX + (KeyWidth - 14) / 2, top + bar * 3, 14, 2, p.secondary);
+    c.text(KeyX + (KeyWidth - 4 * 6) / 2, top + 11, "MODE", p.text);
 }
 
 void ModeMenu::render(Canvas& c, Mode here, const ModeRow* rows) const {

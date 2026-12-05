@@ -392,14 +392,12 @@ static void checkModeSheet() {
             beneath.setDaylight(daylight);
             const auto& p = canvas.palette();
             ui.render(canvas,m,2100);
-            // The key: an outlined face at x=272-311, y=19-47 with three bars of text ink.
-            // Eight clear columns stand before it and the page margin after it.
+            // The shared MODE key keeps eight clear columns on either side.
             Frame expected{};
             Canvas reference(expected.data()+1);
             reference.setDaylight(daylight);
             reference.clear();
-            theme::drawControlSurface(reference,272,19,40,29,true,false);
-            for (int bar=0; bar<3; ++bar) reference.fillRect(284,27+bar*5,16,2,p.text);
+            ModeMenu{}.drawKey(reference);
             sameRegion(frame,expected,264,18,56,31);
             // What the heading row reads out ends eight columns short of the key.
             int readingX = 264-36;
@@ -1123,6 +1121,7 @@ static void checkFieldCare() {
         expectHeading(frame, "FIELD CARE", daylight);
         expectMessage(frame, "CARE RECORD UNAVAILABLE", p);
         expectText(frame, 282, 56, 24, "--/5", p.muted, p.panel);
+        assert(canvas.readPixel(182, 69) == p.panel); // Unavailable has no empty meter.
         for (int x : {202, 300}) assert(canvas.readPixel(x, 210) == p.background);
         assert(ui.showsSarge());
         assert(ui.touch(80,100,m) == Action::None);
@@ -1135,11 +1134,18 @@ static void checkFieldCare() {
         m.care.chow = 1; m.care.spirit = 3; m.care.energy = 2;
         ui.render(canvas, m, 1040);
         expectCaption(frame, "CHOW IS LOWEST / OFFER A RATION", p);
+        assert(canvas.readPixel(11, 177) == p.accent && canvas.readPixel(115, 177) == p.panel);
         for (int x : {202, 300}) assert(canvas.readPixel(x, 210) == p.accent);
         expectText(frame, 182, 56, 48, "CHOW", p.text, p.panel);
         expectText(frame, 288, 56, 18, "1/5", p.text, p.panel);
         expectText(frame, 288, 86, 18, "3/5", p.text, p.panel);
         expectText(frame, 288, 116, 18, "2/5", p.text, p.panel);
+        m.care.spirit = 0;
+        ui.render(canvas, m, 1040);
+        expectCaption(frame, "SPIRIT IS LOWEST / PLAY A ROUND", p);
+        assert(canvas.readPixel(182, 99) == p.edge); // A measured zero has five outlined cells.
+        assert(canvas.readPixel(11, 177) == p.panel && canvas.readPixel(115, 177) == p.accent);
+        m.care.spirit = 3;
         assert(ui.touch(148,180,m) == Action::None); // Entering PLAY starts a hunt without spending energy.
         ui.render(canvas, m, 1040);
         expectHeading(frame, "TRUFFLE HUNT", daylight);
@@ -1153,12 +1159,14 @@ static void checkFieldCare() {
         ui.careFinished(CareAction::Feed, beforeFeed, m.care);
         ui.render(canvas, m, 1080);
         expectMessage(frame, "RATION EATEN / +1 BOND", p);
+        assert(canvas.readPixel(219, 177) == p.panel); // No new action is urged over a result.
         assert(!ui.sarge().speaking() && ui.touch(48,180,m) == Action::None);
         const auto still = frame;
         ui.render(canvas, m, 1800);
         assert(still == frame);
         ui.render(canvas, m, 5700);
         expectCaption(frame, "ENERGY IS LOWEST / LET HIM NAP", p);
+        assert(canvas.readPixel(219, 177) == p.accent);
 
         assert(ui.touch(148,180,m) == Action::None);
         m.care.energy = 1;
@@ -1172,6 +1180,7 @@ static void checkFieldCare() {
         m.care.spirit = 0;
         ui.render(canvas, m, 5750);
         expectCaption(frame, "SPIRIT IS LOWEST / SCRATCH HIS EAR", p);
+        expectText(frame, 13, 133, 138, "TAP TO SCRATCH HIS EAR", p.onAccent, p.accent);
         m.care.chow = 0; // A ration can meet the equally urgent need right now.
         ui.render(canvas, m, 5760);
         expectCaption(frame, "CHOW IS LOWEST / OFFER A RATION", p);
@@ -1183,6 +1192,7 @@ static void checkFieldCare() {
         ui.careActionFailed();
         ui.render(canvas, m, 5780);
         expectMessage(frame, "CARE SAVE FAILED / TRY AGAIN", p);
+        assert(canvas.readPixel(11, 177) == p.panel);
         assert(ui.touch(248,180,m) == Action::Nap); // Retry is possible.
         m.care.chow = m.care.spirit = 5;
         m.care.energy = 4;
@@ -1285,6 +1295,10 @@ static void checkCareRecovery() {
             ui.careActionFailed();
             ui.render(canvas, m, 1000);
             expectMessage(frame, "RESTART TO RECOVER CARE RECORD", canvas.palette());
+            if (entry.first == 264) {
+                expectText(frame, 282, 56, 24, "--/3", canvas.palette().muted, canvas.palette().panel);
+                assert(canvas.readPixel(182, 69) == canvas.palette().panel);
+            }
             assert(ui.careClockRuns()); // An open hunt returns to Home.
             for (int x : {48, 148, 248}) assert(ui.touch(x, 180, m) == Action::None);
             ui.render(canvas, m, 1040);
@@ -1367,7 +1381,7 @@ static void checkTruffleTin() {
         const auto& p = canvas.palette();
         const auto expectSnackButton = [&](const char* detail, bool enabled) {
             reference.fillRect(8, 164, 304, 32, p.background);
-            theme::drawStackedButton(reference, 8, 164, 304, 32, "GIVE SNACK", detail, enabled, false, false);
+            theme::drawStackedButton(reference, 8, 164, 304, 32, "GIVE SNACK", detail, enabled, true, false);
             sameRegion(frame, expected, 8, 164, 304, 32);
         };
         Model m;
@@ -1386,6 +1400,7 @@ static void checkTruffleTin() {
         expectHeading(frame, "TRUFFLE TIN", daylight);
         expectCaption(frame, "PLAY TO FIND TRUFFLES FOR THE TIN", p);
         expectText(frame, 288, 56, 18, "0/3", p.text, p.panel);
+        assert(canvas.readPixel(182, 69) == p.edge);
         assert(canvas.readPixel(174, 92) == p.panel && canvas.readPixel(174, 96) == p.panel);
         for (int y = 93; y <= 95; ++y) assert(canvas.readPixel(174, y) == p.background);
         expectSnackButton("TIN EMPTY", false);

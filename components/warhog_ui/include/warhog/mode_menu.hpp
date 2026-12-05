@@ -17,11 +17,11 @@ struct ModeRow {
     bool open = true;
 };
 
-// The one way between modes. A key with three bars stands in the same corner of every
+// The one way between modes. The MODE key stands in the same corner of every
 // main page of both images. A tap on it raises a sheet over the lower part of the page
 // with a row for each mode, in the same order everywhere. The row of the mode the page
-// belongs to is filled and changes nothing: a tap on it puts the sheet away, as a second
-// tap on the key does. The page stays in view above the sheet, shaded, and takes no tap.
+// belongs to is filled. A tap on it or on CLOSE puts the sheet away. The page stays
+// in view above the sheet, shaded, and takes no tap.
 class ModeMenu {
 public:
     // Where the key stands: in the heading row of a page, or in the instrument's header.

@@ -1085,12 +1085,15 @@ void fittedBearing(bool daylight) {
     views.renderRaw(c, raw);
     assert(captionIs("KEEP TURNING / THE FIT NEEDS 210 DEG OF ARC"));
     // The panel's arc is the one the caption counts: the fit's.
-    const auto arcIs = [&](int x, int y, const char* text) {
+    const auto totalsAre = [&](const char* sectors, const char* arc, uint16_t ink) {
         reference.fillRect(206, 51, 106, 125, p.panel);
-        reference.text(x, y, text, p.secondary);
-        return equalArea(frame, expected, x, y, 304 - x, 8);
+        reference.text(213, 155, "SECTORS", p.secondary);
+        reference.text(213, 166, "ARC", p.secondary);
+        reference.text(305 - 6 * int(std::strlen(sectors)), 155, sectors, ink);
+        reference.text(305 - 6 * int(std::strlen(arc)), 166, arc, ink);
+        return equalArea(frame, expected, 206, 154, 106, 22);
     };
-    assert(arcIs(212, 166, "ARC 150 DEG"));
+    assert(totalsAre("0/12", "150 DEG", p.text));
     {
         // So do the panel of the one Vision and the panel beside a plot drawn in Recon.
         signal::BeaconSnapshot net;
@@ -1102,7 +1105,7 @@ void fittedBearing(bool daylight) {
         SignalViews both;
         both.openRaw();
         both.renderRaw(c, raw, nullptr, &net);
-        assert(arcIs(213, 163, "ARC  160 DEG"));
+        assert(totalsAre("0/12", "160 DEG", p.text));
         signal::Snapshot ap;
         auto list = targets();
         SignalViews recon;
@@ -1117,7 +1120,10 @@ void fittedBearing(bool daylight) {
         ap.coverageDeg = 100;
         ap.bearing.arcDeg = 170;
         recon.render(c, ap, list);
-        assert(arcIs(213, 162, "ARC  170 DEG"));
+        assert(totalsAre("0/12", "170 DEG", p.text));
+        ap.poseFresh = false;
+        recon.render(c, ap, list);
+        assert(totalsAre("--/12", "-- DEG", p.muted));
         views.renderRaw(c, raw);
     }
     raw.bearing.arcDeg = 209;
@@ -1212,14 +1218,12 @@ void rawModes(bool daylight) {
         views.touchRaw(280, 220); // hold RAD
         views.renderRaw(c, raw, nullptr, network);
         const Frame plain = frame;
-        // The key: an outlined face at x=272-311, y=19-47 with three bars of text ink,
-        // four clear columns after the button and the page margin after it.
+        // The shared MODE key keeps four clear columns after the source button.
         Frame expected{};
         Canvas reference(expected.data() + 1);
         reference.setDaylight(daylight);
         reference.clear();
-        theme::drawControlSurface(reference, 272, 19, 40, 29, true, false);
-        for (int bar = 0; bar < 3; ++bar) reference.fillRect(284, 27 + bar * 5, 16, 2, p.text);
+        ModeMenu{}.drawKey(reference);
         assert(equalArea(frame, expected, 268, 18, 52, 31));
         if (network) {
             // A long name is cut four columns short of the button, as the address ends.
@@ -1320,8 +1324,7 @@ void listModes(bool daylight) {
         Canvas reference(expected.data() + 1);
         reference.setDaylight(daylight);
         reference.clear();
-        theme::drawControlSurface(reference, 272, 19, 40, 29, true, false);
-        for (int bar = 0; bar < 3; ++bar) reference.fillRect(284, 27 + bar * 5, 16, 2, p.text);
+        ModeMenu{}.drawKey(reference);
         reference.text(264 - 48, 30, "PAGE 1/2", p.secondary);
         assert(equalArea(a, expected, 120, 18, 200, 31));
     }
@@ -1436,8 +1439,7 @@ void listModes(bool daylight) {
         reference.setDaylight(daylight);
         reference.clear();
         reference.text(80, 26, "0123456789ABCDEFGHIJKLMNOPQR..", p.text);
-        theme::drawControlSurface(reference, 272, 19, 40, 29, true, false);
-        for (int bar = 0; bar < 3; ++bar) reference.fillRect(284, 27 + bar * 5, 16, 2, p.text);
+        ModeMenu{}.drawKey(reference);
         assert(equalArea(a, expected, 80, 19, 240, 17));
         // With it the name ends four columns short of the button.
         views.render(c, s, list, true);

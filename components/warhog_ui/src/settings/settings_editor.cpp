@@ -237,8 +237,9 @@ SettingsEditor::Result SettingsEditor::touch(int x, int y) {
         if (hit(x,y,8,ContentY,304)) edit(Field::Ssid);
         else if (hit(x,y,8,SecondFieldY,304)) edit(Field::Password);
         else if (hit(x,y,8,SwitchY,148,SwitchHeight)) { profile_.hidden = !profile_.hidden; notice_.clear(); }
-        else if (hit(x,y,164,SwitchY,148,SwitchHeight)) {
-            selectProfile_ = draft_.wifiNetworks.empty() || index_ == draft_.activeWifi || !selectProfile_;
+        else if (hit(x,y,164,SwitchY,148,SwitchHeight) &&
+                 !draft_.wifiNetworks.empty() && index_ != draft_.activeWifi) {
+            selectProfile_ = !selectProfile_;
             notice_.clear();
         }
         else if (hit(x,y,8,ForgetY,304,ForgetHeight) && index_ < draft_.wifiNetworks.size()) {
@@ -352,7 +353,12 @@ void SettingsEditor::render(Canvas& c) const {
         button(c,8,FooterY,304,"BACK / KEEP EDITS");
         break;
     }
-    case Screen::WifiList:
+    case Screen::WifiList: {
+        const auto count = draft_.wifiNetworks.size();
+        const bool roomForProfile = count < Config::MaxWifiNetworks;
+        char slots[32];
+        std::snprintf(slots,sizeof(slots),"%zu / %zu USED",count,Config::MaxWifiNetworks);
+        c.text(312 - int(std::strlen(slots))*6,30,slots,colors.secondary);
         if (draft_.wifiNetworks.empty()) {
             c.fillRect(8,52,304,122,colors.panel);
             c.text(20,81,"NO WI-FI PROFILES",colors.text,2);
@@ -383,9 +389,10 @@ void SettingsEditor::render(Canvas& c) const {
                    y+(ProfileHeight-8)/2,label,saved ? colors.text : colors.muted);
             if (!saved && notice_.empty()) notice = "SAVE CHANGES TO SHARE EDITED PROFILES.";
         }
-        button(c,8,FooterY,148,"BACK");
-        button(c,164,FooterY,148,"ADD WI-FI",draft_.wifiNetworks.size()<Config::MaxWifiNetworks,true);
+        button(c,8,FooterY,148,"BACK",true,!roomForProfile);
+        button(c,164,FooterY,148,"ADD WI-FI",roomForProfile,true);
         break;
+    }
     case Screen::WifiEdit:
         field(c,ContentY,"WI-FI NAME / SSID",profile_.ssid,"TAP TO ENTER");
         field(c,SecondFieldY,"PASSWORD",profile_.password.empty() ? "" : "********","NONE / OPEN NETWORK");

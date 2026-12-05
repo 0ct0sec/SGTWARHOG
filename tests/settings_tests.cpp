@@ -150,6 +150,10 @@ int main() {
     const auto addNetwork = frame(editor);
     editor.start(firstBoot, SettingsEditor::Entry::AddWifi);
     assert(frame(editor) == addNetwork && !editor.dirty());
+    keepProfile(editor);
+    expectText(editor, 15, 183, "SSID REQUIRED / MAX 32 BYTES", Classic.text, Classic.panel);
+    tap(editor, 180, 140); // The first profile's sync role is a readout.
+    expectText(editor, 15, 183, "SSID REQUIRED / MAX 32 BYTES", Classic.text, Classic.panel);
     // Empty fields describe themselves in muted ink. An entered value uses text ink.
     expectText(editor, 16, 70, "TAP TO ENTER", Classic.muted, Classic.panel);
     expectText(editor, 16, 105, "NONE / OPEN NETWORK", Classic.muted, Classic.panel);
@@ -399,12 +403,14 @@ int main() {
     }
     const Config full = editor.draft();
     const auto fullList = frame(editor);
+    expectText(editor, 252, 30, "5 / 5 USED", Classic.secondary, Classic.background);
+    assert(pixel(editor, 12, 200) == Classic.accent);
     tap(editor, 165, 200);
+    assert(frame(editor) == fullList);
     // No transition: the next tap still opens row zero of the existing list.
     profile(editor, 0); back(editor);
     assert(same(editor.draft(), full));
     assert(!isQr(editor));
-    (void)fullList;
 
     // Forget has a separate confirmation, adjusts the active selection when a
     // preceding row vanishes, and remains an unsaved transaction.
@@ -425,6 +431,8 @@ int main() {
     assert(same(editor.draft(), full));
     profile(editor, 0); tap(editor, 20, 170); tap(editor, 165, 200);
     assert(editor.draft().wifiNetworks.size() == Config::MaxWifiNetworks - 1);
+    expectText(editor, 252, 30, "4 / 5 USED", Classic.secondary, Classic.background);
+    assert(pixel(editor, 168, 200) == Classic.accent);
     assert(editor.draft().activeWifi == full.activeWifi - 1);
     while (!editor.draft().wifiNetworks.empty()) {
         const size_t selected = editor.draft().activeWifi;
@@ -452,6 +460,7 @@ int main() {
         SettingsEditor list;
         list.start(rows);
         wifi(list);
+        expectText(list, 252, 30, "2 / 5 USED", p.secondary, p.background);
         const auto shown = frame(list);
         const auto at = [&](int x, int y) { return shown[1 + y * Width + x]; };
         for (int row = 0; row < 2; ++row) {

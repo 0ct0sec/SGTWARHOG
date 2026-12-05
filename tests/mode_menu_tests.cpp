@@ -32,8 +32,7 @@ static void sameRegion(const Frame& a, const Frame& b, int x, int y, int w, int 
 }
 static Box keyOf(ModeMenu::Place place) { return place == ModeMenu::Place::Page ? PageKey : HeaderKey; }
 
-// Three bars on a control face, in the same columns on every page. What is painted is
-// what takes the tap.
+// MODE identifies the key at rest. CLOSE names its action while the sheet is up.
 static void checkKey() {
     assert(ModeMenu::KeyX == PageKey.x && ModeMenu::KeyWidth == PageKey.w);
     assert(ModeMenu::BesideKey == PageKey.x - 8);
@@ -60,14 +59,16 @@ static void checkKey() {
                 Canvas reference(expected.data());
                 reference.setDaylight(daylight);
                 theme::drawControlSurface(reference, key.x, key.y, key.w, key.h, true, open);
-                const uint16_t ink = open ? p.onAccent : p.text;
-                // Bars sixteen wide and two tall, five rows apart, centered in the key.
-                const int left = key.x + 12, top = key.y + (key.h - 12) / 2;
-                for (int bar = 0; bar < 3; ++bar) reference.fillRect(left, top + bar * 5, 16, 2, ink);
+                if (open) {
+                    reference.text(key.x + 5, key.y + (key.h - 8) / 2, "CLOSE", p.onAccent);
+                } else {
+                    const int top = key.y + (key.h - 19) / 2;
+                    for (int bar = 0; bar < 3; ++bar)
+                        reference.fillRect(key.x + 13, top + bar * 3, 14, 2, p.secondary);
+                    reference.text(key.x + 8, top + 11, "MODE", p.text);
+                }
                 sameRegion(frame, expected, 0, 0, Width, Height);
                 assert(at(frame, key.x + 4, key.y + key.h / 2) == (open ? p.accent : p.panel));
-                assert(at(frame, left, top) == ink && at(frame, left + 15, top + 11) == ink);
-                assert(at(frame, left, top + 2) != ink && at(frame, left - 1, top) != ink);
             }
         }
         // Every corner of the key opens the sheet, and nothing beside it does.

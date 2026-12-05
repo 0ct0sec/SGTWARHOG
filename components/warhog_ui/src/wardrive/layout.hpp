@@ -35,7 +35,7 @@ void textRight(Canvas& c, int right, int y, const char* text, uint16_t color);
 std::string_view bounded(const char* text, size_t capacity);
 void boundedText(Canvas& c, int x, int y, const char* text, size_t capacity, int maxChars, uint16_t color);
 void button(Canvas& c, Rect rect, const char* label, bool enabled = true, bool primary = false);
-void companionButton(Canvas& c, Rect rect, const char* label, const char* detail, bool enabled);
+void companionButton(Canvas& c, Rect rect, const char* label, const char* detail, bool enabled, bool primary = false);
 const char* fixLabel(const Model& model);
 const char* gpsLinkLabel(GpsLink link);
 void number(char* out, size_t size, uint64_t value);

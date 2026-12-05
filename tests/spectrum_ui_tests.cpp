@@ -690,14 +690,22 @@ void inspectFrozenWaterfall() {
     assert(render(partial) == untouched);
 }
 void peakAtPeriodicBoundary() {
-    SpectrumUi s;
-    auto f = signal(0, 15);
-    f.peakOffsetHz = 255.8f * f.binHz; // Interpolated left of shifted bin zero.
-    f.peakCount = 1;
-    f.peaks[0] = {f.peakOffsetHz, f.peakDbfs};
-    s.ingest(f);
-    const auto trace = render(s);
-    assert(trace[1 + 34 + 52 * ui::Width] == ui::Classic.text);
+    for (bool daylight : {false, true}) {
+        const auto& p = daylight ? ui::Daylight : ui::Classic;
+        SpectrumUi s;
+        auto f = signal(0, 15);
+        f.peakOffsetHz = 255.8f * f.binHz; // Interpolated left of shifted bin zero.
+        f.dbfs[255] = -30;
+        f.peakCount = 2;
+        f.peaks[0] = {f.peakOffsetHz, f.peakDbfs};
+        f.peaks[1] = {254.f * f.binHz, -30.f};
+        s.ingest(f);
+        const auto trace = render(s, daylight);
+        assert(pixelAt(trace, 37, 55) == p.text && pixelAt(trace, 40, 52) == p.text);
+        assert(pixelAt(trace, 290, 64) == p.secondary); // Secondary peak at the opposite edge.
+        for (int y = 51; y <= 108; ++y)
+            for (int edge : {36, 293}) assert(pixelAt(trace, edge, y) == p.edge);
+    }
 }
 void markerPlotBounds() {
     for (bool daylight : {false, true}) {
@@ -891,13 +899,15 @@ void sweepPeakAtPlotEdge() {
     s.finishSweepDwell(&dwell, 1000);
     // A full-scale peak keeps its chevron inside the frame, so nothing reaches the legend row.
     const auto view = render(s);
-    assert(view[1 + 34 + 51 * ui::Width] == ui::Classic.text);
+    assert(pixelAt(view, 40, 51) == ui::Classic.text);
+    for (int x = 34; x < 37; ++x)
+        for (int y = 50; y <= 56; ++y) assert(pixelAt(view, x, y) == pixelAt(empty, x, y));
     for (int x = 34; x <= 43; ++x)
         for (int y = 36; y < 50; ++y) assert(pixelAt(view, x, y) == pixelAt(empty, x, y));
     for (int y : {46, 47, 145, 146}) {
         assert(s.touch(37, y) == SpectrumAction::None && s.sweeping());
     }
-    assert(s.touch(34, 51) == SpectrumAction::Reconfigure); // Outer tip of the peak chevron.
+    assert(s.touch(34, 51) == SpectrumAction::Reconfigure); // Touch tolerance at the lower band limit.
     assert(!s.sweeping() && s.settings().centerMHz == 2401);
 }
 void sweepHeatCoverage() {
@@ -1073,14 +1083,13 @@ void modeSheet() {
             const bool sweeping = view == Sweep24 || view == Sweep5;
             assert(s.sweeping() == sweeping);
             const Pixels plain = render(s, daylight);
-            // The key: an outlined face at x=272-311, y=4-30 with three bars of text ink.
+            // The shared MODE key occupies the right corner of the instrument header.
             Pixels expected{};
             ui::Canvas reference(expected.data() + 1);
             reference.setDaylight(daylight);
             reference.fillRect(0, 0, ui::Width, 36, p.panel);
             reference.fillRect(0, 35, ui::Width, 1, p.edge);
-            ui::theme::drawControlSurface(reference, 272, 4, 40, 27, true, false);
-            for (int bar = 0; bar < 3; ++bar) reference.fillRect(284, 11 + bar * 5, 16, 2, p.text);
+            ModeMenu{ModeMenu::Place::Header}.drawKey(reference);
             assert(same(plain, expected, 271, 0, 49, 36));
             if (!sweeping) {
                 // SWEEP stands beside it, four columns off, and nothing else is in the

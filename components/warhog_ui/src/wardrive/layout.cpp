@@ -75,8 +75,8 @@ void boundedText(Canvas& c, int x, int y, const char* s, size_t capacity,
 void button(Canvas& c, Rect r, const char* label, bool enabled, bool primary) {
     theme::drawButton(c, r.x, r.y, r.w, r.h, label, enabled, primary);
 }
-void companionButton(Canvas& c, Rect r, const char* label, const char* detail, bool enabled) {
-    drawStackedButton(c, r.x, r.y, r.w, r.h, label, detail, enabled, false, false);
+void companionButton(Canvas& c, Rect r, const char* label, const char* detail, bool enabled, bool primary) {
+    drawStackedButton(c, r.x, r.y, r.w, r.h, label, detail, enabled, primary, false);
 }
 const char* fixLabel(const Model& m) {
     if (!m.gpsFresh) return "NO FIX";
