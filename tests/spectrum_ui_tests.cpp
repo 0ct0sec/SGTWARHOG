@@ -469,7 +469,7 @@ void acquisitionStatus() {
         expectLabel(armed, 120, 39, "ARMED -60 dBFS", p.text, p.panel);
         expectLabel(armed, 209, 39, "24/24 BURSTS", p.secondary, p.panel);
         expectLabel(armed, 286, 39, "CLIP", p.onAccent, p.accent);
-        expectLabel(armed, 114, 5, "MAX HOLD", p.secondary, p.panel);
+        expectLabel(armed, 136, 5, "MAX HOLD", p.secondary, p.panel);
         s.setNotice("WARDRIVE BOOT FAILED");
         expectActivity(render(s, daylight), "LIVE BURSTS", ActivityMark::Running, p);
         s.setStatus("MISSED CAPTURE", SpectrumReceiver::Retrying);
@@ -699,6 +699,37 @@ void peakAtPeriodicBoundary() {
     const auto trace = render(s);
     assert(trace[1 + 34 + 52 * ui::Width] == ui::Classic.text);
 }
+void markerPlotBounds() {
+    for (bool daylight : {false, true}) {
+        SpectrumUi s;
+        auto burst = signal(0, 12);
+        burst.dbfs[0] = 0;
+        s.ingest(burst);
+        s.touch(185, 220); // Freeze the only populated row.
+        const auto plain = render(s, daylight);
+        s.touch(37, 114);
+        const auto marked = render(s, daylight);
+        const auto& p = daylight ? ui::Daylight : ui::Classic;
+        assert(pixelAt(marked, 39, 114) == p.text);
+        assert(pixelAt(marked, 39, 52) == p.text); // Inside the full-scale marker.
+        for (int y = 48; y <= 149; ++y)
+            for (int x = 33; x <= 40; ++x)
+                if (y < 51 || x < 37 || (y > 108 && y != 114))
+                    assert(pixelAt(marked, x, y) == pixelAt(plain, x, y));
+
+        s.touch(185, 220);
+        for (int i = 1; i < 32; ++i) s.ingest(burst);
+        s.touch(185, 220);
+        s.touch(275, 166); // Auto peak.
+        const auto latest = render(s, daylight);
+        s.touch(292, 145); // Oldest burst, lowest level, last column.
+        const auto oldest = render(s, daylight);
+        assert(pixelAt(oldest, 290, 145) == p.text);
+        for (int y = 146; y <= 149; ++y)
+            for (int x = 288; x < 296; ++x)
+                assert(pixelAt(oldest, x, y) == pixelAt(latest, x, y));
+    }
+}
 void singleShot() {
     SpectrumUi s;
     const auto& p = ui::Classic;
@@ -863,6 +894,9 @@ void sweepPeakAtPlotEdge() {
     assert(view[1 + 34 + 51 * ui::Width] == ui::Classic.text);
     for (int x = 34; x <= 43; ++x)
         for (int y = 36; y < 50; ++y) assert(pixelAt(view, x, y) == pixelAt(empty, x, y));
+    for (int y : {46, 47, 145, 146}) {
+        assert(s.touch(37, y) == SpectrumAction::None && s.sweeping());
+    }
     assert(s.touch(34, 51) == SpectrumAction::Reconfigure); // Outer tip of the peak chevron.
     assert(!s.sweeping() && s.settings().centerMHz == 2401);
 }
@@ -1058,7 +1092,7 @@ void modeSheet() {
             }
             if (view == Trace || view == Iso) {
                 // The header's left end is two readings: the capture settings over the frequency.
-                reference.text(8, 5, "20M FFT512", p.muted);
+                reference.text(8, 5, "20 MS/s  FFT 512", p.muted);
                 ui::theme::drawHeading(reference, "2412 MHz", 18);
                 assert(same(plain, expected, 0, 0, 108, 36));
                 assert(s.touch(52, 18) == SpectrumAction::None && s.touch(9, 5) == SpectrumAction::None);
@@ -1105,7 +1139,7 @@ void modeSheet() {
             assert(pickMode(s, VisionRowY) == SpectrumAction::OpenRaw);
             assert(!s.sweeping() && s.settings().centerMHz == (view == Sweep5 ? 5180 : 2412));
             const Pixels after = render(s, daylight);
-            expectLabel(after, 8, 5, "20M FFT512", p.muted, p.panel);
+            expectLabel(after, 8, 5, "20 MS/s  FFT 512", p.muted, p.panel);
         }
     }
     // A sweep opened from a trace in its own band plots where that trace was tuned. The
@@ -1167,6 +1201,7 @@ int main() {
     freezeBetweenRetries();
     inspectFrozenWaterfall();
     peakAtPeriodicBoundary();
+    markerPlotBounds();
     singleShot();
     sweepPeakDrillDown(false);
     sweepPeakDrillDown(true);

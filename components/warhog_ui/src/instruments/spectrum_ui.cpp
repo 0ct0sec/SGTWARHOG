@@ -403,10 +403,16 @@ void SpectrumUi::drawTrace(Canvas& c) const {
     }
     heatKey(c, WaterY, Depth);
     if (marker_ >= 0 && rows_) {
-        for (int y = TraceTop; y < WaterY + Depth; y += 4)
-            c.drawPixel(X + marker_, y, p.text);
-        c.drawRect(X + marker_ - 2, TraceBottom - level(row(historyAge_).dbfs[marker_], h) - 2, 5, 5, p.text);
-        if (frozen()) c.drawRect(X + marker_ - 2, WaterY + historyAge_ - 2, 5, 5, p.text);
+        const int x = X + marker_;
+        {
+            Clipped trace(c, X, TraceTop, spectrum::Columns, h + 1);
+            for (int y = TraceTop; y <= TraceBottom; y += 4) c.drawPixel(x, y, p.text);
+            c.drawRect(x - 2, ridge[marker_] - 2, 5, 5, p.text);
+        }
+        // Empty history rows and the frequency ruler stay clear of the cursor.
+        Clipped history(c, X, WaterY, spectrum::Columns, rows_);
+        for (int age = 0; age < rows_; age += 4) c.drawPixel(x, WaterY + age, p.text);
+        if (frozen()) c.drawRect(x - 2, WaterY + historyAge_ - 2, 5, 5, p.text);
     }
     if (frozen() && rows_)
         c.fillRect(LastX + 2, WaterY + historyAge_, 5, 1, p.text);
@@ -465,8 +471,10 @@ void SpectrumUi::drawHistory(Canvas& c) const {
             if (peakColumn(front.peaks[0].offsetHz) == peak)
                 marker(c, xFor(peak), IsoY - level(front.dbfs[peak], h), p.text);
         }
-        if (marker_ >= 0)
+        if (marker_ >= 0) {
+            Clipped frontRidge(c, IsoX, IsoY - h, IsoWidth + 1, h + 1);
             c.drawRect(xFor(marker_) - 2, IsoY - level(front.dbfs[marker_], h) - 2, 5, 5, p.text);
+        }
         liftContour(c, IsoX, IsoY - h, IsoX + IsoWidth, IsoY, true);
         if (hold_) {
             // Hold uses the same columns as the front ridge. Paint it after the halo
@@ -798,12 +806,12 @@ void SpectrumUi::drawPage(Canvas& c) const {
         drawSetup(c);
         return;
     }
-    std::snprintf(label, sizeof(label), "%dM FFT%d", settings_.rateMHz, settings_.fftSize);
+    std::snprintf(label, sizeof(label), "%d MS/s  FFT %d", settings_.rateMHz, settings_.fftSize);
     c.text(theme::Margin, 5, label, p.muted);
     if (hold_) {
-        c.fillRect(98, 8, 4, 1, p.secondary);
-        c.fillRect(106, 8, 4, 1, p.secondary);
-        c.text(114, 5, "MAX HOLD", p.secondary);
+        c.fillRect(120, 8, 4, 1, p.secondary);
+        c.fillRect(128, 8, 4, 1, p.secondary);
+        c.text(136, 5, "MAX HOLD", p.secondary);
     }
     std::snprintf(label, sizeof(label), "%d MHz", settings_.centerMHz);
     theme::drawHeading(c, label, 18);
@@ -848,7 +856,7 @@ SpectrumAction SpectrumUi::touch(int x, int y) {
             } else if (x < TraceButtonX) {
                 capture_ = frozen() ? Capture::Live : Capture::Frozen;
             } else return openTrace(-1);
-        } else if (x >= X - 3 && x <= LastX + 3 && y >= TraceTop - 5 && y <= SweepBottom + 7) {
+        } else if (x >= X - 3 && x <= LastX + 3 && y >= TraceTop - 1 && y <= SweepBottom + 5) {
             const int peak = sweep_.peakNear(std::clamp(x - X, 0, spectrum::Columns - 1));
             if (peak >= 0) return openTrace(peak);
         }

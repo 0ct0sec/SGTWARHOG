@@ -9,47 +9,13 @@ namespace warhog::ui::wardrive {
 using namespace theme;
 
 namespace {
-bool surveyScanning(const Model& m) {
-    return m.ownerReady && m.radioReady && m.activity == Activity::Surveying && m.scanning &&
-           !m.uploadBusy;
-}
-
-void surveyStatus(Canvas& c, const Model& m) {
+void surveyLog(Canvas& c, const Model& m) {
     const auto& p = c.palette();
-    const bool scanning = surveyScanning(m);
-    auto mark = ActivityMark::Idle;
-    const char* heading = m.commandPending ? "COMMAND PENDING" : "SURVEY";
-    const char* activity = "STARTING";
-    switch (m.uploadBusy ? Activity::Synchronizing : m.activity) {
-        case Activity::Surveying:
-            activity = scanning ? "SCANNING" : "WAITING";
-            if (scanning) mark = ActivityMark::Running;
-            break;
-        case Activity::Paused:
-            activity = "PAUSED";
-            mark = ActivityMark::Paused;
-            break;
-        case Activity::Exporting:
-        case Activity::Synchronizing:
-        case Activity::Saving:
-            heading = "SURVEY HELD";
-            activity = m.uploadBusy ? "SYNCING" : activityLabel(m);
-            mark = ActivityMark::Paused;
-            break;
-        case Activity::RadioError: activity = "STOPPED"; break;
-        case Activity::Retrying: activity = "RETRYING"; break;
-        case Activity::Starting: break;
-    }
-    c.fillRect(82, 19, 112, 29, p.panel);
-    drawActivityMark(c, 88, 22, mark, p.accent);
-    c.text(98, 22, heading, p.secondary);
-    drawLabel(c, 88, 31, activity, p.text);
-
     // A card can be offline while the radio is scanning. A reserved command can
     // still be waiting for that dwell to end, so report only storage readiness then.
     const char* log = "--";
     if (m.storageReady) {
-        log = scanning ? (m.commandPending ? "READY" : "RECORDING") : "IDLE";
+        log = surveyScanning(m) ? (m.commandPending ? "READY" : "RECORDING") : "IDLE";
     } else if (m.ownerReady) log = "OFFLINE";
     constexpr int logX = 198;
     c.fillRect(logX, 19, ModeMenu::BesideKey - logX, 29, p.panel);
@@ -73,19 +39,6 @@ Caption surveyCaption(const Model& m) {
     if (m.ledgerFull) return state("CAPTURE CONTINUES / XP LEDGER FULL");
     return state("PASSIVE SURVEY / RECORDING TO SD");
 }
-// A narrow thousands space keeps even the ten-digit journal total legible at 2x.
-int countWidth(std::string_view digits, int scale) {
-    const int n = static_cast<int>(digits.size());
-    return (6 * n + 2 * ((n - 1) / 3)) * scale;
-}
-void drawCount(Canvas& c, int x, int y, std::string_view digits, int scale, uint16_t ink) {
-    for (size_t i = 0; i < digits.size(); ++i) {
-        if (i && (digits.size() - i) % 3 == 0) x += 2 * scale;
-        const char glyph[] = {digits[i], '\0'};
-        c.text(x, y, glyph, ink, scale);
-        x += 6 * scale;
-    }
-}
 void bandRow(Canvas& c, int y, const char* band, bool solid, uint32_t count, bool known, int scale) {
     const auto& p = c.palette();
     if (solid) c.fillRect(14, y + 5, 4, 4, p.accent);
@@ -101,7 +54,7 @@ void bandRow(Canvas& c, int y, const char* band, bool solid, uint32_t count, boo
 void survey(Canvas& c, const Model& m, const Sarge& sarge) {
     const auto& colors = c.palette();
     char line[64];
-    surveyStatus(c, m);
+    surveyLog(c, m);
     const bool countsReady = m.journalCountsValid;
     c.fillRect(8, 52, 156, 73, colors.panel);
     c.text(14, 55, "NETWORKS ON FILE", colors.secondary);

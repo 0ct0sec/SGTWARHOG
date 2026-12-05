@@ -9,7 +9,46 @@ using namespace theme;
 
 namespace {
 const char* const Tabs[TabCount] = {"RECON", "WARHOG", "AAR LOG", "COMMS"};
+
+constexpr int ActivityWidth = 112;
+void surveyActivity(Canvas& c, const Model& m, int x) {
+    const auto& p = c.palette();
+    auto mark = ActivityMark::Idle;
+    const char* heading = m.commandPending ? "COMMAND PENDING" : "SURVEY";
+    const char* activity = "STARTING";
+    switch (m.uploadBusy ? Activity::Synchronizing : m.activity) {
+        case Activity::Surveying:
+            if (surveyScanning(m)) {
+                activity = "SCANNING";
+                mark = ActivityMark::Running;
+            } else activity = "WAITING";
+            break;
+        case Activity::Paused:
+            activity = "PAUSED";
+            mark = ActivityMark::Paused;
+            break;
+        case Activity::Exporting:
+        case Activity::Synchronizing:
+        case Activity::Saving:
+            heading = "SURVEY HELD";
+            activity = m.uploadBusy ? "SYNCING" : activityLabel(m);
+            mark = ActivityMark::Paused;
+            break;
+        case Activity::RadioError: activity = "STOPPED"; break;
+        case Activity::Retrying: activity = "RETRYING"; break;
+        case Activity::Starting: break;
+    }
+    c.fillRect(x, 19, ActivityWidth, 29, p.panel);
+    drawActivityMark(c, x + 6, 22, mark, p.accent);
+    c.text(x + 16, 22, heading, p.secondary);
+    drawLabel(c, x + 6, 31, activity, p.text);
+}
 } // namespace
+
+bool surveyScanning(const Model& m) {
+    return m.ownerReady && m.radioReady && m.activity == Activity::Surveying && m.scanning &&
+           !m.uploadBusy;
+}
 
 void sargeWindow(Canvas& c, Rect frame, int plate, const Sarge& sarge) {
     const Rect scene = sceneIn(frame, plate);
@@ -60,6 +99,19 @@ const char* gpsLinkLabel(GpsLink link) {
 void number(char* out, size_t size, uint64_t n) {
     std::snprintf(out, size, "%llu", static_cast<unsigned long long>(n));
 }
+// A narrow thousands space keeps long counters readable on both journal pages.
+int countWidth(std::string_view digits, int scale) {
+    const int n = static_cast<int>(digits.size());
+    return (6 * n + 2 * ((n - 1) / 3)) * scale;
+}
+void drawCount(Canvas& c, int x, int y, std::string_view digits, int scale, uint16_t ink) {
+    for (size_t i = 0; i < digits.size(); ++i) {
+        if (i && (digits.size() - i) % 3 == 0) x += 2 * scale;
+        const char glyph[] = {digits[i], '\0'};
+        c.text(x, y, glyph, ink, scale);
+        x += 6 * scale;
+    }
+}
 void topRail(Canvas& c, const Model& m) {
     const auto& colors = c.palette();
     c.clear();
@@ -87,16 +139,7 @@ void chrome(Canvas& c, const Model& m, Page page, const ModeMenu& modes) {
             std::snprintf(tour, sizeof(tour), "TOUR %u%s", unsigned(m.reincarnations) + 1,
                           m.reincarnations == UINT16_MAX ? "+" : "");
         textRight(c, right, 30, tour, colors.secondary);
-    } else if (page != Page::Survey) {
-        // RECON pairs survey activity with SD logging beside its title.
-        const char* activity = activityLabel(m);
-        const int x = right - 6 * static_cast<int>(std::strlen(activity));
-        // A live survey lights the indicator. Stopped and pending states keep an open outline.
-        if (m.activity == Activity::Surveying && m.scanning && !m.busy())
-            c.fillRect(x - 10, 31, 5, 5, colors.accent);
-        else c.drawRect(x - 10, 31, 5, 5, colors.secondary);
-        c.text(x, 30, activity, colors.secondary);
-    }
+    } else surveyActivity(c, m, page == Page::Survey ? 82 : right - ActivityWidth);
     RailItem tabs[TabCount];
     for (int i=0; i<TabCount; ++i) tabs[i] = {i * TabWidth, Tabs[i], static_cast<int>(page) == i};
     drawRail(c, NavY, tabs, TabCount);

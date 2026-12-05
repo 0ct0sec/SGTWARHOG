@@ -2,45 +2,55 @@
 
 Porkchop, promoted to road duty. A touch companion and automatic dual-band Wi-Fi survey logger for **Waveshare ESP32-C5-Touch-LCD-2.8**.
 
-The 18.40 mm thick [battery enclosure](docs/ENCLOSURE_COMPACT.md) places the 42 × 27 × 6 mm cell and SparkFun NEO-M8U next to each other beneath the display. It includes the STEP assembly, two printable halves, fit coupons and an Ender-3 V3 KE / Creality Hyper PLA slicing workflow. Earlier designs include the [stacked battery case](docs/ENCLOSURE_BATTERY.md) and [USB-only case](docs/ENCLOSURE.md).
-
-The gamepad enclosure adds a rounded control deck for the Adafruit Mini I²C Gamepad. Its removable bezel exposes the cable between the controller and the GPS board. [Gamepad print files and assembly guide](docs/ENCLOSURE_GAMEPAD.md)
-
-The default **Classic** interface keeps the M5PORKCHOP pig in its original **P1NK `0xF92A` on black**, with coral controls and dark teal panels. **Daylight** uses deep teal on ivory, with the pig in berry ink. Both schemes use the donor pixel font and expressions. On the 320×240 display, the filled tab shows the current page. RECON puts the saved total, the split between bands, and the latest reception beside the companion. Faults and notices appear above the action buttons.
-
-For artwork, color values, screen layouts and interaction patterns, see the illustrated [UI/UX design and brand guidelines](docs/DESIGN_GUIDELINES.md).
-
-Sgt. Warhog lives in a window of his own on **RECON** and **WARHOG**. A fan spins inside the board, a windmill turns in the meadow, a cable car crosses town and a pumpjack works the wastes. He leaves split hoofprints as he waddles past and comments on the survey in a comic balloon. His rank exceeds his antenna. [Voice and UI contract](docs/UI_VOICE.md)
+[Daily use](#daily-use) · [Configuration](#one-time-configuration) · [Looking after Sarge](#looking-after-sarge) · [Enclosures](#enclosures) · [Build and previews](#build)
 
 ## Daily use
 
-1. Insert a FAT32 microSD before powering on. The firmware creates `/warhog` and recovers its journal.
+1. Prepare a FAT32 microSD. If you operate outside Poland, set `country` in `warhog.json` before first boot. Insert the card before powering on. The firmware creates `/warhog` and recovers its journal.
 2. Connect the NEO-M8U by DDC/I²C, or select UART in the configuration for UART wiring. [Exact wiring and connector details](docs/HARDWARE.md#gps-wiring).
-3. Power on. Passive 2.4/5 GHz surveys start automatically and keep running. The four tabs are **RECON, WARHOG, AAR LOG, COMMS**: survey, companion, after-action report log and connection settings. The mode key, three bars in the corner of every main page, leads to the other two modes: **Vision** and **Spectrum**. No start ceremony, daily limit, session countdown or level gate.
-4. New networks feed progression. A location fix is optional for discovery; WiGLE CSV requires fresh usable coordinates and valid UTC. GPS and NTP provide UTC time.
+3. Power on. Wardrive starts the passive 2.4/5 GHz survey automatically. No start ceremony, daily limit, session countdown or level gate.
+4. Open **RECON** to see discoveries as they come in. New networks feed progression. A location fix is optional for discovery. WiGLE CSV requires fresh usable coordinates and valid UTC from GPS or NTP.
 5. Tap **AAR LOG → Export CSV** to write eligible observations to `/warhog`. The result shows how many CSVs were saved, when existing files are current, or when the journal has no eligible rows. **Sync WiGLE** sends ready files over saved Wi-Fi. Survey resumes after synchronization.
+
+The four tabs are **RECON** for the survey, **WARHOG** for the companion, **AAR LOG** for the after-action report log and **COMMS** for connection settings. The three-bar mode key in the corner of each main page opens [Vision](#vision) or [Spectrum](#spectrum).
+
+### Battery
 
 Wardrive and Spectrum show battery-terminal voltage and an estimated charge level in the top bar. A sustained decline can also give a rough time remaining at the recent rate of use. Sampling continues while the screen sleeps. `USB` identifies an active USB data connection, and the onboard charge LED shows charger status. Measuring watts into or out of the cell requires a current sensor. [Battery sensing](docs/HARDWARE.md#battery-level).
 
 **To calibrate time left for your pack**, fully charge the device and disconnect all power cables. Start the chosen mode on battery, or unplug from a computer while already in that mode. Tap the battery readout to check for **Recording to SD**. Use that mode with your usual brightness and screen timeout until the device shuts itself off. On the next powered boot, return to the same mode, tap the battery readout, and choose **Review Run → Use Run**. If that mode already has a profile, the review shows its runtime beside the new run and the choices are **Keep Profile** and **Replace**. The firmware then uses your pack’s measured voltage-to-runtime curve for that mode. The ten-second CSV readings are in the card’s `/battery/` folder. [Discharge logs and calibration](docs/HARDWARE.md#discharge-logs-and-calibration)
 
+### Display and sleep
+
+The default **Classic** interface keeps the M5PORKCHOP pig in its original **P1NK `0xF92A` on black**, with coral controls and dark teal panels. **Daylight** uses deep teal on ivory, with the pig in berry ink. Both schemes use the donor pixel font and expressions. On the 320×240 display, the filled tab shows the current page. RECON puts the saved total, the split between bands, and the latest reception beside the companion. Faults and notices appear above the action buttons.
+
+For artwork, color values, screen layouts and interaction patterns, see the illustrated [UI/UX design and brand guidelines](docs/DESIGN_GUIDELINES.md).
+
 By default the screen sleeps after **60 seconds** without touch. Surveying, GPS and SD logging continue. Tap anywhere to wake at the configured brightness. That first tap only wakes the screen, so you can tap over a button or an open keyboard without activating it.
 
 Open **COMMS → Edit Settings → Display** to preview either scheme, adjust brightness in five-percentage-point steps, or choose when the screen sleeps. The choices are **30 sec**, **1 min**, **5 min**, and **Always on**. Choose **Back / Keep Edits → Save Changes** to apply the timeout immediately and keep the settings after reboot. Discarding the draft restores the saved display settings.
 
-The sergeant keeps himself busy in his window. He patrols, sniffs, peeks around the frame, wanders off toward the horizon, comes up to the glass and now and then falls over. He salutes with an ear, chases his tail, digs, does his squats and sometimes drops a frame. A new network startles him, more so when it is close, a level sends him spinning, and when the GPS reports movement he sets off at your pace through changing country. Left alone for four minutes he dozes off until the next network or tap. Tap his window to poke him, and tap beside him to turn him round. He tolerates about six.
+### Vision
 
-He talks in a balloon, a beat at a time, about once or twice a minute. He recognizes old regulars on the air. When a familiar network earns another journal entry, he can tell you why. Maybe this time he had both a fix and UTC, maybe his listening position moved at least 25 metres, or maybe the network's radio details changed. He remembers the fix he had at the time and picks from lines he hasn't used recently.
+**Mode key → VISION** lists up to 48 networks the survey has heard in the last two minutes, strongest first and four to a page. The list is put in order when it opens and each time you turn a page. Between those a network heard for the first time takes its place by level and nothing else moves, so a row stays where your finger expects it. A network you have picked keeps a mark on its row, and when that row is on another page a line under the list says which page it is on.
 
-Return to his window within 30 seconds of an **AAR LOG → Export CSV** result and he can tell you how it went, including an empty journal or CSVs that were already current. He also has a word for a file WiGLE is still processing, the battery's voltage log, and how the gauge worked out time left. The captions and notices carry the readings and results. None of this limits scanning or rewards, there is no offline neglect penalty, and **Reduced motion** parks him in one still pose and keeps him quiet.
+Pick a Wi-Fi access point and Recon asks **Open Vision?** first, because Wardrive stops there: **Keep scanning** returns to the list, and **Open Vision** restarts the unit into the Spectrum image, which opens Pancetta’s signal plots on that network’s channel a few seconds later. Nothing is logged while the plot is open.
 
-**Mode key → VISION** lists up to 48 networks the survey has heard in the last two minutes, strongest first and four to a page. The list is put in order when it opens and each time you turn a page. Between those a network heard for the first time takes its place by level and nothing else moves, so a row stays where your finger expects it. A network you have picked keeps a mark on its row, and when that row is on another page a line under the list says which page it is on. Pick a Wi-Fi access point and Recon asks **Open Vision?** first, because Wardrive stops there: **Keep scanning** returns to the list, and **Open Vision** restarts the unit into the Spectrum image, which opens Pancetta’s signal plots on that network’s channel a few seconds later. Nothing is logged while the plot is open. Vision measures two things in the same sweep: the network’s own beacons in dBm, about ten a second when every one is heard, and the raw power of everything on its channel in dBFS. The first time after switching the unit on, rest the panel flat, screen up, for about one second to zero the gyro. That zero then holds through a sweep and across the restarts into Spectrum and back. Vision asks for it again only after the unit has been off.
+Vision measures two things in the same sweep: the network’s own beacons in dBm, about ten a second when every one is heard, and the raw power of everything on its channel in dBFS. The first time after switching the unit on, rest the panel flat, screen up, for about one second to zero the gyro. That zero then holds through a sweep and across the restarts into Spectrum and back. Vision asks for it again only after the unit has been off.
 
-Turn steadily on the spot. Flat opens **RAD**, a 140° forward fan where stronger readings plot closer. Once you have swept 210° a boxed cross marks the heading the level is strongest toward, fitted to every reading of the turn, and a tag at the top of the fan reads out its angle and level. The caption gives the fit’s spread, and says which way to turn when the cross is off the plot. It marks where reception is strongest, which reflections can put away from the access point. Upright opens **THRU**, which lays out what each 5° patch of yaw and incline measured over the last two minutes and leaves unsampled areas empty. A patient sweep fills the frame. Both color the readings from the Spectrum level key, in chunky blocks, with the key in the caption row. Tap either view to hold it, then tap it again to restore automatic switching. Turning the unit in a plot keeps the screen awake. Once it rests, the screen sleeps on its usual timer and the sweep starts again after you wake it. One reading is drawn as heat, returns and lock, the network’s first. **PLOT RAW I/Q** and **PLOT NETWORK** switch between the two. The other reading keeps its lock on the plot as an open box tagged **RX** or **IQ**, and the panel beside the plot reads both levels. **TARGETS** in the rail returns to the target list, and **WARDRIVE** on the mode sheet to the survey. Where the Spectrum image cannot take a pick, as on channel 14 or while an export runs, Recon plots the network itself from the survey’s own listens. [Sensors and measurement limits](docs/HARDWARE.md#vision-orientation)
+Turn steadily on the spot. Flat opens **RAD**, a 140° forward fan where stronger readings plot closer. Once you have swept 210° a boxed cross marks the heading the level is strongest toward, fitted to every reading of the turn, and a tag at the top of the fan reads out its angle and level. The caption gives the fit’s spread, and says which way to turn when the cross is off the plot. It marks where reception is strongest, which reflections can put away from the access point.
+
+Upright opens **THRU**, which lays out what each 5° patch of yaw and incline measured over the last two minutes and leaves unsampled areas empty. A patient sweep fills the frame. Both color the readings from the Spectrum level key, in chunky blocks, with the key in the caption row. Tap either view to hold it, then tap it again to restore automatic switching. Turning the unit in a plot keeps the screen awake. Once it rests, the screen sleeps on its usual timer and the sweep starts again after you wake it.
+
+One reading is drawn as heat, returns and lock, the network’s first. **PLOT RAW I/Q** and **PLOT NETWORK** switch between the two. The other reading keeps its lock on the plot as an open box tagged **RX** or **IQ**, and the panel beside the plot reads both levels. **TARGETS** in the rail returns to the target list, and **WARDRIVE** on the mode sheet to the survey. Where the Spectrum image cannot take a pick, as on channel 14 or while an export runs, Recon plots the network itself from the survey’s own listens. [Sensors and measurement limits](docs/HARDWARE.md#vision-orientation)
+
+### Spectrum
 
 **Mode key → SPECTRUM** opens the raw-I/Q instrument. With a survey running it asks **Open Spectrum?** first, because Wardrive stops while the instrument has the radio. **Keep scanning** changes nothing, and a paused survey opens the instrument at once. Tap **SWEEP**, choose **2.4 GHz** or **5 GHz**, then tap a peak in the whole-band plot to open its live trace and waterfall. **SWEEP** takes you back to the overview. The instrument takes exclusive control of the C5 radio in a second bootable image. **WARDRIVE** on the mode sheet there restarts the unit into Recon, which restores the survey's running or paused state and starts the GPS reader again.
 
 Choose **TUNE → TRIGGER**, then **ARM** to freeze on a burst that reaches the selected level in dBFS. Tap a frozen waterfall row, or step with **OLDER** and **NEWER**, to inspect a burst's frequency bins and compare their levels with that burst's median. Both images are included in the standard build. [Controls and measurement limits](docs/SPECTRUM_ANALYSER.md)
+
+### Startup
 
 Wardrive and Spectrum open with **urboarOS** in the panel’s pixel font. Under it, `wardrive init` or `spectrum init` types in while the hardware starts. The lower panel shows recent startup messages above a continuous progress meter. The final message appears immediately and stays on screen for 320 ms when ready, or 1.6 seconds for a warning or failure.
 
@@ -93,6 +103,16 @@ Open **WARHOG → CARE → TRICKS** to see what Sarge has learned. At **3 bond**
 
 Sarge keeps his tin, bond and tricks through reboots and reincarnation. An older care save starts with an empty tin and keeps its meters and earned tricks. Care uses device flash and works without an SD card. If `CLOCK UNSAVED` appears, Sarge will try to save his clock again on the next active minute or when you leave his window. If Field Care says `RESTART TO RECOVER CARE RECORD`, restart the unit and check his meters and tin before repeating the action. Survey XP still comes from discoveries.
 
+### In his window
+
+Sgt. Warhog lives in a window of his own on **RECON** and **WARHOG**. A fan spins inside the board, a windmill turns in the meadow, a cable car crosses town and a pumpjack works the wastes. He leaves split hoofprints as he waddles past and comments on the survey in a comic balloon. His rank exceeds his antenna. [Voice and UI contract](docs/UI_VOICE.md)
+
+The sergeant keeps himself busy in his window. He patrols, sniffs, peeks around the frame, wanders off toward the horizon, comes up to the glass and now and then falls over. He salutes with an ear, chases his tail, digs, does his squats and sometimes drops a frame. A new network startles him, more so when it is close, a level sends him spinning, and when the GPS reports movement he sets off at your pace through changing country. Left alone for four minutes he dozes off until the next network or tap. Tap his window to poke him, and tap beside him to turn him round. He tolerates about six.
+
+He talks in a balloon, a beat at a time, about once or twice a minute. He recognizes old regulars on the air. When a familiar network earns another journal entry, he can tell you why. Maybe this time he had both a fix and UTC, maybe his listening position moved at least 25 metres, or maybe the network's radio details changed. He remembers the fix he had at the time and picks from lines he hasn't used recently.
+
+Return to his window within 30 seconds of an **AAR LOG → Export CSV** result and he can tell you how it went, including an empty journal or CSVs that were already current. He also has a word for a file WiGLE is still processing, the battery's voltage log, and how the gauge worked out time left. The captions and notices carry the readings and results. None of this limits scanning or rewards, there is no offline neglect penalty, and **Reduced motion** parks him in one still pose and keeps him quiet.
+
 ## Progress and reincarnation
 
 - Levels **1–100**: cumulative XP threshold `25 × (level−1) × level`.
@@ -119,6 +139,12 @@ For a full diagnostic CSV, including observations ineligible for WiGLE, use the 
 ./build-host/components/warhog_core/journal_export --input /path/to/journal.bin --output records.csv --format diagnostic
 # --format wigle exports only eligible location records.
 ```
+
+## Enclosures
+
+The 18.40 mm thick [battery enclosure](docs/ENCLOSURE_COMPACT.md) places the 42 × 27 × 6 mm cell and SparkFun NEO-M8U next to each other beneath the display. It includes the STEP assembly, two printable halves, fit coupons and an Ender-3 V3 KE / Creality Hyper PLA slicing workflow. Earlier designs include the [stacked battery case](docs/ENCLOSURE_BATTERY.md) and [USB-only case](docs/ENCLOSURE.md).
+
+The gamepad enclosure adds a rounded control deck for the Adafruit Mini I²C Gamepad. Its removable bezel exposes the cable between the controller and the GPS board. [Gamepad print files and assembly guide](docs/ENCLOSURE_GAMEPAD.md)
 
 ## Build
 
@@ -147,7 +173,9 @@ python3 tools/ui_preview.py output/ui
 python3 tools/verify_porkchop.py /path/to/m5porkchop
 ```
 
-Open `output/ui/index.html` to compare Classic and Daylight. The first section replays Wardrive and Spectrum startup with simulated milestone times. A browser set to reduced motion shows the upright, still boot screens. The gallery also includes both boot fault examples, the mode sheet, the question sheets, the Vision plots, the instrument screens, and the sergeant’s reels, expressions and eight cosmetic looks. The previews use synthetic telemetry, and the routines in the reels and sheets were requested for the preview. `verify_porkchop.py` needs the donor checkout at the pinned revision. Its header says how to check against a newer checkout. [Renderer provenance](components/warhog_ui/PROVENANCE.md)
+Open `output/ui/index.html` to compare Classic and Daylight. Use the section index to jump to a screen group, or copy a preview title’s link to return to that comparison. The first section replays Wardrive and Spectrum startup with simulated milestone times. A browser set to reduced motion shows the upright, still boot screens and lets you open companion reels on demand. The gallery also includes both boot fault examples, the mode sheet, the question sheets, the Vision plots, the instrument screens, and the sergeant’s reels, expressions and eight cosmetic looks. The previews use synthetic telemetry, and the routines in the reels and sheets were requested for the preview.
+
+`verify_porkchop.py` needs the donor checkout at the pinned revision. Its header says how to check against a newer checkout. [Renderer provenance](components/warhog_ui/PROVENANCE.md)
 
 ## Delivery boundary
 

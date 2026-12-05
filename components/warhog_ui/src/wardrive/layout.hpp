@@ -39,6 +39,9 @@ void companionButton(Canvas& c, Rect rect, const char* label, const char* detail
 const char* fixLabel(const Model& model);
 const char* gpsLinkLabel(GpsLink link);
 void number(char* out, size_t size, uint64_t value);
+int countWidth(std::string_view digits, int scale);
+void drawCount(Canvas& c, int x, int y, std::string_view digits, int scale, uint16_t ink);
+bool surveyScanning(const Model& model);
 Caption state(const char* literal);
 Caption fault(const char* literal);
 Caption storageFault(const Model& model);

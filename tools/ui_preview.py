@@ -60,34 +60,45 @@ frames.update({path.stem: path for path in sorted(root.glob('reel-*.png'))})
 daylight.update({path.stem: path for path in sorted((root/'daylight').glob('reel-*.png'))})
 assert frames, 'run ui_preview first'
 
-def figure(path, label, replay=None):
+def figure(path, label, title, replay=None):
     src = html.escape(path.relative_to(root).as_posix(), quote=True)
+    description = html.escape(f'{title}, {label}')
+    # Reserve the actual frame or contact-sheet size while a lazy image is off screen.
+    # This keeps fragment links on their target as the surrounding screenshots load.
+    with path.open('rb') as image:
+        image.seek(16)
+        width, height = struct.unpack('>II', image.read(8))
+    img = (f'<img alt="{description}" src="{src}" width="{width}" height="{height}" '
+           'loading="lazy">')
     if replay:
         animation = html.escape(replay.relative_to(root).as_posix(), quote=True)
         art = (f'<picture><source media="(prefers-reduced-motion: no-preference)" srcset="{animation}">'
-               f'<img alt="{label} {html.escape(path.stem)} startup" src="{src}" loading="lazy"></picture>')
+               f'{img}</picture>')
     elif path.stem == 'porkchop-walk':
-        art = (f'<div class="walk" role="img" aria-label="{label} walking animation" '
+        art = (f'<div class="walk" role="img" aria-label="{description}" '
                f'style="background-image:url(&quot;{src}&quot;)"></div>')
     elif path.stem.startswith('reel-'):
-        art = f'<img class="reel" alt="{label} {html.escape(path.stem)}, animated" src="{src}" loading="lazy">'
+        art = (f'<div class="reel">{img}</div><a class="play-reel" href="{src}" '
+               f'aria-label="Open animated reel, {description}">Open animated reel</a>')
     else:
-        art = f'<img alt="{label} {html.escape(path.stem)}" src="{src}" loading="lazy">'
+        art = img
     return f'<figure><figcaption>{label}</figcaption>{art}</figure>'
 
 available = frames.keys() | daylight.keys()
 groups = {
     'urboarOS startup': ['boot-wardrive', 'boot-spectrum', 'boot-wardrive-fault', 'boot-spectrum-fault', 'urboar-chew'],
     'Main screens': ['survey', 'avatar', 'journal', 'settings'],
-    'Battery': ['battery-log', 'battery-review'],
+    'Battery': ['battery-log', 'battery-review', 'battery-sd-error'],
     'Survey and journal': ['first-boot', 'survey-quiet', 'survey-notice', 'survey-working', 'paused', 'syncing',
                            'survey-unchanged', 'survey-ascended',
                            'survey-sd-error', 'survey-radio-error', 'survey-retrying',
                            'journal-notice', 'journal-loading', 'journal-exporting',
                            'journal-max-counters', 'journal-unavailable-counts', 'journal-no-sd'],
-    'Vision': ['vision-targets', 'vision-targets-empty', 'vision-rad', 'vision-rad-old-lock',
+    'Vision': ['vision-targets', 'vision-targets-page-two', 'vision-targets-empty', 'vision-targets-opening',
+               'vision-rad', 'vision-rad-faint', 'vision-rad-old-lock',
                'vision-rad-no-pose', 'vision-thru', 'vision-thru-out-of-view',
-               'vision-iq-waiting', 'vision-iq-rad', 'vision-iq-thru'],
+               'vision-iq-waiting', 'vision-iq-rad', 'vision-iq-thru',
+               'vision-both-waiting', 'vision-both-rad', 'vision-both-raw-rad', 'vision-both-thru', 'vision-both-lost'],
     # The one way between Wardrive, Vision and Spectrum, from a key in the same corner.
     'Modes': ['modes', 'modes-closed', 'modes-targets', 'modes-vision', 'modes-spectrum'],
     # What the operator is asked before something ends: the same sheet over four pages.
@@ -132,38 +143,58 @@ page_titles = {'survey': 'Recon', 'avatar': 'Warhog', 'journal': 'AAR log', 'set
                'boot-wardrive-fault': 'Journal offline', 'boot-spectrum-fault': 'Receiver initialization failed'}
 
 def comparison(name):
-    pair = ''.join(figure(images[name], label, images.get(boot_replays.get(name))) for label, images in
+    title = page_titles.get(name, name.replace('-', ' '))
+    pair = ''.join(figure(images[name], label, title, images.get(boot_replays.get(name))) for label, images in
                    [('Classic', frames), ('Daylight', daylight)] if name in images)
     layout = 'sheet' if name in ('porkchop-atlas', 'porkchop-cosmetics') or name.startswith('sarge-') else 'pair'
-    title = page_titles.get(name, name.replace('-', ' '))
-    return f'<article><h3>{html.escape(title)}</h3><div class="{layout}">{pair}</div></article>'
+    anchor = 'frame-' + html.escape(name, quote=True)
+    return (f'<article id="{anchor}"><h3><a href="#{anchor}">{html.escape(title)}</a></h3>'
+            f'<div class="{layout}">{pair}</div></article>')
 
 sections, links = [], []
 for title, names in groups.items():
     content = ''.join(comparison(name) for name in names if name in available)
     if content:
         anchor = title.lower().replace(' ', '-')
-        sections.append(f'<section id="{anchor}"><h2>{title}</h2>{content}</section>')
-        links.append(f'<a href="#{anchor}">{title}</a>')
+        sections.append(f'<section id="{anchor}"><header><h2>{title}</h2>'
+                        f'<a class="back" href="#sections">All sections</a></header>{content}</section>')
+        links.append(f'<li><a href="#{anchor}">{title}</a></li>')
 
 style = """
-body{background:#f0f3f5;color:#172e40;font:16px system-ui,sans-serif;margin:2rem auto;padding:0 1rem;max-width:66rem}
-h1{font-size:1.6rem}h2{font-size:1.4rem}h3{font-size:1rem;text-transform:capitalize;margin-bottom:0}
-nav,.pair,.sheet{display:flex;gap:1rem;flex-wrap:wrap}nav a{color:#164a6d}
-section{border-top:1px solid #b6c3ca;margin:2rem 0}article{margin:1.25rem 0}figure{margin:0;max-width:100%}
+*{box-sizing:border-box}
+body{background:#faf8ef;color:#102c31;font:1rem/1.5 system-ui,sans-serif;margin:2rem auto;padding:0 1rem;max-width:82rem}
+h1,h2,h3,p{margin:0}h1{font-size:1.8rem;line-height:1.2}h2{font-size:1.3rem}h3{font-size:1rem;text-transform:capitalize}
+.intro p{max-width:73ch;margin:.65rem 0 1.5rem;color:#314c4a}
+a{color:#104c4a;text-underline-offset:.2em}a:focus-visible{outline:2px solid #942452;outline-offset:3px}
+.skip{position:absolute;left:1rem;top:.5rem;transform:translateY(-200%);background:#faf8ef;padding:.4rem;z-index:2}
+.skip:focus{transform:none}
+nav{padding:.75rem 1rem;background:#efeee1;border:1px solid #aeb9af;border-radius:.3rem;scroll-margin-top:.5rem}
+nav h2{font-size:1rem}nav ul{display:flex;flex-wrap:wrap;gap:.125rem 1rem;list-style:none;padding:0;margin:.35rem 0 0}
+nav a,.back{display:inline-block;padding:.25rem 0}main{min-width:0}section{margin-bottom:2.5rem}
+section header{display:flex;align-items:center;justify-content:space-between;gap:1rem;border-bottom:1px solid #899b92;
+    background:#faf8ef;padding:.55rem 0}section header h2{min-width:0}
+.back{flex:none;font-size:.875rem}article{margin:1.3rem 0 2rem}h3 a{color:inherit;text-decoration:none}
+h3 a:hover,h3 a:focus-visible{text-decoration:underline}article:target h3 a{color:#942452;text-decoration:underline}
+.pair,.sheet{display:flex;gap:.75rem 1.25rem;flex-wrap:wrap}figure{margin:0;max-width:100%}
 .sheet figure{flex-basis:100%}
-figcaption{color:#364f61;margin:.4rem 0}img{display:block;max-width:100%;height:auto;image-rendering:pixelated}
-.reel{width:640px;max-width:100%}
+figcaption{color:#314c4a;font-size:.9rem;margin:.25rem 0}img{display:block;max-width:100%;height:auto;image-rendering:pixelated}
+.reel img{width:640px}.play-reel{display:none}
 .walk{height:96px;width:144px;background-size:1728px 96px;
 image-rendering:pixelated;animation:walk .96s steps(12) infinite}@keyframes walk{to{background-position:-1728px 0}}
-@media(prefers-reduced-motion:reduce){.walk{animation:none}}
+@media(min-width:62rem){.gallery{display:grid;grid-template-columns:13rem minmax(0,1fr);gap:2rem}
+    nav{align-self:start;position:sticky;top:.75rem;max-height:calc(100vh - 1.5rem);overflow:auto}
+    nav ul{display:block}nav a{display:block}.back{display:none}}
+@media(max-width:61.999rem){nav{margin-bottom:1rem}
+    section header{position:sticky;top:0;z-index:1}article{scroll-margin-top:4.5rem}}
+@media(prefers-reduced-motion:reduce){.walk{animation:none}.reel{display:none}.play-reel{display:inline-block}}
 """
 page = ('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
-        f'<title>WARHOG display comparison</title><style>{style}</style><main><h1>WARHOG display comparison</h1>'
+        f'<title>SGT. WARHOG display comparison</title><style>{style}</style><a class="skip" href="#previews">Skip to previews</a>'
+        '<header class="intro"><h1>SGT. WARHOG display comparison</h1>'
         '<p>Native 320 &times; 240 firmware frames with synthetic telemetry. Screen brightness depends on the device backlight. '
         'The companion is in motion, so what he is doing in a page frame is incidental. The reels and frame-by-frame sheets '
-        'show routines that were requested for the preview.</p>'
-        + '<nav aria-label="Preview sections">' + ''.join(links) + '</nav>'
-        + ''.join(sections) + '</main></html>')
+        'show routines that were requested for the preview.</p></header><div class="gallery">'
+        + '<nav id="sections" aria-labelledby="sections-heading"><h2 id="sections-heading">Sections</h2><ul>'
+        + ''.join(links) + '</ul></nav><main id="previews">' + ''.join(sections) + '</main></div></html>')
 (root/'index.html').write_text(page, encoding='utf-8')
 print(root/'index.html')

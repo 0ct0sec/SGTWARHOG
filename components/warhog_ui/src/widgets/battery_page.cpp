@@ -1,6 +1,7 @@
 #include "warhog/battery_page.hpp"
 #include "graphics/theme.hpp"
 #include <cstdio>
+#include <cstring>
 
 namespace warhog::ui {
 namespace {
@@ -10,11 +11,18 @@ void duration(char* out, size_t size, uint32_t seconds) {
     const unsigned minutes = seconds / 60 + (seconds % 60 >= 30);
     std::snprintf(out, size, "%uh %02um", minutes / 60, minutes % 60);
 }
-void detailRow(Canvas& c, int y, const char* title, const char* value) {
+void detailRow(Canvas& c, int y, const char* title, const char* value, const char* detail = "") {
     const auto& p = c.palette();
     c.fillRect(8, y, 304, 34, p.panel);
     c.text(15, y + 3, title, p.secondary);
+    c.text(305 - int(std::strlen(detail)) * 6, y + 3, detail, p.secondary);
     theme::drawLabel(c, 15, y + 15, value, p.text);
+}
+void runRow(Canvas& c, int y, const char* title, uint32_t id, uint32_t seconds) {
+    char run[16], elapsed[18];
+    std::snprintf(run, sizeof(run), "RUN %08u", unsigned(id));
+    duration(elapsed, sizeof(elapsed), seconds);
+    detailRow(c, y, title, elapsed, run);
 }
 const char* logLabel(BatteryLogState state) {
     switch (state) {
@@ -69,50 +77,44 @@ void BatteryPage::render(Canvas& c, const BatteryDetails& info, bool spectrum,
     const char* heading = stale ? "RUN UNAVAILABLE" : replacing ? "REPLACE PROFILE?" :
                           reviewId_ ? "USE THIS RUN?" : "BATTERY LOG";
     theme::drawHeading(c, heading);
-    char label[48], elapsed[18];
+    char run[16]{}, elapsed[18];
     if (stale) {
-        std::snprintf(label, sizeof(label), "%08u", unsigned(reviewId_));
-        detailRow(c, 52, "SELECTED RUN", label);
+        std::snprintf(run, sizeof(run), "%08u", unsigned(reviewId_));
+        detailRow(c, 52, "SELECTED RUN", run);
         c.text(15, 106, "THIS RUN IS NO LONGER AVAILABLE.", p.text);
         c.text(15, 124, "GO BACK TO CHECK THE CURRENT LOG.", p.text);
     } else if (reviewId_) {
-        duration(elapsed, sizeof(elapsed), info.candidateSeconds);
-        std::snprintf(label, sizeof(label), "%08u  /  %s", unsigned(reviewId_), elapsed);
-        detailRow(c, 52, "SELECTED RUN", label);
+        runRow(c, 52, "SELECTED RUNTIME", reviewId_, info.candidateSeconds);
         if (replacing) duration(elapsed, sizeof(elapsed), info.profileSeconds);
         detailRow(c, 90, "CURRENT PROFILE FOR THIS MODE", replacing ? elapsed : "GENERIC ESTIMATE");
         c.text(15, 137, "USE THIS RUN IF THE PACK STARTED FULL,", p.text);
         c.text(15, 152, "ALL POWER CABLES STAYED UNPLUGGED, AND", p.text);
         c.text(15, 167, "THE UNIT SHUT DOWN ON BATTERY.", p.text);
     } else {
-        const char* log = logLabel(info.log);
         if (info.recordingId && info.log == BatteryLogState::Recording) {
-            std::snprintf(label, sizeof(label), "%s / %08u", log, unsigned(info.recordingId));
-            log = label;
+            std::snprintf(run, sizeof(run), "RUN %08u", unsigned(info.recordingId));
         }
-        detailRow(c, 52, "VOLTAGE LOG", log);
+        detailRow(c, 52, "VOLTAGE LOG", logLabel(info.log), run);
         if (info.profileSeconds) {
             duration(elapsed, sizeof(elapsed), info.profileSeconds);
-            std::snprintf(label, sizeof(label), "%s RUN / %s", elapsed,
-                          info.usingProfile ? "PACK ETA IN USE" : "PACK CURVE SAVED");
-            detailRow(c, 90, "RUNTIME PROFILE", label);
+            detailRow(c, 90, "RUNTIME PROFILE", elapsed,
+                      info.usingProfile ? "PACK ETA IN USE" : "PACK CURVE SAVED");
         } else detailRow(c, 90, "RUNTIME PROFILE", "GENERIC ESTIMATE");
         if (info.candidateId) {
-            duration(elapsed, sizeof(elapsed), info.candidateSeconds);
-            std::snprintf(label, sizeof(label), "%08u  /  %s", unsigned(info.candidateId), elapsed);
-            detailRow(c, 128, "RUN TO REVIEW", label);
+            runRow(c, 128, "RUN TO REVIEW", info.candidateId, info.candidateSeconds);
         } else {
             const bool unavailable = info.log == BatteryLogState::Starting ||
                                      info.log == BatteryLogState::NoCard || info.log == BatteryLogState::Error;
             detailRow(c, 128, "RUN TO REVIEW", unavailable ? "--" : "NONE TO REVIEW");
         }
-        const char* message = info.save == BatterySave::Pending ? "SAVING PROFILE" :
-                              info.save == BatterySave::Saved ? "PACK PROFILE SAVED" :
-                              info.save == BatterySave::Failed ? "COULD NOT APPLY / CHECK SD AND RUN" :
-                              info.log == BatteryLogState::NoCard ? "CHECK THE CARD, THEN RESTART TO RECORD." :
-                              "CSV FILES  /battery/";
-        if (info.save != BatterySave::None) theme::drawMessage(c, 172, message);
-        else c.text(8, 174, message, p.secondary);
+        const char* message = nullptr;
+        if (info.save == BatterySave::Pending) message = "SAVING PROFILE";
+        else if (info.save == BatterySave::Failed) message = "COULD NOT APPLY / CHECK SD AND RUN";
+        else if (info.log == BatteryLogState::NoCard) message = "POWER OFF, CHECK THE SD CARD, THEN RESTART.";
+        else if (info.log == BatteryLogState::Error) message = "IF THIS PERSISTS, POWER OFF AND CHECK THE CARD.";
+        else if (info.save == BatterySave::Saved) message = "PACK PROFILE SAVED";
+        if (message) theme::drawMessage(c, 172, message);
+        else c.text(8, 174, "CSV FILES  /battery/", p.secondary);
     }
     const bool canUse = canReview(info);
     const bool highlightBack = !canUse || replacing;

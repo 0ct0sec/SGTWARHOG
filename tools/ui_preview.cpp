@@ -350,6 +350,10 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     batteryLog.usingProfile = true;
     batteryPage.render(c, batteryLog, false, m.battery, false);
     ppm(dir / "battery-log.ppm", data.data(), Width, Height);
+    BatteryDetails logFault;
+    logFault.log = BatteryLogState::Error;
+    batteryPage.render(c, logFault, false, m.battery, false);
+    ppm(dir / "battery-sd-error.ppm", data.data(), Width, Height);
     batteryLog.log = BatteryLogState::Host;
     batteryLog.candidateId = 11;
     batteryLog.candidateSeconds = 9000;

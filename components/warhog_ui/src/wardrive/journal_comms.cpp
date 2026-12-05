@@ -21,8 +21,8 @@ void journalTotal(Canvas& c, int y, const char* title, uint32_t value, bool vali
     char digits[16];
     number(digits, sizeof(digits), value);
     const char* label = valid ? digits : "--";
-    const int scale = std::strlen(label) > 7 ? 2 : 3;
-    c.text(Left.x + Inset, y + 10, label, valid ? colors.text : colors.secondary, scale);
+    const int scale = countWidth(label, 3) <= Left.w - 2 * Inset ? 3 : 2;
+    drawCount(c, Left.x + Inset, y + 10, label, scale, valid ? colors.text : colors.muted);
 }
 void receipt(Canvas& c, int y, const char* title, uint32_t value, bool valid, bool flagged = false) {
     const auto& colors = c.palette();
@@ -30,11 +30,10 @@ void receipt(Canvas& c, int y, const char* title, uint32_t value, bool valid, bo
     char digits[16];
     number(digits, sizeof(digits), value);
     const char* label = valid ? digits : "--";
-    const int cells = static_cast<int>(std::strlen(label));
-    const int scale = cells > 5 ? 1 : 2;
-    const uint16_t ink = !valid ? colors.secondary : flagged ? colors.accent : colors.text;
+    const int scale = std::strlen(label) > 5 ? 1 : 2;
+    const uint16_t ink = !valid ? colors.muted : flagged ? colors.accent : colors.text;
     const int right = Right.x + Right.w - Inset;
-    c.text(right - cells * 6 * scale, y + (scale == 1 ? 3 : 0), label, ink, scale);
+    drawCount(c, right - countWidth(label, scale), y + (scale == 1 ? 3 : 0), label, scale, ink);
 }
 struct SyncControl {
     Action action;

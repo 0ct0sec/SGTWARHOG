@@ -24,6 +24,14 @@ static void expectText(const Frame& actual, int x, int y, int width, const char*
     canvas.text(x,y,text,foreground,scale);
     sameRegion(actual,expected,x,y,width,8*scale);
 }
+static void expectGrouped(const Frame& frame, int x, int y, int scale,
+                          std::initializer_list<const char*> groups, uint16_t ink, const Palette& p) {
+    for (const auto* group : groups) {
+        const int width = static_cast<int>(std::strlen(group)) * 6 * scale;
+        expectText(frame,x,y,width,group,ink,p.panel,scale);
+        x += width + 2 * scale;
+    }
+}
 static void expectHeading(const Frame& actual, const char* title, bool daylight, int width = 178) {
     Frame expected{};
     Canvas canvas(expected.data()+1);
@@ -230,27 +238,20 @@ static void checkBandShare() {
                 assert(canvas.readPixel(14+i,90) == (i<split ? p.accent : hollowEdge ? p.secondary : p.panel));
             }
         };
-        const auto expectGrouped = [&](int x, int y, int scale, std::initializer_list<const char*> groups) {
-            for (const auto* group : groups) {
-                const int width = static_cast<int>(std::strlen(group)) * 6 * scale;
-                expectText(frame,x,y,width,group,p.text,p.panel,scale);
-                x += width + 2 * scale;
-            }
-        };
         check(3,1,108);
         check(0,1,0);
         check(1,0,144);
         check(1,UINT32_MAX,1);
         check(UINT32_MAX,1,143);
         check(UINT32_MAX,UINT32_MAX,72);
-        expectGrouped(14,65,2,{"8","589","934","590"});
-        expectGrouped(92,96,1,{"4","294","967","295"});
-        expectGrouped(92,112,1,{"4","294","967","295"});
+        expectGrouped(frame,14,65,2,{"8","589","934","590"},p.text,p);
+        expectGrouped(frame,92,96,1,{"4","294","967","295"},p.text,p);
+        expectGrouped(frame,92,112,1,{"4","294","967","295"},p.text,p);
         check(9999999,1,143);
-        expectGrouped(66,93,2,{"9","999","999"});
+        expectGrouped(frame,66,93,2,{"9","999","999"},p.text,p);
         expectText(frame,146,109,12,"1",p.text,p.panel,2);
         check(10000000,1,143);
-        expectGrouped(106,96,1,{"10","000","000"});
+        expectGrouped(frame,106,96,1,{"10","000","000"},p.text,p);
         expectText(frame,152,112,6,"1",p.text,p.panel);
         m.journalCountsValid = false;
         ui.render(canvas,m,0);
@@ -321,12 +322,16 @@ static void checkSurveyStatus() {
         const auto check = [&](Activity activity, const char* heading, const char* value,
                                theme::ActivityMark mark, const char* log, uint16_t logInk) {
             m.activity = activity;
-            ui.render(canvas,m,0);
-            expectText(frame,98,22,92,heading,p.secondary,p.panel);
-            expectPanelLabel(frame,88,31,value,p.text,p);
-            reference.clear(p.panel);
-            theme::drawActivityMark(reference,88,22,mark,p.accent);
-            sameRegion(frame,expected,88,22,7,7);
+            for (Page page : {Page::Journal, Page::Settings, Page::Survey}) {
+                ui.setPage(page);
+                ui.render(canvas,m,0);
+                const int x = page == Page::Survey ? 82 : 152;
+                expectText(frame,x+16,22,92,heading,p.secondary,p.panel);
+                expectPanelLabel(frame,x+6,31,value,p.text,p);
+                reference.clear(p.panel);
+                theme::drawActivityMark(reference,x+6,22,mark,p.accent);
+                sameRegion(frame,expected,x+6,22,7,7);
+            }
             expectText(frame,204,22,54,"SD LOG",p.secondary,p.panel);
             expectText(frame,204,35,54,log,logInk,p.panel);
             assert(canvas.readPixel(193,33)==p.panel && canvas.readPixel(194,33)==p.background);
@@ -403,9 +408,8 @@ static void checkModeSheet() {
                 readingX = 82;
             } else if (tab==1) expectText(frame,readingX,30,36,"TOUR 1",p.secondary,p.background);
             else {
-                expectText(frame,264-48,30,48,"SCANNING",p.secondary,p.background);
-                for (int y=31; y<36; ++y) for (int x=206; x<211; ++x) assert(canvas.readPixel(x,y)==p.accent);
-                readingX = 206;
+                expectPanelLabel(frame,158,31,"SCANNING",p.text,p);
+                readingX = 152;
             }
             // Only WARHOG adds an action between its title and its reading.
             if (tab == int(Page::Avatar)) theme::drawButton(reference,108,18,80,30,"CARE",true,false);
@@ -992,6 +996,16 @@ static void batteryCalibrationPage() {
             sameRegion(image, expected, 8, y, 304, 14);
             assert(theme::labelWidth(value) <= 312 - 15);
         };
+        auto expectRowHeading = [&](int y, const char* title, const char* detail) {
+            Frame expected{};
+            Canvas row(expected.data() + 1);
+            row.clear(p.panel);
+            row.text(15, y, title, p.secondary);
+            const int detailX = 305 - int(std::strlen(detail)) * 6;
+            assert(15 + int(std::strlen(title)) * 6 + 6 <= detailX);
+            row.text(detailX, y, detail, p.secondary);
+            sameRegion(image, expected, 8, y, 304, 8);
+        };
         auto expectFooter = [&](const char* left, const char* right, bool enabled, bool leftPrimary) {
             Frame expected{};
             Canvas footer(expected.data() + 1);
@@ -1020,7 +1034,12 @@ static void batteryCalibrationPage() {
         page.render(c, info, false, battery, false);
         expectRowValue(67, "SD NOT MOUNTED");
         expectRowValue(143, "--");
-        expectLine(8, 174, "CHECK THE CARD, THEN RESTART TO RECORD.", p.secondary);
+        expectText(image, 15, 174, 295, "POWER OFF, CHECK THE SD CARD, THEN RESTART.", p.text, p.panel);
+        info.log = BatteryLogState::Error;
+        info.save = BatterySave::Saved;
+        page.render(c, info, false, battery, false);
+        expectText(image, 15, 174, 295, "IF THIS PERSISTS, POWER OFF AND CHECK THE CARD.", p.text, p.panel);
+        info.save = BatterySave::None;
         info.log = BatteryLogState::Recording;
         info.recordingId = 99999999;
         info.profileSeconds = 48 * 3600;
@@ -1029,8 +1048,10 @@ static void batteryCalibrationPage() {
         expectText(image, 182, 5, 33, "~65%", p.muted, p.panel);
         expectText(image, 215, 5, 36, "3.90V", p.text, p.panel);
         expectText(image, 251, 5, 61, "~90m LEFT", p.secondary, p.panel);
-        expectRowValue(67, "RECORDING TO SD / 99999999");
-        expectRowValue(105, "48h 00m RUN / PACK CURVE SAVED");
+        expectRowHeading(55, "VOLTAGE LOG", "RUN 99999999");
+        expectRowValue(67, "RECORDING TO SD");
+        expectRowHeading(93, "RUNTIME PROFILE", "PACK CURVE SAVED");
+        expectRowValue(105, "48h 00m");
         expectRowValue(143, "NONE TO REVIEW");
         page.render(c, info, true, WARHOG_BATTERY_UNKNOWN, true);
         expectText(image, 8, 5, 114, "SPECTRUM / BATTERY", p.secondary, p.panel);
@@ -1038,12 +1059,17 @@ static void batteryCalibrationPage() {
         expectText(image, 251, 5, 61, "USB HOST", p.secondary, p.panel);
         info.candidateId = 4;
         info.candidateSeconds = 9000;
+        info.usingProfile = true;
         page.render(c, info, false, battery, false);
+        expectRowHeading(93, "RUNTIME PROFILE", "PACK ETA IN USE");
+        expectRowHeading(131, "RUN TO REVIEW", "RUN 00000004");
+        expectRowValue(143, "2h 30m");
         expectFooter("BACK", "REVIEW RUN", true, false);
         assert(!page.touch(220, 214, info)); // Review doesn't apply a profile.
         page.render(c, info, false, battery, false);
         expectHeading(image, "REPLACE PROFILE?", daylight);
-        expectRowValue(67, "00000004  /  2h 30m");
+        expectRowHeading(55, "SELECTED RUNTIME", "RUN 00000004");
+        expectRowValue(67, "2h 30m");
         expectRowValue(105, "48h 00m");
         expectAdvice();
         expectFooter("KEEP PROFILE", "REPLACE", true, true);
@@ -1066,7 +1092,8 @@ static void batteryCalibrationPage() {
         assert(!page.touch(220, 214, info));
         page.render(c, info, false, battery, false);
         expectHeading(image, "USE THIS RUN?", daylight);
-        expectRowValue(67, "00000005  /  1h 00m");
+        expectRowHeading(55, "SELECTED RUNTIME", "RUN 00000005");
+        expectRowValue(67, "1h 00m");
         expectRowValue(105, "GENERIC ESTIMATE");
         expectAdvice();
         expectFooter("CANCEL", "USE RUN", true, false);
@@ -1624,6 +1651,7 @@ int main() {
     };
     assert(ui.touch(270,180,m)==Action::None); // arms confirmation only
     checkModalFooter();
+    expectText(target,17,162,150,"BOND, TRICKS AND TRUFFLES",Classic.text,Classic.background);
     assert(ui.touch(160,215,m)==Action::None); // footer gutter
     assert(ui.touch(240,180,m)==Action::None); // repeated tap at the initiating button
     ui.touch(240,239,m); assert(ui.page()==Page::Avatar); // modal consumes nav
@@ -1746,7 +1774,7 @@ int main() {
     ui.touch(40,180,m); ui.render(c,m,2100);
     expectText(target,246,30,66,"UNAVAILABLE",Classic.secondary);
     ui.setPage(Page::Journal); ui.render(c,m,2100);
-    expectText(target,15,81,134,"--",Classic.secondary,Classic.panel,3);
+    expectText(target,15,81,134,"--",Classic.muted,Classic.panel,3);
     m.journalCountsValid=true; m.observations=42; ui.render(c,m,2100);
     expectText(target,15,81,134,"42",Classic.text,Classic.panel,3);
 
@@ -1754,7 +1782,7 @@ int main() {
     ui.setPage(Page::Journal); m.receiptCountsValid=false;
     ui.render(c,m,2100); const auto unknown=target;
     for (int y : {70,86,102,118})
-        expectText(target,281,y,24,"--",Classic.secondary,Classic.panel,2);
+        expectText(target,281,y,24,"--",Classic.muted,Classic.panel,2);
     m.receiptCountsValid=true; ui.render(c,m,2100); assert(target!=unknown);
     for (int y : {70,86,102,118})
         expectText(target,293,y,12,"0",Classic.text,Classic.panel,2);
@@ -1762,16 +1790,16 @@ int main() {
     m.processingFiles=4000000001u; m.reviewFiles=4000000002u; m.uploadedFiles=4000000003u;
     ui.render(c,m,2100); assert(target.front()==0xBEEF && target.back()==0xBEEF);
     // The longest state name and ten-digit counts fit on the same row.
-    expectText(target,15,81,134,"4294967295",Classic.text,Classic.panel,2);
-    expectText(target,15,119,134,"4294967295",Classic.text,Classic.panel,2);
-    expectText(target,171,89,74,"PROCESSING",Classic.secondary,Classic.panel);
-    expectText(target,245,73,60,"4294967295",Classic.text,Classic.panel);
-    expectText(target,245,89,60,"4000000001",Classic.text,Classic.panel);
-    expectText(target,245,105,60,"4000000003",Classic.text,Classic.panel);
-    expectText(target,245,121,60,"4000000002",Classic.text,Classic.panel);
+    expectGrouped(target,15,81,2,{"4","294","967","295"},Classic.text,Classic);
+    expectGrouped(target,15,119,2,{"4","294","967","295"},Classic.text,Classic);
+    expectText(target,171,89,68,"PROCESSING",Classic.secondary,Classic.panel);
+    expectGrouped(target,239,73,1,{"4","294","967","295"},Classic.text,Classic);
+    expectGrouped(target,239,89,1,{"4","000","000","001"},Classic.text,Classic);
+    expectGrouped(target,239,105,1,{"4","000","000","003"},Classic.text,Classic);
+    expectGrouped(target,239,121,1,{"4","000","000","002"},Classic.text,Classic);
     // With the card readable, a file awaiting review is marked like its reminder.
     m.storageReady=true; ui.render(c,m,2100);
-    expectText(target,245,121,60,"4000000002",Classic.accent,Classic.panel);
+    expectGrouped(target,239,121,1,{"4","000","000","002"},Classic.accent,Classic);
     m.storageReady=false;
     ui.setPage(Page::Avatar); ui.render(c,m,1000);
     assert(ui.touch(80,100,m)==Action::None); // visual-only companionship

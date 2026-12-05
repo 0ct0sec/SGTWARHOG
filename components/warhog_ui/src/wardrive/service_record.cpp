@@ -121,7 +121,7 @@ void rebirth(Canvas& c, const Model& m) {
     c.text(8,119,"CARRIED INTO THE NEXT TOUR",colors.secondary);
     // Each kept item carries the filled square of an earned award.
     int y = 134;
-    for (const char* kept : {"NETWORKS AND ACHIEVEMENTS", "UNLOCKED LOOKS"}) {
+    for (const char* kept : {"NETWORKS AND ACHIEVEMENTS", "UNLOCKED LOOKS", "BOND, TRICKS AND TRUFFLES"}) {
         c.fillRect(8,y+1,5,5,colors.accent);
         c.text(8+AwardMarkAdvance,y,kept,colors.text);
         y += 14;
