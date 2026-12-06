@@ -141,6 +141,22 @@ void damagedRuns(const fs::path& root) {
         assert(boot.sample(0, 0, Host) && !boot.candidateId());
     }
 }
+void missingOpeningSample(const fs::path& dir) {
+    BatteryLog first(dir.c_str(), BatteryMode::Wardrive);
+    fullRun(first);
+    BatteryLog second(dir.c_str(), BatteryMode::Wardrive);
+    assert(second.sample(0, 0, Host) && second.candidateId() == 1);
+
+    auto rows = contents(dir / "wardrive-00000001.csv");
+    const std::string firstSample = "sample,0,4170\n";
+    rows.erase(rows.find(firstSample), firstSample.size());
+    const auto damaged = dir / "wardrive-00000002.csv";
+    append(damaged, rows.c_str());
+
+    BatteryLog reboot(dir.c_str(), BatteryMode::Wardrive);
+    assert(reboot.sample(0, 0, Host) && reboot.candidateId() == 1);
+    assert(contents(damaged) == rows);
+}
 void slotsAndUniqueFiles(const fs::path& dir) {
     BatteryLog first(dir.c_str(), BatteryMode::Spectrum);
     assert(first.sample(0, 0, Host));
@@ -222,6 +238,7 @@ int main() {
     modeExitRetries(root / "mode-exit", BatteryMode::Spectrum, "spectrum-00000001.csv");
     interruptRecovery(root / "stop-recovery");
     damagedRuns(root);
+    missingOpeningSample(root / "missing-opening-sample");
     slotsAndUniqueFiles(root / "slots");
     firstSampleAndDirectoryScan(root / "first-sample");
     fs::remove_all(root);

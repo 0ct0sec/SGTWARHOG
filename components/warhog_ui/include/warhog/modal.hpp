@@ -51,8 +51,8 @@ public:
 
 private:
     Question question_{};
-    // More than the 48 cells of a row, so that a longer subject is seen to be cut.
-    char subject_[80]{};
+    // One row of fitted panel glyphs and its terminator.
+    char subject_[48 + 1]{};
     bool open_ = false;
 };
 } // namespace warhog::ui

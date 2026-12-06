@@ -16,6 +16,7 @@ namespace fs = std::filesystem;
 // During the lock regression, emulate FatFs denying a second open of the
 // journal while Store owns its read/write handle.
 static std::string writeLockedJournal;
+static std::string blockedRenameSource;
 // Each open is a linear directory search on the card, and a CSV open is
 // followed by reading the whole file.
 static unsigned csvOpens, receiptOpens;
@@ -32,6 +33,14 @@ extern "C" FILE *__wrap_fopen(const char *path, const char *mode) {
     csvOpens += endsWith(path, ".csv");
     receiptOpens += endsWith(path, ".receipt");
     return __real_fopen(path, mode);
+}
+extern "C" int __real_rename(const char *, const char *);
+extern "C" int __wrap_rename(const char *source, const char *destination) {
+    if (blockedRenameSource == source) {
+        errno = EIO;
+        return -1;
+    }
+    return __real_rename(source, destination);
 }
 static ScanObservation network(int n) {
     ScanObservation s;
@@ -448,18 +457,32 @@ int main() {
         assert(store.saveReceipt(batch, accepted));
         const auto receiptPath = store.path(batch) + ".receipt";
         const auto original = contents(receiptPath);
-        assert(fs::create_directory(receiptPath + ".tmp"));
         Receipt submitted;
         submitted.state = 'S';
+        for (const std::string suffix : {".tmp", ".bak"}) {
+            assert(fs::create_directory(receiptPath + suffix));
+            assert(!store.saveReceipt(batch, submitted));
+            assert(store.error() == "RECEIPT WRITE FAILED" && store.ready());
+            assert(fs::is_directory(receiptPath + suffix));
+            assert(contents(receiptPath) == original && store.receipt(batch).state == 'D');
+            assert(fs::remove(receiptPath + suffix));
+        }
+        fs::rename(receiptPath, receiptPath + ".bak");
+        assert(fs::create_directory(receiptPath));
         assert(!store.saveReceipt(batch, submitted));
-        assert(store.error() == "RECEIPT WRITE FAILED" && store.ready());
-        assert(contents(receiptPath) == original);
-        assert(store.receipt(batch).state == 'D');
+        assert(fs::is_directory(receiptPath) && contents(receiptPath + ".bak") == original);
+        assert(fs::remove(receiptPath));
+        // A reboot between the two FAT renames leaves only the previous backup.
+        // If a later promotion also fails, preserve that last committed receipt.
+        blockedRenameSource = receiptPath + ".tmp";
+        assert(!store.saveReceipt(batch, submitted));
+        blockedRenameSource.clear();
+        assert(!fs::exists(receiptPath) && contents(receiptPath + ".bak") == original);
+        assert(store.receipt(batch).state == 'U');
         captureContinues(engine, store, clock);
-        assert(fs::remove(receiptPath + ".tmp"));
         assert(store.saveReceipt(batch, accepted));
         assert(store.error().empty());
-        assert(contents(receiptPath) == original);
+        assert(contents(receiptPath) == original && !fs::exists(receiptPath + ".bak"));
     }
     // The SD directory may lose the journal entry while its handle remains
     // open. A missing or non-file name must prevent export until restored.

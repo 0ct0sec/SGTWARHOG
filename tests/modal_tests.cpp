@@ -177,10 +177,17 @@ static void checkSubject() {
         for (int y = top + 41; y < top + 49; ++y)
             for (int x = TextRight - 6; x < Width; ++x) assert(fitted[y * Width + x] != p.text);
         // Bytes that are not text take one replacement cell each and reach nothing else.
-        const char damaged[] = {'A', char(0xFF), char(0xC3), 'B', char(0x80), '\n', 'C'};
-        draw(std::string_view(damaged, sizeof(damaged)), fitted);
+        const char damaged[] = {'\0', 'A', char(0xFF), char(0xC3), 'B', char(0x80), '\n', 'C'};
+        assert(draw(std::string_view(damaged, sizeof(damaged)), fitted) == top);
         expected.fill(p.panel);
-        reference.text(TextX, top + 41, "A??B??C", p.text);
+        reference.text(TextX, top + 41, "?A??B??C", p.text);
+        sameRegion(fitted, expected, TextX, top + 41, TextRight - TextX, 8);
+        // A 48-cell name fits even when its UTF-8 bytes outnumber the cells.
+        std::string wideName;
+        for (int i = 0; i < 47; ++i) wideName += u8"豚";
+        assert(draw(wideName + "Z", fitted) == top);
+        expected.fill(p.panel);
+        reference.text(TextX, top + 41, (std::string(47, '?') + "Z").c_str(), p.text);
         sameRegion(fitted, expected, TextX, top + 41, TextRight - TextX, 8);
         // Without a subject the same question is one row shorter and otherwise the same.
         assert(draw("", plain) == top + 14);

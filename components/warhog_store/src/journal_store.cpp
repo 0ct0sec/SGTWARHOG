@@ -10,9 +10,19 @@ namespace {
 bool flush(FILE *f) {
     return fflush(f) == 0 && fsync(fileno(f)) == 0;
 }
+
+bool regularOrMissing(const std::string &path, bool &exists) {
+    struct stat info{};
+    exists = stat(path.c_str(), &info) == 0;
+    return exists ? S_ISREG(info.st_mode) : errno == ENOENT;
+}
 } // namespace
 
 bool durableFile(const std::string &path, const std::string &data) {
+    const auto bak = path + ".bak";
+    bool existed, hadBackup;
+    if (!regularOrMissing(path, existed) || !regularOrMissing(bak, hadBackup))
+        return false;
     const auto tmp = path + ".tmp";
     FILE *f = fopen(tmp.c_str(), "wb");
     if (!f)
@@ -22,19 +32,21 @@ bool durableFile(const std::string &path, const std::string &data) {
         ok = false;
     if (!ok)
         return false;
-    // Newlib FAT rename cannot replace a destination. Keep old receipt as .bak
-    // until the replacement is durable; a missing primary is read as unknown.
-    auto bak = path + ".bak";
-    remove(bak.c_str());
-    bool existed = access(path.c_str(), F_OK) == 0;
-    if (existed && rename(path.c_str(), bak.c_str()) != 0)
-        return false;
+    // FAT rename cannot replace a destination. If an interrupted rotation left
+    // only the backup, keep it in place until the new primary is committed.
+    if (existed) {
+        if (hadBackup && remove(bak.c_str()) != 0)
+            return false;
+        if (rename(path.c_str(), bak.c_str()) != 0)
+            return false;
+    }
     if (rename(tmp.c_str(), path.c_str()) != 0) {
         if (existed)
             rename(bak.c_str(), path.c_str());
         return false;
     }
-    remove(bak.c_str());
+    if (existed || hadBackup)
+        remove(bak.c_str());
     return true;
 }
 Store::~Store() {

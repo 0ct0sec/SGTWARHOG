@@ -60,13 +60,17 @@ void Sarge::update(const Model& model, uint64_t frameMs, int sceneWidth, int sce
     viewWidth_ = static_cast<int16_t>(sceneWidth);
     viewHeight_ = static_cast<int16_t>(sceneHeight);
     frameMs_ = frameMs;
+    const bool wasStill = still_;
     still_ = model.reducedMotion;
-    const bool baseline = first || gap || parked_;
+    const bool baseline = first || gap || wasStill;
     observe(model, baseline);
     observeExports(model, baseline);
     started_ = true;
-    if (still_) { park(); return; }
-    if (first || parked_) { begin(); return; }
+    if (still_) {
+        if (!wasStill) park();
+        return;
+    }
+    if (first || wasStill) { begin(); return; }
     if (gap) {
         // A glance at another page finds him somewhere else. A longer absence earns an entrance.
         const bool away = elapsed >= 20000;
@@ -113,7 +117,6 @@ void Sarge::update(const Model& model, uint64_t frameMs, int sceneWidth, int sce
 }
 
 void Sarge::begin() {
-    parked_ = false;
     if (!worldMade_) {
         worldMade_ = true;
         // He starts at home, inside the device.
@@ -139,7 +142,6 @@ void Sarge::begin() {
 
 // Reduced motion: one still pose for the state, no scrolling, nothing said.
 void Sarge::park() {
-    parked_ = true;
     settle();
     hush();
     wishCount_ = 0;
@@ -177,7 +179,7 @@ Sarge::Mood Sarge::mood() const {
 }
 
 void Sarge::poke(int sceneX) {
-    if (still_ || !started_ || parked_) return;
+    if (still_ || !started_) return;
     pokes_ = sincePoke_ < 9000 ? static_cast<uint8_t>(std::min(pokes_ + 1, 20)) : 1;
     sincePoke_ = 0;
     stir();
@@ -195,7 +197,7 @@ void Sarge::poke(int sceneX) {
 }
 
 void Sarge::care(CareAction action) {
-    if (still_ || !started_ || parked_) return;
+    if (still_ || !started_) return;
     stir();
     switch (action) {
         case CareAction::Feed: start(Gag::EatRation); break;
@@ -212,7 +214,7 @@ void Sarge::care(CareAction action) {
 }
 
 void Sarge::trick(BondTrick trick) {
-    if (still_ || !started_ || parked_) return;
+    if (still_ || !started_) return;
     stir();
     switch (trick) {
         case BondTrick::Salute: start(Gag::Salute, true); break;
@@ -222,14 +224,14 @@ void Sarge::trick(BondTrick trick) {
 }
 
 void Sarge::sniffToward(bool right) {
-    if (still_ || !started_ || parked_) return;
+    if (still_ || !started_) return;
     stir();
     start(Gag::TrackScent);
     faceRight_ = right;
 }
 
 void Sarge::perform(Gag gag) {
-    if (still_ || !started_ || parked_) return;
+    if (still_ || !started_) return;
     if (gag == Gag::None) { settle(); script_ = nullptr; gag_ = Gag::None; return; }
     scriptTopic_ = gag == Gag::Enter ? Topic::Boot : Topic::Wake;
     start(gag);

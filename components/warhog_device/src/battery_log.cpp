@@ -176,6 +176,7 @@ bool BatteryLog::recover(uint32_t id, const std::string& path, const std::atomic
     if (!file) { close(fd); return false; }
     char line[64];
     BatteryProfileBuilder builder;
+    bool firstSample = true;
     eligible = fgets(line, sizeof(line), file) && strcmp(line, Header) == 0;
     while (eligible && !stopping(stopRecovery)) {
         if (!fgets(line, sizeof(line), file)) break;
@@ -184,7 +185,9 @@ bool BatteryLog::recover(uint32_t id, const std::string& path, const std::atomic
         if (!writable && feof(file) && partialSample(line, strlen(line))) break;
         uint32_t seconds;
         uint16_t mv;
-        eligible = parseSample(line, seconds, mv) && builder.add(seconds, mv);
+        // The logger writes the header and its zero-second sample together.
+        eligible = parseSample(line, seconds, mv) && (!firstSample || seconds == 0) && builder.add(seconds, mv);
+        firstSample = false;
     }
     const bool readable = !ferror(file);
     if (fclose(file) || !readable || stopping(stopRecovery)) return false;

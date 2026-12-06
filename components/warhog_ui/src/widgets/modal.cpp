@@ -1,7 +1,6 @@
 #include "warhog/modal.hpp"
 #include "warhog/canvas.hpp"
 #include "graphics/theme.hpp"
-#include <algorithm>
 #include <cstring>
 
 namespace warhog::ui {
@@ -35,7 +34,7 @@ namespace {
 // The two answers stand where every confirmation footer stands.
 constexpr int ButtonY = 196, ButtonHeight = 40, ButtonWidth = 148, KeepX = 8, ProceedX = 164;
 constexpr int CardX = 8, CardWidth = 304, CardBottom = ButtonY - 8, CardPad = 9;
-constexpr int TextX = 18, TextCells = 48;
+constexpr int TextX = 18;
 constexpr int SmallRow = 8, LargeRow = 14;
 // The heading stands 22 rows above the card, under a rule and nine clear rows.
 constexpr int HeadingAbove = 22, RuleAbove = 10;
@@ -78,9 +77,7 @@ bool inside(int x, int y, int left) {
 
 void Modal::ask(const Question& question, std::string_view subject) {
     question_ = question;
-    const size_t length = std::min(subject.size(), sizeof(subject_) - 1);
-    if (length) std::memcpy(subject_, subject.data(), length);
-    subject_[length] = '\0';
+    theme::fitPanelText(subject_, sizeof(subject_) - 1, subject);
     open_ = true;
 }
 
@@ -107,7 +104,7 @@ void Modal::render(Canvas& c, bool canProceed, const char* waiting) const {
         }
     }
     c.fillRect(CardX, rows.card, CardWidth, CardBottom - rows.card, colors.panel);
-    if (subject_[0]) theme::drawText(c, TextX, rows.subject, subject_, TextCells, colors.text);
+    if (subject_[0]) c.text(TextX, rows.subject, subject_, colors.text);
     if (question_.effect) theme::drawLabel(c, TextX, rows.effect, question_.effect, colors.text);
     for (int i = 0; i < 2; ++i)
         if (question_.detail[i]) c.text(TextX, rows.detail[i], question_.detail[i], colors.secondary);

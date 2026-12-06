@@ -1923,12 +1923,18 @@ void checkJumpOnlyHooves() {
 
 void checkStillness() {
     // Reduced motion: one pose per state, nothing scrolls, nothing is said.
-    Rig rig;
+    constexpr uint32_t seed = 7;
+    Rig rig(seed);
     rig.model.reducedMotion = true;
     rig.run(3000);
     rig.draw();
     const auto still = rig.pixels;
     assert(rig.count(Classic.pig.body) > 1500);
+    // Extra redraws in reduced motion leave the next truffle patches alone.
+    Sarge justParked;
+    justParked.seed(seed);
+    justParked.update(rig.model, rig.now, rig.width, rig.height);
+    for (int i = 0; i < 8; ++i) assert(rig.sarge.hideTruffle() == justParked.hideTruffle());
     rig.discover();
     ++rig.model.level;
     rig.sarge.poke();

@@ -257,7 +257,7 @@ private:
     // Randomness and time.
     uint32_t rng_ = 0x5A17C0DEu;
     uint64_t frameMs_ = 0;
-    bool started_ = false, still_ = false, parked_ = false, worldMade_ = false;
+    bool started_ = false, still_ = false, worldMade_ = false;
     bool daylight_ = false, daylightSeen_ = false;
     int16_t viewWidth_ = 0, viewHeight_ = 0;
 

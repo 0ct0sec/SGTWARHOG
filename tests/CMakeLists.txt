@@ -39,7 +39,7 @@ target_link_libraries(warhog_test_config PUBLIC warhog_core PRIVATE warhog_test_
 
 add_contract(storage storage_recovery storage_tests.cpp)
 target_link_libraries(storage_tests PRIVATE warhog_store)
-target_link_options(storage_tests PRIVATE -Wl,--wrap=fopen)
+target_link_options(storage_tests PRIVATE -Wl,--wrap=fopen -Wl,--wrap=rename)
 
 add_contract(battery_log battery_session_storage battery_log_tests.cpp ${device_dir}/src/battery_log.cpp)
 target_include_directories(battery_log_tests PRIVATE ${device_dir}/include)
