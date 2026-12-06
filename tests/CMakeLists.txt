@@ -1,5 +1,10 @@
 add_subdirectory(fakes)
 
+if(Python3_Interpreter_FOUND)
+    add_test(NAME preview_conversion COMMAND ${Python3_EXECUTABLE}
+             ${CMAKE_CURRENT_SOURCE_DIR}/ui_preview_tests.py)
+endif()
+
 # Every CTest executable keeps assertions enabled, including in release builds.
 function(add_contract subject contract)
     add_executable(${subject}_tests ${ARGN})

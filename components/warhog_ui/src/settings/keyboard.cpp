@@ -26,7 +26,8 @@ void centered(Canvas& c, int x, int y, int w, int h, const char* label, uint16_t
 }
 } // namespace
 
-void SoftKeyboard::start(const char* title, const std::string& initial, size_t limit, bool secret) {
+void SoftKeyboard::start(const char* title, const std::string& initial, size_t limit,
+                         bool secret, char disabledKey) {
     // Copy first: a caller may reopen the value() from a previously accepted edit.
     std::string next = initial;
     size_t end = 0;
@@ -40,6 +41,7 @@ void SoftKeyboard::start(const char* title, const std::string& initial, size_t l
     draft_ = std::move(next);
     limit_ = limit;
     secret_ = secret;
+    disabledKey_ = disabledKey;
     if (title && title[0]) {
         size_t n = 0;
         while (n < 47 && title[n]) ++n;
@@ -56,7 +58,7 @@ void SoftKeyboard::stop() {
     limit_ = 0;
 }
 void SoftKeyboard::append(char ch) {
-    if (draft_.size() < limit_) draft_ += ch;
+    if (canAppend(ch)) draft_ += ch;
 }
 void SoftKeyboard::backspace() {
     size_t previous = 0;
@@ -155,11 +157,12 @@ void SoftKeyboard::render(Canvas& c) const {
         const int left = (Width - (n * KeyWidth + (n - 1) * Gap)) / 2;
         for (int i = 0; i < n; ++i) {
             const int x = left + i * (KeyWidth + Gap), y = KeyY + row * (RowHeight + Gap);
-            drawControlSurface(c, x, y, KeyWidth, RowHeight, !full, false);
             const char label[] = {keyCharacter(keys[i], page_, row), '\0'};
-            const auto glyphInk = full ? colors.muted : row == 0 ? colors.accent : colors.text;
+            const bool enabled = canAppend(label[0]);
+            drawControlSurface(c, x, y, KeyWidth, RowHeight, enabled, false);
+            const auto glyphInk = !enabled ? colors.muted : row == 0 ? colors.accent : colors.text;
             centered(c, x, y, KeyWidth, RowHeight, label, glyphInk, 2);
-            if (!full && page_ != 2 && (keys[i] == 'F' || keys[i] == 'J'))
+            if (enabled && page_ != 2 && (keys[i] == 'F' || keys[i] == 'J'))
                 c.fillRect(x + (KeyWidth - 6) / 2, y + RowHeight - 6, 6, 1, colors.secondary);
         }
     }
@@ -167,7 +170,7 @@ void SoftKeyboard::render(Canvas& c) const {
     int left = Pad;
     for (int i = 0; i < 5; ++i) {
         const int w = CommandUnits[i] * CommandUnitWidth;
-        const bool enabled = !(i == 1 && draft_.empty()) && !(i == 2 && full);
+        const bool enabled = (i != 1 || !draft_.empty()) && (i != 2 || canAppend(' '));
         drawButton(c, left, CommandY, w, RowHeight, labels[i], enabled, i == 3);
         left += w + Gap;
     }

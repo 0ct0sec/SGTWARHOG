@@ -3,62 +3,93 @@
 Run after warhog_ui_preview OUTPUT_DIR, and after sarge_preview OUTPUT_DIR for the
 companion's contact sheets and animated reels. No image dependencies are needed.
 """
+import html
 from pathlib import Path
-import struct,zlib,sys,html
+import struct
+import sys
+import zlib
+
+PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
+
 
 def chunk(kind, data):
-    return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data)&0xffffffff)
+    return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+
+
+def compressed_rows(pixels, stride):
+    # A zero filter byte starts each PNG scanline.
+    rows = (b'\0' + pixels[start:start + stride] for start in range(0, len(pixels), stride))
+    return zlib.compress(b''.join(rows), 9)
+
 
 def convert(path):
     with path.open('rb') as f:
-        assert f.readline().strip()==b'P6'
-        width,height=map(int,f.readline().split())
-        assert f.readline().strip()==b'255'
-        pixels=f.read()
-    assert len(pixels)==width*height*3
-    raw=b''.join(b'\0'+pixels[y*width*3:(y+1)*width*3] for y in range(height))
-    out=path.with_suffix('.png')
-    out.write_bytes(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',width,height,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(raw,9))+chunk(b'IEND',b''))
+        if f.readline().strip() != b'P6':
+            raise ValueError(f'{path}: expected a binary PPM frame')
+        width, height = map(int, f.readline().split())
+        if width <= 0 or height <= 0 or f.readline().strip() != b'255':
+            raise ValueError(f'{path}: invalid dimensions or PPM colour depth')
+        pixels = f.read()
+    if len(pixels) != width * height * 3:
+        raise ValueError(f'{path}: RGB data length does not match the frame dimensions')
+    header = struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)
+    out = path.with_suffix('.png')
+    out.write_bytes(PNG_SIGNATURE + chunk(b'IHDR', header) +
+                    chunk(b'IDAT', compressed_rows(pixels, width * 3)) + chunk(b'IEND', b''))
     return out
+
 
 def animate(path):
     """Turn a reel of palette-indexed firmware frames into an animated PNG."""
     with path.open('rb') as f:
-        magic,width,height,count,frame_ms,colours=f.readline().split()
-        assert magic==b'WARHOGREEL'
-        width,height,count,frame_ms,colours=map(int,(width,height,count,frame_ms,colours))
-        palette=f.read(colours*3)
-        frames=f.read()
-    size=width*height
-    assert len(palette)==colours*3 and len(frames)==size*count
-    parts=[b'\x89PNG\r\n\x1a\n',chunk(b'IHDR',struct.pack('>IIBBBBB',width,height,8,3,0,0,0)),
-           chunk(b'PLTE',palette),chunk(b'acTL',struct.pack('>II',count,0))]
-    sequence=0
+        fields = f.readline().split()
+        if len(fields) != 6 or fields[0] != b'WARHOGREEL':
+            raise ValueError(f'{path}: invalid reel header')
+        width, height, count, frame_ms, colours = map(int, fields[1:])
+        if min(width, height, count) < 1 or not 1 <= colours <= 256 or not 0 <= frame_ms <= 65535:
+            raise ValueError(f'{path}: invalid reel dimensions, frame count, timing or palette size')
+        palette = f.read(colours * 3)
+        frames = f.read()
+    size = width * height
+    if len(palette) != colours * 3 or len(frames) != size * count:
+        raise ValueError(f'{path}: reel length does not match its header')
+    if colours < 256 and max(frames) >= colours:
+        raise ValueError(f'{path}: frame refers to a colour outside the palette')
+    header = struct.pack('>IIBBBBB', width, height, 8, 3, 0, 0, 0)
+    parts = [PNG_SIGNATURE, chunk(b'IHDR', header), chunk(b'PLTE', palette),
+             chunk(b'acTL', struct.pack('>II', count, 0))]
+    sequence = 0
     for index in range(count):
-        frame=frames[index*size:(index+1)*size]
-        data=zlib.compress(b''.join(b'\0'+frame[y*width:(y+1)*width] for y in range(height)),9)
-        parts.append(chunk(b'fcTL',struct.pack('>IIIIIHHBB',sequence,width,height,0,0,frame_ms,1000,0,0)))
-        sequence+=1
-        if index==0:
-            parts.append(chunk(b'IDAT',data))
+        frame = frames[index * size:(index + 1) * size]
+        data = compressed_rows(frame, width)
+        control = struct.pack('>IIIIIHHBB', sequence, width, height, 0, 0, frame_ms, 1000, 0, 0)
+        parts.append(chunk(b'fcTL', control))
+        sequence += 1
+        if index == 0:
+            parts.append(chunk(b'IDAT', data))
         else:
-            parts.append(chunk(b'fdAT',struct.pack('>I',sequence)+data))
-            sequence+=1
-    parts.append(chunk(b'IEND',b''))
-    out=path.with_suffix('.png')
+            parts.append(chunk(b'fdAT', struct.pack('>I', sequence) + data))
+            sequence += 1
+    parts.append(chunk(b'IEND', b''))
+    out = path.with_suffix('.png')
     out.write_bytes(b''.join(parts))
     path.unlink()
     return out
 
+def gallery_images(directory):
+    images = {path.stem: convert(path) for path in sorted(directory.glob('*.ppm'))}
+    for path in sorted(directory.glob('reel-*.idx')):
+        animate(path)
+    # Include newly converted reels and those saved by an earlier run.
+    images.update((path.stem, path) for path in directory.glob('reel-*.png'))
+    return images
+
+
 root = Path(sys.argv[1] if len(sys.argv) > 1 else 'output/ui')
-frames = {path.stem: convert(path) for path in sorted(root.glob('*.ppm'))}
-daylight = {path.stem: convert(path) for path in sorted((root/'daylight').glob('*.ppm'))}
-frames.update({path.stem: animate(path) for path in sorted(root.glob('reel-*.idx'))})
-daylight.update({path.stem: animate(path) for path in sorted((root/'daylight').glob('reel-*.idx'))})
-# Reels converted on an earlier run stay in the gallery.
-frames.update({path.stem: path for path in sorted(root.glob('reel-*.png'))})
-daylight.update({path.stem: path for path in sorted((root/'daylight').glob('reel-*.png'))})
-assert frames, 'run ui_preview first'
+frames = gallery_images(root)
+daylight = gallery_images(root / 'daylight')
+if not (frames or daylight):
+    sys.exit(f'{root}: no preview frames found; run a host preview first')
 
 def figure(path, label, title, replay=None):
     src = html.escape(path.relative_to(root).as_posix(), quote=True)
@@ -128,7 +159,7 @@ groups = {
     'Wi-Fi profiles': ['wifi-profiles', 'wifi-empty', 'wifi-full', 'wifi-kept', 'wifi-add', 'wifi-add-invalid',
                        'wifi-edit', 'wifi-qr'],
     'Keyboard': ['keyboard-ssid', 'keyboard-upper', 'keyboard-symbols', 'keyboard-password-masked',
-                 'keyboard-password-shown', 'keyboard-api-token', 'keyboard-full'],
+                 'keyboard-password-shown', 'keyboard-api-name-symbols', 'keyboard-api-token', 'keyboard-full'],
     # Rendered by spectrum_preview into the same directory.
     'Spectrum': ['spectrum-waiting', 'spectrum-trace', 'spectrum-live-marker', 'spectrum-sweep-partial',
                  'spectrum-sweep-paused', 'spectrum-sweep-24g', 'spectrum-sweep-5g',

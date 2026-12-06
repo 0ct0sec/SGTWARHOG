@@ -161,7 +161,7 @@ void SettingsEditor::edit(Field field) {
     switch (field) {
     case Field::Ssid: keyboard_.start("WI-FI NAME / SSID", profile_.ssid, 32); break;
     case Field::Password: keyboard_.start("WI-FI PASSWORD", profile_.password, 63, true); break;
-    case Field::ApiName: keyboard_.start("WIGLE API NAME", draft_.apiName, 128); break;
+    case Field::ApiName: keyboard_.start("WIGLE API NAME / NO COLON", draft_.apiName, 128, false, ':'); break;
     case Field::ApiToken: keyboard_.start("WIGLE API TOKEN", draft_.apiToken, 128, true); break;
     }
 }

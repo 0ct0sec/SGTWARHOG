@@ -67,7 +67,8 @@ ObserveResult SurveyEngine::observe(const ScanObservation& scan, const Position&
         bool moved = false;
         if (havePosition && identity.mapped) {
             const double dy = position.latitude - identity.latitudeE6 / 1e6;
-            const double dx = (position.longitude - identity.longitudeE6 / 1e6) *
+            const double longitudeDelta = std::abs(position.longitude - identity.longitudeE6 / 1e6);
+            const double dx = std::min(longitudeDelta, 360.0 - longitudeDelta) *
                               std::cos(position.latitude * 0.017453292519943295);
             moved = (dx * dx + dy * dy) * 111320.0 * 111320.0 >= 625.0;
         }

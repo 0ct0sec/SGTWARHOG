@@ -282,12 +282,22 @@ int main() {
 
     // WiGLE fields use the same draft transaction and preserve exact whitespace.
     editor.start(source); tap(editor, 180, 60);
-    replaceField(editor, 60, source.apiName.size(), " name:with spaces ");
-    replaceField(editor, 104, source.apiToken.size(), " token;with\\symbols ");
-    assert(editor.draft().apiName == " name:with spaces ");
-    assert(editor.draft().apiToken == " token;with\\symbols ");
+    tap(editor, 10, 60);
+    tap(editor, 10, 210); tap(editor, 10, 210); // symbols
+    const auto nameKeys = frame(editor);
+    assert(nameKeys[1 + 124 * Width + 25] == Classic.background); // unavailable colon key
+    tap(editor, 35, 136);
+    assert(frame(editor) == nameKeys);
+    tap(editor, 220, 210);
+    assert(editor.draft().apiName == source.apiName && !editor.dirty());
+    replaceField(editor, 60, source.apiName.size(), " name with spaces ");
+    replaceField(editor, 104, source.apiToken.size(), " token:with\\symbols ");
+    assert(editor.draft().apiName == " name with spaces ");
+    assert(editor.draft().apiToken == " token:with\\symbols ");
+    std::string error;
+    assert(validateConfig(editor.draft(), error));
     replaceField(editor, 104, editor.draft().apiToken.size(), "cancelled token", false);
-    assert(editor.draft().apiToken == " token;with\\symbols ");
+    assert(editor.draft().apiToken == " token:with\\symbols ");
     tap(editor, 10, 140); back(editor); tap(editor, 10, 120);
     assert(editor.draft().donate && editor.draft().autoSync);
     const Config changedSettings = editor.draft();

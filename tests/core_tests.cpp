@@ -275,6 +275,33 @@ void journalAndRewards() {
     CHECK(update == ObservationUpdate::None);
 }
 
+void movementAcrossDateLine() {
+    TrustedClock clock;
+    CHECK(clock.sync(1791892800, 1000, TimeSource::Gnss));
+    const auto radio = scan(1);
+    for (int direction : {-1, 1}) {
+        SurveyEngine engine(1);
+        Journal journal;
+        auto position = fix(1000);
+        position.latitude = 0.0;
+        position.longitude = direction * 179.99995;
+        CHECK(engine.observe(radio, position, clock, 1000, Journal::write, &journal) == ObserveResult::Stored);
+
+        SurveyEngine restored(1);
+        CHECK(restored.replay(journal.events.front()));
+        ObservationUpdate update;
+        position.longitude = direction * -179.99995; // About 11 m across the date line.
+        CHECK(restored.observe(radio, position, clock, 1100, Journal::write, &journal, &update) ==
+              ObserveResult::Duplicate);
+        CHECK(update == ObservationUpdate::None && journal.events.size() == 1);
+        position.longitude = direction * -179.99970; // About 39 m from the saved fix.
+        CHECK(restored.observe(radio, position, clock, 1200, Journal::write, &journal, &update) ==
+              ObserveResult::Stored);
+        CHECK(update == ObservationUpdate::ReceiverMoved && journal.events.size() == 2);
+        CHECK(restored.progress().totalNetworks == 1 && restored.progress().geoNetworks == 1);
+    }
+}
+
 void exportPolicy() {
     Record r;
     r.radio = scan(1, 36); r.frequencyMhz = 5180; r.capturedMs = 1000;
@@ -409,6 +436,6 @@ void ledgerIndex() {
 } // namespace
 int main() {
     clockAndCoordinates(); nmeaPolicy(); nmeaEvidenceMatching(); ubxPolicy(); journalAndRewards(); exportPolicy();
-    fusedAchievementAdmission(); progressionAndRebirth(); checksums(); ledgerIndex();
+    movementAcrossDateLine(); fusedAchievementAdmission(); progressionAndRebirth(); checksums(); ledgerIndex();
     std::printf("warhog core: %u checks passed\n", checks);
 }

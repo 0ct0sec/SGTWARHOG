@@ -114,6 +114,45 @@ void matchingAndFractions() {
     assert(mismatch.position().speedMps == 0);
 }
 
+void rmcBeforeGga() {
+    const auto motion = nmea("GNRMC,120000.1250,A,5003.68580,N,01956.19480,E,10.0,0.0,131026,,,E");
+    GnssParser parser;
+    feed(parser, motion, 1000);
+    assert(!parser.position().valid && parser.utc() == utcNoon);
+    feed(parser, gga("120000.125"), 1010);
+    assert(parser.position().source == PositionSource::DeadReckoning && parser.position().speedMps > 5);
+    assert(parser.position().receivedMs == 1010 && !parser.position().usable(3511));
+
+    for (const auto& unmatched : {gga("120000.1251"), gga("120000.125", "5103.68580"),
+                                  gga("120000.125", "5003.68580", "1", "10", "0.8", "220.0", "GP")}) {
+        GnssParser mismatch;
+        feed(mismatch, motion, 1000);
+        feed(mismatch, unmatched, 1010);
+        assert(mismatch.position().source == PositionSource::Gnss && mismatch.position().speedMps == 0);
+    }
+
+    GnssParser stale;
+    feed(stale, motion, 1000);
+    feed(stale, motion, 2000);
+    feed(stale, motion, 3000);
+    feed(stale, gga("120000.125"), 3501);
+    assert(stale.position().source == PositionSource::Gnss && stale.position().speedMps == 0);
+
+    // Both RMC epochs arrive while UBX owns UTC and differ by less than a millisecond.
+    GnssParser reordered;
+    feed(reordered, pvt(), 100);
+    feed(reordered, rmc("120000.1251"), 1000);
+    feed(reordered, motion, 1010);
+    assert(reordered.utcFractionMs() == 0 && reordered.utcReceivedMs() == 100);
+    feed(reordered, gga("120000.1251"), 2601);
+    assert(reordered.position().source == PositionSource::Gnss && reordered.position().speedMps > 5);
+    GnssParser lost;
+    feed(lost, motion, 1000);
+    feed(lost, gga("120000.125", "5003.68580", "0"), 1010);
+    feed(lost, gga("120000.125"), 1020);
+    assert(lost.position().source == PositionSource::Gnss && lost.position().speedMps == 0);
+}
+
 void ubxValidityAndTime() {
     for (int32_t nano : {-900000000, -1, 0, 123456789, 999999999}) {
         GnssParser parser;
@@ -315,7 +354,7 @@ void deterministicNoise() {
 } // namespace
 
 int main() {
-    strictNmea(); matchingAndFractions(); ubxValidityAndTime(); duplicateEvidence(); epochOrderingAndFallback();
+    strictNmea(); matchingAndFractions(); rmcBeforeGga(); ubxValidityAndTime(); duplicateEvidence(); epochOrderingAndFallback();
     framingAndRecovery(); deterministicNoise();
     std::puts("GPS stability regressions and deterministic stream stress passed");
 }

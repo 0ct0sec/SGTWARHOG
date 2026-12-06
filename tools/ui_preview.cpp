@@ -565,6 +565,9 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     editor.touch(280,10); editorFrame("keyboard-password-shown");
     editor.touch(280,215); editor.touch(20,170); editorFrame("wifi-forget");
     editor.start(config); editor.touch(180,60); editorFrame("wigle-edit");
+    editor.touch(20,60);
+    editor.touch(20,215); editor.touch(20,215); editorFrame("keyboard-api-name-symbols");
+    editor.touch(280,215);
     editor.touch(20,105); editorFrame("keyboard-api-token");
 
     warhog::Config empty;

@@ -34,14 +34,27 @@ private:
     uint64_t lastUbxMessageMs_ = 0, lastUtcMessageMs_ = 0, lastGgaMessageMs_ = 0;
     uint32_t ubxTow_ = 0, ubxTimeTow_ = 0;
     bool haveUbxPosition_ = false, haveUbxTime_ = false, haveUbxEpoch_ = false, ubxResync_ = false;
-    std::array<char, 128> nmea_{};
+    using NmeaBuffer = std::array<char, 128>;
+    NmeaBuffer nmea_{};
     size_t nmeaLength_ = 0;
     std::array<uint8_t, 104> ubx_{};
     size_t ubxLength_ = 0, ubxExpected_ = 0, ubxSkipRemaining_ = 0;
     uint32_t validMessages_ = 0, rejectedMessages_ = 0;
-    std::array<char, 128> ggaTime_{};
+    NmeaBuffer ggaTime_{};
     std::array<char, 2> ggaTalker_{};
     Position gga_{};
+    struct RmcMotion {
+        NmeaBuffer time{};
+        std::array<char, 2> talker{};
+        double latitude = 0, longitude = 0;
+        int64_t epoch = 0;
+        uint64_t receivedMs = 0;
+        float speedMps = 0;
+        bool deadReckoning = false;
+    };
+    RmcMotion rmc_{};
+    uint64_t lastRmcMessageMs_ = 0;
+    void mergeRmcMotion(const RmcMotion& motion, uint64_t nowMs);
 };
 
 } // namespace warhog

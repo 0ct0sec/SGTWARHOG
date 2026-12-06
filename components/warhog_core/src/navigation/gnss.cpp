@@ -123,11 +123,11 @@ void GnssParser::resetFrame() {
 
 void GnssParser::resetStream() {
     resetFrame();
-    position_ = {}; gga_ = {};
+    position_ = {}; gga_ = {}; rmc_ = {};
     ggaTime_.fill(0); ggaTalker_.fill(0);
     utc_ = 0; utcFractionMs_ = 0; utcReceivedMs_ = 0;
     lastByteMs_ = frameStartMs_ = lastUbxPositionMs_ = lastUbxTimeMs_ = ubxEpochReceivedMs_ = 0;
-    lastUbxMessageMs_ = lastUtcMessageMs_ = lastGgaMessageMs_ = 0;
+    lastUbxMessageMs_ = lastUtcMessageMs_ = lastGgaMessageMs_ = lastRmcMessageMs_ = 0;
     ubxTow_ = ubxTimeTow_ = 0; haveUbxPosition_ = haveUbxTime_ = haveUbxEpoch_ = false;
 }
 
@@ -197,6 +197,17 @@ bool GnssParser::feed(uint8_t byte, uint64_t nowMs) {
     return false;
 }
 
+void GnssParser::mergeRmcMotion(const RmcMotion& motion, uint64_t nowMs) {
+    // Receivers can send either sentence first. GGA owns the fix and its age.
+    if (!motion.time[0] || nowMs - motion.receivedMs > kPositionMaxAgeMs || !gga_.usable(nowMs) ||
+        motion.talker != ggaTalker_ || !sameTime(motion.time.data(), ggaTime_.data()) ||
+        std::fabs(motion.latitude - gga_.latitude) >= 1e-7 ||
+        std::fabs(motion.longitude - gga_.longitude) >= 1e-7) return;
+    position_ = gga_;
+    position_.speedMps = motion.speedMps;
+    if (motion.deadReckoning) position_.source = PositionSource::DeadReckoning;
+}
+
 bool GnssParser::parseNmea(uint64_t nowMs) {
     char* star = std::strchr(nmea_.data(), '*');
     if (!star || std::strlen(star) != 3 || hex(star[1]) < 0 || hex(star[2]) < 0) {
@@ -225,9 +236,14 @@ bool GnssParser::parseNmea(uint64_t nowMs) {
                                  nowMs - lastUbxPositionMs_ <= kPositionMaxAgeMs;
     const bool ubxOwnsTime = haveUbxTime_ && nowMs >= lastUbxTimeMs_ &&
                              nowMs - lastUbxTimeMs_ <= kPositionMaxAgeMs;
-    const auto rejectFix = [&]() {
-        ++rejectedMessages_; gga_.valid = false;
+    const auto loseFix = [&]() {
+        gga_.valid = false;
+        rmc_.time[0] = '\0';
         if (!ubxOwnsPosition) position_.valid = false;
+    };
+    const auto rejectFix = [&]() {
+        loseFix();
+        ++rejectedMessages_;
         return false;
     };
     if (std::strcmp(kind, "GGA") == 0) {
@@ -239,7 +255,7 @@ bool GnssParser::parseNmea(uint64_t nowMs) {
         p.receivedMs = nowMs;
         if (!integer(fields[6], quality, 9)) return rejectFix();
         if (quality == 0) {
-            gga_.valid = false; if (!ubxOwnsPosition) position_.valid = false;
+            loseFix();
             ++validMessages_; return true;
         }
         if (seconds < 0 || (quality != 1 && quality != 2 && quality != 4 && quality != 5 && quality != 6) ||
@@ -268,9 +284,12 @@ bool GnssParser::parseNmea(uint64_t nowMs) {
         // retransmitting it. Preserve the original quality observation time.
         if (continuous && sameTime(fields[1], ggaTime_.data())) p.receivedMs = gga_.receivedMs;
         gga_ = p;
-        if (!ubxOwnsPosition) position_ = p;
         std::strcpy(ggaTime_.data(), fields[1]); // bounded by the NMEA buffer
         ggaTalker_[0] = fields[0][0]; ggaTalker_[1] = fields[0][1];
+        if (!ubxOwnsPosition) {
+            position_ = p;
+            mergeRmcMotion(rmc_, nowMs);
+        }
         ++validMessages_;
         return true;
     }
@@ -284,8 +303,8 @@ bool GnssParser::parseNmea(uint64_t nowMs) {
         const bool safeStatus = !navStatus[0] || (!navStatus[1] && std::strchr("SCV", navStatus[0]));
         const bool supportedMode = !mode[0] || (!mode[1] && std::strchr("ADEFRP", mode[0]));
         if (std::strcmp(fields[2], "V") == 0 || !supportedMode || !safeStatus) {
-            if (!ubxOwnsPosition) position_.valid = false;
-            gga_.valid = false; ++validMessages_; return true;
+            loseFix();
+            ++validMessages_; return true;
         }
         if (std::strcmp(fields[2], "A") != 0) return rejectFix();
         double latitude = 0, longitude = 0;
@@ -298,14 +317,24 @@ bool GnssParser::parseNmea(uint64_t nowMs) {
                                  unsigned(seconds / 3600), unsigned((seconds / 60) % 60), unsigned(seconds % 60));
         if (!value) return rejectFix();
         if (!ubxOwnsTime) updateUtc(value, fractionMs(fields[1]), nowMs);
-        if (!ubxOwnsPosition && gga_.usable(nowMs) && sameTime(fields[1], ggaTime_.data()) &&
-            fields[0][0] == ggaTalker_[0] && fields[0][1] == ggaTalker_[1] &&
-            std::fabs(latitude - gga_.latitude) < 1e-7 && std::fabs(longitude - gga_.longitude) < 1e-7) {
-            position_ = gga_;
-            double knots;
-            if (number(fields[7], knots) && knots >= 0 && knots < 2000) position_.speedMps = static_cast<float>(knots * 0.514444);
-            if (count > 12 && fields[12][0] == 'E') position_.source = PositionSource::DeadReckoning;
-        }
+        RmcMotion motion;
+        std::strcpy(motion.time.data(), fields[1]); // bounded by the NMEA buffer
+        motion.talker = {fields[0][0], fields[0][1]};
+        motion.latitude = latitude;
+        motion.longitude = longitude;
+        motion.epoch = value;
+        motion.receivedMs = nowMs;
+        double knots;
+        motion.speedMps = number(fields[7], knots) && knots < 2000 ? static_cast<float>(knots * 0.514444) : 0;
+        motion.deadReckoning = mode[0] == 'E';
+
+        const bool continuous = rmc_.time[0] && nowMs - lastRmcMessageMs_ <= kEpochRestartSilenceMs;
+        lastRmcMessageMs_ = nowMs;
+        const int64_t epochOrder = value == rmc_.epoch ? compareFraction(fields[1], rmc_.time.data()) : value - rmc_.epoch;
+        if (rmc_.time[0] && epochOrder == 0) motion.receivedMs = rmc_.receivedMs;
+        // A delayed RMC may complete the current GGA while a newer RMC waits for its own GGA.
+        if (!continuous || epochOrder >= 0) rmc_ = motion;
+        if (!ubxOwnsPosition) mergeRmcMotion(motion, nowMs);
         ++validMessages_;
         return true;
     }

@@ -24,7 +24,6 @@ if(WARHOG_HOST)
     add_executable(journal_export ../../tools/journal_export.cpp)
     target_link_libraries(journal_export PRIVATE warhog_core)
     target_compile_options(journal_export PRIVATE -Wall -Wextra -Wpedantic)
-    find_package(Python3 COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
         add_test(NAME journal_export_contracts COMMAND ${Python3_EXECUTABLE}
                  ${CMAKE_CURRENT_SOURCE_DIR}/../../tests/core_export_tests.py $<TARGET_FILE:journal_export>)
