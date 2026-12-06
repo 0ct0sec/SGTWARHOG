@@ -9,6 +9,7 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
+from urllib.parse import quote
 import zlib
 
 PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
@@ -100,7 +101,7 @@ if not (frames or daylight):
     sys.exit(f'{root}: no preview frames found; run a host preview first')
 
 def figure(path, label, title, replay=None):
-    src = html.escape(path.relative_to(root).as_posix(), quote=True)
+    src = quote(path.relative_to(root).as_posix())
     description = html.escape(f'{title}, {label}')
     # Reserve the actual frame or contact-sheet size while a lazy image is off screen.
     # This keeps fragment links on their target as the surrounding screenshots load.
@@ -110,7 +111,7 @@ def figure(path, label, title, replay=None):
     img = (f'<img alt="{description}" src="{src}" width="{width}" height="{height}" '
            'loading="lazy">')
     if replay:
-        animation = html.escape(replay.relative_to(root).as_posix(), quote=True)
+        animation = quote(replay.relative_to(root).as_posix())
         art = (f'<picture><source media="(prefers-reduced-motion: no-preference)" srcset="{animation}">'
                f'{img}</picture>')
     elif path.stem == 'porkchop-walk':
@@ -186,8 +187,9 @@ def comparison(name):
     pair = ''.join(figure(images[name], label, title, images.get(boot_replays.get(name))) for label, images in
                    [('Classic', frames), ('Daylight', daylight)] if name in images)
     layout = 'sheet' if name in ('porkchop-atlas', 'porkchop-cosmetics') or name.startswith('sarge-') else 'pair'
-    anchor = 'frame-' + html.escape(name, quote=True)
-    return (f'<article id="{anchor}"><h3><a href="#{anchor}">{html.escape(title)}</a></h3>'
+    # Keep IDs whitespace-free, then encode their literal percent signs in fragment links.
+    anchor = 'frame-' + quote(name, safe='')
+    return (f'<article id="{anchor}"><h3><a href="#{quote(anchor)}">{html.escape(title)}</a></h3>'
             f'<div class="{layout}">{pair}</div></article>')
 
 sections, links = [], []

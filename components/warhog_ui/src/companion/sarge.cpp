@@ -179,11 +179,10 @@ Sarge::Mood Sarge::mood() const {
 }
 
 void Sarge::poke(int sceneX) {
-    if (still_ || !started_) return;
+    if (still_ || !started_ || gag_ == Gag::Hide || gag_ == Gag::Enter) return;
     pokes_ = sincePoke_ < 9000 ? static_cast<uint8_t>(std::min(pokes_ + 1, 20)) : 1;
     sincePoke_ = 0;
     stir();
-    if (gag_ == Gag::Hide || gag_ == Gag::Enter) return;
     // A tap beside him gets his attention from that side.
     if (sceneX >= 0 && viewWidth_ && !traveling_ && depthGoal_ == 2) {
         const float tap = float(sceneX) - float(viewWidth_) * 0.5f;

@@ -10,7 +10,7 @@
 namespace warhog {
 namespace {
 constexpr size_t MaxConfigBytes = 8192;
-enum class ReadResult { Ok, Missing, Failed };
+enum class ReadResult { Ok, Missing, TooLarge, Failed };
 
 bool fail(std::string &error, const char *message) {
     error = message;
@@ -142,12 +142,12 @@ ReadResult readFile(const std::string &path, std::string &data, std::string &err
     // Heap allocation keeps boot and radio-owner stacks bounded.
     data.resize(MaxConfigBytes + 1);
     const size_t n = fread(data.data(), 1, data.size(), file);
-    bool ok = !ferror(file) && n <= MaxConfigBytes;
+    bool ok = !ferror(file);
     if (fclose(file) != 0)
         ok = false;
-    if (!ok) {
+    if (!ok || n > MaxConfigBytes) {
         fail(error, "CONFIG TOO LARGE / READ ERROR");
-        return ReadResult::Failed;
+        return ok ? ReadResult::TooLarge : ReadResult::Failed;
     }
     data.resize(n);
     return ReadResult::Ok;
@@ -203,7 +203,7 @@ bool loadConfig(Config &config, const char *path, std::string &error) {
         return fail(error, "CONFIG PATH INVALID");
     std::string data;
     const auto status = readFile(path, data, error);
-    if (status == ReadResult::Failed)
+    if (status == ReadResult::Failed || status == ReadResult::TooLarge)
         return false;
     Config parsed;
     if (status == ReadResult::Ok) {
@@ -235,12 +235,6 @@ bool saveConfig(const Config &config, const char *path, std::string &error) {
     if (!regularOrMissing(primary, existed) || !regularOrMissing(backup, backupExists) ||
         !regularOrMissing(stage, stageExists))
         return fail(error, "CONFIG PATH UNAVAILABLE");
-    if (!existed && backupExists) {
-        Config recovered;
-        if (!loadConfig(recovered, path, error))
-            return false;
-        existed = true;
-    }
     const auto data = serialize(config);
     FILE *file = fopen(stage.c_str(), "wb");
     if (!file)
@@ -254,20 +248,45 @@ bool saveConfig(const Config &config, const char *path, std::string &error) {
     std::string checked;
     if (readFile(stage, checked, error) != ReadResult::Ok || checked != data)
         return fail(error, "CONFIG STAGING VERIFY FAILED");
-    // Newlib's FAT rename cannot replace its destination. Keep the original
-    // until the complete new file is flushed and byte-verified, then rotate.
-    if (remove(backup.c_str()) != 0 && errno != ENOENT)
-        return fail(error, "CONFIG BACKUP REMOVE FAILED");
-    if (existed && rename(primary.c_str(), backup.c_str()) != 0)
-        return fail(error, "CONFIG BACKUP CREATE FAILED");
+    // FAT rename needs an empty destination. With no primary, leave any
+    // backup in place until the verified replacement reaches its final name.
+    std::string repair;
+    bool repairingPrimary = false;
+    if (existed && backupExists) {
+        Config previous;
+        std::string parseError;
+        const auto status = readFile(primary, checked, parseError);
+        if (status == ReadResult::Failed || status == ReadResult::Missing)
+            return fail(error, "CONFIG PRIMARY READ FAILED");
+        repairingPrimary = status == ReadResult::TooLarge || !parseConfig(checked, previous, parseError);
+        if (repairingPrimary) {
+            // Hold the damaged primary separately to preserve the backup even
+            // if both promotion and rollback fail. An older repair may remain.
+            repair = primary + ".repair.tmp";
+            struct stat info{};
+            for (unsigned suffix = 1; stat(repair.c_str(), &info) == 0; ++suffix)
+                repair = primary + ".repair." + std::to_string(suffix) + ".tmp";
+            if (errno != ENOENT)
+                return fail(error, "CONFIG REPAIR PATH UNAVAILABLE");
+        }
+    }
+    const char *rollback = repairingPrimary ? repair.c_str() : backup.c_str();
+    if (existed) {
+        if (backupExists && !repairingPrimary && remove(backup.c_str()) != 0 && errno != ENOENT)
+            return fail(error, "CONFIG BACKUP REMOVE FAILED");
+        if (rename(primary.c_str(), rollback) != 0)
+            return fail(error, "CONFIG BACKUP CREATE FAILED");
+    }
     if (rename(stage.c_str(), primary.c_str()) != 0) {
-        if (existed && rename(backup.c_str(), primary.c_str()) != 0)
+        if (existed && rename(rollback, primary.c_str()) != 0)
             return fail(error, "CONFIG RECOVERY NEEDED / REBOOT");
         return fail(error, "CONFIG COMMIT FAILED");
     }
     // The primary is committed. Failed cleanup leaves a harmless older backup;
     // reporting save failure here would incorrectly keep the old RAM settings.
     remove(backup.c_str());
+    if (repairingPrimary)
+        remove(repair.c_str());
     return true;
 }
 } // namespace warhog

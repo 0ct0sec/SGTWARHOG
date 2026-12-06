@@ -1560,7 +1560,35 @@ static void checkBondTricks() {
     }
 }
 
+static void checkClippedFont() {
+    constexpr int width = 32, height = 22;
+    constexpr uint16_t background = 0x4321, ink = 0x9876;
+    constexpr char label[] = "j\xDB*";
+    constexpr Canvas::Clip clip{3, 2, width - 2, height - 1};
+    std::array<uint16_t, width * height + 2> pixels, expected;
+    Canvas canvas(pixels.data() + 1, width, height), reference(expected.data() + 1, width, height);
+    canvas.setClip(clip);
+    reference.setClip(clip);
+    for (int scale = 1; scale <= 5; ++scale) {
+        for (auto [x, y] : {std::pair{3, 2}, {-3, -2}, {15, 14}, {30, 21}}) {
+            pixels.fill(background);
+            expected.fill(background);
+            canvas.text(x, y, label, ink, scale);
+            for (int i = 0; label[i]; ++i) {
+                for (int col = 0; col < 5; ++col) {
+                    const unsigned bits = fontColumn(label[i], col);
+                    for (int row = 0; row < 8; ++row)
+                        if (bits & (1u << row))
+                            reference.fillRect(x + (6 * i + col) * scale, y + row * scale, scale, scale, ink);
+                }
+            }
+            assert(pixels == expected);
+        }
+    }
+}
+
 int main() {
+    checkClippedFont();
     checkCareRecovery();
     checkEarScratches();
     checkTruffleTin();

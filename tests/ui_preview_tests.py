@@ -1,13 +1,47 @@
 """Exercise the preview converter as a CLI with and without Python assertions."""
+from html.parser import HTMLParser
 from pathlib import Path
 import struct
 import subprocess
 import sys
 import tempfile
+from urllib.parse import unquote, urlsplit
 import zlib
 
 
 CONVERTER = Path(__file__).resolve().parents[1] / 'tools' / 'ui_preview.py'
+
+
+class GalleryLinks(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.ids = []
+        self.links = []
+
+    def handle_starttag(self, tag, attrs):
+        for key, value in attrs:
+            if key == 'id':
+                self.ids.append(value)
+            elif key in ('src', 'srcset', 'href'):
+                self.links.append(value)
+
+
+def check_links(root, gallery, expected_images):
+    parsed = GalleryLinks()
+    parsed.feed(gallery)
+    assert len(set(parsed.ids)) == len(parsed.ids)
+    assert all(not any(ch.isspace() for ch in anchor) for anchor in parsed.ids)
+    linked_images = set()
+    for link in parsed.links:
+        url = urlsplit(link)
+        if link.startswith('#'):
+            assert unquote(url.fragment) in parsed.ids, link
+        else:
+            assert not url.fragment and not url.query and not any(ch in link for ch in ' ,'), link
+            image = root / unquote(url.path)
+            assert image.is_file(), link
+            linked_images.add(image)
+    assert linked_images == expected_images
 
 
 def check_reel(data):
@@ -38,10 +72,17 @@ def check_gallery(root, options):
     reel = daylight / 'reel-test.idx'
     header = b'WARHOGREEL 2 1 2 40 2\n' + bytes(range(6))
     reel.write_bytes(header + bytes([0, 1, 1, 0]))
+    special = 'boot-café #1%20, &'
+    stills = [still, root / f'{special}.ppm', root / f'{special.replace("%20", " ")}.ppm']
+    for frame in stills[1:]:
+        frame.write_bytes(still.read_bytes())
+    replay = root / f'reel-{special}.idx'
+    replay.write_bytes(reel.read_bytes())
     command = [sys.executable, *options, str(CONVERTER), str(root)]
     subprocess.run(command, check=True, capture_output=True)
     gallery = (root / 'index.html').read_text(encoding='utf-8')
     assert 'daylight/survey.png' in gallery and 'daylight/reel-test.png' in gallery
+    check_links(root, gallery, {path.with_suffix('.png') for path in [*stills, reel, replay]})
     still_png = still.with_suffix('.png').read_bytes()
     reel_png = reel.with_suffix('.png').read_bytes()
     assert not reel.exists() and b'IDAT' in still_png

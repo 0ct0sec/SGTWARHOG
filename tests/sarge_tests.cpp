@@ -1344,6 +1344,12 @@ void checkHeadwearStandsToLeave() {
 
 void checkTouch() {
     Rig rig;
+    rig.frame();
+    assert(rig.sarge.gag() == Gag::Enter);
+    for (int i = 0; i < 6; ++i) rig.sarge.poke();
+    assert(rig.until(6000, [&] { return rig.sarge.gag() != Gag::Enter; }));
+    rig.sarge.poke();
+    assert(rig.sarge.gag() == Gag::PokeHappy || rig.sarge.gag() == Gag::PokeStartled);
     rig.quietMoment();
     rig.sarge.poke();
     assert(rig.sarge.gag() == Gag::PokeHappy || rig.sarge.gag() == Gag::PokeStartled);
@@ -1358,8 +1364,14 @@ void checkTouch() {
     assert(rig.until(30000, [&] { return rig.count(Classic.pig.body) == 0; }));
     rig.sarge.poke(); // Poking an empty window does nothing.
     assert(rig.sarge.gag() == Gag::Hide);
-    assert(rig.until(30000, [&] { return rig.sarge.gag() != Gag::Hide; }));
+    assert(rig.until(30000, [&] {
+        if (rig.sarge.gag() != Gag::Hide) return true;
+        if (rig.now % 240 == 0) rig.sarge.poke();
+        return false;
+    }));
     assert(rig.count(Classic.pig.body) > 500);
+    rig.sarge.poke();
+    assert(rig.sarge.gag() == Gag::PokeHappy || rig.sarge.gag() == Gag::PokeStartled);
 }
 
 void checkCareReactions() {

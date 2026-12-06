@@ -266,15 +266,79 @@ void recovery(const std::string &root) {
     write(path + ".bak", "invalid backup");
     assert(!loadConfig(loaded, path.c_str(), error)); unchanged(loaded);
     assert(!fs::exists(path) && read(path + ".bak") == "invalid backup");
+    // An explicit repair save can replace an unreadable configuration. Keep the
+    // original backup intact until the verified replacement reaches its final name.
+    clearFaults();
+    failRenames = {1};
+    assert(!saveConfig(replacement, path.c_str(), error) && error == "CONFIG COMMIT FAILED");
+    assert(!fs::exists(path) && read(path + ".bak") == "invalid backup");
+    clearFaults();
+    assert(saveConfig(replacement, path.c_str(), error));
+    assert(loadConfig(loaded, path.c_str(), error) && loaded.wifi()->ssid == "replacement");
+    assert(!fs::exists(path + ".bak") && !fs::exists(path + ".tmp"));
     // No committed file means the first interrupted save has no effect.
-    fs::remove(path + ".bak");
+    fs::remove(path);
     write(path + ".tmp", original);
     loaded = {};
     assert(loadConfig(loaded, path.c_str(), error) && !loaded.wifi());
-    // Saving after an interrupted rotation recovers the prior commit first.
+    // A failed save after interrupted rotation leaves the old commit recoverable.
     write(path + ".bak", original);
+    clearFaults();
+    failRenames = {1};
+    assert(!saveConfig(replacement, path.c_str(), error));
+    assert(!fs::exists(path) && read(path + ".bak") == original);
+    clearFaults();
+    assert(loadConfig(loaded, path.c_str(), error)); unchanged(loaded);
+    fs::rename(path, path + ".bak");
     assert(saveConfig(replacement, path.c_str(), error));
     assert(loadConfig(loaded, path.c_str(), error) && loaded.wifi()->ssid == "replacement");
+}
+
+void repairWithBackup(const std::string &root) {
+    const auto path = scenario(root, "repair-with-backup");
+    const Config old = existing();
+    Config replacement = old, loaded;
+    replacement.brightness = 88;
+    std::string error;
+    assert(saveConfig(old, path.c_str(), error));
+    const auto original = read(path);
+    for (const std::string &damaged : {std::string("partial edit"), std::string(8193, 'x')}) {
+        write(path, damaged);
+        write(path + ".bak", original);
+        clearFaults();
+        failSync = true;
+        assert(!saveConfig(replacement, path.c_str(), error));
+        assert(read(path) == damaged && read(path + ".bak") == original);
+        clearFaults();
+        failRenames = {2}; // Staging promotion fails after the damaged primary was moved.
+        assert(!saveConfig(replacement, path.c_str(), error));
+        assert(read(path) == damaged && fs::exists(path + ".bak") && read(path + ".bak") == original);
+        clearFaults();
+        failRenames = {2, 3};
+        assert(!saveConfig(replacement, path.c_str(), error) && !fs::exists(path));
+        assert(read(path + ".bak") == original && read(path + ".repair.tmp") == damaged);
+        clearFaults();
+        assert(loadConfig(loaded, path.c_str(), error)); unchanged(loaded);
+        assert(saveConfig(replacement, path.c_str(), error));
+        assert(loadConfig(loaded, path.c_str(), error) && loaded.brightness == 88);
+        assert(read(path + ".repair.tmp") == damaged);
+        fs::remove(path + ".repair.tmp");
+    }
+    // An earlier repair can remain on the card while the next repair completes.
+    write(path, "partial edit");
+    write(path + ".bak", original);
+    write(path + ".repair.tmp", "previous repair");
+    fs::create_directory(path + ".repair.1.tmp");
+    assert(saveConfig(replacement, path.c_str(), error) && error.empty());
+    assert(read(path + ".repair.tmp") == "previous repair" && fs::is_directory(path + ".repair.1.tmp"));
+    assert(!fs::exists(path + ".bak") && !fs::exists(path + ".repair.2.tmp"));
+    // When the primary is healthy it remains the newest committed rollback.
+    write(path + ".bak", original);
+    clearFaults();
+    failRenames = {2, 3};
+    assert(!saveConfig(old, path.c_str(), error));
+    clearFaults();
+    assert(loadConfig(loaded, path.c_str(), error) && loaded.brightness == 88);
 }
 } // namespace
 
@@ -291,7 +355,7 @@ extern "C" int __wrap_fsync(int descriptor) {
 int main() {
     char temp[] = "/tmp/sgtwarhog-config-XXXXXX";
     assert(mkdtemp(temp));
-    parsing(temp); gpsTransport(temp); roundTrip(temp); failures(temp); recovery(temp);
+    parsing(temp); gpsTransport(temp); roundTrip(temp); failures(temp); recovery(temp); repairWithBackup(temp);
     fs::remove_all(temp);
     std::cout << "configuration profiles, validation and persistence recovery passed\n";
 }

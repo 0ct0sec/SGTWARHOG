@@ -54,15 +54,24 @@ void Canvas::drawLine(int x0, int y0, int x1, int y1, uint16_t color) {
     }
 }
 void Canvas::text(int x, int y, const char* value, uint16_t color, int scale) {
-    if (!value || scale < 1 || scale > 5) return;
-    for (size_t i = 0; value[i] && i < 80; ++i) {
-        const unsigned ch = static_cast<unsigned char>(value[i]);
+    if (!pixels_ || !value || scale < 1 || scale > 5) return;
+    if (y >= clip_.y1 || y <= clip_.y0 - 8 * scale) return;
+    for (size_t i = 0; i < 80 && x < clip_.x1 && value[i]; ++i, x += 6 * scale) {
+        const auto* glyph = font + static_cast<unsigned char>(value[i]) * 5;
+        // A fully visible, unscaled glyph needs only one bounds check for all its pixels.
+        const bool direct = scale == 1 && x >= clip_.x0 && x <= clip_.x1 - 5 &&
+                            y >= clip_.y0 && y <= clip_.y1 - 8;
         for (int col = 0; col < 5; ++col) {
-            const uint8_t glyph = font[ch * 5 + col];
-            for (int bit = 0; bit < 8; ++bit) if (glyph & (1u << bit)) fillRect(x + col * scale, y + bit * scale, scale, scale, color);
+            uint8_t bits = glyph[col];
+            const int left = x + col * scale;
+            if (direct) {
+                for (int row = y; bits; ++row, bits >>= 1)
+                    if (bits & 1) pixels_[row * width_ + left] = color;
+            } else {
+                for (int top = y; bits; top += scale, bits >>= 1)
+                    if (bits & 1) fillRect(left, top, scale, scale, color);
+            }
         }
-        x += 6 * scale;
-        if (x >= width_) break;
     }
 }
 } // namespace warhog::ui
