@@ -83,6 +83,18 @@ int main() {
     assert(!touch(186100, true, true, true));
     assert(touch(186120, true, false, true));
 
+    // Lifting one of two fingers must not turn the remaining contact into a tap.
+    for (unsigned initialContacts = 1; initialContacts <= 2; ++initialContacts) {
+        ScreenInput gesture(boot);
+        assert(!gesture.sample(boot, true, 0, 10, 20, true));
+        assert(!gesture.sample(boot + 20, true, initialContacts, 10, 20, true));
+        assert(!gesture.sample(boot + 40, true, 2, 10, 20, true));
+        assert(!gesture.sample(boot + 60, true, 1, 10, 20, true));
+        assert(!gesture.sample(boot + 80, true, 0, 10, 20, true));
+        assert(!gesture.sample(boot + 100, true, 1, 10, 20, true));
+        assert(gesture.sample(boot + 120, true, 0, 10, 20, true));
+    }
+
     assert(!input.idle(boot + 7ull * 24 * 3600 * 1000, 0));
 
     // A Vision plot is worked by turning the handset. That keeps the display awake as a

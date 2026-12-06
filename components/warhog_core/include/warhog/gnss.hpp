@@ -31,7 +31,7 @@ private:
     uint16_t utcFractionMs_ = 0;
     uint64_t utcReceivedMs_ = 0, lastByteMs_ = 0, frameStartMs_ = 0;
     uint64_t lastUbxPositionMs_ = 0, lastUbxTimeMs_ = 0, ubxEpochReceivedMs_ = 0;
-    uint64_t lastUbxMessageMs_ = 0, lastUtcMessageMs_ = 0, lastGgaMessageMs_ = 0;
+    uint64_t lastUbxMessageMs_ = 0, lastUtcMessageMs_ = 0, lastNmeaFixMessageMs_ = 0;
     uint32_t ubxTow_ = 0, ubxTimeTow_ = 0;
     bool haveUbxPosition_ = false, haveUbxTime_ = false, haveUbxEpoch_ = false, ubxResync_ = false;
     using NmeaBuffer = std::array<char, 128>;
@@ -40,7 +40,7 @@ private:
     std::array<uint8_t, 104> ubx_{};
     size_t ubxLength_ = 0, ubxExpected_ = 0, ubxSkipRemaining_ = 0;
     uint32_t validMessages_ = 0, rejectedMessages_ = 0;
-    NmeaBuffer ggaTime_{};
+    NmeaBuffer nmeaFixTime_{};
     std::array<char, 2> ggaTalker_{};
     Position gga_{};
     struct RmcMotion {

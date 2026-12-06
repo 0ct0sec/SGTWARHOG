@@ -24,7 +24,7 @@ extern "C" {
 #define WARHOG_GPS_STREAM_LOST (-2)
 
 typedef struct {
-    bool pressed;
+    uint8_t contacts; /* Coordinates are valid for a single active contact. */
     uint16_t x;
     uint16_t y;
 } warhog_touch_t;

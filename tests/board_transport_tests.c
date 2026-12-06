@@ -88,7 +88,7 @@ static void touch_report_contracts(void) {
     fake_touch_report[4] = 239;
     fake_touch_report[5] = 0x3f;
     fake_touch_report[7] = 0x10; /* native (239, 319) */
-    assert(warhog_board_touch_read(&touch) == ESP_OK && touch.pressed);
+    assert(warhog_board_touch_read(&touch) == ESP_OK && touch.contacts == 1);
     assert(touch.x == 319 && touch.y == 0);
 
     fake_touch_report[4] = 240;
@@ -101,10 +101,17 @@ static void touch_report_contracts(void) {
     assert(warhog_board_touch_read(&touch) == ESP_ERR_INVALID_RESPONSE);
 
     fake_touch_report[3] = 0;
-    assert(warhog_board_touch_read(&touch) == ESP_OK && !touch.pressed);
+    assert(warhog_board_touch_read(&touch) == ESP_OK && touch.contacts == 0);
     fake_touch_report[3] = 1;
     fake_touch_report[8] = 0;
-    assert(warhog_board_touch_read(&touch) == ESP_OK && !touch.pressed);
+    assert(warhog_board_touch_read(&touch) == ESP_OK && touch.contacts == 0);
+    fake_touch_report[3] = 2; /* The first finger lifted; another contact is present. */
+    assert(warhog_board_touch_read(&touch) == ESP_OK && touch.contacts == 2);
+    fake_touch_report[3] = 1;
+    fake_touch_report[8] = 0x21; /* Hold, finger ID 1. */
+    assert(warhog_board_touch_read(&touch) == ESP_OK && touch.contacts == 1);
+    fake_touch_report[8] = 0x31;
+    assert(warhog_board_touch_read(&touch) == ESP_ERR_INVALID_RESPONSE);
 }
 
 static void display_power_contracts(void) {

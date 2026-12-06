@@ -27,6 +27,14 @@ struct SleepOption {
 constexpr SleepOption SleepOptions[] = {
     {8,72,30,"30 SEC"}, {84,72,60,"1 MIN"}, {164,60,300,"5 MIN"}, {228,84,0,"ALWAYS ON"}
 };
+int stepBrightness(int current, int saved, int step) {
+    // Imported percentages can fall between multiples of five. Undo the shortened
+    // step at either endpoint so the saved brightness stays reachable in this draft.
+    const int offset = saved % 5;
+    if (offset && current == 5 && step > 0) return 5 + offset;
+    if (offset && current == 100 && step < 0) return 95 + offset;
+    return std::clamp(current + step, 5, 100);
+}
 bool hit(int x, int y, int left, int top, int width, int height = FieldHeight) {
     return x >= left && x < left + width && y >= top && y < top + height;
 }
@@ -207,9 +215,9 @@ SettingsEditor::Result SettingsEditor::touch(int x, int y) {
         if (hit(x,y,8,PaletteY,148,DisplayControlHeight)) draft_.daylight = false;
         else if (hit(x,y,164,PaletteY,148,DisplayControlHeight)) draft_.daylight = true;
         else if (hit(x,y,8,BrightnessY,148,DisplayControlHeight))
-            draft_.brightness = std::max(5, int(draft_.brightness) - 5);
+            draft_.brightness = stepBrightness(draft_.brightness, original_.brightness, -5);
         else if (hit(x,y,164,BrightnessY,148,DisplayControlHeight))
-            draft_.brightness = std::min(100, int(draft_.brightness) + 5);
+            draft_.brightness = stepBrightness(draft_.brightness, original_.brightness, 5);
         else if (hit(x,y,8,FooterY,304,FooterHeight)) screen_ = Screen::Home;
         else {
             for (const auto& option : SleepOptions) {

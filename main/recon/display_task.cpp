@@ -156,7 +156,7 @@ void Runtime::displayTask() {
         warhog_touch_t touch{};
         const bool valid = !handoffLine && warhog_board_touch_read(&touch) == ESP_OK;
         const bool tapped =
-            input.sample(now, valid, touch.pressed, touch.x, touch.y, controlsVisible);
+            input.sample(now, valid, touch.contacts, touch.x, touch.y, controlsVisible);
         auto [prefs, saveResult] = settings.readForDisplay();
         auto [daylight, reducedMotion, brightness, timeoutSeconds] = prefs;
         if (saveResult) {
@@ -318,7 +318,7 @@ void Runtime::displayTask() {
                 const auto shownAt = nowMs();
                 // A survey can replace a row between finger-down and release.
                 // Keep showing the BSSID the user put their finger on.
-                if (signalView.wantsTargets() && valid && !touch.pressed) {
+                if (signalView.wantsTargets() && valid && !touch.contacts) {
                     targetListAt = shownAt;
                     vision->tracker.targets(shownAt, targetList);
                 }

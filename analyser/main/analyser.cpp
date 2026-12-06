@@ -136,7 +136,7 @@ extern "C" void app_main() {
             screen.setBattery(battery.status, battery.usbHost);
         warhog_touch_t contact{};
         const bool valid = firstPlotShown && warhog_board_touch_read(&contact) == ESP_OK;
-        const bool tapped = input.sample(now, valid, contact.pressed, contact.x, contact.y, controlsVisible);
+        const bool tapped = input.sample(now, valid, contact.contacts, contact.x, contact.y, controlsVisible);
         const auto batteryHeader = screen.sweeping() ? ui::BatteryPage::Header::Sweep : ui::BatteryPage::Header::Spectrum;
         if (tapped && batteryPage.active()) {
             const uint32_t run = batteryPage.touch(input.x(), input.y(), battery.details);
@@ -213,7 +213,7 @@ extern "C" void app_main() {
         if (screen.sweeping()) {
             // A tap is delivered on release. Keep the pressed panorama stable
             // so its selected bin belongs to the trace the operator touched.
-            acquiringSweep = receiverReady && !screen.frozen() && (batteryPage.active() || !(valid && contact.pressed));
+            acquiringSweep = receiverReady && !screen.frozen() && (batteryPage.active() || !(valid && contact.contacts));
             if (acquiringSweep) panoramaChanged = acquisition.stepSweep(screen);
         } else if (configure) {
             traceUpdated = true;

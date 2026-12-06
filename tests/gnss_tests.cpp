@@ -218,6 +218,52 @@ void duplicateEvidence() {
     assert(week.position().receivedMs == 2000);
 }
 
+void ggaFixLossOrdering() {
+    GnssParser parser;
+    feed(parser, gga("235959.900"), 1000);
+    feed(parser, gga("000000.100", "", "0"), 1200);
+    assert(!parser.position().usable(1200));
+    feed(parser, gga("000000.099"), 1210);
+    assert(!parser.position().usable(1210));
+    feed(parser, gga("000000.200"), 1300);
+    assert(parser.position().usable(1300));
+    feed(parser, gga("235959.999", "", "0"), 1310);
+    assert(parser.position().usable(1310) && parser.position().receivedMs == 1300);
+
+    // A receiver without UTC can still report a lost fix during acquisition.
+    feed(parser, gga("", "", "0"), 1320);
+    assert(!parser.position().usable(1320));
+    feed(parser, gga("000000.150"), 1330);
+    assert(!parser.position().usable(1330));
+    feed(parser, gga("000001"), 2000);
+    assert(parser.position().usable(2000));
+}
+
+void rmcFixLossOrdering() {
+    const auto loss = [](const std::string& time) { return nmea("GNRMC," + time + ",V,,,,,,,131026,,,N"); };
+    GnssParser parser;
+    feed(parser, gga("120005.001"), 1000);
+    feed(parser, loss("120005.000"), 1010);
+    assert(parser.position().usable(1010) && parser.position().receivedMs == 1000);
+    feed(parser, loss("120006"), 2000);
+    feed(parser, gga("120005.500"), 2010);
+    assert(!parser.position().usable(2010));
+    feed(parser, rmc("120005.500"), 2020);
+    assert(parser.utc() == utcNoon + 5 && !parser.position().usable(2020));
+
+    // A loss between a newer RMC and its matching GGA must preserve that motion.
+    feed(parser, rmc("120007"), 3000);
+    feed(parser, loss("120006.500"), 3010);
+    feed(parser, gga("120007"), 3020);
+    assert(parser.position().usable(3020) && parser.position().speedMps > 5);
+    feed(parser, loss(""), 3030);
+    assert(!parser.position().usable(3030));
+
+    feed(parser, pvt(), 3040);
+    feed(parser, loss("120008"), 3050);
+    assert(parser.position().usable(3050) && parser.position().source == PositionSource::Fused);
+}
+
 void epochOrderingAndFallback() {
     GnssParser fallback;
     feed(fallback, pvt(), 1000);
@@ -355,6 +401,6 @@ void deterministicNoise() {
 
 int main() {
     strictNmea(); matchingAndFractions(); rmcBeforeGga(); ubxValidityAndTime(); duplicateEvidence(); epochOrderingAndFallback();
-    framingAndRecovery(); deterministicNoise();
+    ggaFixLossOrdering(); rmcFixLossOrdering(); framingAndRecovery(); deterministicNoise();
     std::puts("GPS stability regressions and deterministic stream stress passed");
 }

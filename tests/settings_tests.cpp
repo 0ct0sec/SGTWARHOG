@@ -358,8 +358,17 @@ int main() {
     assert(!editor.dirty());
     for (int i = 0; i < 20; ++i) tap(editor, 40, 125);
     assert(editor.draft().brightness == 5);
+    // A clamped endpoint must still lead back to the imported five-point steps.
+    tap(editor, 190, 125);
+    assert(editor.draft().brightness == 7);
+    for (int i = 0; i < 7; ++i) tap(editor, 190, 125);
+    assert(editor.draft().brightness == 42 && !editor.dirty());
     for (int i = 0; i < 25; ++i) tap(editor, 190, 125);
     assert(editor.draft().brightness == 100);
+    tap(editor, 40, 125);
+    assert(editor.draft().brightness == 97);
+    for (int i = 0; i < 11; ++i) tap(editor, 40, 125);
+    assert(editor.draft().brightness == 42 && !editor.dirty());
     tap(editor, 190, 82);
     back(editor); back(editor);
     assert(editor.touch(180, 210) == Result::Close);

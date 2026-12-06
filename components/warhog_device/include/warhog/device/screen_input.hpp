@@ -16,13 +16,13 @@ public:
     }
 
     // Returns a tap once, on release, at the original press coordinates.
-    bool sample(uint64_t nowMs, bool valid, bool pressed, int x, int y, bool controlsVisible) {
+    bool sample(uint64_t nowMs, bool valid, unsigned contacts, int x, int y, bool controlsVisible) {
         if (!valid) {
             if (down_ || !controlsVisible)
                 cancelled_ = true;
             return false;
         }
-        if (pressed) {
+        if (contacts) {
             lastActivityMs_ = nowMs;
             if (!down_) {
                 down_ = true;
@@ -30,7 +30,7 @@ public:
                 startX_ = x;
                 startY_ = y;
             }
-            if (!controlsVisible || std::abs(x - startX_) > 16 || std::abs(y - startY_) > 16)
+            if (contacts != 1 || !controlsVisible || std::abs(x - startX_) > 16 || std::abs(y - startY_) > 16)
                 cancelled_ = true;
             return false;
         }

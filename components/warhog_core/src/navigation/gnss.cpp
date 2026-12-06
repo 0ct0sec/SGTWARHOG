@@ -100,6 +100,11 @@ int compareFraction(const char* a, const char* b) {
 bool sameTime(const char* a, const char* b) {
     return std::strncmp(a, b, 6) == 0 && compareFraction(a, b) == 0;
 }
+int compareTimeOfDay(const char* time, int seconds, const char* previous) {
+    const int delta = (seconds + 86400 - secondOfDay(previous)) % 86400;
+    if (delta == 0) return compareFraction(time, previous);
+    return delta > 43200 ? -1 : 1;
+}
 uint16_t fractionMs(const char* time) {
     uint16_t value = 0;
     if (time[6] == '.') {
@@ -124,10 +129,10 @@ void GnssParser::resetFrame() {
 void GnssParser::resetStream() {
     resetFrame();
     position_ = {}; gga_ = {}; rmc_ = {};
-    ggaTime_.fill(0); ggaTalker_.fill(0);
+    nmeaFixTime_.fill(0); ggaTalker_.fill(0);
     utc_ = 0; utcFractionMs_ = 0; utcReceivedMs_ = 0;
     lastByteMs_ = frameStartMs_ = lastUbxPositionMs_ = lastUbxTimeMs_ = ubxEpochReceivedMs_ = 0;
-    lastUbxMessageMs_ = lastUtcMessageMs_ = lastGgaMessageMs_ = lastRmcMessageMs_ = 0;
+    lastUbxMessageMs_ = lastUtcMessageMs_ = lastNmeaFixMessageMs_ = lastRmcMessageMs_ = 0;
     ubxTow_ = ubxTimeTow_ = 0; haveUbxPosition_ = haveUbxTime_ = haveUbxEpoch_ = false;
 }
 
@@ -200,7 +205,7 @@ bool GnssParser::feed(uint8_t byte, uint64_t nowMs) {
 void GnssParser::mergeRmcMotion(const RmcMotion& motion, uint64_t nowMs) {
     // Receivers can send either sentence first. GGA owns the fix and its age.
     if (!motion.time[0] || nowMs - motion.receivedMs > kPositionMaxAgeMs || !gga_.usable(nowMs) ||
-        motion.talker != ggaTalker_ || !sameTime(motion.time.data(), ggaTime_.data()) ||
+        motion.talker != ggaTalker_ || !sameTime(motion.time.data(), nmeaFixTime_.data()) ||
         std::fabs(motion.latitude - gga_.latitude) >= 1e-7 ||
         std::fabs(motion.longitude - gga_.longitude) >= 1e-7) return;
     position_ = gga_;
@@ -236,15 +241,43 @@ bool GnssParser::parseNmea(uint64_t nowMs) {
                                  nowMs - lastUbxPositionMs_ <= kPositionMaxAgeMs;
     const bool ubxOwnsTime = haveUbxTime_ && nowMs >= lastUbxTimeMs_ &&
                              nowMs - lastUbxTimeMs_ <= kPositionMaxAgeMs;
-    const auto loseFix = [&]() {
+    const auto loseFix = [&](bool clearMotion) {
         gga_.valid = false;
-        rmc_.time[0] = '\0';
+        if (clearMotion) rmc_.time[0] = '\0';
         if (!ubxOwnsPosition) position_.valid = false;
     };
     const auto rejectFix = [&]() {
-        loseFix();
+        loseFix(true);
         ++rejectedMessages_;
         return false;
+    };
+    const auto publishFix = [&](Position fix, int seconds) {
+        // GGA fixes and explicit GGA/RMC losses share one receiver timeline.
+        // Untimed loss still clears the fix and leaves the last timed epoch intact.
+        if (seconds >= 0) {
+            fix.receivedMs = nowMs;
+            const bool continuous = nmeaFixTime_[0] && nowMs - lastNmeaFixMessageMs_ <= kEpochRestartSilenceMs;
+            lastNmeaFixMessageMs_ = nowMs;
+            if (continuous) {
+                const int order = compareTimeOfDay(fields[1], seconds, nmeaFixTime_.data());
+                if (order < 0) { ++rejectedMessages_; return false; }
+                if (order == 0) fix.receivedMs = gga_.receivedMs;
+            }
+            gga_ = fix;
+            std::strcpy(nmeaFixTime_.data(), fields[1]); // bounded by the NMEA buffer
+        }
+        if (fix.valid) {
+            ggaTalker_ = {fields[0][0], fields[0][1]};
+            if (!ubxOwnsPosition) {
+                position_ = fix;
+                mergeRmcMotion(rmc_, nowMs);
+            }
+        } else {
+            const bool newerMotion = seconds >= 0 && rmc_.time[0] && nowMs - rmc_.receivedMs <= kPositionMaxAgeMs &&
+                                     compareTimeOfDay(fields[1], seconds, rmc_.time.data()) < 0;
+            loseFix(!newerMotion);
+        }
+        ++validMessages_; return true;
     };
     if (std::strcmp(kind, "GGA") == 0) {
         if (count < 12) return rejectFix();
@@ -252,25 +285,13 @@ bool GnssParser::parseNmea(uint64_t nowMs) {
         unsigned quality = 0, satellites = 0;
         double hdop = 0, altitude = 0;
         Position p;
-        p.receivedMs = nowMs;
         if (!integer(fields[6], quality, 9)) return rejectFix();
-        if (quality == 0) {
-            loseFix();
-            ++validMessages_; return true;
-        }
+        if (quality == 0) return publishFix({}, seconds);
         if (seconds < 0 || (quality != 1 && quality != 2 && quality != 4 && quality != 5 && quality != 6) ||
             !integer(fields[7], satellites, 99) || !number(fields[8], hdop) || hdop <= 0 || hdop > 20 ||
             (quality != 6 && satellites < 3) ||
             !coord(fields[2], fields[3], true, p.latitude) || !coord(fields[4], fields[5], false, p.longitude)) {
             return rejectFix();
-        }
-        const bool continuous = ggaTime_[0] && nowMs - lastGgaMessageMs_ <= kEpochRestartSilenceMs;
-        lastGgaMessageMs_ = nowMs;
-        if (continuous) {
-            const int delta = (seconds + 86400 - secondOfDay(ggaTime_.data())) % 86400;
-            if (delta > 43200 || (delta == 0 && compareFraction(fields[1], ggaTime_.data()) < 0)) {
-                ++rejectedMessages_; return false;
-            }
         }
         p.source = quality == 6 ? PositionSource::DeadReckoning : PositionSource::Gnss;
         p.accuracyM = static_cast<float>(hdop * 5); // estimate, kept labeled in local evidence
@@ -280,18 +301,7 @@ bool GnssParser::parseNmea(uint64_t nowMs) {
                           std::strcmp(fields[10], "M") == 0;
         p.altitudeM = p.altitudeValid ? static_cast<float>(altitude) : 0;
         p.valid = true;
-        // An unchanged epoch must age out even if a stalled receiver keeps
-        // retransmitting it. Preserve the original quality observation time.
-        if (continuous && sameTime(fields[1], ggaTime_.data())) p.receivedMs = gga_.receivedMs;
-        gga_ = p;
-        std::strcpy(ggaTime_.data(), fields[1]); // bounded by the NMEA buffer
-        ggaTalker_[0] = fields[0][0]; ggaTalker_[1] = fields[0][1];
-        if (!ubxOwnsPosition) {
-            position_ = p;
-            mergeRmcMotion(rmc_, nowMs);
-        }
-        ++validMessages_;
-        return true;
+        return publishFix(p, seconds);
     }
     if (std::strcmp(kind, "RMC") == 0) {
         if (count < 10) return rejectFix();
@@ -302,10 +312,8 @@ bool GnssParser::parseNmea(uint64_t nowMs) {
         // status information, unlike the RMC data-validity status at field 2.
         const bool safeStatus = !navStatus[0] || (!navStatus[1] && std::strchr("SCV", navStatus[0]));
         const bool supportedMode = !mode[0] || (!mode[1] && std::strchr("ADEFRP", mode[0]));
-        if (std::strcmp(fields[2], "V") == 0 || !supportedMode || !safeStatus) {
-            loseFix();
-            ++validMessages_; return true;
-        }
+        if (std::strcmp(fields[2], "V") == 0 || !supportedMode || !safeStatus)
+            return publishFix({}, seconds);
         if (std::strcmp(fields[2], "A") != 0) return rejectFix();
         double latitude = 0, longitude = 0;
         unsigned date = 0;

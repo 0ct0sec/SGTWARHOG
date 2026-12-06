@@ -401,13 +401,20 @@ esp_err_t warhog_board_touch_read(warhog_touch_t *sample)
     if (ack != ESP_OK) return ack;
     const unsigned points = data[3] & 0x0F;
     if (points > 5) return ESP_ERR_INVALID_RESPONSE;
-    if (points == 0 || (data[8] & 0xF0) == 0) return ESP_OK;
+    if (points > 1) {
+        /* The first point can lift while another finger is still down. */
+        sample->contacts = (uint8_t)points;
+        return ESP_OK;
+    }
+    const unsigned event = data[8] >> 4;
+    if (points == 0 || event == 0) return ESP_OK;
+    if (event > 2) return ESP_ERR_INVALID_RESPONSE; /* Only press and hold are active. */
     const unsigned native_x = data[4] | ((data[7] & 0x0F) << 8);
     const unsigned native_y = data[5] | ((data[7] & 0xF0) << 4);
     /* A bad active contact is a missed sample. Reporting release here would
      * dispatch the pending tap while the finger is still on the panel. */
     if (native_x >= NATIVE_WIDTH || native_y >= NATIVE_HEIGHT) return ESP_ERR_INVALID_RESPONSE;
-    sample->pressed = true;
+    sample->contacts = 1;
     sample->x = native_y;
     sample->y = WARHOG_SCREEN_HEIGHT - 1U - native_x;
     return ESP_OK;

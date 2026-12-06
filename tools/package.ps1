@@ -2,6 +2,7 @@
 param()
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+$stageRoot = $null
 Push-Location -LiteralPath $projectRoot
 try {
     $dirty = & git status --porcelain
@@ -14,21 +15,30 @@ try {
         throw 'Rebuild this clean revision with ESP-IDF v5.5.5 before packaging.'
     }
     $flash = Get-Content -LiteralPath (Join-Path $buildRoot 'flasher_args.json') -Raw | ConvertFrom-Json
-    $destination = Join-Path $projectRoot "output\sgtwarhog-$short"
-    if (Test-Path -LiteralPath $destination) { throw "Package already exists: $destination" }
+    $outputRoot = Join-Path $projectRoot 'output'
+    $packageName = "sgtwarhog-$short"
+    $releaseDir = Join-Path $outputRoot $packageName
+    $zip = "$releaseDir.zip"
+    foreach ($path in @($releaseDir, $zip)) {
+        if (Test-Path -LiteralPath $path) { throw "Package already exists: $path" }
+    }
+    $stageRoot = Join-Path $outputRoot ('.package-' + [guid]::NewGuid().ToString('N'))
+    $destination = Join-Path $stageRoot $packageName
     New-Item -ItemType Directory -Path $destination | Out-Null
     $files = @()
     foreach ($entry in $flash.flash_files.PSObject.Properties) {
         $source = [IO.Path]::GetFullPath((Join-Path $buildRoot $entry.Value))
         if (!$source.StartsWith($buildRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { throw 'Invalid build artifact path' }
         $name = Split-Path -Leaf $source
-        Copy-Item -LiteralPath $source -Destination (Join-Path $destination $name)
-        $files += [ordered]@{ offset = $entry.Name; file = $name; bytes = (Get-Item -LiteralPath $source).Length; sha256 = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant() }
+        $artifact = Join-Path $destination $name
+        Copy-Item -LiteralPath $source -Destination $artifact
+        $files += [ordered]@{ offset = $entry.Name; file = $name; bytes = (Get-Item -LiteralPath $artifact).Length; sha256 = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant() }
     }
     foreach ($name in @('sgtwarhog.elf', 'merged-binary.bin')) {
         $source = Join-Path $buildRoot $name
-        Copy-Item -LiteralPath $source -Destination (Join-Path $destination $name)
-        $files += [ordered]@{ file = $name; bytes = (Get-Item -LiteralPath $source).Length; sha256 = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant() }
+        $artifact = Join-Path $destination $name
+        Copy-Item -LiteralPath $source -Destination $artifact
+        $files += [ordered]@{ file = $name; bytes = (Get-Item -LiteralPath $artifact).Length; sha256 = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant() }
     }
     New-Item -ItemType Directory -Path (Join-Path $destination 'docs'), (Join-Path $destination 'config'), (Join-Path $destination 'licenses') | Out-Null
     Copy-Item -LiteralPath 'README.md', 'THIRD_PARTY.md' -Destination $destination
@@ -43,7 +53,7 @@ try {
     New-Item -ItemType Directory -Path (Join-Path $provenanceRoot 'donor') -Force | Out-Null
     Copy-Item -LiteralPath 'components\warhog_ui\PROVENANCE.md', 'components\warhog_ui\KEYBOARD_PROVENANCE.md', 'components\warhog_ui\QR_PROVENANCE.md' -Destination $provenanceRoot
     Copy-Item -LiteralPath 'components\warhog_ui\donor\provenance.json' -Destination (Join-Path $provenanceRoot 'donor')
-    & git -c core.autocrlf=false -c core.eol=lf archive --format=zip "--output=$(Join-Path $destination 'source.zip')" HEAD
+    & git -c core.autocrlf=false -c core.eol=lf archive --format=zip "--output=$(Join-Path $destination 'source.zip')" $revision
     if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
     $flashImages = ($files | Where-Object { $_.offset } | ForEach-Object { "$($_.offset) $($_.file)" }) -join ' '
     @"
@@ -67,7 +77,22 @@ The manifest records SHA-256 checksums of all binary artifacts.
         hardware_verified = $false; wigle_upload_verified = $false
     }
     $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $destination 'manifest.json') -Encoding utf8
-    $zip = "$destination.zip"
-    Compress-Archive -LiteralPath $destination -DestinationPath $zip
+    $stagedZip = "$destination.zip"
+    Compress-Archive -LiteralPath $destination -DestinationPath $stagedZip
+    [IO.File]::Move($stagedZip, $zip)
+    try {
+        [IO.Directory]::Move($destination, $releaseDir)
+    } catch {
+        [IO.File]::Move($zip, $stagedZip)
+        throw
+    }
     Get-FileHash -LiteralPath $zip -Algorithm SHA256 | Format-List Path,Hash
-} finally { Pop-Location }
+} finally {
+    try {
+        if ($stageRoot -and (Test-Path -LiteralPath $stageRoot)) {
+            $resolvedStage = (Resolve-Path -LiteralPath $stageRoot).ProviderPath
+            if ([IO.Path]::GetDirectoryName($resolvedStage) -ne $outputRoot) { throw 'Invalid package staging path' }
+            Remove-Item -LiteralPath $resolvedStage -Recurse -Force
+        }
+    } finally { Pop-Location }
+}
