@@ -3,6 +3,7 @@
 #include "warhog/modal.hpp"
 #include "warhog/sarge.hpp"
 #include "warhog/ui_model.hpp"
+#include <optional>
 
 namespace warhog::ui {
 class Ui {
@@ -46,7 +47,7 @@ private:
     void renderHunt(Canvas& canvas, const Model& model) const;
     char careFeedback_[52] = "";
     bool careActionFailed_ = false;
-    uint32_t careFrameMs_ = 0, careFeedbackMs_ = 0;
+    std::optional<uint32_t> careFeedbackSince_;
     uint8_t selectedAward_ = 0;
     // The action a yes to the open question issues.
     Modal question_;

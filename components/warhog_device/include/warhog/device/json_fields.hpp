@@ -7,6 +7,36 @@
 #include <string_view>
 
 namespace warhog::json {
+// cJSON passes number tokens to strtod, which also accepts leading zeroes
+// and decimal points without digits on both sides.
+inline size_t numberEnd(std::string_view text, size_t at) {
+    const auto takeDigits = [&]() {
+        const size_t start = at;
+        while (at < text.size() && text[at] >= '0' && text[at] <= '9')
+            ++at;
+        return at - start;
+    };
+    if (text[at] == '-')
+        ++at;
+    const size_t integer = at;
+    const size_t digits = takeDigits();
+    if (!digits || (digits > 1 && text[integer] == '0'))
+        return std::string_view::npos;
+    if (at < text.size() && text[at] == '.') {
+        ++at;
+        if (!takeDigits())
+            return std::string_view::npos;
+    }
+    if (at < text.size() && (text[at] == 'e' || text[at] == 'E')) {
+        ++at;
+        if (at < text.size() && (text[at] == '+' || text[at] == '-'))
+            ++at;
+        if (!takeDigits())
+            return std::string_view::npos;
+    }
+    return at;
+}
+
 // Bound recursion before cJSON allocates a tree. The configuration and WiGLE
 // schemas fit within eight nested objects/arrays. cJSON exposes C strings,
 // so reject decoded NULs before they can truncate a field name or value.
@@ -36,6 +66,13 @@ inline cJSON* parseObject(const std::string& text, size_t maxBytes) {
             }
         } else if (c == '"') {
             inString = true;
+        } else if (c == '-' || (c >= '0' && c <= '9')) {
+            const size_t end = numberEnd(text, i);
+            if (end == std::string_view::npos)
+                return nullptr;
+            i = end - 1;
+        } else if (static_cast<unsigned char>(c) < 0x20 && c != '\t' && c != '\r' && c != '\n') {
+            return nullptr;
         } else if (c == '{' || c == '[') {
             if (++depth > 8)
                 return nullptr;

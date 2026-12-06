@@ -1543,15 +1543,18 @@ static void checkBondTricks() {
             assert(restored.careClockRuns());
             assert(restored.touch(unlock.keyX,180,m) == Action::None);
             m.careCheckpointFailed = true;
-            restored.render(canvas, m, 2040);
+            // A delayed redraw still gives the operator the full time to read the trick.
+            restored.render(canvas, m, 7000);
             expectCareClockTag(frame, p);
             expectMessage(frame, unlock.performed, p);
             const auto still = frame;
-            restored.render(canvas, m, 3000);
+            restored.render(canvas, m, 11499);
             assert(frame == still);
+            restored.render(canvas, m, 11500);
+            expectCaption(frame, "PICK A TRICK FOR SARGE", p);
             m.careCheckpointFailed = false;
             restored.touch(48,220,m);
-            restored.render(canvas, m, 3040);
+            restored.render(canvas, m, 11540);
             expectHeading(frame, "FIELD CARE", daylight);
         }
     }

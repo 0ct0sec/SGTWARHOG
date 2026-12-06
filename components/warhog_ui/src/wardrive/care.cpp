@@ -259,14 +259,16 @@ void Ui::careFinished(CareAction action, const CareState& before, const CareStat
         std::snprintf(careFeedback_, sizeof(careFeedback_), "%s / %s / %s LEARNED", result, next->title, next->trickName);
     else
         std::snprintf(careFeedback_, sizeof(careFeedback_), "%s%s", result, after.bond > before.bond ? " / +1 BOND" : "");
-    careFeedbackMs_ = careFrameMs_;
+    careFeedbackSince_.reset();
     sarge_.care(action);
 }
 
 void Ui::renderCare(Canvas& c, const Model& m, uint64_t frameMs) {
     const uint32_t now = static_cast<uint32_t>(frameMs);
-    careFrameMs_ = now;
-    if (now - careFeedbackMs_ >= 4500) careFeedback_[0] = '\0';
+    if (*careFeedback_) {
+        if (!careFeedbackSince_) careFeedbackSince_ = now;
+        else if (now - *careFeedbackSince_ >= 4500) careFeedback_[0] = '\0';
+    }
     if (careView_ == CareView::Hunt && hunt_.mode != availableHunt(m)) careView_ = CareView::Home;
     const Rect scene = sceneIn(careView_ == CareView::Tricks ? HogWindow : CareWindow,
                                careView_ == CareView::Home && m.careReady ? Nameplate : 0);
@@ -292,7 +294,7 @@ Action Ui::touchCare(int x, int y, const Model& m) {
             if (!TrickKeys[i].contains(x,y) || !m.careReady || m.care.bond < milestone.bond) continue;
             sarge_.trick(milestone.trick);
             std::snprintf(careFeedback_, sizeof(careFeedback_), "%s", trickCaption(milestone.trick));
-            careFeedbackMs_ = careFrameMs_;
+            careFeedbackSince_.reset();
             break;
         }
         return Action::None;
@@ -324,7 +326,7 @@ Action Ui::touchCare(int x, int y, const Model& m) {
                 }
                 careView_ = CareView::Home;
                 std::snprintf(careFeedback_, sizeof(careFeedback_), "PRACTICE TRUFFLE FOUND");
-                careFeedbackMs_ = careFrameMs_;
+                careFeedbackSince_.reset();
                 sarge_.care(CareAction::Play);
                 return Action::None;
             }

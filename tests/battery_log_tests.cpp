@@ -141,6 +141,16 @@ void damagedRuns(const fs::path& root) {
         assert(boot.sample(0, 0, Host) && !boot.candidateId());
     }
 }
+void damagedHeaderWithTornSample(const fs::path& dir) {
+    fs::create_directory(dir);
+    const auto damaged = dir / "wardrive-00000001.csv";
+    const char* rows = "event,elapsed_s,unknown_col\nsample,0,4170\nsample,10,41";
+    append(damaged, rows);
+    BatteryLog reboot(dir.c_str(), BatteryMode::Wardrive);
+    assert(reboot.sample(0, 0, Host) && !reboot.candidateId());
+    assert(contents(damaged) == rows);
+    assert(reboot.sample(10000, 3800, NoHost) && reboot.recordingId() == 2);
+}
 void missingOpeningSample(const fs::path& dir) {
     BatteryLog first(dir.c_str(), BatteryMode::Wardrive);
     fullRun(first);
@@ -238,6 +248,7 @@ int main() {
     modeExitRetries(root / "mode-exit", BatteryMode::Spectrum, "spectrum-00000001.csv");
     interruptRecovery(root / "stop-recovery");
     damagedRuns(root);
+    damagedHeaderWithTornSample(root / "damaged-header");
     missingOpeningSample(root / "missing-opening-sample");
     slotsAndUniqueFiles(root / "slots");
     firstSampleAndDirectoryScan(root / "first-sample");

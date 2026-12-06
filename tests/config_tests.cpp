@@ -52,6 +52,9 @@ void parsing(const std::string &root) {
         R"({"unknown":1,"unknown":2})", R"({"wifi_ssid":"a\u0000b"})",
         R"({"wifi_ssid":"a\n"})", R"({"wifi_ssid":"a\u007f"})",
         R"({"brightness":5.5})", R"({"brightness":101})", R"({"brightness":4})",
+        R"({"brightness":075})", R"({"brightness":75.})", R"({"brightness":7.e1})",
+        R"({"screen_timeout_seconds":-00})", R"({"unknown":[-.5]})",
+        "{\v\"brightness\":75}", "{\"brightness\":75}\f",
         R"({"daylight":1})", R"({"daylight":"false"})",
         R"({"screen_timeout_seconds":-1})", R"({"screen_timeout_seconds":3601})",
         R"({"screen_timeout_seconds":0.5})", R"({"screen_timeout_seconds":"60"})",
@@ -107,6 +110,10 @@ void parsing(const std::string &root) {
     assert(config.screenTimeoutSeconds == 60 && !config.daylight);
     write(path, R"({"screen_timeout_seconds":3600})");
     assert(loadConfig(config, path.c_str(), error) && config.screenTimeoutSeconds == 3600);
+    write(path, "\r\n{\t\"screen_timeout_seconds\" : 1.20E+02, \"brightness\": 500e-1,"
+                "\"note\":\"075 and 7.e1\" }\n");
+    assert(loadConfig(config, path.c_str(), error));
+    assert(config.screenTimeoutSeconds == 120 && config.brightness == 50);
     write(path, R"({"wigle_api_name":"partial"})");
     assert(loadConfig(config, path.c_str(), error) && !config.credentials());
     write(path, "{}");

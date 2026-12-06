@@ -4,9 +4,11 @@ Run after warhog_ui_preview OUTPUT_DIR, and after sarge_preview OUTPUT_DIR for t
 companion's contact sheets and animated reels. No image dependencies are needed.
 """
 import html
+import os
 from pathlib import Path
 import struct
 import sys
+import tempfile
 import zlib
 
 PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
@@ -41,7 +43,8 @@ def convert(path):
 
 def animate(path):
     """Turn a reel of palette-indexed firmware frames into an animated PNG."""
-    with path.open('rb') as f:
+    out = path.with_suffix('.png')
+    with path.open('rb') as f, tempfile.TemporaryDirectory(dir=out.parent) as temp:
         fields = f.readline().split()
         if len(fields) != 6 or fields[0] != b'WARHOGREEL':
             raise ValueError(f'{path}: invalid reel header')
@@ -49,32 +52,37 @@ def animate(path):
         if min(width, height, count) < 1 or not 1 <= colours <= 256 or not 0 <= frame_ms <= 65535:
             raise ValueError(f'{path}: invalid reel dimensions, frame count, timing or palette size')
         palette = f.read(colours * 3)
-        frames = f.read()
-    size = width * height
-    if len(palette) != colours * 3 or len(frames) != size * count:
-        raise ValueError(f'{path}: reel length does not match its header')
-    if colours < 256 and max(frames) >= colours:
-        raise ValueError(f'{path}: frame refers to a colour outside the palette')
-    header = struct.pack('>IIBBBBB', width, height, 8, 3, 0, 0, 0)
-    parts = [PNG_SIGNATURE, chunk(b'IHDR', header), chunk(b'PLTE', palette),
-             chunk(b'acTL', struct.pack('>II', count, 0))]
-    sequence = 0
-    for index in range(count):
-        frame = frames[index * size:(index + 1) * size]
-        data = compressed_rows(frame, width)
-        control = struct.pack('>IIIIIHHBB', sequence, width, height, 0, 0, frame_ms, 1000, 0, 0)
-        parts.append(chunk(b'fcTL', control))
-        sequence += 1
-        if index == 0:
-            parts.append(chunk(b'IDAT', data))
-        else:
-            parts.append(chunk(b'fdAT', struct.pack('>I', sequence) + data))
-            sequence += 1
-    parts.append(chunk(b'IEND', b''))
-    out = path.with_suffix('.png')
-    out.write_bytes(b''.join(parts))
+        size = width * height
+        if len(palette) != colours * 3 or os.fstat(f.fileno()).st_size - f.tell() != size * count:
+            raise ValueError(f'{path}: reel length does not match its header')
+
+        # A long reel can be tens of megabytes. Publish it only after every frame is encoded.
+        staged = Path(temp) / out.name
+        with staged.open('wb') as png:
+            header = struct.pack('>IIBBBBB', width, height, 8, 3, 0, 0, 0)
+            png.write(PNG_SIGNATURE + chunk(b'IHDR', header) + chunk(b'PLTE', palette) +
+                      chunk(b'acTL', struct.pack('>II', count, 0)))
+            sequence = 0
+            for index in range(count):
+                frame = f.read(size)
+                if len(frame) != size:
+                    raise ValueError(f'{path}: incomplete reel frame')
+                if colours < 256 and max(frame) >= colours:
+                    raise ValueError(f'{path}: frame refers to a colour outside the palette')
+                control = struct.pack('>IIIIIHHBB', sequence, width, height, 0, 0, frame_ms, 1000, 0, 0)
+                png.write(chunk(b'fcTL', control))
+                sequence += 1
+                data = compressed_rows(frame, width)
+                if index == 0:
+                    png.write(chunk(b'IDAT', data))
+                else:
+                    png.write(chunk(b'fdAT', struct.pack('>I', sequence) + data))
+                    sequence += 1
+            png.write(chunk(b'IEND', b''))
+        staged.replace(out)
     path.unlink()
     return out
+
 
 def gallery_images(directory):
     images = {path.stem: convert(path) for path in sorted(directory.glob('*.ppm'))}

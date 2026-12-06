@@ -102,9 +102,16 @@ bool partialSample(const char* line, size_t size) {
     for (; i < size; ++i) if (line[i] < '0' || line[i] > '9') return false;
     return true;
 }
-// Repair a torn sample before replay, including logs that started half full.
-// Preserve unknown damage and partial interruption markers as ineligible.
-bool recoverTail(int fd, bool writable, bool& eligible) {
+// Leave the file positioned at the first sample. Only a recognized log can
+// have its torn final sample repaired, even if its battery started half full.
+bool prepareReplay(int fd, bool writable, bool& eligible) {
+    char header[sizeof(Header) - 1];
+    const ssize_t headerBytes = read(fd, header, sizeof(header));
+    if (headerBytes < 0) return false;
+    if (headerBytes != ssize_t(sizeof(header)) || memcmp(header, Header, sizeof(header))) {
+        eligible = false;
+        return true;
+    }
     const off_t size = lseek(fd, 0, SEEK_END);
     if (size < 0) return false;
     char tail[64];
@@ -121,7 +128,7 @@ bool recoverTail(int fd, bool writable, bool& eligible) {
         eligible = start && partialSample(tail + start, count - start);
         if (eligible && writable && (ftruncate(fd, size - off_t(count - start)) || fsync(fd))) return false;
     }
-    return lseek(fd, 0, SEEK_SET) == 0;
+    return !eligible || lseek(fd, sizeof(header), SEEK_SET) == off_t(sizeof(header));
 }
 } // namespace
 
@@ -170,14 +177,13 @@ bool BatteryLog::recover(uint32_t id, const std::string& path, const std::atomic
     if (!writable && (errno == EACCES || errno == EROFS)) fd = open(path.c_str(), O_RDONLY);
     if (fd < 0) return false;
     bool eligible = true;
-    if (!recoverTail(fd, writable, eligible)) { close(fd); return false; }
+    if (!prepareReplay(fd, writable, eligible)) { close(fd); return false; }
     if (!eligible) return close(fd) == 0;
     FILE* file = fdopen(fd, "rb");
     if (!file) { close(fd); return false; }
     char line[64];
     BatteryProfileBuilder builder;
     bool firstSample = true;
-    eligible = fgets(line, sizeof(line), file) && strcmp(line, Header) == 0;
     while (eligible && !stopping(stopRecovery)) {
         if (!fgets(line, sizeof(line), file)) break;
         // A read-only archive retains its torn row. The tail check above
