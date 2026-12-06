@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <string>
+#include <string_view>
 
 namespace warhog::json {
 // Bound recursion before cJSON allocates a tree. The configuration and WiGLE
@@ -20,9 +21,14 @@ inline cJSON* parseObject(const std::string& text, size_t maxBytes) {
             return nullptr;
         if (inString) {
             if (c == '\\' && i + 1 < text.size()) {
-                if (text.compare(i, 6, "\\u0000") == 0)
-                    return nullptr;
-                ++i;
+                if (text[++i] == 'u') {
+                    // cJSON also decodes a malformed hex quartet as a NUL.
+                    const auto digits = std::string_view(text).substr(i + 1, 4);
+                    if (digits.size() != 4 || digits == "0000" ||
+                        digits.find_first_not_of("0123456789abcdefABCDEF") != std::string_view::npos)
+                        return nullptr;
+                    i += 4;
+                }
             } else if (c == '"') {
                 inString = false;
             } else if (static_cast<unsigned char>(c) < 0x20) {

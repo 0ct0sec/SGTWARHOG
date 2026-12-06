@@ -12,7 +12,6 @@ using namespace wardrive;
 using namespace theme;
 
 namespace {
-const char* const Cosmetics[] = {"CLASSIC", "ROSE", "ICE", "GOLD", "FEDORA", "HYPE", "STAR CROWN", "ASCENDED"};
 constexpr Rect FooterLeft{8, 196, 148, 40}, FooterRight{164, 196, 148, 40};
 constexpr Rect RecordPager{212, 196, 100, 40};
 struct Award {
@@ -155,9 +154,10 @@ void wardrive::avatar(Canvas& c, const Model& m, const Sarge& sarge) {
                   m.busy() ? state("WORKING / PLEASE WAIT") : state(doing));
     std::snprintf(line, sizeof(line), "%u/%u EARNED", earnedCount(m), AwardCount);
     companionButton(c, ActionLeft, "RECORD", m.journalCountsValid ? line : "UNAVAILABLE", true);
-    companionButton(c, ActionCenter, "RESTYLE", m.journalCountsValid ? Cosmetics[std::min<unsigned>(m.selectedCosmetic,7)] : "--",
+    companionButton(c, ActionCenter, "RESTYLE", m.journalCountsValid ? cosmeticName(std::min<uint8_t>(m.selectedCosmetic, 7)) : "--",
                     actionAvailable(Action::NextCosmetic,m));
-    const char* rebirthDetail = !m.storageReady ? "SD REQUIRED" : m.level < 100 ? "AT LEVEL 100" : "NEXT TOUR";
+    const char* rebirthDetail = !m.ownerReady ? "UNAVAILABLE" : !m.storageReady ? "SD REQUIRED" :
+                                m.level < 100 ? "AT LEVEL 100" : "NEXT TOUR";
     companionButton(c, ActionRight, "REBIRTH", rebirthDetail, actionAvailable(Action::Reincarnate,m));
 }
 

@@ -22,6 +22,7 @@ static void reset_fake(void) {
     fake_i2c_initial_probe_error = ESP_ERR_NOT_FOUND;
     fake_i2c_reset_result = ESP_OK;
     fake_mutex_busy = false;
+    memset(fake_touch_report, 0, sizeof(fake_touch_report));
     fake_lock_calls = fake_unlock_calls = 0;
     fake_event_count = fake_queue_resets = fake_uart_install_count = fake_uart_queue_capacity = 0;
     fake_uart_read_count = fake_uart_flush_count = fake_uart_timeout = 0;
@@ -77,6 +78,33 @@ static void onboard_probe_contracts(void) {
     fake_i2c_probe_result = ESP_ERR_INVALID_STATE;
     assert(warhog_board_init() == ESP_ERR_INVALID_STATE);
     assert(fake_i2c_probe_count == 1 && fake_i2c_reset_count == 0 && fake_delayed_ticks == 0);
+}
+
+static void touch_report_contracts(void) {
+    reset_fake();
+    warhog_touch_t touch;
+    fake_touch_report[3] = 1;
+    fake_touch_report[8] = 0x10;
+    fake_touch_report[4] = 239;
+    fake_touch_report[5] = 0x3f;
+    fake_touch_report[7] = 0x10; /* native (239, 319) */
+    assert(warhog_board_touch_read(&touch) == ESP_OK && touch.pressed);
+    assert(touch.x == 319 && touch.y == 0);
+
+    fake_touch_report[4] = 240;
+    assert(warhog_board_touch_read(&touch) == ESP_ERR_INVALID_RESPONSE);
+    fake_touch_report[4] = 239;
+    fake_touch_report[5] = 0x40; /* native y = 320 */
+    assert(warhog_board_touch_read(&touch) == ESP_ERR_INVALID_RESPONSE);
+    fake_touch_report[5] = 0x3f;
+    fake_touch_report[3] = 6;
+    assert(warhog_board_touch_read(&touch) == ESP_ERR_INVALID_RESPONSE);
+
+    fake_touch_report[3] = 0;
+    assert(warhog_board_touch_read(&touch) == ESP_OK && !touch.pressed);
+    fake_touch_report[3] = 1;
+    fake_touch_report[8] = 0;
+    assert(warhog_board_touch_read(&touch) == ESP_OK && !touch.pressed);
 }
 
 static void display_power_contracts(void) {
@@ -686,6 +714,7 @@ static void pose_zero_rate_contracts(void) {
 
 int main(void) {
     onboard_probe_contracts();
+    touch_report_contracts();
     display_power_contracts();
     display_update_contracts();
     delayed_display_completion();

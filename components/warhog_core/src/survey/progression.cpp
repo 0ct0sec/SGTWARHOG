@@ -20,9 +20,14 @@ uint64_t Progress::xpForLevel(uint8_t level) {
     return 25 * n * (n + 1); // L2 50 XP; L100 247500 XP, no time gates.
 }
 uint8_t Progress::level() const {
-    uint8_t result = 1;
-    while (result < 100 && xp >= xpForLevel(result + 1)) ++result;
-    return result;
+    // Find the highest level whose XP threshold has been reached.
+    uint8_t low = 1, high = 100;
+    while (low < high) {
+        const uint8_t middle = (low + high + 1) / 2;
+        if (xp >= xpForLevel(middle)) low = middle;
+        else high = middle - 1;
+    }
+    return low;
 }
 uint8_t Progress::levelPercent() const {
     const auto current = level();
@@ -74,11 +79,10 @@ void Progress::updateUnlocks() {
     if (totalNetworks >= 5000) achievements |= FiveThousand;
     if (networks5G > 0 && totalNetworks > networks5G) achievements |= BothBands;
     if (geoNetworks >= 100) achievements |= Cartographer;
-    const auto currentLevel = level();
-    if (currentLevel >= 10) cosmetics |= 1u << 1;
-    if (currentLevel >= 25) cosmetics |= 1u << 2;
-    if (currentLevel >= 50) cosmetics |= 1u << 3;
-    if (currentLevel == 100) achievements |= LevelHundred;
+    if (xp >= xpForLevel(10)) cosmetics |= 1u << 1;
+    if (xp >= xpForLevel(25)) cosmetics |= 1u << 2;
+    if (xp >= xpForLevel(50)) cosmetics |= 1u << 3;
+    if (xp >= xpForLevel(100)) achievements |= LevelHundred;
 }
 
 const char* cosmeticName(uint8_t id) {

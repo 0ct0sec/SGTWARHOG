@@ -352,12 +352,26 @@ void progressionAndRebirth() {
     CHECK(p.level() == 1 && p.levelPercent() == 0);
     p.xp = 49; CHECK(p.level() == 1 && p.levelPercent() == 98);
     p.xp = 50; CHECK(p.level() == 2 && p.levelPercent() == 0);
-    p.xp = Progress::xpForLevel(100); CHECK(p.level() == 100 && p.levelPercent() == 100);
+    for (unsigned level = 2; level <= 100; ++level) {
+        p.xp = Progress::xpForLevel(level) - 1;
+        CHECK(p.level() == level - 1);
+        ++p.xp;
+        CHECK(p.level() == level);
+        CHECK(p.levelPercent() == (level == 100 ? 100 : 0));
+    }
+    p.xp = UINT64_MAX;
+    CHECK(p.level() == 100 && p.levelPercent() == 100);
     SurveyEngine engine(26000);
     TrustedClock clock;
     Journal journal;
     for (unsigned i = 0; i < 24750; ++i) {
         CHECK(engine.observe(scan(i), {}, clock, i, Journal::write, &journal) == ObserveResult::Stored);
+        const auto& progress = engine.progress();
+        const auto level = progress.level();
+        CHECK(bool(progress.cosmetics & (1u << 1)) == (level >= 10));
+        CHECK(bool(progress.cosmetics & (1u << 2)) == (level >= 25));
+        CHECK(bool(progress.cosmetics & (1u << 3)) == (level >= 50));
+        CHECK(bool(progress.achievements & LevelHundred) == (level == 100));
     }
     CHECK(engine.progress().level() == 100);
     const auto lifetime = engine.progress().lifetimeXp;
@@ -376,6 +390,8 @@ void progressionAndRebirth() {
     SurveyEngine restored(26000);
     for (const auto& e : journal.events) CHECK(restored.replay(e));
     CHECK(restored.progress().reincarnations == 1);
+    CHECK(restored.progress().cosmetics == engine.progress().cosmetics);
+    CHECK(restored.progress().achievements == engine.progress().achievements);
     CHECK(restored.progress().selectedCosmetic == 4);
     CHECK(restored.selectCosmetic(0, Journal::write, &journal));
     CHECK(restored.progress().selectedCosmetic == 0);

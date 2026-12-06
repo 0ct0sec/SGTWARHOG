@@ -1,6 +1,16 @@
 [CmdletBinding()]
 param([string]$IdfPath = "", [switch]$Flash, [string]$Port = "")
 $ErrorActionPreference = 'Stop'
+function Get-SourceState {
+    $revision = & git rev-parse --verify HEAD 2>$null
+    $haveRevision = $LASTEXITCODE -eq 0 -and [bool]$revision
+    $changes = & git status --porcelain
+    [pscustomobject]@{
+        Revision = $revision
+        Clean = $haveRevision -and $LASTEXITCODE -eq 0 -and !$changes
+    }
+}
+
 $projectRoot = Split-Path -Parent $PSScriptRoot
 if (!$IdfPath) { $IdfPath = Join-Path $projectRoot '.tools\esp-idf' }
 if (!(Test-Path -LiteralPath (Join-Path $IdfPath 'export.ps1'))) {
@@ -12,19 +22,20 @@ if (Test-Path -LiteralPath (Join-Path $systemPython 'python.exe')) { $env:PATH =
 if ($LASTEXITCODE -ne 0) { throw 'ESP-IDF environment activation failed' }
 Push-Location -LiteralPath $projectRoot
 try {
-    $sourceRevision = (& git log -1 --format=%H 2>$null)
-    $sourceDirty = [bool](& git status --porcelain)
+    $receiptPath = Join-Path $projectRoot 'build\build-receipt.json'
+    # Either IDF step can replace binaries before it fails.
+    if (Test-Path -LiteralPath $receiptPath -PathType Leaf) { Remove-Item -LiteralPath $receiptPath }
+    $before = Get-SourceState
     & python (Join-Path $IdfPath 'tools\idf.py') build
     if ($LASTEXITCODE -ne 0) { throw 'ESP32-C5 build failed' }
     & python (Join-Path $IdfPath 'tools\idf.py') merge-bin
     if ($LASTEXITCODE -ne 0) { throw 'Firmware image merge failed' }
-    $finalRevision = (& git log -1 --format=%H 2>$null)
-    $finalDirty = [bool](& git status --porcelain)
+    $after = Get-SourceState
     [ordered]@{
-        revision = $finalRevision
-        clean_source = (!$sourceDirty -and !$finalDirty -and $sourceRevision -eq $finalRevision -and !!$finalRevision)
+        revision = $after.Revision
+        clean_source = $before.Clean -and $after.Clean -and $before.Revision -eq $after.Revision
         idf = (& git -C $IdfPath describe --tags --always)
-    } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $projectRoot 'build\build-receipt.json') -Encoding utf8
+    } | ConvertTo-Json | Set-Content -LiteralPath $receiptPath -Encoding utf8
     if ($Flash) {
         if (!$Port) { throw '-Flash requires an explicit -Port for the confirmed C5 board.' }
         & python (Join-Path $IdfPath 'tools\idf.py') -p $Port flash

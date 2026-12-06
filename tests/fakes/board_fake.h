@@ -176,8 +176,12 @@ static inline esp_err_t i2c_master_transmit(i2c_master_dev_handle_t d, const uin
     }
     return ESP_OK;
 }
+static uint8_t fake_touch_report[9];
 static inline esp_err_t i2c_master_receive(i2c_master_dev_handle_t d, uint8_t *rx, size_t n, int t) {
-    (void)d; (void)t; memset(rx, 0, n); return ESP_OK;
+    (void)d; (void)t;
+    assert(n == sizeof(fake_touch_report));
+    memcpy(rx, fake_touch_report, n);
+    return ESP_OK;
 }
 
 /* Minimal SPI, GPIO and panel surfaces used by the board driver. */

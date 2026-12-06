@@ -75,8 +75,13 @@ int main() {
     assert(!touch(184000, true, true, true));
     assert(!touch(185500, true, false, true));
     assert(!touch(186000, true, true, true));
+    // An invalid report between two readings of the same finger cancels the
+    // whole gesture. Its eventual release arms the next fresh tap.
     assert(!touch(186040, false, false, true));
+    assert(!touch(186060, true, true, true));
     assert(!touch(186080, true, false, true));
+    assert(!touch(186100, true, true, true));
+    assert(touch(186120, true, false, true));
 
     assert(!input.idle(boot + 7ull * 24 * 3600 * 1000, 0));
 

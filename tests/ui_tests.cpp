@@ -1783,6 +1783,7 @@ int main() {
         // The survey task reports replay progress in the same caption.
         std::strcpy(m.loadStatus,"LOADING JOURNAL / 42%");
         expectStatus(Activity::Starting,"LOADING JOURNAL / 42%",false);
+        if (page == Page::Avatar) expectText(target,231,185,66,"UNAVAILABLE",Classic.muted,Classic.background);
         std::strcpy(m.loadStatus,"LOADING JOURNAL / PLEASE WAIT");
     }
     ui.setPage(Page::Survey);
@@ -1814,6 +1815,7 @@ int main() {
     expectText(target,14,135,126,"RANK UNAVAILABLE",Classic.secondary,Classic.panel);
     expectText(target,170,135,30,"LV --",Classic.muted,Classic.panel);
     expectText(target,294,135,12,"--",Classic.text,Classic.panel);
+    expectText(target,231,185,66,"SD REQUIRED",Classic.muted,Classic.background);
     ui.touch(40,180,m); ui.render(c,m,2100);
     expectText(target,246,30,66,"UNAVAILABLE",Classic.secondary);
     ui.setPage(Page::Journal); ui.render(c,m,2100);

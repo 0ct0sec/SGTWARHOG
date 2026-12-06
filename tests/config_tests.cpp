@@ -71,6 +71,7 @@ void parsing(const std::string &root) {
         R"({"wifi_password":"password"})", R"({"wigle_api_name":"name:extra"})",
         R"({"wigle_api_token":"a\t"})", R"({"unknown":{"nested":1,"nested":2}})",
         R"({"unknown":"\u0000"})", R"({"unknown":"\u0001"})",
+        R"({"wifi_ssid":"caf\u00eg"})", R"({"country\u00eg":"US"})",
         R"({"wifi_ssid":"\ud800"})", R"({"wifi_ssid":"\udc00"})",
         std::string("{\"wifi_ssid\":\"") + std::string(33, 'a') + "\"}",
         std::string("{\"wifi_ssid\":\"") + char(0xc0) + char(0xaf) + "\"}",
@@ -96,6 +97,9 @@ void parsing(const std::string &root) {
     assert(config.wifiNetworks.size() == 2 && config.activeWifi == 1);
     assert(config.wifi()->ssid == "home\\u0000" && config.wifi()->password == " pass:;\\\"word ");
     assert(config.wifi()->hidden && config.wifiNetworks[0].password.empty());
+    write(path, R"({"wifi_ssid":"caf\u00e9 \uD83D\uDC17 \\u00eg"})");
+    assert(loadConfig(config, path.c_str(), error));
+    assert(config.wifi()->ssid == "caf\xc3\xa9 \xf0\x9f\x90\x97 \\u00eg");
     write(path, R"({"wifi_ssid":"","wifi_password":""})");
     assert(loadConfig(config, path.c_str(), error));
     assert(!config.wifi() && !config.credentials() && config.country == "PL");
