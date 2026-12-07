@@ -256,9 +256,7 @@ extern "C" void app_main() {
         if (plotting) {
             raw.poll(poseSampler, acquisition.frame(), battery.usbHost);
             const auto& pose = raw.currentPose();
-            // Turning the handset is how the field is swept. Without this the screen would
-            // sleep on its timer in the middle of a sweep and take the sweep with it.
-            if (rawMotion.moved(pose.valid, pose.epoch, pose.yawDeg, pose.pitchDeg, pose.ms))
+            if (rawMotion.moved(pose))
                 input.keepAwake(now);
         }
         const auto& settings = screen.settings();

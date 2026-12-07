@@ -27,6 +27,13 @@ float wrappedYaw(float deg) {
 unsigned sectorIndex(float yaw) {
     return static_cast<unsigned>(yaw / 30.0f);
 }
+
+// Beyond a metre, a change in level may be due to the walk itself. Start a new
+// angular sweep there so that different listening sites cannot imitate an antenna lobe.
+bool sameTurnSite(const WalkPosition& a, const WalkPosition& b) {
+    if (!b.usable()) return !a.epoch;
+    return a.epoch == b.epoch && a.distanceSquared(b) <= 1.0f;
+}
 } // namespace
 
 const ScanObservation* Tracker::selected() const {
@@ -38,6 +45,10 @@ void DirectionSweep::reset() {
     nextSample_ = sampleSize_ = 0;
     if (fieldUsed_) field_.fill({});
     fit_.reset();
+    walkFit_.reset();
+    turnOrigin_ = {};
+    walkEpoch_ = 0;
+    turnSinceMs_ = latestPoseMs_ = 0;
     fieldUsed_ = false;
 }
 
@@ -176,27 +187,41 @@ void Tracker::focus(const ScanObservation& ap, uint64_t ms, const Pose& pose) {
     direction_.observe(static_cast<int8_t>(ap.rssi), ms, pose);
 }
 
-// Whether a measurement can be placed at this pose. One from a new reference starts the
-// sweep again in that reference.
-bool DirectionSweep::usesEpoch(const Pose& pose) {
-    if (!usablePose(pose)) return false;
-    if (epoch_ != pose.epoch) {
+bool DirectionSweep::placePose(uint64_t ms, const Pose& pose) {
+    const uint64_t skew = pose.ms > ms ? pose.ms - ms : ms - pose.ms;
+    if (skew > PoseFreshMs || !usablePose(pose)) return false;
+    const bool newFrame = epoch_ != pose.epoch;
+    const bool newSite = newFrame || !sameTurnSite(turnOrigin_, pose.position);
+    // A missed beacon may be reported after a newer reception. It can still vote
+    // on the present visit, but neither a miss nor a packet may rewind the site.
+    if (ms < turnSinceMs_ || (newSite && epoch_ && ms <= latestPoseMs_)) return false;
+    if (newFrame) {
         reset();
         epoch_ = pose.epoch;
+    } else if (newSite) {
+        fit_.reset();
     }
+    if (newSite) {
+        turnSinceMs_ = ms;
+        turnOrigin_ = pose.position.usable() ? pose.position : WalkPosition{};
+    }
+    latestPoseMs_ = std::max(latestPoseMs_, ms);
     return true;
 }
 
 void DirectionSweep::observe(int8_t levelDb, uint64_t ms, const Pose& pose, uint32_t minSpacingMs) {
-    // A dwell midpoint can lie on either side of an interpolated pose read.
-    uint64_t skew = pose.ms > ms ? pose.ms - ms : ms - pose.ms;
-    if (skew > PoseFreshMs || !usesEpoch(pose)) return;
+    if ((fieldUsed_ && ms <= lastFieldMs_) || !placePose(ms, pose)) return;
     const float yaw = wrappedYaw(pose.yawDeg);
-    if (!fieldUsed_ || ms > lastFieldMs_) {
-        // The fit takes each reading once, as the field does.
-        fit_.observe(levelDb, ms, yaw, pose.pitchDeg);
-        notePatch(levelDb, ms, yaw, pose.pitchDeg);
+    const auto& p = pose.position;
+    if (p.usable()) {
+        if (walkEpoch_ != p.epoch) {
+            walkFit_.reset();
+            walkEpoch_ = p.epoch;
+        }
+        walkFit_.observe(levelDb, ms, p.forwardM, p.rightM, p.upM, yaw, pose.pitchDeg);
     }
+    fit_.observe(levelDb, ms, yaw, pose.pitchDeg);
+    notePatch(levelDb, ms, yaw, pose.pitchDeg);
     if (sampleSize_) {
         const auto previous = samples_[(nextSample_ + SampleCapacity - 1) % SampleCapacity].ms;
         if (ms <= previous || ms - previous < minSpacingMs) return;
@@ -207,8 +232,7 @@ void DirectionSweep::observe(int8_t levelDb, uint64_t ms, const Pose& pose, uint
 }
 
 void DirectionSweep::miss(uint64_t ms, const Pose& pose) {
-    uint64_t skew = pose.ms > ms ? pose.ms - ms : ms - pose.ms;
-    if (skew > PoseFreshMs || !usesEpoch(pose)) return;
+    if (!placePose(ms, pose)) return;
     fit_.miss(ms, wrappedYaw(pose.yawDeg));
 }
 
@@ -295,9 +319,19 @@ void DirectionSweep::project(uint64_t nowMs, const Pose& live, DirectionPlot& ou
     if (!fieldUsed_ || nowMs < lastFieldMs_) return;
     // Only a newly received reading may establish a bearing. Elapsed time can withdraw
     // the lock even while the radio is silent.
-    out.bearing = fit_.report(nowMs);
+    uint64_t lastReadingMs = lastFieldMs_;
+    const WalkPosition& p = live.position;
+    if (sameTurnSite(turnOrigin_, p))
+        out.bearing = fit_.report(nowMs);
+    if (p.usable() && walkEpoch_ == p.epoch) {
+        const Bearing walking = walkFit_.report(nowMs, p.forwardM, p.rightM, p.upM);
+        if (walking.locked) {
+            out.bearing = walking;
+            lastReadingMs = walkFit_.lastReadingMs();
+        }
+    }
     out.locked = out.bearing.locked;
-    out.bearingAgeMs = static_cast<uint32_t>(std::min<uint64_t>(nowMs - lastFieldMs_, UINT32_MAX));
+    out.bearingAgeMs = static_cast<uint32_t>(std::min<uint64_t>(nowMs - lastReadingMs, UINT32_MAX));
 }
 
 Snapshot Tracker::snapshot(uint64_t nowMs, const Pose& live) const {

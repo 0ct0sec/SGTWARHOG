@@ -1175,7 +1175,7 @@ void fittedBearing(bool daylight) {
     raw.sampleCount = 0;
     raw.sectors[0] = {};
     views.renderRaw(c, raw);
-    assert(captionIs("TURN ON THE SPOT TO SWEEP FOR THE SIGNAL"));
+    assert(captionIs("TURN, OR PAUSE THEN WALK STRAIGHT AHEAD"));
     raw.sampleCount = 40;
     raw.sectors[0] = {40, -45, 0.f, 24.f, 150};
 
@@ -1226,6 +1226,26 @@ void fittedBearing(bool daylight) {
     lockAt(raw, 45, -45, -20, 0, 10);
     views.renderRaw(c, raw);
     assert(captionIs("STRONGEST HEADING IS ABOVE OR BELOW / CHANGE TILT"));
+    // At fixed handset attitude a walking lock stays on THRU's center row.
+    // Elevation is a signed reading above the horizon, independent of screen tilt.
+    lockAt(raw, 0, -45, -32, 0, 13);
+    raw.bearing.walking = true;
+    for (bool elevation : {false, true}) {
+        raw.bearing.hasElevation = elevation;
+        views.renderRaw(c, raw);
+        assert(c.readPixel(103, 107) == p.text);
+        assert(captionIs("WALK / TOWARD STRONGER SIGNAL / SPREAD 13 DEG"));
+        reference.fillRect(206, 154, 106, 22, p.panel);
+        reference.text(213, 155, "WALK AZ", p.secondary);
+        reference.text(275, 155, "0 DEG", p.text);
+        reference.text(213, 166, "ELEV", p.secondary);
+        reference.text(elevation ? 263 : 293, 166, elevation ? "-32 DEG" : "--", p.text);
+        assert(equalArea(frame, expected, 206, 154, 106, 22));
+    }
+    unlock(raw);
+    raw.pose.position = {1, 1, 2, 0};
+    views.renderRaw(c, raw);
+    assert(captionIs("TURN IN PLACE OR WALK FORWARD THEN SIDESTEP"));
     assert(frame.front() == 0xBEEF && frame.back() == 0xBEEF);
 }
 
@@ -1273,7 +1293,7 @@ void rawModes(bool daylight) {
         {
             // The frame is the plot as it stands, with the sheet drawn over it.
             page = plain;
-            const ModeRow rows[ModeCount] = {{"RESTART INTO THE SURVEY"}, {"PLOTS ONE SIGNAL AS YOU TURN"},
+            const ModeRow rows[ModeCount] = {{"RESTART INTO THE SURVEY"}, {"PLOTS ONE SIGNAL AS YOU MOVE"},
                                              {"TRACE THE BAND AT 5220 MHz"}};
             ModeMenu sheet;
             assert(sheet.touch(KeyX, KeyY, Mode::Vision, rows) == ModeMenu::Pick::Taken);
@@ -1402,8 +1422,8 @@ void listModes(bool daylight) {
     const auto& p = c.palette();
     SignalViews::Bssid picked{};
     const SignalViews::Bssid none{};
-    const ModeRow open[ModeCount] = {{"BACK TO RECON"}, {"PLOTS ONE SIGNAL AS YOU TURN"}, {"SWEEP THE BAND / WARDRIVE STOPS"}};
-    const ModeRow closed[ModeCount] = {{"BACK TO RECON"}, {"PLOTS ONE SIGNAL AS YOU TURN"}, {"BUSY / TRY AGAIN WHEN THE WORK ENDS", false}};
+    const ModeRow open[ModeCount] = {{"BACK TO RECON"}, {"PLOTS ONE SIGNAL AS YOU MOVE"}, {"SWEEP THE BAND / WARDRIVE STOPS"}};
+    const ModeRow closed[ModeCount] = {{"BACK TO RECON"}, {"PLOTS ONE SIGNAL AS YOU MOVE"}, {"BUSY / TRY AGAIN WHEN THE WORK ENDS", false}};
 
     SignalViews views;
     views.open();

@@ -310,10 +310,7 @@ void Runtime::displayTask() {
                 vision->setPlotting(!signalView.wantsTargets());
                 // The sampler task keeps vision->pose current, whatever this frame costs.
                 const auto &pose = vision->pose;
-                // Turning the handset is how a plot is worked. Without this the screen
-                // would sleep on its timer in the middle of a sweep and take the sweep with it.
-                if (handsetMotion.moved(pose.valid && !signalView.wantsTargets(), pose.epoch,
-                                        pose.yawDeg, pose.pitchDeg, pose.ms))
+                if (handsetMotion.moved(signalView.wantsTargets() ? signal::Pose{} : pose))
                     input.keepAwake(readAt);
                 const auto shownAt = nowMs();
                 // A survey can replace a row between finger-down and release.

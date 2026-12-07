@@ -1,8 +1,21 @@
 #pragma once
-#include "warhog/signal_plot.hpp"
+#include "warhog/pose.hpp"
 #include <cmath>
 
 namespace warhog {
+// Position has its own origin. A walking reset can occur while the gyro keeps its yaw.
+inline signal::WalkPosition walkingPositionAt(const signal::Pose& before, const signal::Pose& after,
+                                              uint64_t ms) {
+    const auto& a = before.position;
+    const auto& b = after.position;
+    if (!a.epoch || a.epoch != b.epoch || ms < before.ms || ms > after.ms) return {};
+    const float t = after.ms == before.ms ? 0.f : float(ms - before.ms) / float(after.ms - before.ms);
+    const signal::WalkPosition p{a.epoch, a.forwardM + (b.forwardM - a.forwardM) * t,
+                                 a.rightM + (b.rightM - a.rightM) * t,
+                                 a.upM + (b.upM - a.upM) * t};
+    return p.usable() ? p : signal::WalkPosition{};
+}
+
 // A raw ADC burst is short. Its two surrounding gyro samples must share a
 // reference and cover the acquisition call without a large turn or a gap.
 inline signal::Pose burstPose(const signal::Pose& before, const signal::Pose& after,
@@ -16,7 +29,8 @@ inline signal::Pose burstPose(const signal::Pose& before, const signal::Pose& af
         return {};
     const uint64_t mid = start + (end - start) / 2;
     const float fraction = after.ms == before.ms ? 0.f : float(mid - before.ms) / float(after.ms - before.ms);
-    return {true, before.epoch, before.yawDeg + turn * fraction, before.pitchDeg + tilt * fraction, mid};
+    return {true, before.epoch, before.yawDeg + turn * fraction, before.pitchDeg + tilt * fraction, mid,
+            walkingPositionAt(before, after, mid)};
 }
 
 // The last half second of IMU readings within one reference, each sensor conversion once.
@@ -49,6 +63,11 @@ public:
             }
         }
         return haveBefore && haveAfter;
+    }
+
+    signal::Pose at(uint64_t ms) const {
+        signal::Pose before, after;
+        return span(ms, ms, before, after) ? burstPose(before, after, ms, ms) : signal::Pose{};
     }
 
 private:

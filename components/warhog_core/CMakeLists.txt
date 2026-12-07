@@ -9,6 +9,7 @@ set(core_sources
     src/signal/bearing_fit.cpp
     src/signal/raw_vision.cpp
     src/signal/signal_plot.cpp
+    src/signal/walking_bearing.cpp
     src/signal/spectrum.cpp
     src/survey/csv_export.cpp
     src/survey/journal.cpp

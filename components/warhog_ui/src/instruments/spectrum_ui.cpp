@@ -760,7 +760,7 @@ int SpectrumUi::visionMHz() const {
 }
 
 void SpectrumUi::modeRows(ModeLines& lines) const {
-    std::snprintf(lines.vision, sizeof(lines.vision), "PLOT %d MHz AS YOU TURN", visionMHz());
+    std::snprintf(lines.vision, sizeof(lines.vision), "PLOT %d MHz AS YOU MOVE", visionMHz());
     lines.rows[unsigned(Mode::Wardrive)] = {"RESTART INTO THE SURVEY", true};
     lines.rows[unsigned(Mode::Vision)] = {lines.vision, true};
     lines.rows[unsigned(Mode::Spectrum)] = {"SWEEPS AND TRACES THE BAND", true};

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "warhog/device/burst_pose.hpp"
 #include "warhog/signal_plot.hpp"
 #include <cmath>
 
@@ -35,6 +36,7 @@ public:
         if (pending_) finishPending({});
         focus = {*target, generation_};
         first_ = last_ = pose;
+        history_.push(pose);
         start_ = start;
         stable_ = pose.valid && pose.ms <= start && start - pose.ms <= MaxPoseGap;
         collecting_ = true;
@@ -60,6 +62,7 @@ public:
             tracker.resetDirection();
         pose = reading;
         if (!collecting_) return;
+        history_.push(reading);
         stable_ = stable_ && reading.valid && reading.epoch == first_.epoch &&
                   reading.ms >= last_.ms && reading.ms - last_.ms <= MaxPoseGap &&
                   std::abs(std::remainder(reading.yawDeg - first_.yawDeg, 360.0f)) <= 8 &&
@@ -75,14 +78,24 @@ private:
     uint32_t generation_ = 0;
     uint64_t start_ = 0, end_ = 0;
     signal::Pose first_{}, last_{};
+    PoseHistory history_;
     ScanObservation observation_{};
 
     void finishPending(signal::Pose bracket) {
         const auto mid = start_ + (end_ - start_) / 2;
         if (bracket.valid) {
-            bracket.yawDeg = first_.yawDeg + std::remainder(bracket.yawDeg - first_.yawDeg, 360.0f) / 2;
-            bracket.pitchDeg = (bracket.pitchDeg + first_.pitchDeg) / 2;
-            bracket.ms = mid;
+            // The walking fit compares like attitudes. Use yaw, tilt and position
+            // from the same instant even when a step falls within the radio dwell.
+            const auto capture = history_.at(mid);
+            if (capture.valid) bracket = capture;
+            else {
+                // A short stable dwell can close on slack before its midpoint is
+                // surrounded. It still supplies angular evidence for the turn fit.
+                bracket.yawDeg = first_.yawDeg + std::remainder(bracket.yawDeg - first_.yawDeg, 360.0f) / 2;
+                bracket.pitchDeg = (bracket.pitchDeg + first_.pitchDeg) / 2;
+                bracket.position = {};
+                bracket.ms = mid;
+            }
         }
         tracker.focus(observation_, mid, bracket);
         pending_ = collecting_ = false;

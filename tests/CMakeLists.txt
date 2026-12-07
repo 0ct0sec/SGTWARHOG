@@ -3,6 +3,8 @@ add_subdirectory(fakes)
 if(Python3_Interpreter_FOUND)
     add_test(NAME preview_conversion COMMAND ${Python3_EXECUTABLE}
              ${CMAKE_CURRENT_SOURCE_DIR}/ui_preview_tests.py)
+    add_test(NAME vision_console_replay COMMAND ${Python3_EXECUTABLE}
+             ${CMAKE_CURRENT_SOURCE_DIR}/vision_replay_tests.py)
 endif()
 
 # Every CTest executable keeps assertions enabled, including in release builds.
@@ -18,7 +20,7 @@ function(core_contract subject contract)
     target_link_libraries(${subject}_tests PRIVATE warhog_core)
 endfunction()
 
-foreach(subject IN ITEMS core care signal_plot bearing_fit beacon_vision spectrum battery_profile)
+foreach(subject IN ITEMS core care signal_plot bearing_fit walking_bearing beacon_vision spectrum battery_profile)
     core_contract(${subject} ${subject}_contracts)
 endforeach()
 core_contract(raw_vision raw_iq_vision_contracts)
@@ -72,6 +74,7 @@ target_link_libraries(settings_exchange_tests PRIVATE settings_mutex_sdk warhog_
 
 add_contract(screen_input screen_idle_wake screen_input_tests.cpp)
 target_include_directories(screen_input_tests PRIVATE ${device_dir}/include)
+target_link_libraries(screen_input_tests PRIVATE warhog_core)
 
 add_contract(beacon_clock beacon_schedule beacon_clock_tests.cpp)
 target_include_directories(beacon_clock_tests PRIVATE ${instrument_dir})

@@ -87,7 +87,7 @@ private:
     // The way between modes, with the survey image's rows for it. The instrument image's
     // rows never close, and its trace row names the frequency last drawn.
     ModeMenu modes_;
-    ModeRow modeRows_[ModeCount] = {{"BACK TO RECON"}, {"PLOTS ONE SIGNAL AS YOU TURN"}, {"", false}};
+    ModeRow modeRows_[ModeCount] = {{"BACK TO RECON"}, {"PLOTS ONE SIGNAL AS YOU MOVE"}, {"", false}};
     bool spectrumAsks_ = false, spectrumChosen_ = false;
     char traceLine_[32] = "";
     const char* activity_ = nullptr;

@@ -195,6 +195,59 @@ int main() {
     assert(nearTurn(snapshot.bearing.deg, 40, 1) && snapshot.bearing.bins == 36 && snapshot.bearing.arcDeg == 350);
     assert(std::abs(snapshot.bearing.peakDb() + 47) < 0.5f && snapshot.bearing.inclineDeg == 10);
     assert(snapshot.bearingAgeMs == 0 && snapshot.sampleCount == 36 && snapshot.occupiedSectors == 12);
+    // A turn made in one place stays usable at rest. Walking upwards past its
+    // baseline, or losing the position reference, retires that site's fit.
+    {
+        static DirectionSweep local;
+        static DirectionPlot report;
+        Pose at = pose(100);
+        at.position = {11, 0, 0, 0};
+        for (int yaw = 0; yaw < 360; yaw += 10) {
+            at.ms += 100;
+            at.yawDeg = float(yaw);
+            local.observe(toward(40, at.yawDeg), at.ms, at);
+        }
+        local.project(at.ms, at, report);
+        assert(report.locked && !report.bearing.walking);
+        // A delayed probe from a different yaw reference cannot erase a newer sweep.
+        auto late = at;
+        late.epoch = 9;
+        late.ms -= 20;
+        local.observe(-54, late.ms, late);
+        local.project(at.ms, at, report);
+        assert(report.locked && report.bearing.bins == 36);
+        auto moved = at;
+        moved.position.upM = 1.2f;
+        local.project(moved.ms, moved, report);
+        assert(!report.locked);
+        auto lost = at;
+        lost.position = {};
+        local.project(lost.ms, lost, report);
+        assert(!report.locked);
+        moved.ms += 100;
+        local.observe(-54, moved.ms, moved);
+        local.project(moved.ms, moved, report);
+        assert(!report.locked && report.bearing.bins == 1);
+        // A delayed miss from the previous site cannot revive it.
+        local.miss(at.ms, at);
+        local.project(moved.ms, moved, report);
+        assert(report.bearing.bins == 1);
+        // A miss can be the first event at a new site. Even a received frame
+        // newer than the last reception can have been captured before that miss.
+        auto nextSite = moved;
+        nextSite.ms += 60;
+        nextSite.position.rightM += 2;
+        local.miss(nextSite.ms, nextSite);
+        auto delayed = moved;
+        delayed.ms += 25;
+        local.observe(-87, delayed.ms, delayed);
+        local.project(nextSite.ms, delayed, report);
+        assert(!report.bearing.bins);
+        lost.ms = moved.ms + 100;
+        local.observe(-52, lost.ms, lost);
+        local.project(lost.ms, lost, report);
+        assert(report.bearing.bins == 1);
+    }
     // The lock was given at the 210th degree of the turn and not before.
     Tracker partial;
     heardAndPicked(partial, 1);

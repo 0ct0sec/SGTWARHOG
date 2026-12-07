@@ -60,6 +60,8 @@ typedef struct {
     uint64_t sample_ms; /* Time of the last fresh sensor conversion read by the host. */
     float yaw_deg;      /* Clockwise turn around gravity since this reference began, [0, 360). */
     float incline_deg;  /* Screen plane relative to horizontal, [0, 90]. */
+    uint32_t walk_reference; /* Zero until a still start and forward departure align the walk. */
+    float forward_m, right_m, up_m; /* Receiver displacement in the yaw reference, in metres. */
 } warhog_pose_t;
 
 /* One task owns these four calls. Poll at 25 Hz or faster. The gyro's resting offset is

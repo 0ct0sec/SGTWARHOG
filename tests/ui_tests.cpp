@@ -546,7 +546,7 @@ static void checkModeSheet() {
         ModeRow list[ModeCount];
         surveyModes(state,Mode::Vision,list);
         assert(!std::strcmp(list[0].line,"BACK TO RECON") && list[0].open);
-        assert(!std::strcmp(list[1].line,"PLOTS ONE SIGNAL AS YOU TURN") && list[1].open);
+        assert(!std::strcmp(list[1].line,"PLOTS ONE SIGNAL AS YOU MOVE") && list[1].open);
         assert(!std::strcmp(list[2].line,want.spectrum) && list[2].open==want.spectrumOpen);
         for (const ModeRow* set : {rows, list}) {
             for (unsigned i=0; i<ModeCount; ++i) {
@@ -564,7 +564,7 @@ static void checkModeSheet() {
         else if (spectrumAsks(state)) assert(spectrum==Action::None && ui.asking() && !ui.choosingMode());
         else assert(spectrum==Action::OpenSpectrum && !ui.asking() && !ui.choosingMode());
     };
-    const char* const pick = "PICK A NETWORK TO PLOT AS YOU TURN";
+    const char* const pick = "PICK A NETWORK TO PLOT AS YOU MOVE";
     const char* const stops = "SWEEP THE BAND / WARDRIVE STOPS";
     const char* const unlogged = "SWEEP THE BAND / NOTHING IS LOGGED THERE";
     const char* const busy = "BUSY / TRY AGAIN WHEN THE WORK ENDS";

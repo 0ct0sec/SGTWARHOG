@@ -1133,7 +1133,7 @@ void modeSheet() {
                 ui::Canvas under(page.data() + 1);
                 under.setDaylight(daylight);
                 const ModeRow rows[ui::ModeCount] = {{"RESTART INTO THE SURVEY"},
-                                                     {view == Sweep5 ? "PLOT 5180 MHz AS YOU TURN" : "PLOT 2412 MHz AS YOU TURN"},
+                                                     {view == Sweep5 ? "PLOT 5180 MHz AS YOU MOVE" : "PLOT 2412 MHz AS YOU MOVE"},
                                                      {"SWEEPS AND TRACES THE BAND"}};
                 ModeMenu sheet(ModeMenu::Place::Header);
                 assert(sheet.touch(KeyX, KeyY, ui::Mode::Spectrum, rows) == ModeMenu::Pick::Taken);
@@ -1178,14 +1178,14 @@ void modeSheet() {
         expectLabel(render(s), 18, 166 + 22, line, ui::Classic.secondary, ui::Classic.panel);
         s.touch(KeyX, KeyY);
     };
-    row("PLOT 2437 MHz AS YOU TURN");
+    row("PLOT 2437 MHz AS YOU MOVE");
     s.touch(120, 220); // 5 GHz
-    row("PLOT 5180 MHz AS YOU TURN");
+    row("PLOT 5180 MHz AS YOU MOVE");
     assert(s.touch(280, 220) == SpectrumAction::Reconfigure && s.settings().centerMHz == 5180); // TRACE
-    row("PLOT 5180 MHz AS YOU TURN");
+    row("PLOT 5180 MHz AS YOU MOVE");
     s.touch(210, 15);
     s.touch(40, 220); // 2.4 GHz
-    row("PLOT 2437 MHz AS YOU TURN");
+    row("PLOT 2437 MHz AS YOU MOVE");
     assert(pickMode(s, VisionRowY) == SpectrumAction::OpenRaw && s.settings().centerMHz == 2437 && !s.sweeping());
     // A trace stepped off its band's last sweep is still the one its own band's sweep plots.
     SpectrumUi stepped;
@@ -1194,7 +1194,7 @@ void modeSheet() {
     stepped.touch(210, 15);
     assert(stepped.sweeping());
     stepped.touch(KeyX, KeyY);
-    expectLabel(render(stepped), 18, 166 + 22, "PLOT 2417 MHz AS YOU TURN", ui::Classic.secondary, ui::Classic.panel);
+    expectLabel(render(stepped), 18, 166 + 22, "PLOT 2417 MHz AS YOU MOVE", ui::Classic.secondary, ui::Classic.panel);
     assert(stepped.touch(ModeRowX, VisionRowY) == SpectrumAction::OpenRaw && stepped.settings().centerMHz == 2417);
     // The sheet is put away by nothing but its own taps: a burst arriving leaves it up.
     s.touch(KeyX, KeyY);

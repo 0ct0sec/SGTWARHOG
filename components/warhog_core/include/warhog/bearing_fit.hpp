@@ -7,16 +7,18 @@ namespace warhog::signal {
 
 // Where a sweep says its signal comes from, and how far to trust that.
 struct Bearing {
-    bool valid = false;   // Enough of the circle was read to fit at all.
+    bool valid = false;   // The measured headings or positions constrain a fit.
     bool locked = false;  // The fit is steady enough to show as a bearing.
-    float deg = 0;        // Heading at which the fitted level is highest, [0, 360).
+    float deg = 0;        // Clockwise azimuth in the local yaw reference, [0, 360).
     float sigmaDeg = 180; // One-sigma spread of that heading.
-    float meanDb = -127;  // The level round the whole circle.
+    float meanDb = -127;  // Midpoint of the fitted level range.
     float swingDb = 0;    // Top of the fitted curve over its bottom.
-    float inclineDeg = 0; // Incline of the readings nearest the bearing.
+    float inclineDeg = 0; // Handset incline for a turn, signed gradient elevation for a 3D walk.
     uint8_t bins = 0;     // Five-degree headings that hold a reading.
     uint16_t arcDeg = 0;  // Heading covered, less the widest gap.
-    // The level the fit expects with the unit turned to the bearing.
+    bool walking = false;      // Heading of increasing signal across measured receiver positions.
+    bool hasElevation = false; // Independent vertical displacement constrained the walking fit.
+    // Maximum fitted level over the turn, or across the places sampled on a walk.
     float peakDb() const { return meanDb + swingDb * 0.5f; }
 };
 

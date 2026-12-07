@@ -9,8 +9,9 @@ placed at. This reads a capture of the console, gives the network's readings to 
 Python reference of the fit as the firmware gave them to its own, and prints what the
 reference makes of the sweep as it goes.
 
-It also prints the firmware's own word, from its "Vision network bearing" lines, beside
-the reference's at that moment, so a capture shows whether the two agree on the board.
+The reference models turns at a single site. A moving capture can also contain
+angular fit resets when the receiver changes sites. Walking bearings use the
+receiver's displacement and are quoted from the firmware, including elevation when available.
 
 --truth is the heading the access point really lay at, on the unit's own scale of
 relative yaw, where that is known: the error of each lock is then printed too. The yaw
@@ -19,19 +20,21 @@ starts at zero wherever the unit pointed when its reference began.
 from __future__ import annotations
 
 import argparse
+from collections import defaultdict
 import re
 import sys
 
 from .bearing import BearingFit
 
 TRACE = re.compile(r"trace: ([bpmr]) (\d+) (-?\d+) (-?\d+) (-?\d+)(?: (\d+) (\d+))?")
-FIRMWARE = re.compile(r"\((\d+)\) spectrum: Vision network bearing fit=(\d) lock=(\d) deg=(\d+) spread=(\d+) arc=(\d+) bins=(\d+)")
+FIRMWARE = re.compile(r"\((\d+)\) spectrum: Vision network bearing fit=(\d) lock=(\d) deg=(\d+) "
+                      r"spread=(\d+) arc=(\d+) bins=(\d+)(?: source=(turn|walk)(?: elev=(--|[+-]?\d+))?)?")
 FLOOR = re.compile(r"noise_floor=(-?\d+) dBm")
 
 
 def readings(path):
     """Every traced reading in the capture, in the order it was printed, and the firmware's
-    own bearing lines as (console ms, fit, lock, deg, spread, arc, bins)."""
+    own bearing lines with the fit source and the number of readings traced so far."""
     traced, firmware, floors = [], [], []
     for line in open(path, encoding="utf-8", errors="replace"):
         hit = TRACE.search(line)
@@ -41,7 +44,8 @@ def readings(path):
             continue
         hit = FIRMWARE.search(line)
         if hit:
-            firmware.append(tuple(int(x) for x in hit.groups()) + (len(traced),))
+            numbers = tuple(int(x) for x in hit.groups()[:7])
+            firmware.append((*numbers, hit.group(8), hit.group(9), len(traced)))
             continue
         hit = FLOOR.search(line)
         if hit:
@@ -68,7 +72,9 @@ def main(argv=None) -> int:
     last = None
     next_look = network[0][1] + int(args.every * 1000)
     shown = 0
-    marks = {index: row for *row, index in firmware}
+    marks = defaultdict(list)
+    for *row, index in firmware:
+        marks[index].append(row)
     floor_at = dict(floors)
 
     def say(ms, note=""):
@@ -83,6 +89,22 @@ def main(argv=None) -> int:
                 line += ", %+.0f from the truth" % ((report.bearing - args.truth + 180) % 360 - 180)
         print(line + note)
 
+    def show_marks(index, ms):
+        for console_ms, valid, lock, deg, spread, arc, bins, source, elevation in marks.get(index, ()):
+            if source == "walk":
+                line = "%8.1f s   firmware walk: %d deg, spread %d" % (console_ms / 1000, deg, spread)
+                if elevation is not None:
+                    line += ", elevation --" if elevation == "--" else ", elevation %s deg" % elevation
+                if args.truth is not None and lock:
+                    line += ", %+.0f from the truth" % ((deg - args.truth + 180) % 360 - 180)
+                print(line)
+            else:
+                # Old logs predate walking fits and carry no source label.
+                label = "firmware turn" if source else "firmware"
+                say(ms, "   | %s: fit=%d lock=%d deg=%d spread=%d arc=%d bins=%d" %
+                    (label, valid, lock, deg, spread, arc, bins))
+
+    show_marks(0, network[0][1])
     for count, (kind, ms, level, yaw, incline) in enumerate(traced, 1):
         if count - 1 in floor_at and -105 <= floor_at[count - 1] <= -80:
             fit.missed_dbm = floor_at[count - 1] + 2.0   # As BeaconTracker::setNoiseFloor counts it.
@@ -97,9 +119,7 @@ def main(argv=None) -> int:
             say(ms)
             next_look = ms + int(args.every * 1000)
             shown += 1
-        if count in marks:
-            _, valid, lock, deg, spread, arc, bins = marks[count]
-            say(ms, "   | firmware: fit=%d lock=%d deg=%d spread=%d arc=%d bins=%d" % (valid, lock, deg, spread, arc, bins))
+        show_marks(count, ms)
     if not shown:
         say(network[-1][1])
     return 0

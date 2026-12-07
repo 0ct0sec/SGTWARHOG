@@ -2,6 +2,7 @@
 #include "warhog/device/burst_pose.hpp"
 #include "vision/beacon_feed.hpp"
 #include <cassert>
+#include <limits>
 
 using namespace warhog;
 
@@ -17,6 +18,33 @@ int main() {
     after.epoch = 7;
     after.yawDeg = 18;
     assert(!burstPose(before, after, 120, 121).valid);
+
+    // Both fast RF paths place all three walking coordinates at capture time. Losing
+    // the walking reference removes position while retaining the valid angular bracket.
+    signal::Pose walkA{true, 7, 0, 0, 100, {3, 10, -5, 1}};
+    signal::Pose walkB{true, 7, 0, 0, 140, {3, 14, 3, 0}};
+    bracket = burstPose(walkA, walkB, 108, 112);
+    assert(bracket.position.epoch == 3 && bracket.position.forwardM == 11 &&
+           bracket.position.rightM == -3 && bracket.position.upM == .75f);
+    walkB.position.epoch = 4;
+    bracket = burstPose(walkA, walkB, 108, 112);
+    assert(bracket.valid && !bracket.position.epoch);
+    walkB.position.epoch = 3;
+    walkB.position.upM = std::numeric_limits<float>::quiet_NaN();
+    bracket = burstPose(walkA, walkB, 108, 112);
+    assert(bracket.valid && !bracket.position.epoch);
+
+    // A survey dwell uses the pair around its midpoint. The listener took a step
+    // before that midpoint and then stood still until the scan finished.
+    PoseHistory dwell;
+    dwell.push({true, 7, 0, 0, 400, {1, 0, 0, 0}});
+    dwell.push({true, 7, 0, 0, 450, {1, .6f, .4f, .2f}});
+    dwell.push({true, 7, 0, 0, 500, {1, .6f, .4f, .2f}});
+    const auto middle = dwell.at(460).position;
+    assert(middle.epoch == 1 && middle.forwardM == .6f && middle.rightM == .4f && middle.upM == .2f);
+    assert(!dwell.at(501).valid); // Slack on a short dwell cannot extrapolate a step.
+    dwell.push({true, 7, 0, 0, 540, {2, 0, 0, 0}});
+    assert(!dwell.at(520).position.epoch && dwell.at(540).position.epoch == 2);
 
     // A burst is placed between the readings on either side of it, asked for afterwards.
     PoseHistory history;
@@ -105,7 +133,10 @@ int main() {
             tracedPose = pose;
             ++traced;
         };
-        for (uint64_t ms = 2400; ms <= 2448; ms += 16) poses.push({true, 3, 80, 30, ms});
+        for (uint64_t ms = 2400; ms <= 2448; ms += 16) {
+            const float units = float(ms - 2400);
+            poses.push({true, 3, 80, 30, ms, {2, units * .25f, units * .125f, -units * .0625f}});
+        }
         assert(feed.push(2420, -50, BeaconFeed::Kind::Response));
         feed.settle(2440, true, around, tracker);
         read(2440);
@@ -113,6 +144,8 @@ int main() {
         assert(heard.ageMs == 130 && heard.levelDbm == -57 && heard.perSecond == 3); // Five beacons, and no sixth.
         assert(traced == 1 && tracedKind == BeaconFeed::Kind::Response && tracedMs == 2420 && tracedLevel == -50);
         assert(tracedPose.valid && tracedPose.yawDeg == 80);
+        assert(tracedPose.ms == 2418 && tracedPose.position.epoch == 2 && tracedPose.position.forwardM == 4.5f &&
+               tracedPose.position.rightM == 2.25f && tracedPose.position.upM == -1.125f);
         // A beacon that was due and not heard is placed where it was due. It is no reading
         // of the field, the sectors or the level.
         assert(feed.pushMissed(2430) && feed.room() == 15);
@@ -170,6 +203,9 @@ int main() {
     assert(snapshot(260).sampleCount == 0); // A reading 60 ms before the end does not bracket it.
     sample(275, 1);
     assert(snapshot(275).sampleCount == 1 && snapshot(275).trendCount == 2);
+    // At 195 ms the yaw was 0.875 degrees. The average of the two ends of the dwell
+    // would be zero, a different attitude for the same capture-time position.
+    assert(snapshot(275).cells[0].yawDegX10 == 9);
     // One taken within 40 ms of the end does, and the next listen can begin at once.
     assert(session.begin(280, focus));
     sample(300, 1);
@@ -236,4 +272,29 @@ int main() {
     assert(snapshot(1500).sampleCount == 1);
     session.sample({true, 2, 0, 45, 1520});
     assert(session.tracker.snapshot(1520, session.pose).sampleCount == 0);
+
+    // Through the survey entry point, a fixed heading and observations at two heights.
+    // The operator moves a little toward the end of each scan. Only the location at
+    // the dwell midpoint matches the signal gradient used to generate its RSSI.
+    uint64_t start = 3000;
+    for (int up : {-1, 1}) {
+        for (int forward : {-2, 0, 2}) {
+            for (int right : {-2, 0, 2}) {
+                const signal::WalkPosition mid{1, float(forward), float(right), float(up)};
+                session.sample({true, 2, 0, 45, start, mid});
+                assert(session.begin(start, focus));
+                session.sample({true, 2, 0, 45, start + 70, mid});
+                session.sample({true, 2, 0, 45, start + 90, mid});
+                auto closing = mid;
+                closing.forwardM += .05f * right;
+                session.sample({true, 2, 0, 45, start + 150, closing});
+                ap.rssi = -65 + 2 * forward + 3 * right + 4 * up;
+                session.end(focus, start + 160, &ap);
+                start += 1000;
+            }
+        }
+    }
+    const auto& walk = snapshot(start - 840).bearing;
+    assert(walk.locked && walk.walking && walk.hasElevation);
+    assert(std::abs(walk.deg - 56.31f) < .1f && std::abs(walk.inclineDeg - 47.97f) < .1f);
 }

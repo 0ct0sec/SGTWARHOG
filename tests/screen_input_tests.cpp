@@ -104,26 +104,31 @@ int main() {
     uint64_t at = boot;
     // Two minutes at rest, drifting half a degree a second in yaw and a tenth in incline.
     for (unsigned ms = 0; ms <= 120000; ms += 40, at += 40)
-        assert(!motion.moved(true, 1, ms * 0.0005f, 30.f + ms * 0.0001f, at));
+        assert(!motion.moved({true, 1, ms * 0.0005f, 30.f + ms * 0.0001f, at}));
     assert(plot.idle(boot + 60000, 60));
     // Then a turn of thirty degrees a second, seen within a quarter of a second.
     bool turned = false;
     for (unsigned ms = 0; ms <= 240 && !turned; ms += 40, at += 40)
-        turned = motion.moved(true, 1, 60.f + ms * 0.03f, 42.f, at);
+        turned = motion.moved({true, 1, 60.f + ms * 0.03f, 42.f, at});
     assert(turned);
     plot.keepAwake(at);
     assert(!plot.idle(at + 59999, 60) && plot.idle(at + 60000, 60));
     // A tilt counts on its own, and each report starts the next measure from where it ended.
-    assert(!motion.moved(true, 1, 67.f, 42.f, at + 40));
-    assert(motion.moved(true, 1, 67.f, 49.f, at + 600));
-    assert(!motion.moved(true, 1, 67.f, 53.f, at + 640));
+    assert(!motion.moved({true, 1, 67.f, 42.f, at + 40}));
+    assert(motion.moved({true, 1, 67.f, 49.f, at + 600}));
+    assert(!motion.moved({true, 1, 67.f, 53.f, at + 640}));
     // Yaw is compared the short way round.
-    assert(!motion.moved(true, 1, 358.f, 53.f, at + 3000)); // the window lapsed: a new start
-    assert(!motion.moved(true, 1, 2.f, 53.f, at + 3040));
-    assert(motion.moved(true, 1, 5.f, 53.f, at + 3080));
+    assert(!motion.moved({true, 1, 358.f, 53.f, at + 3000})); // the window lapsed: a new start
+    assert(!motion.moved({true, 1, 2.f, 53.f, at + 3040}));
+    assert(motion.moved({true, 1, 5.f, 53.f, at + 3080}));
     // A lost pose or a new IMU reference is a new start, however far the numbers jumped.
-    assert(!motion.moved(false, 1, 95.f, 53.f, at + 3120));
-    assert(!motion.moved(true, 1, 95.f, 53.f, at + 3160));
-    assert(!motion.moved(true, 2, 0.f, 0.f, at + 3200));
-    assert(motion.moved(true, 2, 0.f, 8.f, at + 3240));
+    assert(!motion.moved({false, 1, 95.f, 53.f, at + 3120}));
+    assert(!motion.moved({true, 1, 95.f, 53.f, at + 3160}));
+    assert(!motion.moved({true, 2, 0.f, 0.f, at + 3200}));
+    assert(motion.moved({true, 2, 0.f, 8.f, at + 3240}));
+    // At fixed yaw and tilt, translation counts only within one walking reference.
+    assert(!motion.moved({true, 2, 0, 8, at + 3280, {3, 5, 0, 1}}));
+    assert(!motion.moved({true, 2, 0, 8, at + 3320, {3, 5, 0, 1.4f}}));
+    assert(motion.moved({true, 2, 0, 8, at + 3360, {3, 5, 0, 1.6f}}));
+    assert(!motion.moved({true, 2, 0, 8, at + 3400, {4, 0, 0, 0}}));
 }

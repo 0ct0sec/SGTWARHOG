@@ -28,8 +28,8 @@ void surveyModes(const Model& m, Mode here, ModeRow* rows) {
     rows[unsigned(Mode::Wardrive)] = {here == Mode::Wardrive ? "LOGS NETWORKS AS YOU MOVE" : "BACK TO RECON", true};
     const bool list = actionAvailable(Action::OpenVision, m);
     rows[unsigned(Mode::Vision)] = {
-        here == Mode::Vision ? "PLOTS ONE SIGNAL AS YOU TURN" :
-        list ? "PICK A NETWORK TO PLOT AS YOU TURN" :
+        here == Mode::Vision ? "PLOTS ONE SIGNAL AS YOU MOVE" :
+        list ? "PICK A NETWORK TO PLOT AS YOU MOVE" :
         waiting ? waiting :
         !m.radioReady ? "RADIO NOT READY" : "RESUME THE SURVEY TO LIST NETWORKS",
         here == Mode::Vision || list};

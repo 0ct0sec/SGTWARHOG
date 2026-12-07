@@ -7,6 +7,7 @@
 #include "esp_timer.h"
 
 #include <cmath>
+#include <cstdio>
 
 namespace warhog::analyser {
 
@@ -32,6 +33,18 @@ void traceFrame(BeaconFeed::Kind kind, uint64_t ms, int rssiDbm, const signal::P
     if (kind == BeaconFeed::Kind::Beacon) tag = 'b';
     else if (kind == BeaconFeed::Kind::Response) tag = 'p';
     traceReading(tag, ms, rssiDbm, pose);
+}
+
+void reportBearing(const char* source, const signal::DirectionPlot& plot, const char* units) {
+    const auto& fit = plot.bearing;
+    char elevation[16] = "--";
+    if (fit.hasElevation)
+        std::snprintf(elevation, sizeof(elevation), "%+d", int(std::lround(fit.inclineDeg)));
+    ESP_LOGI("spectrum", "Vision %s bearing fit=%d lock=%d deg=%d spread=%d arc=%u bins=%u"
+             " source=%s elev=%s swing=%.1f dB mean=%.1f %s",
+             source, int(fit.valid), int(plot.locked), int(std::lround(fit.deg)) % 360,
+             int(std::lround(fit.sigmaDeg)), unsigned(fit.arcDeg), unsigned(fit.bins),
+             fit.walking ? "walk" : "turn", elevation, double(fit.swingDb), double(fit.meanDb), units);
 }
 
 } // namespace
@@ -194,11 +207,7 @@ void RawCapture::report(bool rawMode, int centerMHz, const PoseSampler& sampler)
                  agc() ? gainTop : 0u,
                  sampler.stackFree());
         // The bearing fitted to the raw sweep, as of the page's last frame.
-        const auto& fit = displayed.bearing;
-        ESP_LOGI("spectrum", "Vision IQ bearing fit=%d lock=%d deg=%d spread=%d arc=%u bins=%u"
-                 " swing=%.1f dB mean=%.1f dBFS",
-                 int(fit.valid), int(displayed.locked), int(fit.deg + 0.5f), int(fit.sigmaDeg + 0.5f),
-                 unsigned(fit.arcDeg), unsigned(fit.bins), double(fit.swingDb), double(fit.meanDb));
+        reportBearing("IQ", displayed, "dBFS");
     }
     c5_heard_t heard;
     c5_receiver_heard(&heard);
@@ -213,16 +222,12 @@ void RawCapture::report(bool rawMode, int centerMHz, const PoseSampler& sampler)
         missed = 0;
 
         // What the page made of those beacons, as of its last frame.
-        const auto& fit = network.bearing;
         ESP_LOGI("spectrum", "Vision network ch=%u heard=%d level=%d dBm per_s=%u dropped=%u"
                  " samples=%u sectors=%u cells=%u lock=%d",
                  unsigned(network.network.channel), int(network.heard), network.levelDbm,
                  network.perSecond, unsigned(heard.dropped), network.sampleCount,
                  network.occupiedSectors, network.cellCount, int(network.locked));
-        ESP_LOGI("spectrum", "Vision network bearing fit=%d lock=%d deg=%d spread=%d arc=%u bins=%u"
-                 " swing=%.1f dB mean=%.1f dBm",
-                 int(fit.valid), int(network.locked), int(fit.deg + 0.5f), int(fit.sigmaDeg + 0.5f),
-                 unsigned(fit.arcDeg), unsigned(fit.bins), double(fit.swingDb), double(fit.meanDb));
+        reportBearing("network", network, "dBm");
     }
 }
 

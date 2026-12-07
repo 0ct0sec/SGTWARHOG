@@ -1,5 +1,6 @@
 #pragma once
 
+#include "warhog/pose.hpp"
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -57,35 +58,27 @@ private:
     bool down_ = false, cancelled_ = true;
 };
 
-// A Vision plot is worked by turning the handset, so a deliberate turn or tilt is use of
-// the screen. A resting gyro drifts far more slowly than this asks for and never counts.
+// Count deliberate walking, turning or tilting on an open Vision plot as screen use.
 class HandsetMotion {
 public:
-    // Feed every pose reading. True when the pose stands MinDeg from where it stood at most
-    // WindowMs earlier, within one uninterrupted IMU reference.
-    bool moved(bool valid, uint32_t epoch, float yawDeg, float inclineDeg, uint64_t ms) {
-        if (!valid) {
-            held_ = false;
-            return false;
+    bool moved(const signal::Pose& pose) {
+        const bool comparable = pose.valid && anchor_.valid && pose.epoch == anchor_.epoch &&
+                                pose.ms >= anchor_.ms && pose.ms - anchor_.ms <= WindowMs;
+        if (comparable) {
+            const bool turned = std::fabs(std::remainder(pose.yawDeg - anchor_.yawDeg, 360.0f)) >= MinDeg ||
+                                std::fabs(pose.pitchDeg - anchor_.pitchDeg) >= MinDeg;
+            const auto& p = pose.position;
+            if (anchor_.position.epoch != p.epoch) anchor_.position = p;
+            const bool walked = p.usable() && p.distanceSquared(anchor_.position) >= 0.5f * 0.5f;
+            if (!turned && !walked) return false;
         }
-        const bool comparable = held_ && epoch == epoch_ && ms >= ms_ && ms - ms_ <= WindowMs;
-        const bool turned = comparable &&
-            (std::fabs(std::remainder(yawDeg - yaw_, 360.0f)) >= MinDeg || std::fabs(inclineDeg - incline_) >= MinDeg);
-        if (comparable && !turned) return false;
-        held_ = true;
-        epoch_ = epoch;
-        yaw_ = yawDeg;
-        incline_ = inclineDeg;
-        ms_ = ms;
-        return turned;
+        anchor_ = pose;
+        return comparable;
     }
 
 private:
     static constexpr float MinDeg = 6;
     static constexpr uint64_t WindowMs = 2000;
-    bool held_ = false;
-    uint32_t epoch_ = 0;
-    float yaw_ = 0, incline_ = 0;
-    uint64_t ms_ = 0;
+    signal::Pose anchor_{};
 };
 } // namespace warhog

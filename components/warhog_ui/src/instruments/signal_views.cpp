@@ -210,7 +210,10 @@ struct LockMark {
 std::optional<LockMark> lockOf(const signal::DirectionPlot& s) {
     if (!s.poseFresh || !s.locked) return std::nullopt;
     const auto& fit = s.bearing;
-    return LockMark{fit.deg, fit.inclineDeg, fit.sigmaDeg, int(std::lround(fit.peakDb())), s.bearingAgeMs};
+    // THRU's vertical axis measures handset tilt. Keep a walking azimuth on its
+    // center row and read the independently measured elevation in the side panel.
+    return LockMark{fit.deg, fit.walking ? s.pose.pitchDeg : fit.inclineDeg, fit.sigmaDeg,
+                    int(std::lround(fit.peakDb())), s.bearingAgeMs};
 }
 
 // How long ago, in the largest unit that keeps it to three digits: seconds to 99, minutes
@@ -555,6 +558,17 @@ void drawSweepTotals(Canvas& c, const signal::DirectionPlot& s) {
     const auto ink = s.poseFresh ? p.text : p.muted;
     constexpr int left = 213, right = 305;
     char count[8], value[16];
+    if (s.locked && s.bearing.walking) {
+        c.text(left, 155, "WALK AZ", p.secondary);
+        std::snprintf(value, sizeof(value), "%d DEG", int(std::lround(s.bearing.deg)) % 360);
+        c.text(right - int(std::strlen(value)) * 6, 155, value, ink);
+        c.text(left, 166, "ELEV", p.secondary);
+        if (s.bearing.hasElevation)
+            std::snprintf(value, sizeof(value), "%+d DEG", int(std::lround(s.bearing.inclineDeg)));
+        else std::snprintf(value, sizeof(value), "--");
+        c.text(right - int(std::strlen(value)) * 6, 166, value, ink);
+        return;
+    }
     c.text(left, 155, "SECTORS", p.secondary);
     std::snprintf(value, sizeof(value), "%s/12", sweepCount(count, s, s.occupiedSectors));
     c.text(right - int(std::strlen(value)) * 6, 155, value, ink);
@@ -611,15 +625,21 @@ Drawn drawSpatial(Canvas& c, const Layer& layer, bool radar, bool reducedMotion,
     return drawn;
 }
 
-// The caption for a sweep. The lock is the heading at which the level is strongest, fitted
-// to every reading of the last half minute, and it needs more than half a turn of them:
-// until then the caption says what the fit still wants. It is where reception is
-// strongest and is worded as that, since a reflection can put it away from the
-// transmitter. A lock that is not on the plot is behind the operator or off to one side,
-// and the caption says how far round it lies. Within the view's own width it is only
-// above or below it.
+// The caption names the evidence for the lock and points to an off-screen mark.
+// Reflections can put the direction of stronger reception away from the transmitter.
 using Cue = char[64];
 const char* orientationCue(Cue& out, const signal::DirectionPlot& s, const Drawn& drawn) {
+    if (s.locked && s.bearing.walking) {
+        if (drawn.lock)
+            std::snprintf(out, sizeof(out), "WALK / TOWARD STRONGER SIGNAL / SPREAD %d DEG",
+                          int(std::lround(s.bearing.sigmaDeg)));
+        else {
+            const int off = int(std::lround(std::remainder(s.bearing.deg - s.pose.yawDeg, 360.f)));
+            std::snprintf(out, sizeof(out), "WALK / STRONGER SIGNAL %d DEG %s", std::abs(off),
+                          off < 0 ? "LEFT" : "RIGHT");
+        }
+        return out;
+    }
     if (s.locked && drawn.lock) {
         std::snprintf(out, sizeof(out), "CROSS = STRONGEST HEADING, FITTED / SPREAD %d DEG",
                       int(std::lround(s.bearing.sigmaDeg)));
@@ -632,7 +652,8 @@ const char* orientationCue(Cue& out, const signal::DirectionPlot& s, const Drawn
                       off < 0 ? "LEFT" : "RIGHT");
         return out;
     }
-    if (!s.sampleCount) return "TURN ON THE SPOT TO SWEEP FOR THE SIGNAL";
+    if (s.pose.position.usable()) return "TURN IN PLACE OR WALK FORWARD THEN SIDESTEP";
+    if (!s.sampleCount || !s.bearing.arcDeg) return "TURN, OR PAUSE THEN WALK STRAIGHT AHEAD";
     if (!drawn.readings) return "READINGS OUT OF VIEW / TURN OR CHANGE TILT";
     if (s.bearing.arcDeg >= signal::BearingFit::LockArcDeg) return "NO STEADY HEADING YET / KEEP SWEEPING";
     std::snprintf(out, sizeof(out), "KEEP TURNING / THE FIT NEEDS %u DEG OF ARC", signal::BearingFit::LockArcDeg);
@@ -1063,7 +1084,7 @@ void SignalViews::renderRawTargets(Canvas& c, const signal::TargetList& list, co
 
 void SignalViews::drawRawModes(Canvas& c) {
     modes_.drawKey(c);
-    const ModeRow rows[ModeCount] = {{"RESTART INTO THE SURVEY"}, {"PLOTS ONE SIGNAL AS YOU TURN"}, {traceLine_}};
+    const ModeRow rows[ModeCount] = {{"RESTART INTO THE SURVEY"}, {"PLOTS ONE SIGNAL AS YOU MOVE"}, {traceLine_}};
     modes_.render(c, Mode::Vision, rows);
 }
 

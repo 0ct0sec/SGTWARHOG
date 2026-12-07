@@ -8,10 +8,24 @@
 enum {
     QMI_ADDRESS = 0x6b, WHO_AM_I = 0x00, CTRL1 = 0x02, CTRL2 = 0x03,
     CTRL3 = 0x04, CTRL7 = 0x08, STATUS0 = 0x2e, TIMESTAMP_L = 0x30,
-    TIMEOUT_MS = 20, SETTLE_MS = 210, MAX_GAP_MS = 250, BRIDGE_MS = 750, RETRY_MS = 1000
+    TIMEOUT_MS = 20, SETTLE_MS = 210, WALK_GAP_MS = 100, MAX_GAP_MS = 250,
+    BRIDGE_MS = 750, RETRY_MS = 1000
 };
 
 typedef struct { float x, y, z; } vector_t;
+
+typedef struct {
+    bool anchored, moving;
+    uint64_t departure_ms, quiet_ms;
+    unsigned quiet_count;
+    vector_t quiet_first, quiet_mean;
+    /* A fixed horizontal axis and gravity, expressed in the rotating sensor frame. */
+    vector_t axis, up;
+    float gravity_g, departure_yaw, cosine, sine;
+    uint32_t reference;
+    /* Components along axis, its clockwise perpendicular, and up. */
+    vector_t velocity, position;
+} walk_t;
 
 static i2c_master_dev_handle_t device;
 static bool running, needs_stop;
@@ -25,11 +39,13 @@ static esp_err_t last_error;
 static vector_t previous_bias;
 static bool have_bias;
 static uint32_t references; /* Yaw zeros taken since boot. Never reset. */
+static uint32_t walk_references;
 static struct {
     bool sampled;
     unsigned bias_samples;
     uint64_t last_ms, still_since_ms;
     vector_t up, bias, rate, rest_up, rest_mean;
+    walk_t walk;
     warhog_pose_t value;
 } tracking;
 
@@ -39,6 +55,108 @@ static vector_t add(vector_t a, vector_t b) { return (vector_t){a.x+b.x, a.y+b.y
 static vector_t cross(vector_t a, vector_t b)
 {
     return (vector_t){a.y*b.z-a.z*b.y, a.z*b.x-a.x*b.z, a.x*b.y-a.y*b.x};
+}
+
+static vector_t normalized(vector_t a) { return scale(a, 1.0f / sqrtf(dot(a, a))); }
+
+static vector_t rotated(vector_t v, vector_t axis, float c, float s)
+{
+    return add(add(scale(v, c), scale(cross(axis, v), s)), scale(axis, dot(axis, v) * (1.0f - c)));
+}
+
+static void reset_walk(void)
+{
+    tracking.walk = (walk_t){0};
+    tracking.value.walk_reference = 0;
+    tracking.value.forward_m = tracking.value.right_m = tracking.value.up_m = 0;
+}
+
+/* Observe a quiet interval separately from the attitude filter. Its gravity estimate
+ * follows accelerometer tilt during use, which would absorb horizontal acceleration.
+ * The walk instead measures gravity at rest and transports it with the gyro in motion. */
+static bool walk_at_rest(walk_t *w, vector_t accel, float norm, float rate, uint64_t ms)
+{
+    vector_t linear = add(accel, scale(w->up, -w->gravity_g));
+    /* A constant walking velocity also reads one steady g. Accept a zero-
+     * velocity update only after the integrated speed has fallen near rest. */
+    if (rate > 3.0f || norm < 0.9f || norm > 1.1f ||
+        (w->moving && (dot(linear, linear) > 0.06f * 0.06f ||
+                       dot(w->velocity, w->velocity) > 0.35f * 0.35f))) {
+        w->quiet_count = 0;
+        return false;
+    }
+    vector_t change = add(accel, scale(w->quiet_first, -1));
+    if (!w->quiet_count || dot(change, change) > 0.025f * 0.025f) {
+        w->quiet_count = 1;
+        w->quiet_ms = ms;
+        w->quiet_first = w->quiet_mean = accel;
+        return false;
+    }
+    /* Average a bounded number even if the device remains on the table for days. */
+    if (w->quiet_count < 128) ++w->quiet_count;
+    w->quiet_mean = add(w->quiet_mean, scale(add(accel, scale(w->quiet_mean, -1)), 1.0f / w->quiet_count));
+    return ms - w->quiet_ms >= 600;
+}
+
+static void anchor_walk(walk_t *w)
+{
+    w->gravity_g = sqrtf(dot(w->quiet_mean, w->quiet_mean));
+    w->up = scale(w->quiet_mean, 1.0f / w->gravity_g);
+    if (!w->anchored)
+        w->axis = fabsf(w->up.x) < 0.7f ? (vector_t){1,0,0} : (vector_t){0,1,0};
+    w->axis = normalized(add(w->axis, scale(w->up, -dot(w->axis, w->up))));
+    w->velocity = (vector_t){0};
+    w->moving = false;
+    w->anchored = true;
+    /* A short movement that ended before alignment is not the next forward departure. */
+    if (!w->reference) w->position = (vector_t){0};
+}
+
+static void update_walk(vector_t accel, float norm, float rate, uint64_t ms, float dt)
+{
+    walk_t *w = &tracking.walk;
+    /* Even when yaw bridges missing data, translation has lost the acceleration there. */
+    if (dt > WALK_GAP_MS * 0.001f || fabsf(accel.x) >= 3.99f || fabsf(accel.y) >= 3.99f ||
+        fabsf(accel.z) >= 3.99f) {
+        reset_walk();
+        return;
+    }
+    if (walk_at_rest(w, accel, norm, rate, ms)) {
+        anchor_walk(w);
+        return;
+    }
+    if (!w->anchored) return;
+    vector_t linear = add(accel, scale(w->up, -w->gravity_g));
+    if (!w->moving) {
+        /* Bias, hand tremor and a pure rotation must not start a drifting velocity. */
+        if (dot(linear, linear) < 0.08f * 0.08f) return;
+        w->moving = true;
+        w->departure_ms = ms;
+        w->departure_yaw = tracking.value.yaw_deg / 57.2957795f;
+    }
+    const vector_t right = cross(w->axis, w->up);
+    vector_t a = scale((vector_t){dot(linear, w->axis), dot(linear, right), dot(linear, w->up)}, 9.80665f);
+    vector_t dv = scale(a, dt);
+    w->position = add(w->position, scale(add(w->velocity, scale(dv, 0.5f)), dt));
+    w->velocity = add(w->velocity, dv);
+    if (ms - w->departure_ms > 8000 || dot(w->velocity, w->velocity) > 4.0f * 4.0f) {
+        reset_walk();
+        return;
+    }
+    if (!w->reference) {
+        if (hypotf(w->position.x, w->position.y) < 0.35f) return;
+        /* With no compass, the user's first straight departure sets forward at the
+         * displayed yaw when that leg began. Further motion can be in any direction. */
+        float offset = w->departure_yaw - atan2f(w->position.y, w->position.x);
+        w->cosine = cosf(offset);
+        w->sine = sinf(offset);
+        if (!++walk_references) ++walk_references;
+        w->reference = walk_references;
+    }
+    tracking.value.walk_reference = w->reference;
+    tracking.value.forward_m = w->cosine * w->position.x - w->sine * w->position.y;
+    tracking.value.right_m = w->sine * w->position.x + w->cosine * w->position.y;
+    tracking.value.up_m = w->position.z;
 }
 
 static vector_t read_axes(const uint8_t *p, float units_per_count)
@@ -154,14 +272,18 @@ static void update_pose(vector_t accel, vector_t gyro, uint64_t now_ms, float dt
             vector_t axis = scale(step, 1.0f / rate);
             float angle = -rate * dt / degrees_per_rad;
             float c = cosf(angle), s = sinf(angle);
-            tracking.up = add(add(scale(tracking.up, c), scale(cross(axis, tracking.up), s)),
-                              scale(axis, dot(axis, tracking.up) * (1.0f - c)));
+            tracking.up = rotated(tracking.up, axis, c, s);
+            if (tracking.walk.anchored) {
+                tracking.walk.up = rotated(tracking.walk.up, axis, c, s);
+                tracking.walk.axis = rotated(tracking.walk.axis, axis, c, s);
+            }
         }
         if (level) {
             float weight = dt / (0.4f + dt);
             tracking.up = add(scale(tracking.up, 1.0f-weight), scale(accel, weight/accel_norm));
         }
         tracking.up = scale(tracking.up, 1.0f / sqrtf(dot(tracking.up, tracking.up)));
+        update_walk(accel, accel_norm, rate, now_ms, dt);
         refine_bias_at_rest(level ? scale(accel, 1.0f / accel_norm) : tracking.up, level, raw, now_ms);
     }
     tracking.value.incline_deg = atan2f(hypotf(tracking.up.x, tracking.up.y), fabsf(tracking.up.z))
@@ -223,8 +345,12 @@ static esp_err_t read_sample(uint8_t frame[17], bool *fresh)
 esp_err_t qmi8658_sample(i2c_master_bus_handle_t bus, SemaphoreHandle_t mutex,
                          uint64_t now_ms, warhog_pose_t *pose)
 {
-    if (tracking.sampled && (now_ms < tracking.last_ms || now_ms - tracking.last_ms > BRIDGE_MS))
-        memset(&tracking, 0, sizeof(tracking));
+    if (tracking.sampled) {
+        if (now_ms < tracking.last_ms || now_ms - tracking.last_ms > BRIDGE_MS)
+            memset(&tracking, 0, sizeof(tracking));
+        else if (now_ms - tracking.last_ms > WALK_GAP_MS)
+            reset_walk(); /* A busy bus or stalled conversion can only hold yaw from here. */
+    }
     if (last_error != ESP_OK && now_ms >= failed_ms && now_ms - failed_ms < RETRY_MS) return last_error;
     *pose = tracking.value;
     /* DDC and touch use the same bus. A busy mutex is a missed poll. */

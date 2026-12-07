@@ -2,6 +2,8 @@
 
 #include "warhog/bearing_fit.hpp"
 #include "warhog/observation.hpp"
+#include "warhog/pose.hpp"
+#include "warhog/walking_bearing.hpp"
 
 namespace warhog::signal {
 
@@ -16,15 +18,6 @@ constexpr uint64_t SignalFreshMs = 5000, PoseFreshMs = 150, PoseHeldMs = 1000, S
 // again after ten seconds takes the new level, stronger or not.
 constexpr uint64_t FieldWindowMs = 120000, FieldRefreshMs = 10000;
 constexpr unsigned FieldCellDeg = 5, FieldYawBins = 360 / FieldCellDeg, FieldInclineBins = 180 / FieldCellDeg;
-
-// Clockwise-positive yaw about gravity, relative to one uninterrupted IMU
-// reference. WARHOG reports handset incline (flat to upright) in pitchDeg.
-struct Pose {
-    bool valid = false;
-    uint32_t epoch = 0;
-    float yawDeg = 0, pitchDeg = 0;
-    uint64_t ms = 0;
-};
 
 struct Sector {
     unsigned count = 0;
@@ -117,7 +110,11 @@ private:
     uint64_t lastFieldMs_ = 0;
     bool fieldUsed_ = false;
     BearingFit fit_;
-    bool usesEpoch(const Pose& pose);
+    WalkingBearingFit walkFit_;
+    WalkPosition turnOrigin_{};
+    uint32_t walkEpoch_ = 0;
+    uint64_t turnSinceMs_ = 0, latestPoseMs_ = 0;
+    bool placePose(uint64_t ms, const Pose& pose);
     void summarizeSweep(uint64_t nowMs, SweepStats& out) const;
     void notePatch(int8_t levelDb, uint64_t ms, float yaw, float pitch);
     void projectField(uint64_t nowMs, DirectionPlot& out) const;

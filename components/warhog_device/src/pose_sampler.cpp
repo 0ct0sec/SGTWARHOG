@@ -90,7 +90,8 @@ void PoseSampler::publish(const signal::Pose& pose) {
         const bool valid = warhog_board_sample_pose(now, &reading) == ESP_OK && reading.valid;
         powered = true;
         publish({valid, valid ? reading.reference : 0, reading.yaw_deg, reading.incline_deg,
-                 valid ? reading.sample_ms : now});
+                 valid ? reading.sample_ms : now,
+                 {valid ? reading.walk_reference : 0, reading.forward_m, reading.right_m, reading.up_m}});
         vTaskDelayUntil(&wake, Period);
     }
 }

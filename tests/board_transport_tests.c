@@ -739,6 +739,118 @@ static void pose_zero_rate_contracts(void) {
     }
 }
 
+static void walk_ticks(uint64_t *ms, unsigned count, vector_t accel, vector_t gyro) {
+    for (unsigned i = 0; i < count; ++i) update_pose(accel, gyro, *ms += 20, 0.02f);
+}
+
+static void walking_pose_contracts(void) {
+    uint64_t ms = 100;
+    memset(&tracking, 0, sizeof(tracking));
+    previous_bias = (vector_t){0};
+    have_bias = true;
+    const vector_t still = {0,0,0}, gravity = {0,0,-1};
+    /* A moving start cannot establish rest. An in-place pan and pure tilt cannot align a walk. */
+    walk_ticks(&ms, 40, gravity, (vector_t){0,0,25});
+    assert(!tracking.walk.anchored && !tracking.value.walk_reference);
+    walk_ticks(&ms, 40, gravity, still);
+    assert(tracking.walk.anchored && !tracking.value.walk_reference);
+    for (unsigned i = 1; i <= 50; ++i) {
+        float angle = i * 0.02f;
+        walk_ticks(&ms, 1, (vector_t){0,-sinf(angle),-cosf(angle)}, (vector_t){57.29578f,0,0});
+    }
+    for (int i = 49; i >= 0; --i) {
+        float angle = i * 0.02f;
+        walk_ticks(&ms, 1, (vector_t){0,-sinf(angle),-cosf(angle)}, (vector_t){-57.29578f,0,0});
+    }
+    walk_ticks(&ms, 40, gravity, still);
+    assert(!tracking.walk.moving && !tracking.value.walk_reference);
+    /* The first walk is along sensor X after a pan, independent of how the IMU is mounted. */
+    const float yaw = tracking.value.yaw_deg / 57.2957795f;
+    walk_ticks(&ms, 30, (vector_t){0.2f,0,-1}, still);
+    walk_ticks(&ms, 30, (vector_t){-0.2f,0,-1}, still);
+    walk_ticks(&ms, 40, gravity, still);
+    const uint32_t reference = tracking.value.walk_reference;
+    const float leg = 9.80665f * 0.2f * 0.6f * 0.6f;
+    assert(reference && !tracking.walk.moving);
+    assert(fabsf(tracking.value.forward_m - cosf(yaw) * leg) < 0.02f);
+    assert(fabsf(tracking.value.right_m - sinf(yaw) * leg) < 0.02f);
+    assert(fabsf(tracking.value.up_m) < 0.005f);
+    /* Moving right and upward while level changes both horizontal and vertical displacement. */
+    walk_ticks(&ms, 30, (vector_t){0,0.2f,-1.1f}, still);
+    walk_ticks(&ms, 30, (vector_t){0,-0.2f,-0.9f}, still);
+    walk_ticks(&ms, 40, gravity, still);
+    assert(tracking.value.walk_reference == reference);
+    assert(fabsf(tracking.value.forward_m - (cosf(yaw) - sinf(yaw)) * leg) < 0.02f);
+    assert(fabsf(tracking.value.right_m - (sinf(yaw) + cosf(yaw)) * leg) < 0.02f);
+    assert(fabsf(tracking.value.up_m - 0.5f * leg) < 0.01f);
+    const warhog_pose_t parked = tracking.value;
+    walk_ticks(&ms, 300, gravity, (vector_t){0,0,45});
+    assert(tracking.value.forward_m == parked.forward_m && tracking.value.up_m == parked.up_m);
+    /* An undersampled step ends only translation. A still/forward departure establishes a fresh origin. */
+    update_pose(gravity, still, ms += 140, 0.14f);
+    assert(tracking.value.reference == parked.reference && !tracking.value.walk_reference);
+    walk_ticks(&ms, 40, gravity, still);
+    walk_ticks(&ms, 40, (vector_t){0,-0.2f,-1}, still);
+    assert(tracking.value.walk_reference && tracking.value.walk_reference != reference);
+    /* Without a stop even measured, bounded walking accelerations eventually lose their reference. */
+    for (unsigned i = 0; i < 380; ++i)
+        walk_ticks(&ms, 1, (vector_t){0,0,-1.0f + 0.12f * sinf(i * 0.23f)}, still);
+    assert(!tracking.value.walk_reference && !tracking.walk.anchored);
+    walk_ticks(&ms, 40, gravity, still);
+    walk_ticks(&ms, 40, (vector_t){0.2f,0,-1}, still);
+    assert(tracking.value.walk_reference);
+    walk_ticks(&ms, 1, (vector_t){4,0,-1}, still);
+    assert(!tracking.value.walk_reference && !tracking.walk.anchored);
+}
+
+static void walking_transport_contracts(void) {
+    assert(warhog_board_stop_pose() == ESP_OK);
+    uint64_t ms = 50000;
+    memset(fake_imu_registers + 0x35, 0, 12);
+    imu_i16(0x39, -8192);
+    imu_tick(ms);
+    for (unsigned i = 0; i < 80; ++i) imu_tick(ms += 20);
+    imu_i16(0x35, 1638); // Accelerate forward at 0.2 g for 0.6 s.
+    warhog_pose_t pose = {0};
+    for (unsigned i = 0; i < 30; ++i) pose = imu_tick(ms += 20);
+    assert(pose.walk_reference);
+    const uint32_t walk = pose.walk_reference;
+    const float coast_start = pose.forward_m;
+    imu_i16(0x35, 0); // One second of steady travel still covers about 1.18 m.
+    for (unsigned i = 0; i < 50; ++i) pose = imu_tick(ms += 20);
+    assert(pose.walk_reference == walk && fabsf(pose.forward_m - coast_start - 1.177f) < 0.02f);
+    imu_i16(0x35, -1638);
+    for (unsigned i = 0; i < 30; ++i) pose = imu_tick(ms += 20);
+    imu_i16(0x35, 0);
+    const float stopped = pose.forward_m;
+    for (unsigned i = 0; i < 50; ++i) pose = imu_tick(ms += 20);
+    assert(pose.walk_reference == walk && fabsf(pose.forward_m - stopped) < 0.01f);
+
+    // Turn the handset right, then take another leg along its sensor X.
+    // The leg now contributes to rightward displacement in the original frame.
+    imu_i16(0x3f, 90 * 16);
+    for (unsigned i = 0; i < 50; ++i) pose = imu_tick(ms += 20);
+    assert(fabsf(pose.yaw_deg - 90) < 0.02f);
+    imu_i16(0x3f, 0);
+    imu_i16(0x35, 1638);
+    for (unsigned i = 0; i < 30; ++i) pose = imu_tick(ms += 20);
+    imu_i16(0x35, -1638);
+    for (unsigned i = 0; i < 30; ++i) pose = imu_tick(ms += 20);
+    assert(pose.walk_reference == walk && fabsf(pose.forward_m - stopped) < 0.02f);
+    assert(fabsf(pose.right_m - 0.706f) < 0.02f && fabsf(pose.up_m) < 0.005f);
+    imu_i16(0x35, 0);
+
+    // The IMU is unavailable. Translation expires before any new conversion arrives.
+    fake_mutex_busy = true;
+    assert(imu_tick(ms + 100).walk_reference == walk);
+    const warhog_pose_t held = imu_tick(ms + 101);
+    assert(held.valid && held.reference == pose.reference && !held.walk_reference);
+    fake_mutex_busy = false;
+    pose = imu_tick(ms + 120);
+    assert(pose.valid && pose.reference == held.reference && !pose.walk_reference);
+    assert(warhog_board_stop_pose() == ESP_OK);
+}
+
 int main(void) {
     onboard_probe_contracts();
     touch_report_contracts();
@@ -752,6 +864,8 @@ int main(void) {
     battery_filter_settles();
     pose_contracts();
     pose_zero_rate_contracts();
+    walking_pose_contracts();
+    walking_transport_contracts();
     puts("Board transport, display power, battery and IMU pose contracts passed");
     return 0;
 }
