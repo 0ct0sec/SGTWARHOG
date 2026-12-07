@@ -15,7 +15,7 @@ struct ModeRow {
     bool open = true;
 };
 inline ModeRow fpvModeRow(bool installed) {
-    return {installed ? "VIEW ANALOG 5.8 GHZ VIDEO" : "NOT INSTALLED ON THIS UNIT", installed};
+    return {installed ? "VIEW ANALOG 5.8 GHz VIDEO" : "NOT INSTALLED ON THIS UNIT", installed};
 }
 
 // The MODE key stands in the same corner of each survey and instrument
