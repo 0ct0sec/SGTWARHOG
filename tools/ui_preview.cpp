@@ -418,6 +418,13 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
         asking.touch(160, 182, m);
         asking.render(c, m, 5000);
         ppm(dir / "ask-spectrum.ppm", data.data(), Width, Height);
+        // The same question for the sheet's FPV VIDEO row.
+        Ui viewing;
+        for (uint32_t at = 0; at < 5000; at += 40) viewing.render(c, m, at);
+        viewing.touch(292, 33, m);
+        viewing.touch(160, 217, m);
+        viewing.render(c, m, 5000);
+        ppm(dir / "ask-fpv.ppm", data.data(), Width, Height);
         // An export that starts by itself holds the way ahead until it is done.
         Model exporting = m;
         exporting.commandPending = true;
