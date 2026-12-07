@@ -95,10 +95,11 @@ static int32_t give_turn(int32_t limit_us) {
     reader_priority = uxTaskPriorityGet(NULL);
     if (esp_timer_start_once(turn_timer, (uint64_t)limit_us) != ESP_OK) return 0;
     // Just above idle: this returns when the page blocks, or once the timer has put the
-    // reader back over it.
+    // reader back over it. The timer stays set until the reader is back on top, so a page
+    // that wakes in between still has only the rest of its turn.
     vTaskPrioritySet(NULL, tskIDLE_PRIORITY + 1);
-    (void)esp_timer_stop(turn_timer);
     vTaskPrioritySet(NULL, reader_priority);
+    (void)esp_timer_stop(turn_timer);
     ++turns;
     return (int32_t)(esp_timer_get_time() - began);
 }
