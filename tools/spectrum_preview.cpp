@@ -1,3 +1,4 @@
+#include "warhog/fpv_ui.hpp"
 #include "warhog/spectrum_ui.hpp"
 #include <algorithm>
 #include <array>
@@ -140,8 +141,58 @@ static void render(const fs::path& path, bool daylight) {
         capture(highBand ? "spectrum-sweep-5g.ppm" : "spectrum-sweep-24g.ppm");
     }
 }
+// The FPV Video image's page, over a test card in place of a camera: a gray staircase,
+// a ramp, fine bars at the decoder's 128 samples a line, and a white frame at the edges
+// of the picture so a cropped or shifted one shows.
+static void renderFpv(const fs::path& path, bool daylight) {
+    std::array<uint16_t, ui::Width * ui::Height> pixels{};
+    ui::Canvas canvas(pixels.data());
+    canvas.setDaylight(daylight);
+    auto card = [&] {
+        for (int y = 0; y < ui::Height; ++y) {
+            uint8_t row[ui::FpvUi::PictureColumns];
+            for (int x = 0; x < ui::FpvUi::PictureColumns; ++x) {
+                int level = y < 96 ? (x / 16) * 255 / 7 : y < 160 ? x * 255 / 127 : y < 200 ? (x & 1 ? 235 : 20)
+                                                                                    : (x / 8 & 1 ? 200 : 60);
+                if (x < 1 || x >= ui::FpvUi::PictureColumns - 1 || y < 2 || y >= ui::Height - 2) level = 255;
+                row[x] = uint8_t(level);
+            }
+            ui::FpvUi::drawRow(canvas, y, row);
+        }
+    };
+    ui::FpvStatus status;
+    ui::FpvUi page;
+    page.render(canvas, status);
+    save(path / "fpv-waiting.ppm", canvas);
+    status.searching = true;
+    status.band = 'R'; status.channel = 8; status.mhz = 5917;
+    page.render(canvas, status);
+    save(path / "fpv-searching.ppm", canvas);
+    status = {};
+    status.fault = "RADIO CAPTURE TIMED OUT";
+    page.render(canvas, status);
+    save(path / "fpv-fault.ppm", canvas);
+    status = {};
+    status.standard = 1;
+    card();
+    page.render(canvas, status);
+    save(path / "fpv-picture.ppm", canvas);
+    status.standard = 2;
+    status.band = 'E'; status.channel = 8; status.mhz = 5945;
+    card();
+    page.render(canvas, status);
+    save(path / "fpv-picture-ntsc.ppm", canvas);
+    // A tap on the picture puts the header and the rail away.
+    page.touch(160, 120, status);
+    card();
+    page.render(canvas, status);
+    save(path / "fpv-picture-clear.ppm", canvas);
+}
+
 int main(int argc, char** argv) {
     if (argc != 2) { std::cerr << "Usage: spectrum_preview OUTPUT_DIR\n"; return 1; }
     render(argv[1], false);
     render(fs::path(argv[1]) / "daylight", true);
+    renderFpv(argv[1], false);
+    renderFpv(fs::path(argv[1]) / "daylight", true);
 }

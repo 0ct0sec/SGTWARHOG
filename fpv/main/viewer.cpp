@@ -1,8 +1,9 @@
 #include "video.h"
 #include "vendor/fpv_pixels.h"
-#include "warhog/canvas.hpp"
 #include "warhog/device/boot_image.hpp"
 #include "warhog/device/config_store.hpp"
+#include "warhog/device/screen_input.hpp"
+#include "warhog/fpv_ui.hpp"
 #include "warhog_board.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -13,11 +14,11 @@
 #include "freertos/task.h"
 #include "nvs_flash.h"
 #include <atomic>
-#include <cstdio>
 #include <cstring>
 
 namespace {
 using warhog::ui::Canvas;
+using Action = warhog::ui::FpvAction;
 constexpr unsigned BandCount = 5, ChannelsPerBand = 8;
 constexpr char Bands[] = "RFABE";
 constexpr unsigned Frequencies[BandCount][ChannelsPerBand] = {
@@ -28,7 +29,6 @@ constexpr unsigned Frequencies[BandCount][ChannelsPerBand] = {
     {5705, 5685, 5665, 5645, 5885, 5905, 5925, 5945},
 };
 constexpr unsigned Width = WARHOG_SCREEN_WIDTH, Height = WARHOG_SCREEN_HEIGHT;
-enum class Action { Back, Band, Previous, Next, Find };
 
 struct Status {
     unsigned band = 1, channel = 3, standard = 0;
@@ -44,7 +44,7 @@ Field* field;
 portMUX_TYPE guard = portMUX_INITIALIZER_UNLOCKED;
 QueueHandle_t actions;
 uint16_t* pixels;
-uint16_t gray[256];
+uint8_t brightnessOf[256]; // Decoder sample to picture brightness.
 Status published;
 std::atomic<uint32_t> completedBlocks{0};
 bool daylight;
@@ -71,15 +71,18 @@ void tune(Status& status) {
     fpv_video_tune(Frequencies[status.band][status.channel]);
 }
 
-void button(Canvas& canvas, int x, int y, int width, int height, const char* label) {
-    const auto& p = canvas.palette();
-    canvas.fillRect(x, y, width, height, p.panel);
-    canvas.drawRect(x, y, width, height, p.edge);
-    canvas.text(x + (width - static_cast<int>(std::strlen(label)) * 6) / 2,
-                y + (height - 8) / 2, label, p.text);
+warhog::ui::FpvStatus shown(const Status& status) {
+    warhog::ui::FpvStatus page;
+    page.band = Bands[status.band];
+    page.channel = static_cast<uint8_t>(status.channel + 1);
+    page.mhz = static_cast<uint16_t>(Frequencies[status.band][status.channel]);
+    page.standard = static_cast<uint8_t>(status.standard);
+    page.searching = status.scanning;
+    page.fault = status.fault;
+    return page;
 }
 
-void paintField(uint32_t now, unsigned standard) {
+void paintField(Canvas& canvas, uint32_t now, unsigned standard) {
     const unsigned height = standard == 2 ? 240 : 288;
     uint8_t row[fpv_width];
     for (unsigned y = 0; y < Height; ++y) {
@@ -88,48 +91,20 @@ void paintField(uint32_t now, unsigned standard) {
         const uint32_t updated = field->updated[source];
         std::memcpy(row, field->rows[source], sizeof(row));
         portEXIT_CRITICAL(&guard);
-        uint16_t* dest = pixels + y * Width;
         // Never show a row from an old field as live after a prolonged gap.
-        if (!updated || now - updated > 300) {
-            std::memset(dest, 0, Width * sizeof(*dest));
-        } else {
-            for (unsigned x = 0; x < fpv_width; x += 2) {
-                const uint16_t a = gray[row[x]], b = gray[row[x + 1]];
-                *dest++ = a; *dest++ = a; *dest++ = a;
-                *dest++ = b; *dest++ = b;
-            }
-        }
+        const bool live = updated && now - updated <= 300;
+        if (live)
+            for (auto& sample : row) sample = brightnessOf[sample];
+        warhog::ui::FpvUi::drawRow(canvas, static_cast<int>(y), live ? row : nullptr);
     }
-}
-
-void render(Canvas& canvas, const Status& status, bool controls) {
-    if (status.standard) paintField(nowMs(), status.standard);
-    else {
-        canvas.clear();
-        const char* message = status.fault ? status.fault :
-                              status.scanning ? "Searching for analog video" : "Waiting for video sync";
-        canvas.text((Width - static_cast<int>(std::strlen(message)) * 6) / 2, 111, message);
-    }
-    if (!controls && status.standard) return;
-    const auto& p = canvas.palette();
-    canvas.fillRect(0, 0, Width, 30, p.panel);
-    char title[40];
-    std::snprintf(title, sizeof(title), "FPV  %c%u  %u MHz", Bands[status.band],
-                  status.channel + 1, Frequencies[status.band][status.channel]);
-    canvas.text(8, 11, title, p.text);
-    if (status.standard) canvas.text(185, 11, status.standard == 2 ? "NTSC" : "PAL", p.accent);
-    button(canvas, 255, 0, 65, 30, "BACK");
-    if (status.fault) return;
-    button(canvas, 0, 208, 80, 32, "BAND");
-    button(canvas, 80, 208, 80, 32, "CH -");
-    button(canvas, 160, 208, 80, 32, "CH +");
-    button(canvas, 240, 208, 80, 32, status.scanning ? "STOP" : "FIND");
 }
 
 void displayTask(void*) {
     Canvas canvas(pixels);
     canvas.setDaylight(daylight);
-    bool held = false, controls = true, lit = false;
+    warhog::ui::FpvUi page;
+    warhog::ScreenInput input(nowMs());
+    bool lit = false;
     uint32_t lastDraw = 0, lastReport = nowMs(), presents = 0, previousBlocks = 0;
     unsigned failedPresents = 0;
     for (;;) {
@@ -137,31 +112,19 @@ void displayTask(void*) {
         portENTER_CRITICAL(&guard);
         status = published;
         portEXIT_CRITICAL(&guard);
-        if (!status.standard) controls = true;
-        warhog_touch_t touch{};
-        bool redraw = false;
-        if (warhog_board_touch_read(&touch) == ESP_OK) {
-            if (!held && touch.contacts == 1) {
-                Action action;
-                bool send = false;
-                if (controls && touch.y < 30 && touch.x >= 255) {
-                    action = Action::Back;
-                    send = true;
-                } else if (controls && touch.y >= 208 && !status.fault) {
-                    constexpr Action choices[] = {Action::Band, Action::Previous, Action::Next, Action::Find};
-                    action = choices[touch.x / 80];
-                    send = true;
-                } else if (status.standard) {
-                    controls = !controls;
-                    redraw = true;
-                }
-                if (send) xQueueSend(actions, &action, 0);
-            }
-            held = touch.contacts != 0;
-        }
         const uint32_t now = nowMs();
+        // A tap is taken on release, where the finger went down, as on every other page.
+        warhog_touch_t touch{};
+        const bool sampled = warhog_board_touch_read(&touch) == ESP_OK;
+        bool redraw = false;
+        if (input.sample(now, sampled, touch.contacts, touch.x, touch.y, lit)) {
+            const Action action = page.touch(input.x(), input.y(), shown(status));
+            if (action != Action::None) xQueueSend(actions, &action, 0);
+            redraw = true;
+        }
         if (redraw || !lit || now - lastDraw >= 80) {
-            render(canvas, status, controls);
+            if (status.standard) paintField(canvas, now, status.standard);
+            page.render(canvas, shown(status));
             const bool presented = warhog_board_present(pixels) == ESP_OK;
             if (presented) {
                 ++presents;
@@ -189,12 +152,13 @@ void displayTask(void*) {
                 if (updated && now - updated <= 300) ++fresh;
             portEXIT_CRITICAL(&guard);
             const uint32_t blocks = completedBlocks.load(std::memory_order_relaxed);
-            ESP_LOGI("fpv", "%c%u %u MHz sync=%s blocks=%u lcd_presents=%u interval_ms=%u fresh_rows=%u internal_heap=%u state=%s",
+            ESP_LOGI("fpv", "%c%u %u MHz sync=%s blocks=%u lcd_presents=%u interval_ms=%u fresh_rows=%u internal_heap=%u screen_stack_min=%u state=%s",
                      Bands[status.band], status.channel + 1, Frequencies[status.band][status.channel],
                      status.standard == 1 ? "PAL" : status.standard == 2 ? "NTSC" : "none",
                      (unsigned)(blocks - previousBlocks), (unsigned)presents,
                      (unsigned)(now - lastReport), fresh,
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                     (unsigned)uxTaskGetStackHighWaterMark(nullptr),
                      status.fault ? status.fault : status.scanning ? "search" : "tuned");
             previousBlocks = blocks;
             presents = 0;
@@ -218,10 +182,10 @@ extern "C" void app_main() {
     (void)nvs_flash_init();
     const bool armed = warhog::prepareFpvReturn();
     Status status;
-    if (!armed) status.fault = "Return image unavailable";
-    else if (!fpv_video_init()) status.fault = "Radio initialization failed";
+    if (!armed) status.fault = "RETURN IMAGE UNAVAILABLE";
+    else if (!fpv_video_init()) status.fault = "RECEIVER INIT FAILED";
     if (warhog_board_init() != ESP_OK) returnWithoutDisplay(armed);
-    if (!status.fault && !fpv_video_reserve()) status.fault = "Decoder memory unavailable";
+    if (!status.fault && !fpv_video_reserve()) status.fault = "DECODER MEMORY UNAVAILABLE";
 
     field = static_cast<Field*>(heap_caps_calloc(1, sizeof(Field), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     pixels = static_cast<uint16_t*>(heap_caps_malloc(Width * Height * sizeof(uint16_t),
@@ -236,12 +200,9 @@ extern "C" void app_main() {
             brightness = settings.brightness;
         }
     }
-    for (unsigned i = 0; i < 256; ++i) {
-        const uint8_t y = fpv_luma(i);
-        gray[i] = ((y >> 3) << 11) | ((y >> 2) << 5) | (y >> 3);
-    }
+    for (unsigned i = 0; i < 256; ++i) brightnessOf[i] = fpv_luma(static_cast<uint8_t>(i));
     publish(status);
-    if (xTaskCreate(displayTask, "fpv_screen", 4096, nullptr, 2, nullptr) != pdPASS)
+    if (xTaskCreate(displayTask, "fpv_screen", 8192, nullptr, 2, nullptr) != pdPASS)
         returnWithoutDisplay(armed);
     if (!status.fault) tune(status);
     uint32_t tunedAt = nowMs(), signalSince = 0, lastActive = 0, lastYield = tunedAt;
@@ -290,7 +251,7 @@ extern "C" void app_main() {
                 tune(status);
                 tunedAt = now; signalSince = lastActive = 0;
                 scanPixels = foldedPixels = 0;
-            } else status.fault = "Radio capture timed out";
+            } else status.fault = "RADIO CAPTURE TIMED OUT";
             publish(status);
             continue;
         }

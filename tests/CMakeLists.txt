@@ -31,7 +31,7 @@ target_include_directories(m8_output_tests PRIVATE ../main)
 target_link_libraries(m8_output_tests PRIVATE warhog_core)
 
 foreach(subject IN ITEMS ui modal mode_menu sarge keyboard settings wifi_qr boot_screen
-                         signal_views spectrum_ui)
+                         signal_views spectrum_ui fpv_ui)
     add_contract(${subject} ${subject}_contracts ${subject}_tests.cpp)
     target_link_libraries(${subject}_tests PRIVATE warhog_ui)
 endforeach()

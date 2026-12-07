@@ -12,6 +12,7 @@ set(ui_sources
   src/companion/survey_reactions.cpp
   src/graphics/canvas.cpp
   src/graphics/theme.cpp
+  src/instruments/fpv_ui.cpp
   src/instruments/signal_views.cpp
   src/instruments/spectrum_ui.cpp
   src/settings/keyboard.cpp
