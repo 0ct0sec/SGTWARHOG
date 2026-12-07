@@ -10,9 +10,9 @@
 
 namespace warhog::ui {
 
-// What a tap on the Spectrum image's Vision asks of its owner: the trace, a restart into
-// the survey image, or a restart into the survey image's target list.
-enum class RawAction { None, Spectrum, Recon, Targets };
+// In the instrument image, Targets starts discovery, Plot resumes the previous measurement
+// and Select tunes a network from the last displayed list. Recon restarts into Wardrive.
+enum class RawAction { None, Spectrum, Recon, Targets, Plot, Select };
 
 class SignalViews {
 public:
@@ -46,26 +46,32 @@ public:
     void render(Canvas& canvas, const signal::Snapshot& snapshot, const signal::TargetList& list,
                 bool rawAvailable = false, const char* notice = nullptr, std::optional<Mode> opening = std::nullopt);
     // The Spectrum image's Vision. Its mode sheet leads back to the survey image or on to
-    // the trace, and TARGETS in its rail to the survey image's list.
+    // the trace, and TARGETS in its rail opens the instrument's local list.
     // With a watched network it is one page for two readings
     // taken in the same sweep: that network's beacons and the raw power of its channel.
     // One of them is the heat and the marks, the other keeps its lock on the plot as an
     // open box, and the panel reads both. Without a network the page is raw I/Q alone.
     void renderRaw(Canvas& canvas, const signal::RawSnapshot& snapshot, const char* captureError = nullptr,
                    const signal::BeaconSnapshot* network = nullptr);
-    RawAction touchRaw(int x, int y);
+    void renderRawTargets(Canvas& canvas, const signal::TargetList& list,
+                          const ScanObservation* current = nullptr, const char* notice = nullptr);
+    RawAction touchRaw(int x, int y, ScanObservation* selected = nullptr);
     uint16_t takeRawChannel();
     // A target tap returns the identity from the last rendered list. One that would leave
     // Wardrive returns it only once the question it raises has been answered with a yes.
     bool touch(int x, int y, Bssid& selected);
-    void selectionResult(bool accepted);
+    void selectionResult(signal::TargetPick result);
+    void selectionResult(bool accepted) {
+        selectionResult(accepted ? signal::TargetPick::Selected : signal::TargetPick::Expired);
+    }
 
 private:
     enum class View { Closed, Targets, Thru, Rad };
     static constexpr unsigned PageSize = 4;
     View view_ = View::Closed, lastPlot_ = View::Rad, candidate_ = View::Closed;
     unsigned page_ = 0, pages_ = 0, rows_ = 0;
-    bool expired_ = false, automatic_ = true, reducedMotion_ = false;
+    const char* selectionError_ = nullptr;
+    bool automatic_ = true, reducedMotion_ = false;
     bool launchPending_ = false;
     // Which of the two readings is plotted, and whether the last page drawn offered the choice.
     bool plotNetwork_ = true, bothShown_ = false;
@@ -99,8 +105,11 @@ private:
     bool sortDue_ = true;
 
     void arrange(const signal::TargetList& list);
-    void drawTargets(Canvas& canvas, const signal::Snapshot& snapshot, const signal::TargetList& list,
-                     const char* notice);
+    void drawTargets(Canvas& canvas, const ScanObservation* current, const signal::TargetList& list,
+                     const char* notice, bool instrument);
+    const ScanObservation* targetAt(int x, int y) const;
+    void turnPage(bool next);
+    void drawRawModes(Canvas& canvas);
     void updatePosture(const signal::DirectionPlot& plot);
     void choosePlot(View chosen);
     void ask(const ScanObservation& network, bool fromPlot);

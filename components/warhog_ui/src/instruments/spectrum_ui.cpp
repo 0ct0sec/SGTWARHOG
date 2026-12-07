@@ -269,9 +269,12 @@ void SpectrumUi::resetCapture() {
     capture_ = Capture::Live;
     gapPending_ = false;
 }
-bool SpectrumUi::setInitialCenter(int centerMHz) {
+bool SpectrumUi::supportsCenter(int centerMHz) {
     const auto limits = bandLimits(centerMHz);
-    if (centerMHz < limits.minMHz || centerMHz > limits.maxMHz) return false;
+    return centerMHz >= limits.minMHz && centerMHz <= limits.maxMHz;
+}
+bool SpectrumUi::setInitialCenter(int centerMHz) {
+    if (!supportsCenter(centerMHz)) return false;
     settings_.centerMHz = centerMHz;
     if (centerMHz < 3000) lastLowMHz_ = centerMHz;
     else lastHighMHz_ = centerMHz;

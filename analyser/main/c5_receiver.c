@@ -10,6 +10,7 @@
 #include "heap_memory_layout.h"
 #include "nvs_flash.h"
 #include "soc/soc.h"
+#include <stdatomic.h>
 #include <string.h>
 
 #if !CONFIG_IDF_TARGET_ESP32C5 || !CONFIG_ESP_PHY_ENABLE_CERT_TEST
@@ -98,16 +99,71 @@ enum { beacon_slots = 32 };
 static c5_beacon_t beacon_queue[beacon_slots];
 static volatile uint32_t beacon_head, beacon_tail;
 
+enum { network_slots = 16 };
+static c5_network_t networks[network_slots];
+static atomic_uint network_head, network_tail, discovery_channel;
+
+// The Wi-Fi task produces, the instrument task consumes. Keep only the identity and
+// level from infrastructure beacons received on their advertised primary channel.
+static void discover(const wifi_promiscuous_pkt_t *packet, unsigned channel) {
+    const uint8_t *frame = packet->payload;
+    if (packet->rx_ctrl.rx_state || packet->rx_ctrl.channel != channel ||
+        packet->rx_ctrl.sig_len < 36 + 4)
+        return;
+    unsigned end = packet->rx_ctrl.sig_len - 4; // FCS is not an information element.
+    if (packet->rx_ctrl.dump_len < end)
+        end = packet->rx_ctrl.dump_len;
+    if (end < 36 || frame[0] != 0x80 || !(frame[34] & 1) ||
+        memcmp(frame + 10, frame + 16, 6) != 0)
+        return;
+    const uint8_t *ssid = NULL;
+    unsigned ssid_length = 0;
+    for (unsigned i = 36; i < end;) {
+        if (end - i < 2)
+            return;
+        const unsigned id = frame[i++], length = frame[i++];
+        if (length > end - i)
+            return;
+        if (id == 0) {
+            if (ssid || length > 32)
+                return;
+            ssid = frame + i;
+            ssid_length = length;
+        }
+        // A strong AP can bleed into an adjacent channel. Both DS Parameter Set
+        // and HT Operation identify the AP's primary channel in their first byte.
+        if ((id == 3 || id == 61) && (!length || frame[i] != channel))
+            return;
+        i += length;
+    }
+    if (!ssid)
+        return;
+    const unsigned head = atomic_load_explicit(&network_head, memory_order_relaxed);
+    if (head - atomic_load_explicit(&network_tail, memory_order_acquire) >= network_slots)
+        return;
+    c5_network_t *ap = &networks[head % network_slots];
+    memcpy(ap->bssid, frame + 16, sizeof(ap->bssid));
+    memset(ap->ssid, 0, sizeof(ap->ssid));
+    memcpy(ap->ssid, ssid, ssid_length);
+    ap->channel = (uint8_t)channel;
+    ap->rssi = packet->rx_ctrl.rssi;
+    atomic_store_explicit(&network_head, head + 1, memory_order_release);
+}
+
 // Runs in the Wi-Fi task for every frame the MAC decodes while this receiver holds the
 // PHY. A frame's transmitter is its second address, ten bytes in. A beacon starts 0x80
 // and a probe response 0x50. Both carry the sender's clock 24 bytes in and the beacon
 // interval after it, in units of 1,024 microseconds.
 static void frame_heard(void *buffer, wifi_promiscuous_pkt_type_t type) {
-    (void)type;
     const wifi_promiscuous_pkt_t *packet = buffer;
     ++heard.frames;
-    if (packet->rx_ctrl.sig_len < 16)
+    if (type != WIFI_PKT_MGMT || packet->rx_ctrl.sig_len < 16)
         return;
+    const unsigned channel = atomic_load_explicit(&discovery_channel, memory_order_acquire);
+    if (channel) {
+        discover(packet, channel);
+        return;
+    }
     const uint8_t *frame = packet->payload;
     const bool wanted = watching;
     const bool beacon = frame[0] == 0x80;
@@ -191,6 +247,57 @@ static bool succeeded(esp_err_t err, const char *operation) {
         return true;
     ESP_LOGE(tag, "%s: %s", operation, esp_err_to_name(err));
     return false;
+}
+
+unsigned c5_receiver_discovery_channels(const char *country_code, uint8_t channels[c5_max_channels]) {
+    wifi_country_t country;
+    if (!radio_ready || !country_code || !channels)
+        return 0;
+    // Release a gain held by the previous plot before the driver touches the PHY.
+    force_rx_gain(0, 0, 0);
+    active_filter = NULL;
+    active_rate = NULL;
+    if (!succeeded(esp_wifi_set_country_code(country_code, false), "discovery country") ||
+        !succeeded(esp_wifi_set_band_mode(WIFI_BAND_MODE_AUTO), "discovery bands") ||
+        !succeeded(esp_wifi_get_country(&country), "discovery channels"))
+        return 0;
+    unsigned count = 0;
+    for (unsigned ch = country.schan; ch <= 14 && ch < (unsigned)country.schan + country.nchan; ++ch)
+        if (ch) channels[count++] = (uint8_t)ch;
+    static const uint8_t five[] = {36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120,
+                                   124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165, 169, 173, 177};
+    for (unsigned i = 0; i < sizeof(five); ++i)
+        if (!country.wifi_5g_channel_mask || (country.wifi_5g_channel_mask & (1u << (i + 1))))
+            channels[count++] = five[i];
+    return count;
+}
+
+c5_listen_result_t c5_receiver_listen(uint8_t channel) {
+    atomic_store_explicit(&discovery_channel, 0, memory_order_release);
+    const esp_err_t result = esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE);
+    if (result != ESP_OK)
+        return result == ESP_ERR_INVALID_ARG ? c5_channel_rejected : c5_listen_failed;
+    atomic_store_explicit(&discovery_channel, channel, memory_order_release);
+    return c5_listening;
+}
+
+bool c5_receiver_next_network(c5_network_t *out) {
+    const unsigned tail = atomic_load_explicit(&network_tail, memory_order_relaxed);
+    if (!out || tail == atomic_load_explicit(&network_head, memory_order_acquire))
+        return false;
+    *out = networks[tail % network_slots];
+    atomic_store_explicit(&network_tail, tail + 1, memory_order_release);
+    return true;
+}
+
+void c5_receiver_end_discovery(void) {
+    atomic_store_explicit(&discovery_channel, 0, memory_order_release);
+    const unsigned head = atomic_load_explicit(&network_head, memory_order_acquire);
+    atomic_store_explicit(&network_tail, head, memory_order_release);
+    // Raw acquisition normally takes the PHY from a MAC parked on channel 1.
+    // Restore that baseband state, even when the last dwell was on the other band.
+    if (radio_ready)
+        succeeded(esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE), "restore receiver channel");
 }
 
 bool c5_receiver_init(void) {

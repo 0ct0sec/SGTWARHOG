@@ -76,6 +76,11 @@ target_include_directories(screen_input_tests PRIVATE ${device_dir}/include)
 add_contract(beacon_clock beacon_schedule beacon_clock_tests.cpp)
 target_include_directories(beacon_clock_tests PRIVATE ${instrument_dir})
 
+add_contract(target_discovery vision_target_discovery target_discovery_tests.cpp
+             ${instrument_dir}/vision/target_discovery.cpp)
+target_include_directories(target_discovery_tests PRIVATE ${instrument_dir})
+target_link_libraries(target_discovery_tests PRIVATE warhog_core)
+
 add_contract(vision_session vision_dwell_brackets vision_session_tests.cpp)
 target_include_directories(vision_session_tests PRIVATE ../main ${instrument_dir} ${device_dir}/include)
 target_link_libraries(vision_session_tests PRIVATE warhog_core)

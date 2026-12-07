@@ -100,6 +100,21 @@ int main() {
     assert(!picker.selectDisplayed(ap(101), originalMs, 130000));
     assert(picker.selected()->bssid == ap(2).bssid);
 
+    // The operator pressed a supported row while discovery heard it move to channel 14.
+    // Reject the new channel before replacing the current target or clearing its readings.
+    const auto supported = [](int mhz) { return mhz >= 2400 && mhz <= 2483; };
+    const auto pressed = ap(99, -62, 6);
+    picker.observe(pressed, 8600);
+    picker.observe(ap(99, -58, 14), 8700);
+    const auto before = picker.snapshot(8700, {});
+    assert(picker.selectDisplayed(pressed, 8600, 8700, supported) == TargetPick::Unavailable);
+    const auto after = picker.snapshot(8700, {});
+    assert(after.target.bssid == before.target.bssid && after.trend == before.trend);
+    assert(picker.selectDisplayed(ap(111, -54, 14), 8600, 8700, supported) == TargetPick::Unavailable);
+    assert(picker.selected()->bssid == before.target.bssid);
+    assert(picker.selectDisplayed(pressed, 8600, 8700)); // Wardrive can plot channel 14.
+    assert(picker.selected()->channel == 14);
+
     // A full catalog keeps its strongest. A network new to it takes the place of the
     // weakest, and only if it is 8 dB stronger: one heard a moment ago does not push out a
     // strong one heard a pass ago, and one reading a few dB up does not turn the last page over.

@@ -18,7 +18,7 @@ public:
     void open(const ui::SpectrumSettings& settings, const ScanObservation* picked);
     void tuned(const ui::SpectrumSettings& settings, unsigned top);
     void reset(const ui::SpectrumSettings& settings);
-    void updateWatch(bool active, const ScanObservation& target);
+    void updateWatch(bool active);
     void poll(const PoseSampler& sampler, const spectrum::Frame& frame, bool usbHost);
     BurstResult capture(SpectrumAcquisition& acquisition, const ui::SpectrumSettings& settings);
     void render(ui::Canvas& canvas, bool reducedMotion);
@@ -28,7 +28,12 @@ public:
     bool agc() const { return beacons.watching(); }
     void cancelBurst() { pending = false; }
     void setError(const char* message) { error = message; }
-    ui::RawAction touch(int x, int y) { return views.touchRaw(x, y); }
+    ui::RawAction touch(int x, int y, ScanObservation& picked) { return views.touchRaw(x, y, &picked); }
+    bool wantsTargets() const { return views.wantsTargets(); }
+    void rejectPick(signal::TargetPick reason) { views.selectionResult(reason); }
+    void renderTargets(ui::Canvas& canvas, const signal::TargetList& list, const char* notice) {
+        views.renderRawTargets(canvas, list, beacons.target(), notice ? notice : error);
+    }
 
 private:
     void resetField(const ui::SpectrumSettings& settings);

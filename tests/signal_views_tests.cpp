@@ -675,11 +675,13 @@ void plotRail(bool daylight) {
     views.renderRaw(c, burst);
     assert(large(18, 90) && large(140, 180)); // The instrument image's plot has the same rail.
     viewHint(267, "VISION / AUTO TILT", "TAP TO HOLD");
-    assert(views.touchRaw(106, 220) == RawAction::Targets && views.active());
+    assert(views.touchRaw(106, 220) == RawAction::Targets && views.wantsTargets());
+    assert(views.touchRaw(106, 220) == RawAction::Plot && !views.wantsTargets());
     assert(views.touchRaw(107, 220) == RawAction::None && views.active());
     views.renderRaw(c, burst);
     viewHint(160, "VISION / MANUAL VIEW", "TAP FOR AUTO");
-    assert(views.touchRaw(0, 239) == RawAction::Targets && views.touchRaw(319, 204) == RawAction::None);
+    assert(views.touchRaw(0, 239) == RawAction::Targets && views.touchRaw(0, 239) == RawAction::Plot);
+    assert(views.touchRaw(319, 204) == RawAction::None);
     views.renderRaw(c, burst);
     viewHint(267, "VISION / MANUAL VIEW", "TAP FOR AUTO");
 }
@@ -1228,8 +1230,7 @@ void fittedBearing(bool daylight) {
 }
 
 // The Spectrum image's Vision leaves by the mode key in its heading row: WARDRIVE restarts
-// the unit into the survey, SPECTRUM goes to the trace. TARGETS in the rail restarts into
-// the survey's list.
+// the unit into the survey, SPECTRUM goes to the trace. The mode key also works on the picker.
 void rawModes(bool daylight) {
     Frame frame{}, page{};
     frame.front() = frame.back() = page.front() = page.back() = 0xBEEF;
@@ -1301,8 +1302,7 @@ void rawModes(bool daylight) {
         assert(views.touchRaw(ModeRowX, WardriveRowY) == RawAction::Recon && views.active() && !views.choosingMode());
         views.renderRaw(c, raw, "WARDRIVE BOOT FAILED", network);
         assert(!equalArea(frame, plain, 8, 178, 304, 12) && equalArea(frame, plain, 0, 204, Width, 36));
-        // TARGETS asks for the list, and stays up the same way.
-        assert(views.touchRaw(20, 221) == RawAction::Targets && views.active());
+        assert(views.touchRaw(20, 221) == RawAction::Targets && views.wantsTargets());
         // SPECTRUM goes to the trace at once.
         views.touchRaw(KeyX, KeyY);
         assert(views.touchRaw(ModeRowX, SpectrumRowY) == RawAction::Spectrum && !views.active() && !views.choosingMode());
@@ -1328,6 +1328,65 @@ void rawModes(bool daylight) {
         assert(equalArea(frame, expected, 18, 201 + 22, 200, 8));
     }
     assert(frame.front() == 0xBEEF && frame.back() == 0xBEEF && page.front() == 0xBEEF && page.back() == 0xBEEF);
+}
+
+void instrumentTargets(bool daylight) {
+    Frame frame{}, expected{};
+    Canvas c(frame.data() + 1), reference(expected.data() + 1);
+    c.setDaylight(daylight);
+    reference.setDaylight(daylight);
+    SignalViews views;
+    views.openRaw();
+    signal::RawSnapshot raw;
+    raw.centerMHz = 2437;
+    views.renderRaw(c, raw);
+    const Frame plot = frame;
+    assert(views.touchRaw(12, 220) == RawAction::Targets);
+    ScanObservation selected;
+    assert(views.touchRaw(20, 60, &selected) == RawAction::None);
+    views.renderRawTargets(c, {}, nullptr, "SCAN FAILED");
+    theme::drawMessage(reference, 189, "SCAN FAILED");
+    assert(equalArea(frame, expected, 8, 189, 304, 12));
+    assert(views.touchRaw(12, 220) == RawAction::Plot);
+    views.renderRaw(c, raw);
+    assert(frame == plot);
+
+    auto list = targets();
+    list.rows[0].channel = 14;  // 2484 MHz is outside the instrument's tuning range.
+    list.rows[1].channel = 36;
+    const auto picked = list.rows[4];
+    assert(views.touchRaw(12, 220) == RawAction::Targets);
+    views.renderRawTargets(c, list, &picked);
+    const auto& p = c.palette();
+    reference.clear();
+    reference.text(8, 191, "PICKED NETWORK IS ON PAGE 2", p.secondary);
+    assert(equalArea(frame, expected, 8, 191, 170, 8));
+    reference.text(16, 68, "02:01:02:03:04:00  CH14 UNAVAILABLE", p.muted);
+    assert(equalArea(frame, expected, 16, 68, 210, 8));
+    assert(views.touchRaw(16, 60, &selected) == RawAction::None);
+    assert(views.touchRaw(16, 82, &selected) == RawAction::None); // between rows
+    const auto displayed = list.rows[1];
+    list.rows[1].channel = 11;
+    assert(views.touchRaw(16, 95, &selected) == RawAction::Select);
+    assert(selected.bssid == displayed.bssid && selected.channel == displayed.channel && !views.asking());
+    views.selectionResult(signal::TargetPick::Unavailable);
+    views.renderRawTargets(c, list, &picked);
+    theme::drawMessage(reference, 189, "CHANNEL UNAVAILABLE / CHOOSE ANOTHER");
+    assert(views.wantsTargets() && equalArea(frame, expected, 8, 189, 304, 12));
+    assert(views.touchRaw(319, 220) == RawAction::None);
+    assert(views.touchRaw(16, 60, &selected) == RawAction::None); // next page has yet to render
+    views.renderRawTargets(c, list, &picked);
+    assert(c.readPixel(10, 54) == p.accent);
+    assert(views.touchRaw(16, 60, &selected) == RawAction::Select && selected.bssid == picked.bssid);
+    assert(views.touchRaw(107, 220) == RawAction::None);
+    views.renderRawTargets(c, list, &picked);
+    assert(views.touchRaw(16, 60, &selected) == RawAction::None);
+    assert(views.touchRaw(KeyX, KeyY) == RawAction::None);
+    assert(views.touchRaw(16, 95, &selected) == RawAction::None && views.choosingMode());
+    assert(views.touchRaw(ModeRowX, WardriveRowY) == RawAction::Recon && views.wantsTargets());
+    assert(views.touchRaw(16, 95, &selected) == RawAction::Select);
+    views.selectionResult(true);
+    assert(!views.wantsTargets() && views.active());
 }
 
 // The target list and a plot drawn in the survey image belong to Vision. Their mode sheet
@@ -1886,6 +1945,8 @@ void pendingLaunch(bool daylight) {
 }
 
 int main() {
+    instrumentTargets(false);
+    instrumentTargets(true);
     pendingLaunch(false);
     pendingLaunch(true);
     listOrder();

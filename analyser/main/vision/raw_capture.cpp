@@ -53,6 +53,8 @@ void RawCapture::reset(const ui::SpectrumSettings& settings) {
     beacons.reset();
     quiet();
     pending = false;
+    missed = 0;
+    noiseFloor = 0;
     pose = {};
 }
 // The receiver's queue was let go, so what waited here goes too, and the schedule
@@ -69,7 +71,6 @@ void RawCapture::open(const ui::SpectrumSettings& settings, const ScanObservatio
     gainTop = 0;
     reset(settings);
     views.openRaw();
-    primeGain = settings.autoGain && !agc();
     error = nullptr;
 }
 // The receiver knows the top of its gain table once it is tuned: after open(), and
@@ -77,6 +78,7 @@ void RawCapture::open(const ui::SpectrumSettings& settings, const ScanObservatio
 void RawCapture::tuned(const ui::SpectrumSettings& settings, unsigned top) {
     gainTop = top;
     resetField(settings);
+    primeGain = settings.autoGain && !agc();
     error = nullptr;
 }
 void RawCapture::submit(const spectrum::Frame& frame, const signal::Pose& at) {
@@ -131,11 +133,11 @@ void RawCapture::hear(const PoseSampler& sampler) {
     }, beacons);
 }
 
-void RawCapture::updateWatch(bool active, const ScanObservation& target) {
+void RawCapture::updateWatch(bool active) {
     const bool wanted = active && agc();
     if (listening == wanted) return;
     listening = wanted;
-    c5_receiver_watch(wanted ? target.bssid.data() : nullptr);
+    c5_receiver_watch(wanted ? beacons.target()->bssid.data() : nullptr);
     quiet();
 }
 

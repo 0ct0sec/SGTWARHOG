@@ -19,11 +19,15 @@ typedef struct {
 enum {
     ESP_OK = 0,
     ESP_ERR_INVALID_STATE = 0x103,
+    ESP_ERR_INVALID_ARG = 0x102,
     ESP_LOG_WARN = 2,
     WIFI_STORAGE_RAM = 1,
     WIFI_MODE_NULL = 0,
     WIFI_PS_NONE = 0,
     WIFI_SECOND_CHAN_NONE = 0,
+    WIFI_BAND_MODE_AUTO = 3,
+    WIFI_PKT_MGMT = 0,
+    WIFI_PKT_MISC = 3,
     PERIPH_BT_MODULE = 5,
 };
 
@@ -39,7 +43,17 @@ typedef struct {
     signed rssi : 8;
     signed noise_floor : 8;
     unsigned sig_len : 14;
+    unsigned dump_len : 14;
+    unsigned channel : 8;
+    unsigned rx_state : 8;
 } wifi_pkt_rx_ctrl_t;
+typedef struct {
+    uint8_t schan, nchan;
+    uint32_t wifi_5g_channel_mask;
+} wifi_country_t;
+int esp_wifi_set_country_code(const char *code, bool ieee80211d);
+int esp_wifi_set_band_mode(int mode);
+int esp_wifi_get_country(wifi_country_t *country);
 typedef struct {
     wifi_pkt_rx_ctrl_t rx_ctrl;
     uint8_t payload[];

@@ -129,6 +129,8 @@ struct TargetList {
     unsigned count = 0;
 };
 
+enum class TargetPick { Selected, Expired, Unavailable };
+
 // Caller serializes access. The discovery catalog and current target's
 // evidence live in RAM. Survey scan completion provides scalar RSSI only.
 class Tracker {
@@ -145,6 +147,9 @@ public:
     bool select(const Bssid& bssid, uint64_t nowMs);
     // A tapped row may have left the live catalog while the press was held.
     bool selectDisplayed(const ScanObservation& shown, uint64_t originalMs, uint64_t nowMs);
+    // Test the newest channel before changing the current selection.
+    TargetPick selectDisplayed(const ScanObservation& shown, uint64_t originalMs, uint64_t nowMs,
+                               bool (*supportsCenter)(int mhz));
     // A single on-channel passive dwell measured this AP. The caller must
     // bracket the dwell with stable poses in one reference. An invalid pose
     // updates scalar RSSI only. ms is the observation time on that clock.
@@ -168,6 +173,8 @@ private:
     void resetTarget();
     void pushTrend(int16_t rssi);
     bool listed(unsigned i, uint64_t nowMs) const;
+    unsigned listedIndex(const Bssid& bssid, uint64_t nowMs) const;
+    void selectEntry(unsigned i);
     unsigned replacementSlot(bool keepSelected, uint64_t nowMs, bool& stale) const;
 };
 

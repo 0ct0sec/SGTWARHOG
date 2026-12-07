@@ -12,7 +12,7 @@ constexpr uint64_t BeaconRateMs = 2000;
 
 struct BeaconSnapshot : DirectionPlot {
     bool watching = false;      // A network was picked and the receiver is on its channel.
-    ScanObservation network{};  // As it was picked. Its RSSI is the survey's, from before the restart.
+    ScanObservation network{};  // Its RSSI came from discovery, before the plot started.
     bool heard = false, fresh = false;
     // The mean of the beacons of the last second, which is steadier than any one of them.
     // Once that second is empty, the level of the newest beacon.
@@ -30,6 +30,7 @@ public:
     // Start again for this network. An observation that is not valid watches nothing.
     void watch(const ScanObservation& network);
     bool watching() const { return watching_; }
+    const ScanObservation* target() const { return watching_ ? &network_ : nullptr; }
     // Forget what was heard and keep the watch: after sleep, or a visit to the trace.
     void reset();
     void resetDirection() { direction_.reset(); }

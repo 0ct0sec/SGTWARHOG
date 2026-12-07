@@ -70,9 +70,83 @@ static void hear(uint8_t first, uint8_t sender, int rssi, unsigned length) {
     memcpy(frame.packet.payload + 32, &sender_interval, sizeof(sender_interval));
     on_frame(&frame, 0);
 }
+static int mac_channel;
+static wifi_country_t allowed = {1, 13, (1u << 1) | (1u << 28)};
 int esp_wifi_set_channel(int channel, int secondary) {
-    assert(channel == 1 && secondary == WIFI_SECOND_CHAN_NONE);
+    assert(secondary == WIFI_SECOND_CHAN_NONE);
+    if (channel == 173)
+        return ESP_ERR_INVALID_ARG;
+    if (channel == 169)
+        return ESP_ERR_INVALID_STATE;
+    mac_channel = channel;
     return ESP_OK;
+}
+int esp_wifi_set_country_code(const char *code, bool ieee80211d) {
+    assert(!ieee80211d);
+    return strcmp(code, "PL") ? ESP_ERR_INVALID_ARG : ESP_OK;
+}
+int esp_wifi_set_band_mode(int mode) {
+    assert(mode == WIFI_BAND_MODE_AUTO);
+    return ESP_OK;
+}
+int esp_wifi_get_country(wifi_country_t *country) {
+    *country = allowed;
+    return ESP_OK;
+}
+
+static void discovery_test(void) {
+    uint8_t channels[c5_max_channels];
+    assert(c5_receiver_discovery_channels("XX", channels) == 0);
+    assert(c5_receiver_discovery_channels("PL", channels) == 15);
+    assert(channels[0] == 1 && channels[12] == 13 && channels[13] == 36 && channels[14] == 177);
+    allowed.nchan = 14;
+    allowed.wifi_5g_channel_mask = 0;
+    assert(c5_receiver_discovery_channels("PL", channels) == c5_max_channels);
+    assert(channels[13] == 14 && channels[41] == 177);
+    assert(c5_receiver_listen(173) == c5_channel_rejected);
+    assert(c5_receiver_listen(169) == c5_listen_failed);
+    assert(c5_receiver_listen(36) == c5_listening && mac_channel == 36);
+    union {
+        wifi_promiscuous_pkt_t packet;
+        uint8_t bytes[sizeof(wifi_promiscuous_pkt_t) + 99];
+    } buf = {0};
+    wifi_promiscuous_pkt_t *p = &buf.packet;
+    p->rx_ctrl.rssi = -67;
+    p->rx_ctrl.channel = 36;
+    p->payload[0] = 0x80;
+    const uint8_t addr[] = {2, 1, 2, 3, 4, 5};
+    memcpy(p->payload + 10, addr, 6);
+    memcpy(p->payload + 16, addr, 6);
+    p->payload[34] = 1;
+    const uint8_t ies[] = {0, 3, 'a', 'b', 'c', 61, 1, 36};
+    memcpy(p->payload + 36, ies, sizeof(ies));
+    p->rx_ctrl.dump_len = 36 + sizeof(ies);
+    p->rx_ctrl.sig_len = p->rx_ctrl.dump_len + 4;
+    c5_network_t ap;
+    on_frame(p, WIFI_PKT_MISC); // No payload is promised for a miscellaneous packet.
+    p->payload[43] = 40;
+    on_frame(p, WIFI_PKT_MGMT); // Adjacent-channel bleed.
+    p->payload[43] = 36;
+    --p->rx_ctrl.dump_len;
+    on_frame(p, WIFI_PKT_MGMT); // The delivered body ends in a truncated element.
+    ++p->rx_ctrl.dump_len;
+    p->rx_ctrl.channel = 40;
+    on_frame(p, WIFI_PKT_MGMT); // Frame from the previous dwell.
+    p->rx_ctrl.channel = 36;
+    assert(!c5_receiver_next_network(&ap));
+    on_frame(p, WIFI_PKT_MGMT);
+    assert(c5_receiver_next_network(&ap) && !memcmp(ap.bssid, addr, 6) &&
+           !strcmp(ap.ssid, "abc") && ap.channel == 36 && ap.rssi == -67);
+    p->payload[37] = 0;
+    p->rx_ctrl.dump_len = 38;
+    p->rx_ctrl.sig_len = 42;
+    on_frame(p, WIFI_PKT_MGMT);
+    assert(c5_receiver_next_network(&ap) && !ap.ssid[0]); // Hidden SSID is still a valid pick.
+    on_frame(p, WIFI_PKT_MGMT);
+    c5_receiver_end_discovery();
+    assert(mac_channel == 1 && !c5_receiver_next_network(&ap));
+    on_frame(p, WIFI_PKT_MGMT);
+    assert(!c5_receiver_next_network(&ap));
 }
 int esp_wifi_stop(void) {
     stopped = true;
@@ -349,5 +423,9 @@ int main(void) {
     result = complete;
     assert(!c5_receiver_capture(output, 1));
     assert(c5_receiver_tune(2412, 80, -1, 0) && c5_receiver_capture(output, 1));
+    assert(c5_receiver_tune(2412, 20, 10, 0) && manual);
+    discovery_test();
+    assert(!manual && !c5_receiver_capture(output, 1));
+    assert(c5_receiver_tune(2412, 20, -1, 0) && c5_receiver_capture(output, 1));
     return 0;
 }

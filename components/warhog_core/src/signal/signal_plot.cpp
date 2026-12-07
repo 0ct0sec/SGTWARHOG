@@ -117,37 +117,54 @@ void Tracker::targets(uint64_t nowMs, TargetList& out) const {
     }
 }
 
-bool Tracker::select(const Bssid& bssid, uint64_t nowMs) {
+unsigned Tracker::listedIndex(const Bssid& bssid, uint64_t nowMs) const {
     for (unsigned i = 0; i < count_; ++i) {
-        if (entries_[i].ap.bssid != bssid || !listed(i, nowMs)) continue;
-        if (selected_ != static_cast<int>(i)) {
-            selected_ = static_cast<int>(i);
-            resetTarget();
-            pushTrend(entries_[i].ap.rssi);
-        }
-        return true;
+        if (entries_[i].ap.bssid == bssid && listed(i, nowMs)) return i;
     }
-    return false;
+    return count_;
+}
+
+void Tracker::selectEntry(unsigned i) {
+    selected_ = static_cast<int>(i);
+    resetTarget();
+    pushTrend(entries_[i].ap.rssi);
+}
+
+bool Tracker::select(const Bssid& bssid, uint64_t nowMs) {
+    const unsigned i = listedIndex(bssid, nowMs);
+    if (i == count_) return false;
+    if (selected_ != static_cast<int>(i)) selectEntry(i);
+    return true;
 }
 
 bool Tracker::selectDisplayed(const ScanObservation& shown, uint64_t originalMs, uint64_t nowMs) {
-    if (select(shown.bssid, nowMs)) return true; // Prefer the newest channel, RSSI and timestamp.
-    if (!shown.valid() || !recent(nowMs, originalMs, CatalogAgeMs)) return false;
+    return selectDisplayed(shown, originalMs, nowMs, nullptr) == TargetPick::Selected;
+}
+
+TargetPick Tracker::selectDisplayed(const ScanObservation& shown, uint64_t originalMs, uint64_t nowMs,
+                                    bool (*supportsCenter)(int mhz)) {
+    const unsigned live = listedIndex(shown.bssid, nowMs);
+    const bool listedNow = live < count_;
+    if (!listedNow && (!shown.valid() || !recent(nowMs, originalMs, CatalogAgeMs))) return TargetPick::Expired;
+    const auto& ap = listedNow ? entries_[live].ap : shown;
+    if (supportsCenter && !supportsCenter(channelFrequency(ap.channel))) return TargetPick::Unavailable;
+    if (listedNow) {
+        if (selected_ != static_cast<int>(live)) selectEntry(live);
+        return TargetPick::Selected;
+    }
 
     bool stale = false;
     unsigned slot = replacementSlot(false, nowMs, stale);
     for (unsigned i = 0; i < count_; ++i) {
         if (entries_[i].ap.bssid != shown.bssid) continue;
-        if (originalMs < entries_[i].lastMs) return false;
+        if (originalMs < entries_[i].lastMs) return TargetPick::Expired;
         slot = i;
         break;
     }
     if (slot == count_) ++count_;
     entries_[slot] = {shown, originalMs};
-    selected_ = static_cast<int>(slot);
-    resetTarget();
-    pushTrend(shown.rssi);
-    return true;
+    selectEntry(slot);
+    return TargetPick::Selected;
 }
 
 void Tracker::focus(const ScanObservation& ap, uint64_t ms, const Pose& pose) {

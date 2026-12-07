@@ -1,4 +1,5 @@
 #include "warhog/signal_views.hpp"
+#include "warhog/spectrum_ui.hpp"
 #include "graphics/theme.hpp"
 #include <algorithm>
 #include <array>
@@ -10,7 +11,7 @@
 namespace warhog::ui {
 namespace {
 constexpr int Footer = 204, ListY = 49, RowStep = 35, RowHeight = 33;
-// Plot rail cells: TARGETS, then the two plots. The list's own rail is PREV and NEXT.
+// The plot and instrument picker have three cells. The survey picker has two.
 constexpr int RailThru = 107, RailRad = 214, RailNext = 160;
 constexpr int PlotX = 8, PlotY = 51, PlotW = 191, PlotH = 125;
 constexpr int CenterX = PlotX + PlotW / 2, CenterY = PlotY + PlotH / 2;
@@ -48,6 +49,10 @@ std::string_view name(const ScanObservation& ap) {
     const auto end = std::find(ap.ssid.begin(), ap.ssid.end(), '\0');
     if (end == ap.ssid.begin()) return "<hidden>";
     return {ap.ssid.data(), static_cast<size_t>(end - ap.ssid.begin())};
+}
+
+bool instrumentTarget(const ScanObservation& ap) {
+    return ap.valid() && SpectrumUi::supportsCenter(channelFrequency(ap.channel));
 }
 
 void formatBssid(char (&out)[18], const signal::Bssid& mac) {
@@ -768,7 +773,7 @@ void SignalViews::open() {
     lastPlot_ = View::Rad;
     automatic_ = true;
     candidate_ = View::Closed;
-    expired_ = false;
+    selectionError_ = nullptr;
     launchPending_ = false;
     shownChannel_ = requestedChannel_ = 0;
     question_.close();
@@ -819,10 +824,13 @@ void SignalViews::updatePosture(const signal::DirectionPlot& s) {
     }
 }
 
-void SignalViews::selectionResult(bool accepted) {
+void SignalViews::selectionResult(signal::TargetPick result) {
     if (!wantsTargets()) return;
-    expired_ = !accepted;
-    if (accepted) view_ = lastPlot_;
+    switch (result) {
+        case signal::TargetPick::Selected: selectionError_ = nullptr; view_ = lastPlot_; break;
+        case signal::TargetPick::Expired: selectionError_ = "TARGET EXPIRED / CHOOSE ANOTHER"; break;
+        case signal::TargetPick::Unavailable: selectionError_ = "CHANNEL UNAVAILABLE / CHOOSE ANOTHER"; break;
+    }
 }
 
 void SignalViews::arrange(const signal::TargetList& list) {
@@ -867,8 +875,8 @@ void SignalViews::arrange(const signal::TargetList& list) {
     }
 }
 
-void SignalViews::drawTargets(Canvas& c, const signal::Snapshot& s, const signal::TargetList& list,
-                              const char* notice) {
+void SignalViews::drawTargets(Canvas& c, const ScanObservation* current, const signal::TargetList& list,
+                              const char* notice, bool instrument) {
     const auto& p = c.palette();
     theme::drawHeading(c, "TARGETS");
     arrange(list);
@@ -884,40 +892,41 @@ void SignalViews::drawTargets(Canvas& c, const signal::Snapshot& s, const signal
     for (unsigned row = 0; row < rows_; ++row) {
         const unsigned index = slot_[page_ * PageSize + row];
         const auto& ap = list.rows[index];
+        const bool available = !instrument || instrumentTarget(ap);
         const int y = ListY + int(row) * RowStep;
         shown_[row] = ap;
         if (launchPending_) c.fillRect(8, y, 304, RowHeight, p.panel);
-        else theme::drawControlSurface(c, 8, y, 304, RowHeight, true, false);
-        if (s.hasTarget && ap.bssid == s.target.bssid) c.fillRect(10, y + 4, 3, RowHeight - 8, p.accent);
-        theme::drawText(c, 16, y + 5, name(ap), 34, p.text);
+        else theme::drawControlSurface(c, 8, y, 304, RowHeight, available, false);
+        if (current && ap.bssid == current->bssid) c.fillRect(10, y + 4, 3, RowHeight - 8, p.accent);
+        theme::drawText(c, 16, y + 5, name(ap), 34, available ? p.text : p.muted);
         char address[18];
         formatBssid(address, ap.bssid);
-        std::snprintf(text, sizeof(text), "%s  CH%u", address, unsigned(ap.channel));
-        c.text(16, y + 19, text, p.secondary);
+        std::snprintf(text, sizeof(text), "%s  CH%u%s", address, unsigned(ap.channel), available ? "" : " UNAVAILABLE");
+        c.text(16, y + 19, text, available ? p.secondary : p.muted);
         std::snprintf(text, sizeof(text), "%d dBm", int(ap.rssi));
         c.text(288 - int(std::strlen(text)) * 6, y + 5, text, p.text);
         Since age;
         since(age, list.agesMs[index]);
         c.text(288 - int(std::strlen(age)) * 6, y + 19, age, p.secondary);
-        if (!launchPending_) theme::drawChevron(c, 297, y + 12, p.secondary);
+        if (!launchPending_ && available) theme::drawChevron(c, 297, y + 12, p.secondary);
     }
     if (!rows_) {
         c.fillRect(8, ListY, 304, 124, p.panel);
         theme::drawLabel(c, 16, 85, "NO NETWORKS YET", p.text);
-        c.text(16, 111, "TARGETS APPEAR AS THE SURVEY HEARS THEM.", p.secondary);
+        c.text(16, 111, instrument ? "LISTENING FOR NEARBY NETWORKS." : "TARGETS APPEAR AS THE SURVEY HEARS THEM.", p.secondary);
     }
     if (launchPending_) return;
     // A pick that could not be taken says so first. Otherwise the owner's word on the
     // one that was: opening, or why it did not.
-    if (expired_) theme::drawMessage(c, 189, "TARGET EXPIRED / CHOOSE ANOTHER");
+    if (selectionError_) theme::drawMessage(c, 189, selectionError_);
     else if (notice && *notice) theme::drawMessage(c, 189, notice);
-    else if (s.hasTarget) {
+    else if (current) {
         // The picked network keeps its mark wherever it stands, and the list opens on its
         // first page, strongest first. With the mark on another page the line under the
         // rows says which, lettered where a notice is: nothing else would show that the
         // pick is still held, and no row moves to say it.
         for (unsigned i = 0; i < count; ++i) {
-            if (order_[i] != s.target.bssid) continue;
+            if (order_[i] != current->bssid) continue;
             if (i / PageSize != page_) {
                 std::snprintf(text, sizeof(text), "PICKED NETWORK IS ON PAGE %u", i / PageSize + 1);
                 c.text(8, 191, text, p.secondary);
@@ -925,8 +934,14 @@ void SignalViews::drawTargets(Canvas& c, const signal::Snapshot& s, const signal
             break;
         }
     }
-    const theme::RailItem rail[] = {{0, "PREV", false, page_ > 0}, {RailNext, "NEXT", false, page_ + 1 < pages_}};
-    theme::drawRail(c, Footer, rail, 2);
+    if (instrument) {
+        const theme::RailItem rail[] = {{0, "PLOT"}, {RailThru, "PREV", false, page_ > 0},
+                                        {RailRad, "NEXT", false, page_ + 1 < pages_}};
+        theme::drawRail(c, Footer, rail, 3);
+    } else {
+        const theme::RailItem rail[] = {{0, "PREV", false, page_ > 0}, {RailNext, "NEXT", false, page_ + 1 < pages_}};
+        theme::drawRail(c, Footer, rail, 2);
+    }
 }
 
 void SignalViews::render(Canvas& c, const signal::Snapshot& s, const signal::TargetList& list,
@@ -937,7 +952,7 @@ void SignalViews::render(Canvas& c, const signal::Snapshot& s, const signal::Tar
     topRail(c, s, wantsTargets(), automatic_);
     shownChannel_ = !wantsTargets() && !launchPending_ && rawAvailable && s.hasTarget ? s.target.channel : 0;
     if (shownChannel_) plotted_ = s.target;
-    if (wantsTargets()) drawTargets(c, s, list, notice);
+    if (wantsTargets()) drawTargets(c, s.hasTarget ? &s.target : nullptr, list, notice, false);
     else {
         const bool radar = view_ == View::Rad;
         drawPlots(c, s, radar, shownChannel_ != 0, launchPending_ ? nullptr : notice, reducedMotion_);
@@ -980,7 +995,7 @@ bool SignalViews::canHandOff() const {
 
 void SignalViews::renderRaw(Canvas& c, const signal::RawSnapshot& s, const char* captureError,
                             const signal::BeaconSnapshot* network) {
-    if (!active()) return;
+    if (!active() || wantsTargets()) return;
     updatePosture(s);
     const bool radar = view_ == View::Rad;
     const auto& p = c.palette();
@@ -1031,9 +1046,23 @@ void SignalViews::renderRaw(Canvas& c, const signal::RawSnapshot& s, const char*
     if (captureError && *captureError) theme::drawMessage(c, 178, captureError);
     else c.text(8, 180, cue, p.text);
     drawPlotFooter(c, radar, automatic_);
-    modes_.drawKey(c);
-    // Both other modes are a tap away from here: the survey by a restart, the trace at once.
     std::snprintf(traceLine_, sizeof(traceLine_), "TRACE THE BAND AT %d MHz", s.centerMHz);
+    drawRawModes(c);
+}
+
+void SignalViews::renderRawTargets(Canvas& c, const signal::TargetList& list, const ScanObservation* current,
+                                   const char* notice) {
+    if (!wantsTargets()) return;
+    const auto& p = c.palette();
+    c.clear();
+    c.fillRect(0, 0, Width, 17, p.panel);
+    c.text(8, 5, "VISION / PASSIVE SCAN", p.secondary);
+    drawTargets(c, current, list, notice, true);
+    drawRawModes(c);
+}
+
+void SignalViews::drawRawModes(Canvas& c) {
+    modes_.drawKey(c);
     const ModeRow rows[ModeCount] = {{"RESTART INTO THE SURVEY"}, {"PLOTS ONE SIGNAL AS YOU TURN"}, {traceLine_}};
     modes_.render(c, Mode::Vision, rows);
 }
@@ -1044,7 +1073,7 @@ void SignalViews::choosePlot(View chosen) {
     candidate_ = View::Closed;
 }
 
-RawAction SignalViews::touchRaw(int x, int y) {
+RawAction SignalViews::touchRaw(int x, int y, ScanObservation* selected) {
     if (!active() || x < 0 || x >= Width || y < 0 || y >= Height) return RawAction::None;
     const ModeRow open[ModeCount]{};
     switch (modes_.touch(x, y, Mode::Vision, open)) {
@@ -1056,14 +1085,32 @@ RawAction SignalViews::touchRaw(int x, int y) {
             return RawAction::Spectrum;
         default: return RawAction::None;
     }
+    if (wantsTargets()) {
+        if (y >= Footer) {
+            if (x < RailThru) {
+                view_ = lastPlot_;
+                return RawAction::Plot;
+            }
+            turnPage(x >= RailRad);
+        } else if (const auto* ap = targetAt(x, y); selected && ap && instrumentTarget(*ap)) {
+            *selected = *ap;
+            return RawAction::Select;
+        }
+        return RawAction::None;
+    }
     if (y < Footer) {
         // The button is there to tap only on a page that drew it.
         if (bothShown_ && x >= RawX && x < RawX + RawW && y >= RawY && y < RawY + RawH)
             plotNetwork_ = !plotNetwork_;
         return RawAction::None;
     }
-    // The list is the survey image's. The plot stays up until the unit restarts into it.
-    if (x < RailThru) return RawAction::Targets;
+    if (x < RailThru) {
+        view_ = View::Targets;
+        page_ = rows_ = 0;
+        sortDue_ = true;
+        selectionError_ = nullptr;
+        return RawAction::Targets;
+    }
     choosePlot(x < RailRad ? View::Thru : View::Rad);
     return RawAction::None;
 }
@@ -1078,7 +1125,7 @@ bool SignalViews::touch(int x, int y, Bssid& selected) {
     if (!active() || launchPending_ || x < 0 || x >= Width || y < 0 || y >= Height) return false;
     if (question_.active()) {
         if (question_.touch(x, y, canHandOff()) != Modal::Answer::Proceed) return false;
-        expired_ = false;
+        selectionError_ = nullptr;
         switch (askedOf_) {
             case Asked::Spectrum: spectrumChosen_ = true; return false;
             case Asked::Plot: requestedChannel_ = asked_.channel; return false;
@@ -1094,7 +1141,7 @@ bool SignalViews::touch(int x, int y, Bssid& selected) {
             return false;
         case ModeMenu::Pick::Spectrum:
             // A paused or stopped survey has nothing to lose to the instrument.
-            expired_ = false;
+            selectionError_ = nullptr;
             if (!spectrumAsks_) spectrumChosen_ = true;
             else {
                 askedOf_ = Asked::Spectrum;
@@ -1105,26 +1152,14 @@ bool SignalViews::touch(int x, int y, Bssid& selected) {
     }
     if (wantsTargets()) {
         if (y >= Footer) {
-            const unsigned stood = page_;
-            if (x < RailNext) { if (page_) --page_; }
-            else if (page_ + 1 < pages_) ++page_;
-            rows_ = 0;
-            expired_ = false;
-            // A greyed button turns no page, and the rows stay as they stand.
-            if (page_ != stood) sortDue_ = true;
-        } else if (x >= 8 && x < 312 && y >= ListY && (y - ListY) % RowStep < RowHeight) {
-            const unsigned row = unsigned(y - ListY) / RowStep;
-            if (row < rows_) {
-                // A pick the Spectrum image takes ends the survey until RECON is tapped
-                // there. The instrument does not tune channel 14, so a network on it is
-                // plotted here with the survey running.
-                if (handoff_ && shown_[row].channel != 14) {
-                    ask(shown_[row], false);
-                    return false;
-                }
-                selected = shown_[row].bssid;
-                return true;
+            turnPage(x >= RailNext);
+        } else if (const auto* ap = targetAt(x, y)) {
+            if (handoff_ && ap->channel != 14) {
+                ask(*ap, false);
+                return false;
             }
+            selected = ap->bssid;
+            return true;
         }
     } else if (y >= Footer) {
         if (x < RailThru) { view_ = View::Targets; rows_ = 0; sortDue_ = true; }
@@ -1134,5 +1169,20 @@ bool SignalViews::touch(int x, int y, Bssid& selected) {
         if (shownChannel_) ask(plotted_, true);
     }
     return false;
+}
+
+const ScanObservation* SignalViews::targetAt(int x, int y) const {
+    if (x < 8 || x >= 312 || y < ListY || (y - ListY) % RowStep >= RowHeight) return nullptr;
+    const unsigned row = unsigned(y - ListY) / RowStep;
+    return row < rows_ ? &shown_[row] : nullptr;
+}
+
+void SignalViews::turnPage(bool next) {
+    const unsigned previous = page_;
+    if (next && page_ + 1 < pages_) ++page_;
+    if (!next && page_) --page_;
+    rows_ = 0;
+    selectionError_ = nullptr;
+    if (page_ != previous) sortDue_ = true;
 }
 } // namespace warhog::ui

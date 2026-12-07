@@ -59,6 +59,22 @@ typedef struct {
 // seconds of what one network sends, and turns the newest away while it is full.
 unsigned c5_receiver_beacons(c5_beacon_t *out, unsigned capacity);
 
+// Passive discovery shares the radio with raw acquisition. The analyser task stops
+// capturing, gets the configured country's channels, and spends a dwell on each.
+enum { c5_max_channels = 42 };
+unsigned c5_receiver_discovery_channels(const char *country_code, uint8_t channels[c5_max_channels]);
+typedef enum { c5_listening, c5_channel_rejected, c5_listen_failed } c5_listen_result_t;
+c5_listen_result_t c5_receiver_listen(uint8_t channel);
+typedef struct {
+    uint8_t bssid[6];
+    char ssid[33];
+    uint8_t channel;
+    int8_t rssi;
+} c5_network_t;
+bool c5_receiver_next_network(c5_network_t *out);
+// Discard queued discoveries. A fresh raw tune is required after channel hopping.
+void c5_receiver_end_discovery(void);
+
 #ifdef __cplusplus
 }
 #endif

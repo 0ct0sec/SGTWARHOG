@@ -1,5 +1,6 @@
 #include "spectrum/acquisition.hpp"
 #include "vision/raw_capture.hpp"
+#include "vision/target_discovery.hpp"
 #include "warhog/device/boot_image.hpp"
 #include "warhog/device/vision_handoff.hpp"
 #include "warhog/device/battery_monitor.hpp"
@@ -30,6 +31,20 @@ struct Instrument {
     ui::SpectrumUi screen;
     SpectrumAcquisition acquisition;
     RawCapture raw;
+    TargetDiscovery discovery;
+    signal::TargetList targets;
+    uint64_t listAt = 0;
+
+    // A row belongs to the list on the glass. Prefer the latest observation of that
+    // BSSID, or recover the row with its original timestamp if discovery evicted it.
+    signal::TargetPick selectShown(const ScanObservation& row, uint64_t now) {
+        for (unsigned i = 0; i < targets.count; ++i) {
+            if (targets.rows[i].bssid == row.bssid)
+                return discovery.catalog.selectDisplayed(row, listAt - targets.agesMs[i], now,
+                                                         ui::SpectrumUi::supportsCenter);
+        }
+        return signal::TargetPick::Expired;
+    }
 };
 
 bool armReturnToRecon() {
@@ -41,8 +56,8 @@ bool armReturnToRecon() {
 extern "C" void app_main() {
     // Set the next boot before touching the PHY. A reset or watchdog during
     // an instrument session should bring the board back to its survey image.
-    ScanObservation entryTarget;
-    const bool fromVision = iqhandoff::take(BootApp::Analyser, entryTarget);
+    ScanObservation picked;
+    const bool fromVision = iqhandoff::take(BootApp::Analyser, picked);
     // A request for the survey image's list is that image's to take. One left over here
     // must not ride a later restart.
     iqhandoff::takeListRequest();
@@ -64,9 +79,14 @@ extern "C" void app_main() {
     auto& screen = instrument.screen;
     auto& acquisition = instrument.acquisition;
     auto& raw = instrument.raw;
-    const ScanObservation* picked = fromVision ? &entryTarget : nullptr;
-    bool rawMode = fromVision && screen.setInitialCenter(channelFrequency(entryTarget.channel));
-    if (rawMode) raw.open(screen.settings(), picked);
+    auto& discovery = instrument.discovery;
+    bool rawMode = fromVision && screen.setInitialCenter(channelFrequency(picked.channel));
+    if (rawMode) {
+        const auto now = esp_timer_get_time() / 1000;
+        discovery.catalog.observe(picked, now);
+        discovery.catalog.select(picked.bssid, now);
+        raw.open(screen.settings(), &picked);
+    }
     // Recon may have measured the gyro's resting offset moments ago.
     static PoseSampler poseSampler;
     float gyroBias[3];
@@ -142,17 +162,30 @@ extern "C" void app_main() {
             const uint32_t run = batteryPage.touch(input.x(), input.y(), battery.details);
             if (run) battery.confirm(run);
         } else if (tapped && rawMode) {
-            const auto action = raw.touch(input.x(), input.y());
-            if (action == ui::RawAction::Recon || action == ui::RawAction::Targets) {
-                // WARDRIVE on the mode sheet restarts into the survey's pages. TARGETS in
-                // the rail restarts into its list. A ticket names the network plotted here
-                // so the list can mark it. Without one the list opens unmarked.
-                if (returnArmed || armReturnToRecon()) {
-                    if (action == ui::RawAction::Targets &&
-                        !(fromVision && iqhandoff::selectBoot(BootApp::Recon, entryTarget)))
-                        iqhandoff::keepListRequest();
-                    restartIntoRecon();
-                } else raw.setError("WARDRIVE BOOT FAILED");
+            ScanObservation row;
+            const auto action = raw.touch(input.x(), input.y(), row);
+            if (action == ui::RawAction::Recon) {
+                if (returnArmed || armReturnToRecon()) restartIntoRecon();
+                raw.setError("WARDRIVE BOOT FAILED");
+            } else if (action == ui::RawAction::Targets) {
+                raw.cancelBurst();
+                raw.setError(nullptr);
+                tuned = false;
+                ESP_LOGI("spectrum", "Vision target list opened");
+            } else if (action == ui::RawAction::Select && receiverReady) {
+                const auto result = instrument.selectShown(row, now);
+                if (result == signal::TargetPick::Selected) {
+                    picked = *discovery.catalog.selected();
+                    screen.setInitialCenter(channelFrequency(picked.channel));
+                    raw.open(screen.settings(), &picked);
+                    configure = receiverReady;
+                    ESP_LOGI("spectrum", "Vision target selected: channel=%u listed=%u",
+                             unsigned(picked.channel), instrument.targets.count);
+                } else raw.rejectPick(result);
+            } else if (action == ui::RawAction::Plot) {
+                raw.reset(screen.settings());
+                if (!receiverReady) raw.setError("RECEIVER UNAVAILABLE");
+                configure = receiverReady;
             } else if (action == ui::RawAction::Spectrum) {
                 rawMode = false;
                 raw.cancelBurst();
@@ -167,7 +200,7 @@ extern "C" void app_main() {
             const auto action = screen.touch(input.x(), input.y());
             if (action == ui::SpectrumAction::OpenRaw) {
                 rawMode = true;
-                raw.open(screen.settings(), picked);
+                raw.open(screen.settings(), &picked);
                 if (!receiverReady) raw.setError("RECEIVER UNAVAILABLE");
                 configure = receiverReady;
                 nextRawPaintMs = 0;
@@ -180,9 +213,12 @@ extern "C" void app_main() {
             }
         }
         const bool sleeping = firstPlotShown && input.idle(now, preferences.screenTimeoutSeconds);
+        const bool picking = rawMode && raw.wantsTargets();
+        const bool plotting = rawMode && !picking;
         // The IMU runs for a Vision plot that is on screen and for nothing else.
-        poseSampler.run(rawMode && !sleeping);
-        raw.updateWatch(receiverReady && rawMode && !sleeping, entryTarget);
+        poseSampler.run(plotting && !sleeping);
+        raw.updateWatch(plotting && !sleeping && tuned && !configure);
+        if (!picking || sleeping) discovery.stop();
         if (sleeping) {
             if (!blanked) {
                 if (rawMode) raw.reset(screen.settings());
@@ -200,7 +236,24 @@ extern "C" void app_main() {
         } else {
             blanked = false;
         }
-        if (rawMode) {
+        if (picking) {
+            const char* scanNotice = nullptr;
+            if (!receiverReady) scanNotice = "RECEIVER UNAVAILABLE";
+            else if (!discovery.poll(now, preferences.country.c_str())) scanNotice = "SCAN FAILED / RETRYING";
+            if (tapped || !controlsVisible || now >= nextRawPaintMs) {
+                // Hold both the rendered rows and their timestamps through a press.
+                if (valid && !contact.contacts) {
+                    instrument.listAt = now;
+                    discovery.catalog.targets(now, instrument.targets);
+                }
+                raw.renderTargets(canvas, instrument.targets, scanNotice);
+                controlsVisible = present();
+                nextRawPaintMs = now + 100;
+            }
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
+        if (plotting) {
             raw.poll(poseSampler, acquisition.frame(), battery.usbHost);
             const auto& pose = raw.currentPose();
             // Turning the handset is how the field is swept. Without this the screen would

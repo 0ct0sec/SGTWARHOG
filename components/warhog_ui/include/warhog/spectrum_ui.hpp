@@ -25,6 +25,7 @@ enum class SpectrumReceiver { Ready, Retrying, TuneFailed, Unavailable };
 class SpectrumUi {
 public:
     const SpectrumSettings& settings() const { return settings_; }
+    static bool supportsCenter(int centerMHz);
     bool setInitialCenter(int centerMHz);
     bool sweeping() const { return sweeping_; }
     const spectrum::Sweep& sweep() const { return sweep_; }
