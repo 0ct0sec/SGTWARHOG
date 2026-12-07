@@ -315,13 +315,25 @@ static void VFP_ATTR vf_slice(const vf_t *s, unsigned nb, int64_t a0l, int64_t L
     const int32_t sm = s->pol > 0 ? 0 : -1;                             /* (d ^ sm) - sm = pol * d */
     unsigned jb = (unsigned)(a0 >> 16); int32_t acc = 0;
     int32_t Up = ((a0 >> 8) & 255) * v[jb], x = a0;
-    if (n3) Up = 4096 * (v[jb] - v[jb - 1]) + ((a0 >> 8) & 255) * (16 * (v[jb - 1] + v[jb + 1]) + 7 * v[jb]);
+    if (n3) {                                            /* WARHOG: in a loop of its own, which a test inside the other cost 20 us a block */
+        Up = 4096 * (v[jb] - v[jb - 1]) + ((a0 >> 8) & 255) * (16 * (v[jb - 1] + v[jb + 1]) + 7 * v[jb]);
+        for (unsigned p = 0; p < px; p++) {
+            x += step;
+            unsigned fl = (unsigned)(x >> 16);
+            while (jb < fl) acc += v[jb++];
+            const int32_t e = v[fl - 1], c = v[fl], g = v[fl + 1];
+            int32_t U = 9984 * acc + 4096 * (c - e) + ((x >> 8) & 255) * (16 * (e + g) + 7 * c);
+            int32_t r = (((U - Up) ^ sm) - sm) - bq; Up = U;
+            r = r < lo ? lo : r; r = r > hi ? hi : r;
+            o[p] = (uint8_t)(64 + ((K * r + (1 << 21)) >> 22));
+        }
+        return;
+    }
     for (unsigned p = 0; p < px; p++) {
         x += step;
         unsigned fl = (unsigned)(x >> 16);
         while (jb < fl) acc += v[jb++];
         int32_t U = acc * 256 + ((x >> 8) & 255) * v[fl];
-        if (n3) U = 256 * (39 * acc + 16 * (v[fl] - v[fl - 1])) + ((x >> 8) & 255) * (16 * (v[fl - 1] + v[fl + 1]) + 7 * v[fl]);
         int32_t r = (((U - Up) ^ sm) - sm) - bq; Up = U;
         r = r < lo ? lo : r; r = r > hi ? hi : r;
         o[p] = (uint8_t)(64 + ((K * r + (1 << 21)) >> 22));
