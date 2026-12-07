@@ -676,32 +676,24 @@ void SpectrumUi::drawSweep(Canvas& c) const {
     constexpr uint8_t missing = SweepBottom + 1;
     std::array<uint8_t, spectrum::Columns> ridge;
     bool hasTrace = false;
-    const uint16_t plotFace = lerp565(p.background, p.panel, 4);
-    c.fillRect(X, TraceTop, spectrum::Columns, SweepBottom - TraceTop + 1, plotFace);
+    c.fillRect(X, TraceTop, spectrum::Columns, SweepBottom - TraceTop + 1, lerp565(p.background, p.panel, 4));
     for (int i = 0; i < spectrum::Columns; ++i) {
         const auto& col = sweep_.column(i);
         ridge[i] = col.frequencyKHz ? SweepBottom - level(col.dbfs, SweepBottom - TraceTop) : missing;
         hasTrace = hasTrace || col.frequencyKHz != 0;
     }
-    // The bright edge follows the last attempted receiver window. Lay its afterglow
-    // behind the measured trace so the heat colors and peak heights stay readable.
-    const int front = sweep_.scanFrontColumn();
-    if (front >= 0 && !reducedMotion_ && !frozen()) {
-        constexpr int trail = 16;
-        const uint16_t glow = lerp565(plotFace, p.accent, 4);
-        for (int col = std::max(0, front - trail + 1); col <= front; ++col) {
-            if (ridge[col] == missing) continue;
-            const int strength = trail - (front - col);
-            const auto ink = lerp565<trail * trail>(plotFace, glow, strength * strength);
-            c.fillRect(X + col, TraceTop, 1, ridge[col] - TraceTop, ink);
-        }
-        // A short cap still shows the tuned position when this dwell was missed.
-        const int cap = std::min(front + 1, 5);
-        c.fillRect(X + front + 1 - cap, TraceTop, cap, 1, p.accent);
-        c.fillRect(X + front, TraceTop, 1, 3, p.accent);
-    }
     fillSpectrum(c, ridge, X, TraceTop, SweepBottom);
     grid(c, SweepBottom, floorDb_);
+    // The tab rides the top frame. Its raised end marks the last attempted column,
+    // even over a missed window or a peak that reaches the top of the scale.
+    const int front = sweep_.scanFrontColumn();
+    if (front >= 0 && !reducedMotion_ && !frozen()) {
+        const int end = X + front + 1;
+        const int width = std::min(9, front + 1);
+        const int tip = std::min(2, width);
+        c.fillRect(end - width, TraceTop - 2, width, 2, p.accent);
+        c.fillRect(end - tip, TraceTop - 3, tip, 1, p.accent);
+    }
     heatKey(c, TraceTop, SweepBottom - TraceTop + 1);
     // Measured coverage, one row clear of the plot frame and of the frequency ruler.
     // Against the ruler the two were one bar, so a gap in the sweep did not read as a gap.

@@ -964,46 +964,67 @@ void sweepHeatCoverage() {
     }
 }
 void sweepHeadFollowsAcquisition() {
+    constexpr int plotX = 37;
     for (bool high : {false, true}) {
         SpectrumUi s;
         s.touch(210, 15);
         if (high) s.touch(120, 220);
         spectrum::Sweep::Dwell dwell;
-        dwell.fill(0.000001f); // Flat -60 dBFS leaves the scan head visible above the trace.
+        dwell.fill(0.000001f);
         const auto& sweep = s.sweep();
+        const auto checkFlag = [&](bool visible) {
+            const int head = plotX + sweep.scanFrontColumn();
+            for (bool daylight : {false, true}) {
+                const auto accent = (daylight ? ui::Daylight : ui::Classic).accent;
+                const auto live = render(s, daylight);
+                s.setReducedMotion(true);
+                const auto still = render(s, daylight);
+                s.setReducedMotion(false);
+                int widths[3]{};
+                for (int y = 0; y < ui::Height; ++y) {
+                    for (int x = 0; x < ui::Width; ++x) {
+                        if (y >= 48 && y <= 50 && x >= plotX && x < plotX + spectrum::Columns)
+                            assert(pixelAt(still, x, y) != accent);
+                        if (pixelAt(live, x, y) == pixelAt(still, x, y)) continue;
+                        // Only the flag may change. The trace, coverage and readouts stay identical.
+                        assert(visible && y >= 48 && y <= 50);
+                        assert(x >= std::max(plotX, head - 8) && x <= head);
+                        assert(pixelAt(live, x, y) == accent);
+                        ++widths[y - 48];
+                    }
+                }
+                if (visible) {
+                    for (int y = 48; y <= 50; ++y) assert(pixelAt(live, head, y) == accent);
+                    assert(widths[0] < widths[1] && widths[1] == widths[2]); // Raised leading tip.
+                    if (sweep.scanFrontColumn() < 8) assert(pixelAt(live, plotX, 50) == accent);
+                }
+            }
+        };
+        checkFlag(false);
         while (!sweep.passes()) s.finishSweepDwell(&dwell, (sweep.dwellIndex() + 1) * 30);
+        assert(sweep.scanFrontColumn() == spectrum::Columns - 1);
+        checkFlag(true);
         s.finishSweepDwell(nullptr, 30); // New pass starts even if the receiver misses.
-        const int missedX = 37 + sweep.scanFrontColumn();
+        checkFlag(true);
+        const int missedX = plotX + sweep.scanFrontColumn();
         for (bool daylight : {false, true}) {
             const auto view = render(s, daylight);
             const auto& p = daylight ? ui::Daylight : ui::Classic;
-            assert(pixelAt(view, missedX, 52) == p.accent);
-            assert(pixelAt(view, missedX, 64) == pixelAt(view, missedX + 1, 64));
             assert(pixelAt(view, missedX, 143) == p.edge);
             assert(pixelAt(view, missedX + 1, 143) == p.secondary);
             assert(pixelAt(view, 292, 143) == p.secondary);
             expectEmpty(view, "NO MEASURABLE PEAK", p); // Prior flat trace is still on the plot.
         }
+        dwell.fill(1.0f); // Full-scale data reaches the frame below the flag.
         s.finishSweepDwell(&dwell, 60);
-        const int headX = 37 + sweep.scanFrontColumn();
-        assert(headX > missedX);
-        for (bool daylight : {false, true}) {
-            const auto& p = daylight ? ui::Daylight : ui::Classic;
-            const auto live = render(s, daylight);
-            assert(pixelAt(live, headX, 52) == p.accent && pixelAt(live, missedX, 52) != p.accent);
-            s.setReducedMotion(true);
-            const auto still = render(s, daylight);
-            s.setReducedMotion(false);
-            assert(pixelAt(still, headX, 52) != p.accent);
-            assert(pixelAt(live, headX - 1, 64) != pixelAt(still, headX - 1, 64));
-            assert(pixelAt(live, headX - 1, 133) == pixelAt(still, headX - 1, 133)); // Heat fill.
-            s.touch(200, 220);
-            s.finishSweepDwell(&dwell, 90);
-            const auto paused = render(s, daylight);
-            assert(pixelAt(paused, headX, 64) == pixelAt(still, headX, 64));
-            assert(sweep.attemptedDwells() == 2);
-            s.touch(200, 220);
-        }
+        assert(plotX + sweep.scanFrontColumn() > missedX);
+        checkFlag(true);
+        s.touch(200, 220);
+        s.finishSweepDwell(&dwell, 90);
+        assert(s.frozen() && sweep.attemptedDwells() == 2);
+        checkFlag(false);
+        s.touch(200, 220);
+        checkFlag(true);
     }
 }
 void sweepReplacesPreviousTrace() {
