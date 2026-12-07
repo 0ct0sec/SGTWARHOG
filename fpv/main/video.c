@@ -120,7 +120,7 @@ bool fpv_video_reserve(void) {
     capture = working_buffer(words * sizeof(*capture));
     table = working_buffer(sizeof(vf_atan_tab));
     records = working_buffer(max_lines * (VF_REC + fpv_width));
-    bins = working_buffer((bins_per_block + 1) * sizeof(*bins));
+    bins = working_buffer((bins_per_block + 2) * sizeof(*bins));   // The decoder pads two past the block.
     runs = heap_caps_malloc(max_runs * sizeof(*runs), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!capture || !table || !records || !bins || !runs) {
         free(capture);

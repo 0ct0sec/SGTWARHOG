@@ -13,6 +13,8 @@
  *        bytes over the active picture.  Output: line records (see vf_block).
  * WARHOG 2026-12-07: grayscale dump-word path only.  Line lock is given up when lines
  *        without a pulse of H sync length outnumber lines with one (h_credit).
+ * WARHOG 2026-12-08: an NTSC line is sliced from bins weighed 16, 7, 16 in threes, which
+ *        takes the colour subcarrier out of the brightness (vf_slice).
  */
 #pragma once
 #include <stdint.h>
@@ -299,18 +301,27 @@ static void VFP_ATTR vf_slice(const vf_t *s, unsigned nb, int64_t a0l, int64_t L
     /* 32-bit pixel mapping: r = pol*dU - (blanking level over one pixel), clamped so that
      * byte = 64 + K*r (K in Q22) stays inside 0..255 without a second clamp.  No 64-bit
      * division (ROM __divdi3 is slow): a = wq8*den < 2^27, K = floor(2^32 / a) exactly. */
-    const uint32_t a = (uint32_t)wq8 * (uint32_t)den;
-    const int32_t bq = s->blank16 * wq8 / 16;
+    /* WARHOG: a bin is the phase gained over 0.2 us, so the NTSC colour subcarrier, 3.58 MHz, comes
+     * through it at a third of its size and folded to 1.42 MHz, inside the picture: a checker of light
+     * and dark samples over anything coloured, stepping 100 degrees from line to line.  Bins weighed
+     * 16, 7, 16 in threes have nothing at 1.4255 MHz and pass 78 % at 0.6 MHz.  The sums below are over
+     * 16 v[k-1] + 7 v[k] + 16 v[k+1], taken from the same running sum.  PAL's subcarrier folds to
+     * 0.57 MHz, where three bins cannot take it out: its lines are sliced as before. */
+    const int32_t n3 = s->std == 2 ? 1 : 0, w3 = n3 ? 39 : 1;
+    const uint32_t a = (uint32_t)w3 * (uint32_t)wq8 * (uint32_t)den;
+    const int32_t bq = w3 * (s->blank16 * wq8 / 16);
     const int32_t K = (int32_t)(0xffffffffu / a + ((0u - a) % a == 0));
     const int32_t lo = -(int32_t)(a / 16), hi = (int32_t)(191 * (a / 1024) + (191 * (a % 1024)) / 1024);
     const int32_t sm = s->pol > 0 ? 0 : -1;                             /* (d ^ sm) - sm = pol * d */
     unsigned jb = (unsigned)(a0 >> 16); int32_t acc = 0;
     int32_t Up = ((a0 >> 8) & 255) * v[jb], x = a0;
+    if (n3) Up = 4096 * (v[jb] - v[jb - 1]) + ((a0 >> 8) & 255) * (16 * (v[jb - 1] + v[jb + 1]) + 7 * v[jb]);
     for (unsigned p = 0; p < px; p++) {
         x += step;
         unsigned fl = (unsigned)(x >> 16);
         while (jb < fl) acc += v[jb++];
         int32_t U = acc * 256 + ((x >> 8) & 255) * v[fl];
+        if (n3) U = 256 * (39 * acc + 16 * (v[fl] - v[fl - 1])) + ((x >> 8) & 255) * (16 * (v[fl - 1] + v[fl + 1]) + 7 * v[fl]);
         int32_t r = (((U - Up) ^ sm) - sm) - bq; Up = U;
         r = r < lo ? lo : r; r = r > hi ? hi : r;
         o[p] = (uint8_t)(64 + ((K * r + (1 << 21)) >> 22));
@@ -340,7 +351,7 @@ static unsigned DM_ATTR vf_block(vf_t *s, const uint32_t *w, unsigned n, uint32_
     if (!s->locked && s->acq_wait) { s->acq_wait--; return 0; }   /* searching: try every 4th block only (CPU) */
     s->qs = vf_qshift(w, n);
     vf_disc(s, w, nb, s->bins);
-    s->bins[nb] = 0;                                     /* padding read by vf_slice at the block end */
+    s->bins[nb] = s->bins[nb + 1] = 0;                   /* padding read by vf_slice at the block end (WARHOG: two) */
     uint32_t c1 = DM_CYC(); s->cyc_disc += c1 - c0;
     return vf_lines(s, nb, t0_us * 16, out, max_lines, 3 << 16, c1);
 }
@@ -450,7 +461,7 @@ static unsigned DM_ATTR vf_lines(vf_t *s, unsigned nb, int64_t t0_16, uint8_t *o
         if (s->sel & VF_SEL_FULL) flags |= VF_F_FULL;
         s->lines++;
         int64_t a0 = e + act0;
-        if (a0 < 0 || a0 + actL > nb16) s->l_drop_cut++;
+        if (a0 < (1 << 16) || a0 + actL > nb16) s->l_drop_cut++;   /* WARHOG: vf_slice reads the bin before */
         else if ((s->sel & VF_SEL_NOVBI) && (flags & VF_F_VBI)) s->l_vbi++;
         else if (s->rate_Bps && s->bucket < (int32_t)(VF_REC + s->px)) s->l_drop_rate++;
         else if (nl < max_lines) {

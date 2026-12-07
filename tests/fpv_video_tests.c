@@ -4,10 +4,12 @@
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 enum { Words = 8192, Width = 128, MaxLines = 12, Rate = 20000000 };
 static uint32_t samples[Words], circle[1000];
 static int16_t wave_i[1000], wave_q[1000];
+static int8_t subcarrier[352];
 static int16_t bins[Words / 4 + 4];
 static vf_run_t runs[384];
 static uint8_t records[MaxLines * (VF_REC + Width)];
@@ -23,6 +25,9 @@ static void make_circle(void) {
         wave_i[i] = (int16_t)lround(256 * cos(angle));
         wave_q[i] = (int16_t)lround(-256 * sin(angle));
     }
+    // NTSC colour, 315/88 MHz: 63 cycles in 352 samples. A fifth of the way from black to white.
+    for (unsigned i = 0; i < 352; ++i)
+        subcarrier[i] = (int8_t)lround(20 * sin(6.283185307179586 * 63 * i / 352));
 }
 
 // Each tick is 1/9 sample at 20 MS/s, which represents both standard line
@@ -118,6 +123,7 @@ static const Residue Heard = {2, 2, 2}, Steadier = {3, 2, 1};
 static Residue residue;
 static uint32_t bench_random;
 static int bench_phase;
+static bool bench_colour;   // The picture carries the subcarrier, as a colour camera's does.
 
 static int scaled(int wave, unsigned level) {
     const int product = wave * (int)level;
@@ -132,7 +138,8 @@ static unsigned bench_block(vf_t *decoder, unsigned index, unsigned level) {
         int in_phase = residue.offset_i + (int)((bench_random >> 24) % span) - residue.noise;
         int quadrature = residue.offset_q + (int)(((bench_random >> 16) & 255) % span) - residue.noise;
         if (level) {
-            const int step = (video_step(start + i, true) + 90) * 2 / 3;
+            int step = (video_step(start + i, true) + 90) * 2 / 3;
+            if (bench_colour && step > 60) step += subcarrier[(start + i) % 352];
             bench_phase = (bench_phase + 1000 - step) % 1000;
             in_phase += scaled(wave_i[bench_phase], level);
             quadrature += scaled(wave_q[bench_phase], level);
@@ -235,6 +242,51 @@ static void check_dropout(void) {
     }
 }
 
+// How much of a run of samples alternates at 0.416 cycles a sample, where 0.2 us bins and
+// 128 samples a line fold the subcarrier to.
+static double folded(const uint8_t *pixels, unsigned count) {
+    double mean = 0, in_phase = 0, quadrature = 0;
+    for (unsigned x = 0; x < count; ++x) mean += pixels[x];
+    mean /= count;
+    for (unsigned x = 0; x < count; ++x) {
+        in_phase += (pixels[x] - mean) * cos(6.283185307179586 * 0.416 * x);
+        quadrature += (pixels[x] - mean) * sin(6.283185307179586 * 0.416 * x);
+    }
+    return 2 * sqrt(in_phase * in_phase + quadrature * quadrature) / count;
+}
+
+// A colour camera. The grey picture must not show its colour as a checker of light and
+// dark samples: under half a level is left of the 21 put in. The bars still change sides
+// within four samples and a row's last samples are its bar's. Its first sample takes in
+// a bin from before the picture and may be up to 30 levels darker than a bright bar.
+// The bars keep their levels: 78 and 174, with blanking at 64 and the sync tip at 0.
+static void check_colour(void) {
+    vf_t decoder;
+    bench_colour = true;
+    unsigned block = bench_start(&decoder, Heard);
+    double checker = 0;
+    unsigned rows = 0, sharp = 0, level = 0;
+    for (unsigned i = 0; i < 320; ++i) {
+        const unsigned count = bench_block(&decoder, block++, 200 * Count);
+        for (unsigned k = 0; k < count; ++k) {
+            const uint8_t *record = records + k * (VF_REC + Width);
+            if (fpv_row(record[0] | ((unsigned)record[1] << 8), record[2]) < 0) continue;
+            const uint8_t *pixels = record + VF_REC;
+            checker += folded(pixels + 8, 48) + folded(pixels + 72, 48);
+            const int swing = abs(pixels[96] - pixels[32]);
+            const int dark = pixels[32] < pixels[96] ? pixels[32] : pixels[96];
+            if (abs(dark - 78) <= 4 && abs(dark + swing - 174) <= 4) ++level;
+            if (abs(pixels[66] - pixels[62]) * 10 > swing * 8 && abs(pixels[0] - pixels[32]) < 32 &&
+                abs(pixels[1] - pixels[32]) < 8 && abs(pixels[124] - pixels[96]) < 8)
+                ++sharp;
+            ++rows;
+        }
+    }
+    bench_colour = false;
+    assert(rows > 1400 && checker / (2 * rows) < 0.5);
+    assert(level == rows && sharp == rows);
+}
+
 int main(void) {
     make_circle();
     check_source(Noise);
@@ -245,7 +297,8 @@ int main(void) {
     check_dropout();
     check_switch_off(Heard);
     check_switch_off(Steadier);
+    check_colour();
     puts("PAL and NTSC picture rows recovered; noise, an unmodulated carrier and a transmitter "
-         "switched off rejected; a weak picture and a dropout ridden through");
+         "switched off rejected; a weak picture and a dropout ridden through; colour kept out of the grey");
     return 0;
 }
