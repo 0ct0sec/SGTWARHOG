@@ -7,6 +7,14 @@ namespace warhog {
 constexpr uint64_t kPositionMaxAgeMs = 2500;
 enum class PositionSource : uint8_t { None, Gnss, Fused, DeadReckoning };
 enum class TimeSource : uint8_t { None, Ntp, Gnss };
+enum class FusionMode : uint8_t { Unknown, Initializing, Active, Suspended, Disabled };
+enum class SensorCalibration : uint8_t { Unknown, Uncalibrated, Calibrating, Calibrated };
+
+struct FusionStatus {
+    FusionMode mode = FusionMode::Unknown;
+    // Lowest calibration level among sensors used in this solution.
+    SensorCalibration calibration = SensorCalibration::Unknown;
+};
 
 // UTC seconds in the range understood by the clock, journal and export format.
 constexpr bool validUtcEpoch(int64_t epoch) {

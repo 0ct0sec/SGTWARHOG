@@ -57,6 +57,193 @@ Bytes pvt(uint32_t tow = 172800000, int32_t nano = 0) {
     return bytes;
 }
 
+Bytes packet(uint8_t cls, uint8_t id, const Bytes& payload) {
+    Bytes bytes{0xb5, 0x62, cls, id, uint8_t(payload.size()), uint8_t(payload.size() >> 8)};
+    bytes.insert(bytes.end(), payload.begin(), payload.end());
+    bytes.resize(bytes.size() + 2);
+    checksum(bytes);
+    return bytes;
+}
+
+Bytes esfStatus(uint32_t tow, uint8_t mode, const Bytes& sensors) {
+    Bytes payload(16);
+    set32(payload, 0, tow);
+    payload[4] = 2;
+    payload[12] = mode;
+    payload[15] = uint8_t(sensors.size() / 4);
+    payload.insert(payload.end(), sensors.begin(), sensors.end());
+    return packet(0x10, 0x10, payload);
+}
+
+void fusionCalibration() {
+    GnssParser parser;
+    assert(parser.fusionStatus(0).mode == FusionMode::Unknown);
+    const Bytes sensors{0x4e, 0x0e, 10, 0, 0x50, 0x0f, 10, 0, 0x91, 0x00, 0, 0};
+    auto calibrated = esfStatus(604799000, 1, sensors);
+    feed(parser, calibrated, 0);
+    assert(parser.fusionStatus(0).mode == FusionMode::Active);
+    // Both calibrated encodings count. A ready-but-unused sensor is irrelevant.
+    assert(parser.fusionStatus(0).calibration == SensorCalibration::Calibrated);
+    assert(!parser.position().valid && parser.utc() == 0);
+    feed(parser, calibrated, 2000);
+    assert(parser.fusionStatus(2500).mode == FusionMode::Active);
+    assert(parser.fusionStatus(2501).mode == FusionMode::Unknown);
+    feed(parser, esfStatus(0, 1, {0x4e, 2, 10, 0, 0x50, 1, 10, 0}), 3000); // week rollover
+    assert(parser.fusionStatus(3000).calibration == SensorCalibration::Calibrating);
+    feed(parser, calibrated, 3010); // delayed status from the previous week
+    assert(parser.fusionStatus(3010).calibration == SensorCalibration::Calibrating);
+    feed(parser, esfStatus(1000, 1, {0x4e, 3, 10, 0, 0x50, 0, 10, 0}), 4000);
+    assert(parser.fusionStatus(4000).calibration == SensorCalibration::Uncalibrated);
+    feed(parser, esfStatus(2000, 2, {0x90, 2, 10, 0}), 5000);
+    assert(parser.fusionStatus(5000).mode == FusionMode::Suspended);
+    assert(parser.fusionStatus(5000).calibration == SensorCalibration::Unknown);
+    feed(parser, esfStatus(3000, 3, {}), 6000);
+    assert(parser.fusionStatus(6000).mode == FusionMode::Disabled);
+    feed(parser, esfStatus(4000, 0, {}), 7000);
+    assert(parser.fusionStatus(7000).mode == FusionMode::Initializing);
+    parser.resetStream();
+    assert(parser.fusionStatus(7000).mode == FusionMode::Unknown);
+
+    // Startup iTOW can change once GNSS time is solved.
+    feed(parser, esfStatus(123456, 0, {}), 8000);
+    auto noFix = pvt(10);
+    noFix[6 + 20] = 0; noFix[6 + 21] = 0; checksum(noFix);
+    feed(parser, noFix, 8100);
+    feed(parser, esfStatus(10, 1, sensors), 8100);
+    assert(parser.fusionStatus(8100).calibration == SensorCalibration::Calibrated);
+    assert(!parser.position().valid && parser.navPvtMessages() == 1);
+    feed(parser, pvt(1010), 9100);
+    // Fresh NAV-PVT must not extend status freshness.
+    assert(parser.position().usable(10601) && parser.fusionStatus(10601).mode == FusionMode::Unknown);
+}
+
+void fusionEpochAcquisition() {
+    const Bytes sensors{0x4e, 3, 10, 0};
+    GnssParser gps;
+    feed(gps, pvt(10), 1000);
+    feed(gps, esfStatus(123456, 0, {}), 1001); // queued provisional epoch
+    assert(gps.fusionStatus(1001).mode == FusionMode::Unknown);
+    feed(gps, pvt(1010), 2000);
+    feed(gps, esfStatus(1010, 1, sensors), 2001);
+    assert(gps.fusionStatus(2001).calibration == SensorCalibration::Calibrated);
+    feed(gps, esfStatus(124456, 0, {}), 2100);
+    assert(gps.esfStatusMessages() == 1 && gps.fusionStatus(2100).calibration == SensorCalibration::Calibrated);
+    feed(gps, pvt(2010), 3000);
+    feed(gps, esfStatus(2010, 1, sensors), 3001);
+    assert(gps.esfStatusMessages() == 2 && gps.fusionStatus(3001).calibration == SensorCalibration::Calibrated);
+
+    // ESF for the next epoch can arrive before PVT. A delayed status matching
+    // the older PVT must not rewind the already established status timeline.
+    feed(gps, esfStatus(3010, 2, {}), 4000);
+    feed(gps, esfStatus(2010, 1, sensors), 4001);
+    assert(gps.fusionStatus(4001).mode == FusionMode::Suspended);
+    feed(gps, esfStatus(3010, 2, {}), 6000);
+    assert(gps.fusionStatus(6501).mode == FusionMode::Unknown);
+
+    // A provisional ESF can arrive during an interruption in PVT. A fresh
+    // matching solved PVT can re-anchor it; a different epoch cannot.
+    gps.resetStream();
+    feed(gps, pvt(10), 1000);
+    feed(gps, esfStatus(123456, 0, {}), 4000);
+    feed(gps, pvt(4010), 5000);
+    feed(gps, esfStatus(3010, 1, sensors), 5001);
+    assert(gps.fusionStatus(5001).mode == FusionMode::Initializing);
+    feed(gps, esfStatus(4010, 1, sensors), 5002);
+    assert(gps.fusionStatus(5002).calibration == SensorCalibration::Calibrated);
+    feed(gps, esfStatus(4010, 1, sensors), 7500);
+    assert(gps.fusionStatus(7503).mode == FusionMode::Unknown);
+}
+
+void statusFraming() {
+    GnssParser parser;
+    const auto status = esfStatus(1000, 1, {0x4e, 3, 10, 0});
+    for (const size_t field : {4, 12, 15}) { // version, mode, sensor count
+        auto invalid = status;
+        invalid[6 + field] = 0xff;
+        checksum(invalid);
+        feed(parser, invalid, 1000);
+    }
+    auto badChecksum = status;
+    badChecksum.back() ^= 1;
+    feed(parser, badChecksum, 1000);
+    feed(parser, packet(0x10, 0x10, Bytes(15)), 1001);
+    feed(parser, esfStatus(604800000, 1, {}), 1002);
+    assert(parser.fusionStatus(1002).mode == FusionMode::Unknown);
+    assert(parser.esfStatusMessages() == 0 && parser.rejectedMessages() == 6);
+
+    std::array<uint8_t, 20> port{};
+    Bytes payload(20);
+    payload[0] = 1; payload[8] = 0x80; payload[9] = 0x25; payload[14] = 2;
+    auto valid = packet(6, 0, payload);
+    auto damaged = valid; damaged.back() ^= 1;
+    feed(parser, damaged, 1003);
+    feed(parser, packet(6, 0, Bytes(19)), 1004);
+    assert(!parser.takePortConfig(port));
+    feed(parser, valid, 1005);
+    assert(parser.takePortConfig(port) && std::equal(payload.begin(), payload.end(), port.begin()));
+    assert(!parser.takePortConfig(port));
+    feed(parser, valid, 1006);
+    parser.resetStream();
+    assert(!parser.takePortConfig(port));
+}
+
+void receiverSourceOutsideSurveyLimits() {
+    GnssParser parser;
+    auto packet = pvt(1000);
+    packet[6 + 20] = 1; // receiver reports DR-only
+    set32(packet, 6 + 40, 125000); // 125 m horizontal accuracy
+    checksum(packet);
+    feed(parser, packet, 1000);
+    assert(!parser.position().usable(1000) && std::fabs(parser.position().accuracyM - 125) < .001);
+    assert(parser.navPvtSource(1000) == PositionSource::DeadReckoning);
+    feed(parser, packet, 3000);
+    assert(parser.navPvtSource(3500) == PositionSource::DeadReckoning);
+    assert(parser.navPvtSource(3501) == PositionSource::None);
+    feed(parser, gga(), 3501);
+    assert(parser.position().usable(3501) && parser.navPvtSource(3501) == PositionSource::None);
+
+    packet = pvt(2000); // fused receiver fix
+    feed(parser, packet, 4000);
+    assert(parser.navPvtSource(4000) == PositionSource::Fused);
+    packet[6 + 21] = 0;
+    checksum(packet);
+    feed(parser, packet, 4050);
+    assert(parser.navPvtSource(4050) == PositionSource::None);
+    feed(parser, pvt(3000), 4100);
+    parser.resetStream();
+    assert(parser.navPvtSource(4100) == PositionSource::None);
+}
+
+void receiverCoordinateAndAccuracyBounds() {
+    GnssParser parser;
+    for (uint32_t mm : {99999u, 100000u, 100001u}) {
+        auto fix = pvt(mm);
+        set32(fix, 6 + 40, mm);
+        checksum(fix);
+        feed(parser, fix, mm);
+        assert(parser.position().usable(mm) == (mm <= 100000));
+        assert(parser.navPvtSource(mm) == PositionSource::Fused);
+    }
+
+    struct Coordinate { int32_t latitude, longitude; bool valid; };
+    const Coordinate coordinates[] = {
+        {-900000000, -1800000000, true}, {900000000, 1800000000, true},
+        {-900000001, 0, false}, {900000001, 0, false},
+        {0, -1800000001, false}, {0, 1800000001, false},
+    };
+    uint32_t tow = 101000;
+    for (const auto& pair : coordinates) {
+        auto fix = pvt(tow);
+        set32(fix, 6 + 28, static_cast<uint32_t>(pair.latitude));
+        set32(fix, 6 + 24, static_cast<uint32_t>(pair.longitude));
+        checksum(fix);
+        feed(parser, fix, tow);
+        assert(parser.position().usable(tow) == pair.valid);
+        assert(parser.navPvtSource(tow) == (pair.valid ? PositionSource::Fused : PositionSource::None));
+        tow += 1000;
+    }
+}
+
 void strictNmea() {
     const std::vector<std::string> invalid = {
         gga("120000", "5.0036858e3"), gga("120000", "0x138bp0"),
@@ -400,7 +587,9 @@ void deterministicNoise() {
 } // namespace
 
 int main() {
+    receiverCoordinateAndAccuracyBounds(); fusionEpochAcquisition();
     strictNmea(); matchingAndFractions(); rmcBeforeGga(); ubxValidityAndTime(); duplicateEvidence(); epochOrderingAndFallback();
     ggaFixLossOrdering(); rmcFixLossOrdering(); framingAndRecovery(); deterministicNoise();
+    fusionCalibration(); statusFraming(); receiverSourceOutsideSurveyLimits();
     std::puts("GPS stability regressions and deterministic stream stress passed");
 }

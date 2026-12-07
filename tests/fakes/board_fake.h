@@ -59,6 +59,9 @@ static unsigned fake_event_count, fake_queue_resets, fake_uart_install_count, fa
 static unsigned fake_uart_read_count, fake_uart_flush_count, fake_uart_timeout;
 static int fake_uart_result = 4, fake_uart_during_read_event = -1, fake_uart_during_flush_event = -1;
 static esp_err_t fake_uart_flush_result;
+static uint8_t fake_gps_write[128];
+static size_t fake_gps_write_size;
+static int fake_uart_written;
 static inline void fake_push_event(int type) { fake_events[fake_event_count++].type = type; }
 static inline unsigned uxQueueMessagesWaiting(QueueHandle_t queue) { (void)queue; return fake_event_count; }
 static inline int xQueueReceive(QueueHandle_t queue, uart_event_t *event, unsigned ticks) {
@@ -85,6 +88,12 @@ static inline esp_err_t uart_flush_input(int n) {
     return fake_uart_flush_result;
 }
 static inline esp_err_t uart_set_baudrate(int n, uint32_t baud) { (void)n; (void)baud; return ESP_OK; }
+static inline int uart_write_bytes(int port, const void *data, size_t size) {
+    assert(port == UART_NUM_1 && size <= sizeof(fake_gps_write));
+    memcpy(fake_gps_write, data, size);
+    fake_gps_write_size = size;
+    return fake_uart_written;
+}
 static inline int uart_read_bytes(int n, uint8_t *data, uint32_t size, unsigned timeout) {
     (void)n; ++fake_uart_read_count; fake_uart_timeout = timeout;
     if (fake_uart_during_read_event >= 0) {
@@ -115,6 +124,7 @@ static unsigned fake_imu_write_count, fake_imu_read_count;
 static bool fake_imu_torn_read;
 static i2c_master_dev_handle_t fake_battery_device;
 static esp_err_t fake_i2c_probe_result, fake_i2c_count_result, fake_i2c_stream_result;
+static esp_err_t fake_gps_write_result;
 static inline esp_err_t i2c_new_master_bus(const i2c_master_bus_config_t *c, i2c_master_bus_handle_t *b) {
     (void)c; ++fake_i2c_init_count; *b = (void *)3; return ESP_OK;
 }
@@ -124,7 +134,8 @@ static inline esp_err_t i2c_master_bus_reset(i2c_master_bus_handle_t b) {
 static inline esp_err_t i2c_master_bus_add_device(i2c_master_bus_handle_t b, const i2c_device_config_t *c,
                                                 i2c_master_dev_handle_t *d) {
     (void)b; ++fake_i2c_add_count;
-    *d = c->device_address == 0x6b ? (void *)0x6b : (void *)4;
+    *d = c->device_address == 0x6b ? (void *)0x6b :
+         c->device_address == 0x42 ? (void *)0x42 : (void *)4;
     return ESP_OK;
 }
 static inline esp_err_t i2c_master_probe(i2c_master_bus_handle_t b, uint8_t a, int timeout) {
@@ -163,6 +174,12 @@ static uint8_t fake_backlight;
 static esp_err_t fake_backlight_result;
 static inline esp_err_t i2c_master_transmit(i2c_master_dev_handle_t d, const uint8_t *tx, size_t n, int t) {
     (void)d; (void)t;
+    if (d == (void *)0x42) {
+        assert(n <= sizeof(fake_gps_write));
+        memcpy(fake_gps_write, tx, n);
+        fake_gps_write_size = n;
+        return fake_gps_write_result;
+    }
     if (d == (void *)0x6b) {
         assert(n == 2 && tx[0] < sizeof(fake_imu_registers));
         if (tx[0] == fake_imu_fail_write) return ESP_FAIL;

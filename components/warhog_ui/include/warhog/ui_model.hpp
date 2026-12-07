@@ -64,6 +64,8 @@ struct Model {
     bool careCheckpointFailed = false;
     GpsLink gpsLink = GpsLink::Starting;
     FixSource fixSource = FixSource::None;
+    FixSource receiverFix = FixSource::None;
+    FusionStatus fusion{};
     uint8_t satellites = 0;
     uint8_t level = 1;
     uint8_t levelPercent = 0;

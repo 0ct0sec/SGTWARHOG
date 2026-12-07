@@ -50,6 +50,49 @@ void bandRow(Canvas& c, int y, const char* band, bool solid, uint32_t count, boo
     drawCount(c, 158 - countWidth(digits, scale), y + (scale == 1 ? 3 : 0),
               digits, scale, known ? p.text : p.muted);
 }
+
+const char* fusionLabel(const FusionStatus& fusion) {
+    switch (fusion.mode) {
+        case FusionMode::Initializing: return "FUSION INITIALIZING";
+        case FusionMode::Suspended: return "FUSION SUSPENDED";
+        case FusionMode::Disabled: return "FUSION DISABLED";
+        case FusionMode::Active: break;
+        default: return "FUSION UNKNOWN";
+    }
+    switch (fusion.calibration) {
+        case SensorCalibration::Uncalibrated: return "IMU UNCALIBRATED";
+        case SensorCalibration::Calibrating: return "IMU CALIBRATING";
+        case SensorCalibration::Calibrated: return "IMU CALIBRATED";
+        default: return "IMU CAL UNKNOWN";
+    }
+}
+void gpsCard(Canvas& c, const Model& m) {
+    const auto& p = c.palette();
+    c.fillRect(8, ActionY, 126, 34, p.panel);
+    c.text(14, 165, "GPS FIX", p.secondary);
+    if (m.gpsLink == GpsLink::Ready) c.text(14, 189, fusionLabel(m.fusion), p.secondary);
+    if (m.gpsLink != GpsLink::Ready || (!m.gpsFresh && m.receiverFix == FixSource::None)) {
+        c.text(14, 176, gpsLinkLabel(m.gpsLink));
+        return;
+    }
+
+    char line[24];
+    if (m.gpsFresh) {
+        drawLabel(c, 14, 173, fixLabel(m), p.text);
+        std::snprintf(line, sizeof(line), "%u SAT", unsigned(m.satellites));
+        textRight(c, 128, 165, line, p.secondary);
+    } else {
+        drawLabel(c, 14, 173, positionSourceText(m.receiverFix), p.text);
+        textRight(c, 128, 165, "NO GEOTAG", p.accent);
+    }
+    const char* accuracy = line;
+    const char* estimate = m.accuracyEstimated ? "~" : "";
+    if (!(m.accuracyM > 0)) accuracy = "ACC --";
+    else if (m.accuracyM > 100) accuracy = "ACC >100m";
+    else if (m.accuracyM < 1) std::snprintf(line, sizeof(line), "ACC %s<1m", estimate);
+    else std::snprintf(line, sizeof(line), "ACC %s%.0fm", estimate, double(m.accuracyM));
+    textRight(c, 128, 177, accuracy, p.secondary);
+}
 } // namespace
 
 void survey(Canvas& c, const Model& m, const Sarge& sarge) {
@@ -90,17 +133,7 @@ void survey(Canvas& c, const Model& m, const Sarge& sarge) {
         c.text(14, 139, "NO NETWORK RECEIVED YET");
     }
     caption(c, m, surveyCaption(m));
-    c.fillRect(8, ActionY, 126, Pause.h, colors.panel);
-    c.text(14, 167, "GPS FIX", colors.secondary);
-    if (m.gpsLink == GpsLink::Ready && m.gpsFresh) {
-        drawLabel(c, 14, 178, fixLabel(m), colors.text);
-        std::snprintf(line, sizeof(line), "%u SAT", unsigned(m.satellites));
-        textRight(c, 128, 167, line, colors.secondary);
-        const char* estimate = m.accuracyEstimated ? "~" : "";
-        if (m.accuracyM < 1.0f) std::snprintf(line, sizeof(line), "ACC %s<1m", estimate);
-        else std::snprintf(line, sizeof(line), "ACC %s%.0fm", estimate, double(m.accuracyM));
-        textRight(c, 128, 183, std::strlen(line) <= 9 ? line : "ACC --", colors.secondary);
-    } else c.text(14, 183, gpsLinkLabel(m.gpsLink));
+    gpsCard(c, m);
     // A wide gutter separates GPS from the scan controls. Only the button accepts a tap.
     constexpr int scanX = 142, scanTextX = scanX + 6;
     c.fillRect(scanX, ActionY, Pause.x - 2 - scanX, Pause.h, colors.panel);

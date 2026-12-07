@@ -1,4 +1,5 @@
 #include "runtime.hpp"
+#include "m8_output.hpp"
 #include "navigation.hpp"
 #include "warhog/gnss.hpp"
 #include "esp_heap_caps.h"
@@ -13,6 +14,23 @@ namespace {
 SemaphoreHandle_t gpsMutex;
 GnssParser gps;
 TrustedClock trustedClock;
+const char *fusionText(FusionMode mode) {
+    switch (mode) {
+    case FusionMode::Initializing: return "initializing";
+    case FusionMode::Active: return "active";
+    case FusionMode::Suspended: return "suspended";
+    case FusionMode::Disabled: return "disabled";
+    default: return "unknown";
+    }
+}
+const char *calibrationText(SensorCalibration calibration) {
+    switch (calibration) {
+    case SensorCalibration::Uncalibrated: return "uncalibrated";
+    case SensorCalibration::Calibrating: return "calibrating";
+    case SensorCalibration::Calibrated: return "calibrated";
+    default: return "unknown";
+    }
+}
 } // namespace
 
 namespace navigation {
@@ -33,8 +51,10 @@ void populate(ui::Model &snapshot) {
                               ? pos.satellites
                               : 0;
     snapshot.fixSource = snapshot.gpsFresh ? pos.source : ui::FixSource::None;
+    snapshot.receiverFix = gps.navPvtSource(fixNow);
+    snapshot.fusion = gps.fusionStatus(fixNow);
     snapshot.speedKph = snapshot.gpsFresh ? pos.speedMps * 3.6f : 0;
-    snapshot.accuracyM = snapshot.gpsFresh ? pos.accuracyM : 0;
+    snapshot.accuracyM = snapshot.gpsFresh || snapshot.receiverFix != ui::FixSource::None ? pos.accuracyM : 0;
     snapshot.accuracyEstimated = snapshot.gpsFresh && pos.accuracyEstimated;
     const int64_t utc = trustedClock.utc(fixNow);
     snapshot.timeValid = utc > 0;
@@ -87,6 +107,8 @@ void Runtime::gpsTask() {
     int64_t lastUtcValue = 0;
     uint16_t lastUtcFraction = 0;
     uint64_t receivedBytes = 0, lastReport = nowMs();
+    uint64_t lastDataMs = lastReport;
+    M8OutputSetup output(gpsDdc, gpsDdc ? warhog_board_gps_ddc_write : warhog_board_gps_uart_write);
     uint32_t readErrors = 0, initErrors = 0;
     bool transportReady;
     {
@@ -97,11 +119,22 @@ void Runtime::gpsTask() {
         const auto now = nowMs();
         if (now - lastReport >= 30000) {
             lastReport = now;
-            uint32_t valid, rejected;
+            uint32_t valid, rejected, pvt, esf;
+            const char *fix = "none";
+            FusionStatus fusion;
             {
                 Lock l(gpsMutex);
                 valid = gps.validMessages();
                 rejected = gps.rejectedMessages();
+                pvt = gps.navPvtMessages();
+                esf = gps.esfStatusMessages();
+                const auto &pos = gps.position();
+                if (pos.usable(now))
+                    fix = pos.source == PositionSource::Gnss && pos.accuracyEstimated
+                              ? "NMEA" : positionSourceText(pos.source);
+                else if (const auto rawFix = gps.navPvtSource(now); rawFix != PositionSource::None)
+                    fix = positionSourceText(rawFix);
+                fusion = gps.fusionStatus(now);
             }
             // Both tasks keep their handles valid for the rest of the boot once published.
             TaskHandle_t display, survey;
@@ -119,7 +152,8 @@ void Runtime::gpsTask() {
                 " rejected=%" PRIu32 " read_errors=%" PRIu32 " init_errors=%" PRIu32
                 " internal_free=%u internal_min=%u gps_stack_min_bytes=%u"
                 " ui_stack_min_bytes=%u survey_stack_min_bytes=%u pose_stack_min_bytes=%u "
-                "psram_free=%u",
+                "psram_free=%u pvt=%" PRIu32 " esf_status=%" PRIu32
+                " fix=%s fusion=%s calibration=%s",
                 now / 1000, gpsDdc ? "ddc" : "uart", int(transportReady), receivedBytes, valid,
                 rejected, readErrors, initErrors,
                 unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
@@ -127,7 +161,8 @@ void Runtime::gpsTask() {
                 unsigned(uxTaskGetStackHighWaterMark(nullptr)),
                 unsigned(display ? uxTaskGetStackHighWaterMark(display) : 0),
                 unsigned(survey ? uxTaskGetStackHighWaterMark(survey) : 0), poseSampler.stackFree(),
-                unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
+                unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)), pvt, esf, fix,
+                fusionText(fusion.mode), calibrationText(fusion.calibration));
         }
         if (!transportReady) {
             transportReady = (gpsDdc ? warhog_board_gps_ddc_init(0x42)
@@ -138,6 +173,8 @@ void Runtime::gpsTask() {
                 continue;
             }
             publishGpsLink(ui::GpsLink::Ready);
+            output.restart(gps);
+            lastDataMs = now;
             ESP_LOGI(Tag, "GPS transport ready after retry");
         }
         int n = gpsDdc ? warhog_board_gps_ddc_read(bytes, sizeof(bytes))
@@ -160,6 +197,13 @@ void Runtime::gpsTask() {
             receivedBytes += unsigned(n);
             Lock l(gpsMutex);
             const auto now = nowMs();
+            // Unplugging a UART receiver produces silence, not a read error.
+            if (now - lastDataMs >= 10000) {
+                gps.resetStream();
+                output.restart(gps);
+                lastUtc = UINT64_MAX;
+            }
+            lastDataMs = now;
             for (int i = 0; i < n; ++i)
                 gps.feed(bytes[i], now);
             if (gps.utc() > 0 && (gps.utcReceivedMs() != lastUtc || gps.utc() != lastUtcValue ||
@@ -175,6 +219,10 @@ void Runtime::gpsTask() {
                 }
             }
         }
+        // The GPS task owns the parser. Keep transport writes outside gpsMutex
+        // so a busy shared DDC bus cannot stall display or survey snapshots.
+        if (!output.update(gps, nowMs()))
+            ESP_LOGW(Tag, "GPS message configuration write failed; continuing to receive");
         if (n < 0 || (gpsDdc && n < WARHOG_GPS_DDC_CHUNK))
             vTaskDelay(pdMS_TO_TICKS(20));
         else

@@ -4,6 +4,7 @@ idf_component_register(
         "recon/care_session.cpp"
         "recon/display_task.cpp"
         "recon/gps_task.cpp"
+        "recon/m8_output.cpp"
         "recon/runtime.cpp"
         "recon/settings_exchange.cpp"
         "recon/survey_journal.cpp"

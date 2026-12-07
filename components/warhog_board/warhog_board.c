@@ -514,6 +514,13 @@ int warhog_board_gps_uart_read(uint8_t *data, size_t capacity, uint32_t timeout_
     return count;
 }
 
+esp_err_t warhog_board_gps_uart_write(const uint8_t *data, size_t size)
+{
+    if (!uart_ready) return ESP_ERR_INVALID_STATE;
+    if (!data || size == 0 || size > INT_MAX) return ESP_ERR_INVALID_ARG;
+    return uart_write_bytes(UART_NUM_1, data, size) == (int)size ? ESP_OK : ESP_FAIL;
+}
+
 esp_err_t warhog_board_gps_ddc_init(uint8_t address)
 {
     if (init_status != ESP_OK) return ESP_ERR_INVALID_STATE;
@@ -553,4 +560,15 @@ int warhog_board_gps_ddc_read(uint8_t *data, size_t capacity)
     }
     xSemaphoreGive(i2c_mutex);
     return result == ESP_OK ? (int)count : WARHOG_GPS_READ_ERROR;
+}
+
+esp_err_t warhog_board_gps_ddc_write(const uint8_t *data, size_t size)
+{
+    if (!gps_ddc_dev) return ESP_ERR_INVALID_STATE;
+    /* A single byte selects a read register. Two or more are raw stream data. */
+    if (!data || size < 2 || size > WARHOG_GPS_DDC_CHUNK) return ESP_ERR_INVALID_ARG;
+    if (xSemaphoreTake(i2c_mutex, pdMS_TO_TICKS(50)) != pdTRUE) return ESP_ERR_TIMEOUT;
+    esp_err_t result = i2c_master_transmit(gps_ddc_dev, data, size, I2C_TIMEOUT_MS);
+    xSemaphoreGive(i2c_mutex);
+    return result;
 }

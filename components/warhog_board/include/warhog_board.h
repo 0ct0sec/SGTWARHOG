@@ -89,17 +89,19 @@ bool warhog_board_sd_ready(void);
 
 /* UART1 is routed to the board UART header: IO11 TX, IO12 RX, 3.3 V logic.
  * RX is pulled high when unplugged. Console must use USB Serial/JTAG.
- * Init, baud changes and reads have one owner; never call them concurrently.
+ * The GPS task owns UART configuration, reads and writes after startup.
  * A baud change discards input and requires a parser reset by the caller. */
 esp_err_t warhog_board_gps_uart_init(uint32_t baud);
 esp_err_t warhog_board_gps_uart_set_baud(uint32_t baud);
 int warhog_board_gps_uart_read(uint8_t *data, size_t capacity, uint32_t timeout_ms);
+esp_err_t warhog_board_gps_uart_write(const uint8_t *data, size_t size);
 
-/* Optional u-blox DDC input over the board I2C header, GPIO0 SDA / GPIO1 SCL.
- * Probe/read only: no receiver settings are changed. 0x42 is the default M8U
- * address. The connector must be wired by signal; it is not a UART socket. */
+/* u-blox DDC stream over the board I2C header, GPIO0 SDA / GPIO1 SCL.
+ * 0x42 is the default M8U address. Writes go directly to the receiver stream.
+ * The connector must be wired by signal; it is not a UART socket. */
 esp_err_t warhog_board_gps_ddc_init(uint8_t address);
 int warhog_board_gps_ddc_read(uint8_t *data, size_t capacity);
+esp_err_t warhog_board_gps_ddc_write(const uint8_t *data, size_t size);
 
 #ifdef __cplusplus
 }

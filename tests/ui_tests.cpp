@@ -146,6 +146,62 @@ static void checkCommsWifiProfile() {
     }
 }
 
+static void checkReconFusion() {
+    using warhog::FusionMode;
+    using warhog::SensorCalibration;
+    Ui ui;
+    Model model;
+    model.gpsLink = GpsLink::Ready;
+    Frame frame{};
+    Canvas canvas(frame.data()+1);
+    for (bool daylight : {false,true}) {
+        canvas.setDaylight(daylight);
+        const auto& p = canvas.palette();
+        const auto checkFusion = [&](FusionMode mode, SensorCalibration calibration, const char* text) {
+            model.fusion = {mode, calibration};
+            ui.render(canvas, model, 0);
+            expectText(frame,14,189,114,text,p.secondary,p.panel);
+        };
+        // ESF can arrive before a usable fix. NAV-PVT and GGA/RMC carry the position source.
+        model.receiverFix = FixSource::None;
+        model.gpsFresh = false;
+        checkFusion(FusionMode::Initializing, SensorCalibration::Unknown, "FUSION INITIALIZING");
+        expectText(frame,14,176,114,"WAITING FOR FIX",p.text,p.panel);
+        model.gpsFresh = true;
+        model.accuracyM = 2.0f;
+        model.fixSource = FixSource::Gnss;
+        model.accuracyEstimated = false;
+        checkFusion(FusionMode::Active, SensorCalibration::Uncalibrated, "IMU UNCALIBRATED");
+        expectPanelLabel(frame,14,173,"GNSS",p.text,p);
+        checkFusion(FusionMode::Active, SensorCalibration::Calibrating, "IMU CALIBRATING");
+        model.fixSource = FixSource::Fused;
+        checkFusion(FusionMode::Active, SensorCalibration::Calibrated, "IMU CALIBRATED");
+        expectPanelLabel(frame,14,173,"FUSED",p.text,p);
+        model.fixSource = FixSource::DeadReckoning;
+        checkFusion(FusionMode::Active, SensorCalibration::Calibrated, "IMU CALIBRATED");
+        expectPanelLabel(frame,14,173,"DR",p.text,p);
+        // The receiver is still navigating beyond the geotag accuracy limit.
+        model.gpsFresh = false;
+        model.fixSource = FixSource::None;
+        model.receiverFix = FixSource::DeadReckoning;
+        model.accuracyM = 100.1f;
+        checkFusion(FusionMode::Active, SensorCalibration::Calibrated, "IMU CALIBRATED");
+        expectPanelLabel(frame,14,173,"DR",p.text,p);
+        expectText(frame,74,165,54,"NO GEOTAG",p.accent,p.panel);
+        expectText(frame,74,177,54,"ACC >100m",p.secondary,p.panel);
+        model.receiverFix = FixSource::None;
+        model.gpsFresh = true;
+        model.accuracyM = 3.0f;
+        model.fixSource = FixSource::Gnss;
+        checkFusion(FusionMode::Active, SensorCalibration::Unknown, "IMU CAL UNKNOWN");
+        model.accuracyEstimated = true;
+        checkFusion(FusionMode::Unknown, SensorCalibration::Unknown, "FUSION UNKNOWN");
+        expectPanelLabel(frame,14,173,"NMEA",p.text,p);
+        checkFusion(FusionMode::Suspended, SensorCalibration::Calibrated, "FUSION SUSPENDED");
+        checkFusion(FusionMode::Disabled, SensorCalibration::Unknown, "FUSION DISABLED");
+    }
+}
+
 static void checkGpsLinkFeedback() {
     Ui ui;
     ui.setPage(Page::Settings);
@@ -158,12 +214,12 @@ static void checkGpsLinkFeedback() {
         ui.setPage(Page::Survey);
         ui.render(canvas,model,0);
         if (model.gpsFresh && state == GpsLink::Ready) {
-            expectPanelLabel(frame,14,178,"GNSS",Classic.text,Classic);
-            expectText(frame,92,167,36,"12 SAT",Classic.secondary,Classic.panel);
-            expectText(frame,86,183,42,"ACC <1m",Classic.secondary,Classic.panel);
+            expectPanelLabel(frame,14,173,"GNSS",Classic.text,Classic);
+            expectText(frame,92,165,36,"12 SAT",Classic.secondary,Classic.panel);
+            expectText(frame,86,177,42,"ACC <1m",Classic.secondary,Classic.panel);
         } else {
-            expectText(frame,14,183,115,label,Classic.text,Classic.panel);
-            expectText(frame,86,167,42,"",Classic.secondary,Classic.panel);
+            expectText(frame,14,176,115,label,Classic.text,Classic.panel);
+            expectText(frame,86,165,42,"",Classic.secondary,Classic.panel);
         }
         ui.setPage(Page::Settings);
         ui.render(canvas,model,0);
@@ -179,6 +235,7 @@ static void checkGpsLinkFeedback() {
     model.gpsFresh = true;
     model.fixSource = FixSource::Gnss;
     model.satellites = 12;
+    model.accuracyM = 0.3f;
     expectGps(GpsLink::Ready,"GNSS / 12 SAT");
     expectGps(GpsLink::Retrying,"RETRYING LINK");
     expectGps(GpsLink::TaskFailed,"REBOOT FOR GPS");
@@ -1599,6 +1656,7 @@ int main() {
     checkPalettes();
     checkSyncControl();
     checkGpsLinkFeedback();
+    checkReconFusion();
     checkCommsWifiProfile();
     checkReviewReminder();
     checkBandShare();
@@ -1823,17 +1881,17 @@ int main() {
     m.gpsLink=GpsLink::Ready; m.gpsFresh=true; m.fixSource=FixSource::Fused; m.satellites=255;
     m.accuracyM=100; m.accuracyEstimated=false;
     ui.render(c,m,2100);
-    expectPanelLabel(target,14,178,"FUSED",Classic.text,Classic);
-    expectText(target,86,167,42,"255 SAT",Classic.secondary,Classic.panel);
-    expectText(target,80,183,48,"ACC 100m",Classic.secondary,Classic.panel);
+    expectPanelLabel(target,14,173,"FUSED",Classic.text,Classic);
+    expectText(target,86,165,42,"255 SAT",Classic.secondary,Classic.panel);
+    expectText(target,80,177,48,"ACC 100m",Classic.secondary,Classic.panel);
     m.accuracyM=0.2f;
     ui.render(c,m,2100);
-    expectText(target,86,183,42,"ACC <1m",Classic.secondary,Classic.panel);
+    expectText(target,86,177,42,"ACC <1m",Classic.secondary,Classic.panel);
     m.fixSource=FixSource::Gnss; m.satellites=99; m.accuracyM=100; m.accuracyEstimated=true;
     ui.render(c,m,2100);
-    expectPanelLabel(target,14,178,"GNSS",Classic.text,Classic);
-    expectText(target,92,167,36,"99 SAT",Classic.secondary,Classic.panel);
-    expectText(target,74,183,54,"ACC ~100m",Classic.secondary,Classic.panel);
+    expectPanelLabel(target,14,173,"NMEA",Classic.text,Classic);
+    expectText(target,92,165,36,"99 SAT",Classic.secondary,Classic.panel);
+    expectText(target,74,177,54,"ACC ~100m",Classic.secondary,Classic.panel);
 
     // A running radio and a partial replay do not establish survey or career totals.
     m.journalCountsValid=false; m.storageReady=false; m.level=42; m.achievements=7;

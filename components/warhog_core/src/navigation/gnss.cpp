@@ -1,5 +1,6 @@
 #include "warhog/gnss.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -7,6 +8,14 @@
 namespace warhog {
 namespace {
 constexpr uint64_t kEpochRestartSilenceMs = 10000;
+constexpr uint32_t kGpsWeekMs = 604800000;
+uint32_t forwardTowDelta(uint32_t tow, uint32_t previous) {
+    return (tow + kGpsWeekMs - previous) % kGpsWeekMs;
+}
+bool nearbyEpochs(uint32_t tow, uint32_t other) {
+    const uint32_t delta = forwardTowDelta(tow, other);
+    return std::min(delta, kGpsWeekMs - delta) <= kPositionMaxAgeMs;
+}
 int hex(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
@@ -129,11 +138,35 @@ void GnssParser::resetFrame() {
 void GnssParser::resetStream() {
     resetFrame();
     position_ = {}; gga_ = {}; rmc_ = {};
+    navPvtSource_ = PositionSource::None;
+    fusion_ = {};
+    esfReceivedMs_ = lastEsfMessageMs_ = 0;
+    esfTow_ = 0;
+    esfEpochConfirmed_ = false;
+    portConfigPending_ = false;
     nmeaFixTime_.fill(0); ggaTalker_.fill(0);
     utc_ = 0; utcFractionMs_ = 0; utcReceivedMs_ = 0;
     lastByteMs_ = frameStartMs_ = lastUbxPositionMs_ = lastUbxTimeMs_ = ubxEpochReceivedMs_ = 0;
     lastUbxMessageMs_ = lastUtcMessageMs_ = lastNmeaFixMessageMs_ = lastRmcMessageMs_ = 0;
     ubxTow_ = ubxTimeTow_ = 0; haveUbxPosition_ = haveUbxTime_ = haveUbxEpoch_ = false;
+}
+
+FusionStatus GnssParser::fusionStatus(uint64_t nowMs) const {
+    if (nowMs < esfReceivedMs_ || nowMs - esfReceivedMs_ > kPositionMaxAgeMs) return {};
+    return fusion_;
+}
+
+PositionSource GnssParser::navPvtSource(uint64_t nowMs) const {
+    if (nowMs < lastUbxPositionMs_ || nowMs - lastUbxPositionMs_ > kPositionMaxAgeMs)
+        return PositionSource::None;
+    return navPvtSource_;
+}
+
+bool GnssParser::takePortConfig(std::array<uint8_t, 20>& payload) {
+    if (!portConfigPending_) return false;
+    payload = portConfig_;
+    portConfigPending_ = false;
+    return true;
 }
 
 bool GnssParser::updateUtc(int64_t value, uint16_t fraction, uint64_t nowMs) {
@@ -349,20 +382,75 @@ bool GnssParser::parseNmea(uint64_t nowMs) {
     return false;
 }
 
+bool GnssParser::parseEsfStatus(const uint8_t* p, size_t length, uint64_t nowMs) {
+    // M8 ESF-STATUS v2, UBX-13003221 section 32.11.5.
+    constexpr FusionMode modes[] = {FusionMode::Initializing, FusionMode::Active,
+                                    FusionMode::Suspended, FusionMode::Disabled};
+    if (length < 16 || p[4] != 2 || p[12] >= 4 || length != 16u + 4u * p[15]) {
+        ++rejectedMessages_;
+        return false;
+    }
+    const uint32_t tow = u32(p);
+    if (tow >= kGpsWeekMs) { ++rejectedMessages_; return false; }
+    const bool continuous = fusion_.mode != FusionMode::Unknown && nowMs - lastEsfMessageMs_ <= kEpochRestartSilenceMs;
+    const uint32_t delta = forwardTowDelta(tow, esfTow_);
+    lastEsfMessageMs_ = nowMs;
+    if (!continuous) esfEpochConfirmed_ = false;
+    const bool solvedPvt = haveUbxEpoch_ && haveUbxTime_ && ubxTimeTow_ == ubxTow_ &&
+                           nowMs - lastUbxPositionMs_ <= kPositionMaxAgeMs;
+    const bool nearPvt = solvedPvt && nearbyEpochs(tow, ubxTow_);
+    // At startup a queued ESF packet may still carry the provisional timebase.
+    // Only the exact solved NAV epoch can re-anchor a backwards ESF stream.
+    const bool reanchor = !esfEpochConfirmed_ && solvedPvt && tow == ubxTow_;
+    if ((solvedPvt && !nearPvt) || (continuous && delta > kGpsWeekMs / 2 && !reanchor)) {
+        ++rejectedMessages_;
+        return false;
+    }
+    if (nearPvt) esfEpochConfirmed_ = true;
+    if (!continuous || delta != 0) esfReceivedMs_ = nowMs;
+    esfTow_ = tow;
+    fusion_.mode = modes[p[12]];
+
+    uint8_t lowest = UINT8_MAX;
+    for (size_t offset = 16; offset < length; offset += 4) {
+        if (p[offset] & 0x40) { // used in the current solution
+            lowest = std::min(lowest, static_cast<uint8_t>(p[offset + 1] & 3));
+        }
+    }
+    switch (lowest) {
+        case 0: fusion_.calibration = SensorCalibration::Uncalibrated; break;
+        case 1: fusion_.calibration = SensorCalibration::Calibrating; break;
+        case 2:
+        case 3: fusion_.calibration = SensorCalibration::Calibrated; break;
+        default: fusion_.calibration = SensorCalibration::Unknown; break;
+    }
+    ++esfStatusMessages_;
+    ++validMessages_;
+    return true;
+}
+
 bool GnssParser::parseUbx(uint64_t nowMs) {
     uint8_t a = 0, b = 0;
     for (size_t i = 2; i < ubxExpected_ - 2; ++i) { a = static_cast<uint8_t>(a + ubx_[i]); b = static_cast<uint8_t>(b + a); }
     if (a != ubx_[ubxExpected_ - 2] || b != ubx_[ubxExpected_ - 1]) { ++rejectedMessages_; return false; }
-    if (ubx_[2] != 1 || ubx_[3] != 7 || u16(ubx_.data() + 4) != 92) return false;
+    const size_t length = u16(ubx_.data() + 4);
     const auto* p = ubx_.data() + 6;
+    if (ubx_[2] == 0x10 && ubx_[3] == 0x10) return parseEsfStatus(p, length, nowMs);
+    if (ubx_[2] == 0x06 && ubx_[3] == 0x00 && length == portConfig_.size()) {
+        std::copy_n(p, length, portConfig_.begin());
+        portConfigPending_ = true;
+        ++validMessages_;
+        return true;
+    }
+    if (ubx_[2] != 1 || ubx_[3] != 7 || length != 92) return false;
     const uint32_t tow = u32(p);
-    if (tow >= 604800000u) { ++rejectedMessages_; return false; }
+    if (tow >= kGpsWeekMs) { ++rejectedMessages_; return false; }
     const bool continuous = haveUbxPosition_ && nowMs - lastUbxMessageMs_ <= kEpochRestartSilenceMs;
     lastUbxMessageMs_ = nowMs;
     // GPS week rollover is forward progress. A backwards epoch during a
     // continuous stream is stale, including when repeatedly retransmitted.
-    const uint32_t delta = (tow + 604800000u - ubxTow_) % 604800000u;
-    if (continuous && haveUbxEpoch_ && delta > 302400000u) { ++rejectedMessages_; return false; }
+    const uint32_t delta = forwardTowDelta(tow, ubxTow_);
+    if (continuous && haveUbxEpoch_ && delta > kGpsWeekMs / 2) { ++rejectedMessages_; return false; }
     if (!continuous) haveUbxEpoch_ = false;
     const bool repeatedEpoch = continuous && tow == ubxTow_;
     if ((p[11] & 7u) == 7u) {
@@ -370,6 +458,13 @@ bool GnssParser::parseUbx(uint64_t nowMs) {
         int64_t nano = i32(p + 16);
         if (value && nano >= -1000000000 && nano <= 1000000000) {
             // Unsolved startup times cannot establish the epoch-order fence.
+            if (!haveUbxEpoch_) {
+                esfEpochConfirmed_ = fusionStatus(nowMs).mode != FusionMode::Unknown && nearbyEpochs(esfTow_, tow);
+                if (!esfEpochConfirmed_) fusion_ = {};
+            } else if (esfTow_ == tow && fusionStatus(nowMs).mode != FusionMode::Unknown) {
+                // ESF arrived before the matching NAV-PVT.
+                esfEpochConfirmed_ = true;
+            }
             haveUbxEpoch_ = true;
             if (nano < 0) { --value; nano += 1000000000; }
             else if (nano >= 1000000000) { ++value; nano -= 1000000000; }
@@ -385,7 +480,7 @@ bool GnssParser::parseUbx(uint64_t nowMs) {
     fix.latitude = i32(p + 28) * 1e-7;
     fix.longitude = i32(p + 24) * 1e-7;
     fix.altitudeM = i32(p + 36) * 0.001f; // height above mean sea level
-    fix.accuracyM = u32(p + 40) * 0.001f;
+    fix.accuracyM = u32(p + 40) / 1000.0f;
     fix.speedMps = i32(p + 60) * 0.001f;
     if (fix.speedMps < 0 || fix.speedMps >= 2000 * 0.514444f) fix.speedMps = 0;
     fix.satellites = p[23];
@@ -395,7 +490,9 @@ bool GnssParser::parseUbx(uint64_t nowMs) {
     fix.altitudeValid = (type == 3 || type == 4) && !(p[78] & 1u) &&
                         fix.altitudeM >= -10000 && fix.altitudeM <= 100000;
     if (!fix.altitudeValid) fix.altitudeM = 0;
-    fix.valid = (p[21] & 1u) && !(p[78] & 1u) && fix.source != PositionSource::None;
+    fix.valid = (p[21] & 1u) && !(p[78] & 1u) && fix.source != PositionSource::None &&
+                std::abs(fix.latitude) <= 90 && std::abs(fix.longitude) <= 180;
+    navPvtSource_ = fix.valid ? fix.source : PositionSource::None;
     fix.valid = fix.usable(nowMs);
     // Expired duplicate UBX traffic cannot overwrite fresh NMEA fallback.
     if (!repeatedEpoch || nowMs - fix.receivedMs <= kPositionMaxAgeMs) position_ = fix;
@@ -403,6 +500,7 @@ bool GnssParser::parseUbx(uint64_t nowMs) {
     lastUbxPositionMs_ = fix.receivedMs;
     ubxEpochReceivedMs_ = fix.receivedMs;
     ubxTow_ = tow;
+    ++navPvtMessages_;
     ++validMessages_;
     return true;
 }

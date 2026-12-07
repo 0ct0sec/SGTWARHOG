@@ -83,12 +83,9 @@ void companionButton(Canvas& c, Rect r, const char* label, const char* detail, b
 }
 const char* fixLabel(const Model& m) {
     if (!m.gpsFresh) return "NO FIX";
-    switch (m.fixSource) {
-        case FixSource::Gnss: return "GNSS";
-        case FixSource::Fused: return "FUSED";
-        case FixSource::DeadReckoning: return "DR";
-        default: return "NO FIX";
-    }
+    // GGA/RMC supplies an HDOP estimate and cannot distinguish a fused satellite fix.
+    if (m.fixSource == FixSource::Gnss && m.accuracyEstimated) return "NMEA";
+    return positionSourceText(m.fixSource);
 }
 const char* gpsLinkLabel(GpsLink link) {
     switch (link) {

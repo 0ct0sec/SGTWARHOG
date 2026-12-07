@@ -24,6 +24,9 @@ endforeach()
 core_contract(raw_vision raw_iq_vision_contracts)
 core_contract(gnss gnss_stability)
 core_contract(gps_capture gps_capture)
+add_contract(m8_output m8_output_setup m8_output_tests.cpp ../main/recon/m8_output.cpp)
+target_include_directories(m8_output_tests PRIVATE ../main)
+target_link_libraries(m8_output_tests PRIVATE warhog_core)
 
 foreach(subject IN ITEMS ui modal mode_menu sarge keyboard settings wifi_qr boot_screen
                          signal_views spectrum_ui)

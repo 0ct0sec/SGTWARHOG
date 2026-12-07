@@ -14,6 +14,8 @@ Porkchop, promoted to road duty. A touch companion and automatic dual-band Wi-Fi
 
 The four tabs are **RECON** for the survey, **WARHOG** for the companion, **AAR LOG** for the after-action report log and **COMMS** for connection settings. Tap **MODE** in the upper-right corner to open [Vision](#vision) or [Spectrum](#spectrum). **CLOSE** returns to the current page.
 
+On **RECON → GPS FIX**, `FUSED` means the M8U is using satellites and dead reckoning together. `DR` means the current position comes from dead reckoning alone. `GNSS` identifies a satellite-only fix reported by NAV-PVT. `NMEA` means there is a position, but the fallback message leaves the contribution from the inertial sensors unspecified. The line below shows the receiver's fusion or sensor calibration status. A drive can show `FUSED` while the sensors are still calibrating. If accuracy drops past 100 m, the fix stays visible with `NO GEOTAG` and WARHOG skips tagging observations with it. [M8U setup and calibration](docs/HARDWARE.md#m8u-dead-reckoning)
+
 ### Battery
 
 Wardrive and Spectrum show battery-terminal voltage and an estimated charge level in the top bar. A sustained decline can also give a rough time remaining at the recent rate of use. Sampling continues while the screen sleeps. `USB` identifies an active USB data connection, and the onboard charge LED shows charger status. Measuring watts into or out of the cell requires a current sensor. [Battery sensing](docs/HARDWARE.md#battery-level).

@@ -339,6 +339,7 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     m.storageReady = m.gpsFresh = m.timeValid = m.timeFromGps = true;
     m.gpsLink = GpsLink::Ready;
     m.fixSource = FixSource::Fused;
+    m.fusion = {warhog::FusionMode::Active, warhog::SensorCalibration::Calibrated};
     m.satellites = 14;
     m.level = 42;
     m.levelPercent = 63;
@@ -390,6 +391,12 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
         Ui quiet;
         for (uint32_t at = 0; at < 5000; at += 40) quiet.render(c, m, at);
         ppm(dir / "survey-quiet.ppm", data.data(), Width, Height);
+        Model tunnel = m;
+        tunnel.fixSource = FixSource::DeadReckoning;
+        tunnel.satellites = 0;
+        tunnel.accuracyM = 12.0f;
+        quiet.render(c, tunnel, 5000);
+        ppm(dir / "survey-dr.ppm", data.data(), Width, Height);
     }
     {
         // What RECON asks before SPECTRUM takes the radio from a running survey: the
