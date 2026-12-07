@@ -186,6 +186,9 @@ void checkWaitingPage(bool daylight) {
             assert(sameRegion(frame, expected, 0, RailY, Width, Height - RailY));
             assert((at(frame, 280, RailY + 8) == p.accent) == s.searching);
         }
+        // The header's rows are the page's, and the rail's while there is a rail.
+        assert(ui.pictureRows(s).first == HeaderH && ui.pictureRows(s).end == (s.fault ? Height : RailY));
+        for (int y = 0; y < Height; ++y) assert(ui.coversRow(y, s) == (y < HeaderH || (y >= RailY && !s.fault)));
         // A tap on the page itself does nothing, and the header and rail stay.
         for (const auto [x, y] : {std::pair{160, 120}, {20, 60}, {300, 190}, {100, 10}, {271, 17}}) {
             assert(ui.touch(x, y, s) == FpvAction::None && ui.controlsVisible(s));
