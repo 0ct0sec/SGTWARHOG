@@ -5,7 +5,8 @@
 #define RTC_NOINIT_ATTR
 enum { ESP_OK, ESP_FAIL, ESP_ERR_NVS_NOT_FOUND, ESP_ERR_NVS_REMOVE_FAILED };
 enum { ESP_RST_SW, ESP_RST_BROWNOUT, ESP_RST_WDT };
-enum { ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, ESP_PARTITION_SUBTYPE_APP_OTA_0 };
+enum { ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, ESP_PARTITION_SUBTYPE_APP_OTA_0, ESP_PARTITION_SUBTYPE_APP_OTA_1 };
+using esp_partition_subtype_t = int;
 constexpr int NVS_READWRITE = 1;
 using esp_err_t = int;
 using nvs_handle_t = int;
@@ -29,4 +30,6 @@ esp_err_t nvs_find_key(nvs_handle_t, const char*, nvs_type_t*);
 esp_err_t nvs_set_blob(nvs_handle_t, const char*, const void*, size_t);
 esp_err_t nvs_get_blob(nvs_handle_t, const char*, void*, size_t*);
 esp_err_t nvs_erase_key(nvs_handle_t, const char*);
+esp_err_t nvs_set_u8(nvs_handle_t, const char*, uint8_t);
+esp_err_t nvs_get_u8(nvs_handle_t, const char*, uint8_t*);
 esp_err_t nvs_commit(nvs_handle_t);

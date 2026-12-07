@@ -31,6 +31,7 @@ static void render(const fs::path& path, bool daylight) {
     ui::Canvas canvas(pixels.data());
     canvas.setDaylight(daylight);
     ui::SpectrumUi screen;
+    screen.setFpvInstalled(true);
     screen.setBattery({3900, 65, WARHOG_BATTERY_TREND_FALLING, 90}, false);
     screen.setGainMax(56);
     std::mt19937 generator(2405);

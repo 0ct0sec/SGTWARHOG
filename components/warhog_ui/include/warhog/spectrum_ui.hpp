@@ -17,7 +17,7 @@ struct SpectrumSettings {
     bool autoGain = true;
 };
 
-enum class SpectrumAction { None, Reconfigure, Exit, OpenRaw };
+enum class SpectrumAction { None, Reconfigure, Exit, OpenRaw, OpenFpv };
 enum class SpectrumReceiver { Ready, Retrying, TuneFailed, Unavailable };
 
 // One task owns both capture submission and rendering. Allocate the history
@@ -34,6 +34,7 @@ public:
     bool triggerArmed() const { return capture_ == Capture::Armed; }
     int triggerDbfs() const { return triggerDbfs_; }
     void setGainMax(int value);
+    void setFpvInstalled(bool installed) { fpvInstalled_ = installed; }
     void setReducedMotion(bool enabled) { reducedMotion_ = enabled; }
     void setBattery(const warhog_battery_status_t& battery, bool usbHost) {
         battery_ = battery;
@@ -68,6 +69,7 @@ private:
     int triggerDbfs_ = 0; // Off until the operator selects a negative threshold.
     bool setup_ = false, iso_ = false, hold_ = false, gapPending_ = false, sweeping_ = false;
     bool reducedMotion_ = false;
+    bool fpvInstalled_ = false;
     SpectrumReceiver receiver_ = SpectrumReceiver::Ready;
     bool retryMessage_ = false;
     char error_[48]{};

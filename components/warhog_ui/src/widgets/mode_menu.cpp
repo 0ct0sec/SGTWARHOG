@@ -10,7 +10,7 @@ constexpr Key keyAt(ModeMenu::Place place) {
 }
 // The rows stand as the target list's do. The heading keeps the question sheet's place
 // above its card: 22 rows above the first row, under a rule and nine clear rows.
-constexpr int RowX = 8, RowWidth = 304, RowHeight = 33, RowStep = 35, FirstRow = 131;
+constexpr int RowX = 8, RowWidth = 304, RowHeight = 33, RowStep = 35, FirstRow = 96;
 constexpr int Heading = FirstRow - 22;
 static_assert(Heading - 10 == ModeMenu::Top);
 static_assert(FirstRow + int(ModeCount - 1) * RowStep + RowHeight <= Height - 6);
@@ -24,6 +24,7 @@ const char* ModeMenu::name(Mode mode) {
         case Mode::Wardrive: return "WARDRIVE";
         case Mode::Vision: return "VISION";
         case Mode::Spectrum: return "SPECTRUM";
+        case Mode::Fpv: return "FPV VIDEO";
     }
     return "";
 }
@@ -95,6 +96,7 @@ ModeMenu::Pick ModeMenu::touch(int x, int y, Mode here, const ModeRow* rows) {
         case Mode::Wardrive: return Pick::Wardrive;
         case Mode::Vision: return Pick::Vision;
         case Mode::Spectrum: return Pick::Spectrum;
+        case Mode::Fpv: return Pick::Fpv;
     }
     return Pick::Taken;
 }

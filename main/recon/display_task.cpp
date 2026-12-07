@@ -19,6 +19,7 @@ namespace {
 // pages show it in their caption row. Any other notice waits for RECON.
 bool launchStatus(const char *s) {
     return strncmp(s, "VISION ", 7) == 0 || strcmp(s, "ANALYSER IMAGE UNAVAILABLE") == 0 ||
+           strcmp(s, "FPV VIDEO BOOT FAILED") == 0 ||
            strcmp(s, "CANNOT SAVE SURVEY PAUSE") == 0 || strcmp(s, "BUSY / TRY AGAIN") == 0 ||
            strcmp(s, "ACTION UNAVAILABLE / TRY AGAIN") == 0;
 }
@@ -255,9 +256,10 @@ void Runtime::displayTask() {
                     if (!enqueueCommand(ui::Action::OpenRawVision, signalSnapshot.target))
                         status("VISION BUSY / TRY AGAIN");
                 }
-                // SPECTRUM on the list's mode sheet, asked about first while the survey runs.
-                if (signalView.takeSpectrum() && !enqueueCommand(ui::Action::OpenSpectrum))
-                    status("BUSY / TRY AGAIN");
+                if (const auto mode = signalView.takeMode()) {
+                    if (!enqueueCommand(*mode == ui::Mode::Fpv ? ui::Action::OpenFpv : ui::Action::OpenSpectrum))
+                        status("BUSY / TRY AGAIN");
+                }
             } else if (batteryPage.active()) {
                 const uint32_t run = batteryPage.touch(input.x(), input.y(), battery.details);
                 if (run)
@@ -329,6 +331,8 @@ void Runtime::displayTask() {
                 opening = ui::Mode::Vision;
             else if (snapshot.pendingAction == ui::Action::OpenSpectrum)
                 opening = ui::Mode::Spectrum;
+            else if (snapshot.pendingAction == ui::Action::OpenFpv)
+                opening = ui::Mode::Fpv;
             const char *launchNotice =
                 snapshot.noticeVisible && launchStatus(snapshot.status) ? snapshot.status : nullptr;
             signalView.setReducedMotion(reducedMotion);

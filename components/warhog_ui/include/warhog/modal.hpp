@@ -22,7 +22,7 @@ struct Question {
 // Every question the product asks, in one place, so the wording is read together and
 // the tests fit each one to the sheet.
 namespace questions {
-extern const Question OpenSpectrum, OpenVision, DiscardChanges, ForgetNetwork;
+extern const Question OpenSpectrum, OpenVision, OpenFpv, DiscardChanges, ForgetNetwork;
 extern const Question* const All[];
 extern const unsigned Count;
 }

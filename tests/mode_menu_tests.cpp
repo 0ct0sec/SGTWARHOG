@@ -17,13 +17,13 @@ constexpr uint16_t Beneath = 0x1234;
 // The key's place in a page's heading row and in the instrument's header, and the rows.
 struct Box { int x, y, w, h; };
 constexpr Box PageKey{272, 19, 40, 29}, HeaderKey{272, 4, 40, 27};
-constexpr int RowX = 8, RowWidth = 304, RowHeight = 33, RowY[] = {131, 166, 201};
-constexpr int Top = 99, Heading = 109;
-constexpr Mode Modes[] = {Mode::Wardrive, Mode::Vision, Mode::Spectrum};
-constexpr Pick Picks[] = {Pick::Wardrive, Pick::Vision, Pick::Spectrum};
-// A fourth entry no mode owns. The space under the last row would fall to it, and a
+constexpr int RowX = 8, RowWidth = 304, RowHeight = 33, RowY[] = {96, 131, 166, 201};
+constexpr int Top = 64, Heading = 74;
+constexpr Mode Modes[] = {Mode::Wardrive, Mode::Vision, Mode::Spectrum, Mode::Fpv};
+constexpr Pick Picks[] = {Pick::Wardrive, Pick::Vision, Pick::Spectrum, Pick::Fpv};
+// A fifth entry no mode owns. The space under the last row would fall to it, and a
 // sheet that read it would take that tap for a pick.
-static const ModeRow Open[] = {{"FIRST LINE"}, {"SECOND LINE"}, {"THIRD LINE"}, {"NO SUCH MODE"}};
+static const ModeRow Open[] = {{"FIRST LINE"}, {"SECOND LINE"}, {"THIRD LINE"}, {"FOURTH LINE"}, {"NO SUCH MODE"}};
 
 static uint16_t at(const Frame& f, int x, int y) { return f[y * Width + x]; }
 static void sameRegion(const Frame& a, const Frame& b, int x, int y, int w, int h) {
@@ -93,7 +93,7 @@ static void checkSheet() {
         for (bool daylight : {false, true}) {
             for (const Mode here : Modes) {
                 for (int closed = -1; closed < int(ModeCount); ++closed) {
-                    ModeRow rows[ModeCount] = {Open[0], Open[1], Open[2]};
+                    ModeRow rows[ModeCount] = {Open[0], Open[1], Open[2], Open[3]};
                     if (closed >= 0) rows[closed].open = false;
                     Frame frame;
                     frame.fill(Beneath);
@@ -145,13 +145,13 @@ static void checkSheet() {
                             for (int x = 0; x < Width; ++x)
                                 assert(at(frame, x, y + RowHeight) == p.background && at(frame, x, y + RowHeight + 1) == p.background);
                     }
-                    for (int y = RowY[2] + RowHeight; y < Height; ++y)
+                    for (int y = RowY[3] + RowHeight; y < Height; ++y)
                         for (int x = 0; x < Width; ++x) assert(at(frame, x, y) == p.background);
                 }
             }
         }
     }
-    // The names are the same three everywhere, in upper case, and fit beside the tag.
+    // The names are the same everywhere, in upper case, and fit beside the tag.
     for (const Mode mode : Modes) {
         const char* name = ModeMenu::name(mode);
         assert(*name && 18 + theme::labelWidth(name) < 278 - 12);
@@ -160,13 +160,14 @@ static void checkSheet() {
     assert(std::strcmp(ModeMenu::name(Mode::Wardrive), "WARDRIVE") == 0);
     assert(std::strcmp(ModeMenu::name(Mode::Vision), "VISION") == 0);
     assert(std::strcmp(ModeMenu::name(Mode::Spectrum), "SPECTRUM") == 0);
+    assert(std::strcmp(ModeMenu::name(Mode::Fpv), "FPV VIDEO") == 0);
     // A line too long for its row is cut inside it. A missing one draws nothing.
     assert(18 + ModeMenu::LineCells * 6 <= RowX + RowWidth - 8);
     Frame frame;
     Canvas canvas(frame.data());
     const auto& p = canvas.palette();
     ModeMenu menu;
-    const ModeRow longRows[] = {{nullptr}, {"0123456789012345678901234567890123456789012345678901234567890123456789"}, {""}};
+    const ModeRow longRows[ModeCount] = {{nullptr}, {"0123456789012345678901234567890123456789012345678901234567890123456789"}, {""}};
     menu.touch(PageKey.x + 1, PageKey.y + 1, Mode::Wardrive, longRows);
     menu.render(canvas, Mode::Wardrive, longRows);
     for (int y = RowY[1] + 22; y < RowY[1] + 30; ++y)
@@ -203,7 +204,7 @@ static void checkTouch() {
             // The row of the mode the page is in changes nothing and puts the sheet away.
             assert(menu.touch(160, RowY[h] + 10, here, Open) == Pick::Taken && !menu.active());
             // It does so whatever it was given: that row is never closed.
-            ModeRow shut[ModeCount] = {{"", false}, {"", false}, {"", false}};
+            ModeRow shut[ModeCount] = {{"", false}, {"", false}, {"", false}, {"", false}};
             raise();
             assert(menu.touch(160, RowY[h] + 10, here, shut) == Pick::Taken && !menu.active());
             for (unsigned i = 0; i < ModeCount; ++i) {

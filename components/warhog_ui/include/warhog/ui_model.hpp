@@ -11,7 +11,7 @@ namespace warhog::ui {
 enum class Page : uint8_t { Survey, Avatar, Journal, Settings };
 enum class Action : uint8_t {
     None, PauseResume, Sync, Export, Reincarnate, NextCosmetic, DismissNotice,
-    Configure, SaveConfig, AddWifi, OpenSpectrum, OpenVision, OpenRawVision,
+    Configure, SaveConfig, AddWifi, OpenSpectrum, OpenVision, OpenRawVision, OpenFpv,
     Feed, Play, Nap, Snack, Scritch
 };
 std::optional<CareAction> asCareAction(Action action);
@@ -31,6 +31,7 @@ struct Model {
     ExportFeedback manualExport, backgroundExport;
     bool ownerReady = false;
     bool spectrumInstalled = false;
+    bool fpvInstalled = false;
     bool rawVisionInstalled = false;
     bool radioReady = false;
     bool commandPending = false;

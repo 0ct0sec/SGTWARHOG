@@ -21,28 +21,32 @@ else()
   include("$ENV{IDF_PATH}/tools/cmake/project.cmake")
   project(sgtwarhog VERSION 0.1.0)
 
-  # The modem owns a fixed SRAM bank in the instrument. Keep that requirement
-  # out of Recon's memory layout and let both images use the same board drivers.
+  # Each instrument owns its modem state and memory layout until it reboots.
   include(ExternalProject)
   idf_build_get_property(idf_python PYTHON)
-  set(analyser_build "${CMAKE_BINARY_DIR}/analyser")
-  set(analyser_bin "${analyser_build}/warhog_analyser.bin")
-  externalproject_add(warhog_analyser_image
-    SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/analyser"
-    BINARY_DIR "${analyser_build}"
-    CMAKE_ARGS "-DIDF_TARGET=esp32c5" "-DPYTHON=${idf_python}" "-DPYTHON_DEPS_CHECKED=1"
-               "-DSDKCONFIG=${analyser_build}/sdkconfig"
-    BUILD_COMMAND "${CMAKE_COMMAND}" --build <BINARY_DIR> --target app
-    BUILD_ALWAYS 1 BUILD_BYPRODUCTS "${analyser_bin}" INSTALL_COMMAND "")
-  partition_table_add_check_size_target(analyser_fits
-    PARTITION_TYPE app PARTITION_SUBTYPE ota_0 BINARY_PATH "${analyser_bin}" DEPENDS warhog_analyser_image)
-  add_custom_target(check_analyser ALL
+  function(add_instrument_image name subtype)
+    set(image_build "${CMAKE_BINARY_DIR}/${name}")
+    set(binary "${image_build}/warhog_${name}.bin")
+    externalproject_add(warhog_${name}_image
+      SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/${name}"
+      BINARY_DIR "${image_build}"
+      CMAKE_ARGS "-DIDF_TARGET=esp32c5" "-DPYTHON=${idf_python}" "-DPYTHON_DEPS_CHECKED=1"
+                 "-DSDKCONFIG=${image_build}/sdkconfig"
+      BUILD_COMMAND "${CMAKE_COMMAND}" --build <BINARY_DIR> --target app
+      BUILD_ALWAYS 1 BUILD_BYPRODUCTS "${binary}" INSTALL_COMMAND "")
+    partition_table_add_check_size_target(${name}_fits
+      PARTITION_TYPE app PARTITION_SUBTYPE ${subtype} BINARY_PATH "${binary}" DEPENDS warhog_${name}_image)
+    esptool_py_flash_to_partition(flash ${name} "${binary}")
+  endfunction()
+  add_instrument_image(analyser ota_0)
+  add_instrument_image(fpv ota_1)
+  add_custom_target(check_analyser
     COMMAND "${CMAKE_COMMAND}" "-DRECON=${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}.bin"
-            "-DSPECTRUM=${analyser_bin}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_handoff.cmake"
+            "-DSPECTRUM=${CMAKE_BINARY_DIR}/analyser/warhog_analyser.bin" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_handoff.cmake"
     DEPENDS app analyser_fits
     COMMENT "Checking the Recon and Spectrum handoff descriptors"
     VERBATIM)
-  esptool_py_flash_to_partition(flash analyser "${analyser_bin}")
-  add_dependencies(flash check_analyser)
-  add_dependencies(merge-bin check_analyser blank_ota_data partition_table_bin)
+  add_custom_target(check_instruments ALL DEPENDS check_analyser fpv_fits)
+  add_dependencies(flash check_instruments)
+  add_dependencies(merge-bin check_instruments blank_ota_data partition_table_bin)
 endif()

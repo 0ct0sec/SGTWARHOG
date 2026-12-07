@@ -23,7 +23,7 @@ bool equalArea(const Frame& a, const Frame& b, int x, int y, int w, int h) {
 }
 
 // The mode key in the heading row's corner, the rows of its sheet and a question's answers.
-constexpr int KeyX = 292, KeyY = 33, ModeRowX = 160, WardriveRowY = 147, VisionRowY = 182, SpectrumRowY = 217;
+constexpr int KeyX = 292, KeyY = 33, ModeRowX = 160, WardriveRowY = 112, VisionRowY = 147, SpectrumRowY = 182, FpvRowY = 217;
 constexpr int KeepX = 40, ProceedX = 240, AnswerY = 215;
 
 signal::TargetList targets() {
@@ -1317,7 +1317,7 @@ void rawModes(bool daylight) {
             // The frame is the plot as it stands, with the sheet drawn over it.
             page = plain;
             const ModeRow rows[ModeCount] = {{"RESTART INTO THE SURVEY"}, {"PLOTS ONE SIGNAL AS YOU MOVE"},
-                                             {"TRACE THE BAND AT 5220 MHz"}};
+                                             {"TRACE THE BAND AT 5220 MHz"}, fpvModeRow(false)};
             ModeMenu sheet;
             assert(sheet.touch(KeyX, KeyY, Mode::Vision, rows) == ModeMenu::Pick::Taken);
             sheet.render(under, Mode::Vision, rows);
@@ -1326,16 +1326,20 @@ void rawModes(bool daylight) {
             assert(c.readPixel(12, SpectrumRowY) == p.panel);
         }
         // Nothing else answers: the button above the sheet, the rail under it, or its gaps.
-        for (auto [x, y] : std::initializer_list<std::pair<int, int>>{{250, 30}, {20, 238}, {160, 238}, {300, 238}, {160, 125}, {160, 164}}) {
+        for (auto [x, y] : std::initializer_list<std::pair<int, int>>{{250, 30}, {20, 238}, {160, 238}, {300, 238}, {160, 129}, {160, 164}}) {
             assert(views.touchRaw(x, y) == RawAction::None && views.choosingMode() && views.active());
         }
         views.renderRaw(c, raw, nullptr, network);
         assert(equalArea(frame, page, 0, ModeMenu::Top, Width, Height - ModeMenu::Top));
-        if (network) assert(c.readPixel(208, 70) != p.panel); // the network is still the one plotted
         // The filled row changes nothing and gives the plot back.
         assert(views.touchRaw(ModeRowX, VisionRowY) == RawAction::None && !views.choosingMode() && views.active());
         views.renderRaw(c, raw, nullptr, network);
         assert(frame == plain);
+        if (network) assert(c.readPixel(208, 70) != p.panel); // the network is still the one plotted
+        views.setFpvInstalled(true);
+        views.touchRaw(KeyX, KeyY);
+        assert(views.touchRaw(ModeRowX, FpvRowY) == RawAction::Fpv && views.active());
+        views.setFpvInstalled(false);
         // So does a second tap on the key.
         views.touchRaw(KeyX, KeyY);
         assert(views.touchRaw(KeyX, KeyY) == RawAction::None && !views.choosingMode());
@@ -1366,9 +1370,9 @@ void rawModes(bool daylight) {
         Frame expected{};
         Canvas reference(expected.data() + 1);
         reference.setDaylight(daylight);
-        reference.fillRect(18, 201 + 22, 200, 8, p.panel);
-        reference.text(18, 201 + 22, "TRACE THE BAND AT 2412 MHz", p.secondary);
-        assert(equalArea(frame, expected, 18, 201 + 22, 200, 8));
+        reference.fillRect(18, 166 + 22, 200, 8, p.panel);
+        reference.text(18, 166 + 22, "TRACE THE BAND AT 2412 MHz", p.secondary);
+        assert(equalArea(frame, expected, 18, 166 + 22, 200, 8));
     }
     assert(frame.front() == 0xBEEF && frame.back() == 0xBEEF && page.front() == 0xBEEF && page.back() == 0xBEEF);
 }
@@ -1449,12 +1453,15 @@ void listModes(bool daylight) {
     const auto& p = c.palette();
     SignalViews::Bssid picked{};
     const SignalViews::Bssid none{};
-    const ModeRow open[ModeCount] = {{"BACK TO RECON"}, {"PLOTS ONE SIGNAL AS YOU MOVE"}, {"SWEEP THE BAND / WARDRIVE STOPS"}};
-    const ModeRow closed[ModeCount] = {{"BACK TO RECON"}, {"PLOTS ONE SIGNAL AS YOU MOVE"}, {"BUSY / TRY AGAIN WHEN THE WORK ENDS", false}};
+    const ModeRow open[ModeCount] = {{"BACK TO RECON"}, {"PLOTS ONE SIGNAL AS YOU MOVE"}, {"SWEEP THE BAND / WARDRIVE STOPS"}, fpvModeRow(true)};
+    const ModeRow closed[ModeCount] = {{"BACK TO RECON"}, {"PLOTS ONE SIGNAL AS YOU MOVE"}, {"BUSY / TRY AGAIN WHEN THE WORK ENDS", false}, fpvModeRow(false)};
 
     SignalViews views;
     views.open();
     views.setModes(open, true);
+    views.touch(KeyX, KeyY, picked);
+    assert(!views.touch(ModeRowX, FpvRowY, picked) && views.asking());
+    assert(!views.touch(ProceedX, AnswerY, picked) && views.takeMode() == Mode::Fpv && !views.takeMode());
     views.render(c, s, list);
     const Frame plain = a;
     {
@@ -1480,7 +1487,7 @@ void listModes(bool daylight) {
         assert(c.readPixel(12, VisionRowY) == p.accent && c.readPixel(12, WardriveRowY) == p.panel);
     }
     // Nothing else answers: not a row of the list above the sheet, or the rail under it.
-    for (auto [x, y] : std::initializer_list<std::pair<int, int>>{{12, 60}, {12, 95}, {80, 238}, {280, 238}, {160, 125}}) {
+    for (auto [x, y] : std::initializer_list<std::pair<int, int>>{{12, 60}, {12, 95}, {80, 238}, {280, 238}, {160, 129}}) {
         assert(!views.touch(x, y, picked) && views.choosingMode() && views.wantsTargets() && picked == none);
     }
     // The filled row changes nothing and gives the list back as it was.
@@ -1490,14 +1497,14 @@ void listModes(bool daylight) {
     // WARDRIVE closes the list.
     views.touch(KeyX, KeyY, picked);
     assert(!views.touch(ModeRowX, WardriveRowY, picked) && !views.active() && !views.choosingMode());
-    assert(!views.takeSpectrum());
+    assert(!views.takeMode());
 
     // SPECTRUM asks before it takes the radio from a running survey.
     views.open();
     views.render(c, s, list);
     views.touch(KeyX, KeyY, picked);
     assert(!views.touch(ModeRowX, SpectrumRowY, picked) && views.asking() && !views.choosingMode());
-    assert(!views.takeSpectrum());
+    assert(!views.takeMode());
     views.render(c, s, list);
     {
         b = plain;
@@ -1508,13 +1515,13 @@ void listModes(bool daylight) {
     }
     // The key under the question takes no tap, and the filled answer changes nothing.
     assert(!views.touch(KeyX, KeyY, picked) && views.asking() && !views.choosingMode());
-    assert(!views.touch(KeepX, AnswerY, picked) && !views.asking() && views.wantsTargets() && !views.takeSpectrum());
+    assert(!views.touch(KeepX, AnswerY, picked) && !views.asking() && views.wantsTargets() && !views.takeMode());
     // The outlined one is taken once, and names no network.
     views.touch(KeyX, KeyY, picked);
     views.touch(ModeRowX, SpectrumRowY, picked);
     picked = none;
     assert(!views.touch(ProceedX, AnswerY, picked) && !views.asking() && picked == none);
-    assert(views.takeSpectrum() && !views.takeSpectrum() && views.takeRawChannel() == 0 && views.wantsTargets());
+    assert(views.takeMode() == Mode::Spectrum && !views.takeMode() && views.takeRawChannel() == 0 && views.wantsTargets());
     // Work that starts by itself while the question is up holds the answer, and says so.
     views.touch(KeyX, KeyY, picked);
     views.touch(ModeRowX, SpectrumRowY, picked);
@@ -1532,21 +1539,21 @@ void listModes(bool daylight) {
         reference.text(312 - 54, sheet.top() + 14, "EXPORTING", p.secondary);
         assert(equalArea(a, expected, 312 - 54, sheet.top() + 14, 54, 8));
     }
-    assert(!views.touch(ProceedX, AnswerY, picked) && views.asking() && !views.takeSpectrum());
+    assert(!views.touch(ProceedX, AnswerY, picked) && views.asking() && !views.takeMode());
     views.setModes(open, true);
     views.render(c, s, list);
     assert(c.readPixel(164 + 4, 196 + 20) == p.panel);
-    assert(!views.touch(ProceedX, AnswerY, picked) && !views.asking() && views.takeSpectrum());
+    assert(!views.touch(ProceedX, AnswerY, picked) && !views.asking() && views.takeMode() == Mode::Spectrum);
 
     // A paused or stopped survey has nothing to lose: SPECTRUM goes at once.
     views.setModes(open, false);
     views.touch(KeyX, KeyY, picked);
     assert(!views.touch(ModeRowX, SpectrumRowY, picked) && !views.asking() && !views.choosingMode());
-    assert(views.takeSpectrum() && !views.takeSpectrum());
+    assert(views.takeMode() == Mode::Spectrum && !views.takeMode());
     // A closed way takes no tap, and the sheet stays up.
     views.setModes(closed, true);
     views.touch(KeyX, KeyY, picked);
-    assert(!views.touch(ModeRowX, SpectrumRowY, picked) && views.choosingMode() && !views.asking() && !views.takeSpectrum());
+    assert(!views.touch(ModeRowX, SpectrumRowY, picked) && views.choosingMode() && !views.asking() && !views.takeMode());
     // Opening the list again withdraws the sheet, a question left standing and an answer not yet taken.
     views.open();
     assert(!views.choosingMode());
@@ -1554,12 +1561,12 @@ void listModes(bool daylight) {
     views.touch(KeyX, KeyY, picked);
     views.touch(ModeRowX, SpectrumRowY, picked);
     views.open();
-    assert(!views.takeSpectrum());
+    assert(!views.takeMode());
     // Until its owner has said otherwise, the way to Spectrum is closed.
     SignalViews fresh;
     fresh.open();
     fresh.touch(KeyX, KeyY, picked);
-    assert(!fresh.touch(ModeRowX, SpectrumRowY, picked) && fresh.choosingMode() && !fresh.takeSpectrum());
+    assert(!fresh.touch(ModeRowX, SpectrumRowY, picked) && fresh.choosingMode() && !fresh.takeMode());
     assert(!fresh.touch(ModeRowX, WardriveRowY, picked) && !fresh.active());
 
     // A plot drawn here has the same key and the same sheet.
@@ -1605,7 +1612,7 @@ void listModes(bool daylight) {
     views.touch(ModeRowX, SpectrumRowY, picked);
     assert(views.asking() && !views.wantsTargets());
     views.touch(ProceedX, AnswerY, picked);
-    assert(views.takeSpectrum() && views.active() && !views.wantsTargets());
+    assert(views.takeMode() == Mode::Spectrum && views.active() && !views.wantsTargets());
     views.touch(KeyX, KeyY, picked);
     views.touch(ModeRowX, WardriveRowY, picked);
     assert(!views.active());
@@ -1984,7 +1991,7 @@ void pendingLaunch(bool daylight) {
         assert(!views.touch(200, 32, picked) && !views.asking());
         assert(!views.touch(KeyX, KeyY, picked) && !views.choosingMode());
         assert(!views.touch(45, 219, picked) && !views.wantsTargets());
-        assert(!views.takeRawChannel() && !views.takeSpectrum());
+        assert(!views.takeRawChannel() && !views.takeMode());
     }
     views.render(c, s, list, true, "ANALYSER IMAGE UNAVAILABLE");
     assert(!views.touch(45, 219, picked) && views.wantsTargets());

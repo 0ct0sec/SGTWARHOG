@@ -136,7 +136,7 @@ static void visionPreview(const std::filesystem::path& dir, Canvas& c,
         // The list belongs to Vision. Its mode sheet leads back to RECON or on to Spectrum,
         // in the words the survey image gives a running survey.
         Model surveying;
-        surveying.ownerReady = surveying.radioReady = surveying.spectrumInstalled = true;
+        surveying.ownerReady = surveying.radioReady = surveying.spectrumInstalled = surveying.fpvInstalled = true;
         surveying.activity = Activity::Surveying;
         ModeRow rows[ModeCount];
         surveyModes(surveying, Mode::Vision, rows);
@@ -271,6 +271,7 @@ static void visionPreview(const std::filesystem::path& dir, Canvas& c,
     signal::BeaconSnapshot heardNetwork;
     signal::RawTracker power;
     SignalViews both;
+    both.setFpvInstalled(true);
     both.openRaw();
     beacons.watch(target);
     power.reset(5220, 20);
@@ -337,7 +338,7 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     Model m;
     m.ownerReady = m.radioReady = m.scanning = m.wifiConfigured = m.wigleConfigured = true;
     m.journalCountsValid = m.receiptCountsValid = m.lastSeen = m.lastSaved = true;
-    m.spectrumInstalled = true; // The standard build flashes both images.
+    m.spectrumInstalled = m.fpvInstalled = true;
     m.activity = Activity::Surveying;
     m.scanChannel = m.lastChannel = 44; m.lastRssi = -62;
     m.channelIndex = 15; m.channelCount = 40;
@@ -414,7 +415,7 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
         Ui asking;
         for (uint32_t at = 0; at < 5000; at += 40) asking.render(c, m, at);
         asking.touch(292, 33, m);
-        asking.touch(160, 217, m);
+        asking.touch(160, 182, m);
         asking.render(c, m, 5000);
         ppm(dir / "ask-spectrum.ppm", data.data(), Width, Height);
         // An export that starts by itself holds the way ahead until it is done.
@@ -436,7 +437,7 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
         Model limited = m;
         limited.activity = Activity::Paused;
         limited.scanning = false;
-        limited.spectrumInstalled = false;
+        limited.spectrumInstalled = limited.fpvInstalled = false;
         choosing.render(c, limited, 5040);
         ppm(dir / "modes-closed.ppm", data.data(), Width, Height);
     }

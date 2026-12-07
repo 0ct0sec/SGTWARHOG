@@ -775,6 +775,7 @@ void SpectrumUi::modeRows(ModeLines& lines) const {
     lines.rows[unsigned(Mode::Wardrive)] = {"RESTART INTO THE SURVEY", true};
     lines.rows[unsigned(Mode::Vision)] = {lines.vision, true};
     lines.rows[unsigned(Mode::Spectrum)] = {"SWEEPS AND TRACES THE BAND", true};
+    lines.rows[unsigned(Mode::Fpv)] = fpvModeRow(fpvInstalled_);
 }
 
 void SpectrumUi::render(Canvas& c) const {
@@ -871,6 +872,7 @@ SpectrumAction SpectrumUi::touch(int x, int y) {
     switch (modes_.touch(x, y, Mode::Spectrum, lines.rows)) {
         case ModeMenu::Pick::None: break;
         case ModeMenu::Pick::Wardrive: return SpectrumAction::Exit;
+        case ModeMenu::Pick::Fpv: return SpectrumAction::OpenFpv;
         case ModeMenu::Pick::Vision:
             // Vision plots one frequency. From a sweep it is the one the sheet named.
             if (sweeping_) openTrace(-1);

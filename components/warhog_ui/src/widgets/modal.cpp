@@ -11,6 +11,10 @@ const Question OpenSpectrum{
     "OPEN SPECTRUM?", "WARDRIVE STOPS",
     {"NOTHING IS LOGGED WHILE SPECTRUM IS OPEN.", "PICK WARDRIVE IN THE MENU TO SURVEY AGAIN."},
     "KEEP SCANNING", "OPEN SPECTRUM"};
+const Question OpenFpv{
+    "OPEN FPV VIDEO?", "WARDRIVE STOPS",
+    {"NOTHING IS LOGGED WHILE FPV VIDEO IS OPEN.", "TAP BACK TO RETURN TO WARDRIVE."},
+    "KEEP SCANNING", "OPEN VIDEO"};
 // A picked network is plotted by the same image.
 const Question OpenVision{
     "OPEN VISION?", "WARDRIVE STOPS",
@@ -26,7 +30,7 @@ const Question ForgetNetwork{
     "FORGET NETWORK?", nullptr,
     {"FORGET REMOVES THIS LOGIN FROM YOUR DRAFT.", "SAVE CHANGES TO APPLY."},
     "KEEP NETWORK", "FORGET"};
-const Question* const All[] = {&OpenSpectrum, &OpenVision, &DiscardChanges, &ForgetNetwork};
+const Question* const All[] = {&OpenSpectrum, &OpenVision, &OpenFpv, &DiscardChanges, &ForgetNetwork};
 const unsigned Count = sizeof(All) / sizeof(All[0]);
 } // namespace questions
 

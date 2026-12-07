@@ -4,11 +4,9 @@
 namespace warhog::ui {
 class Canvas;
 
-// The three things the unit does. Wardrive is the survey image. Spectrum and a Vision
-// plot run in the instrument image. Vision's target list stands in the survey image,
-// because the survey fills it.
-enum class Mode : uint8_t { Wardrive, Vision, Spectrum };
-constexpr unsigned ModeCount = 3;
+// The survey and instrument images share this menu. FPV Video has its own boot image.
+enum class Mode : uint8_t { Wardrive, Vision, Spectrum, Fpv };
+constexpr unsigned ModeCount = 4;
 
 // The small line under a mode's name: what a tap on the row does from this page, or why
 // the way is closed. A closed row takes no tap.
@@ -16,9 +14,12 @@ struct ModeRow {
     const char* line = "";
     bool open = true;
 };
+inline ModeRow fpvModeRow(bool installed) {
+    return {installed ? "VIEW ANALOG 5.8 GHZ VIDEO" : "NOT INSTALLED ON THIS UNIT", installed};
+}
 
-// The one way between modes. The MODE key stands in the same corner of every
-// main page of both images. A tap on it raises a sheet over the lower part of the page
+// The MODE key stands in the same corner of each survey and instrument
+// main page. A tap on it raises a sheet over the lower part of the page
 // with a row for each mode, in the same order everywhere. The row of the mode the page
 // belongs to is filled. A tap on it or on CLOSE puts the sheet away. The page stays
 // in view above the sheet, shaded, and takes no tap.
@@ -30,7 +31,7 @@ public:
     // A reading beside the key ends here, eight columns short of it.
     static constexpr int BesideKey = KeyX - 8;
     // The sheet's first row of pixels. The key is always above it.
-    static constexpr int Top = 99;
+    static constexpr int Top = 64;
     static constexpr int LineCells = 46;
     static const char* name(Mode mode);
 
@@ -45,7 +46,7 @@ public:
     // None means the tap was not the menu's and the page may have it. Taken means the
     // menu used it: the key, the sheet going away, or a tap the sheet swallowed. A mode
     // means its open row was tapped. The sheet is away by then.
-    enum class Pick : uint8_t { None, Taken, Wardrive, Vision, Spectrum };
+    enum class Pick : uint8_t { None, Taken, Wardrive, Vision, Spectrum, Fpv };
     Pick touch(int x, int y, Mode here, const ModeRow* rows);
 
 private:

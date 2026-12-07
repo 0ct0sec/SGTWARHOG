@@ -79,6 +79,9 @@ extern "C" void app_main() {
     auto& screen = instrument.screen;
     auto& acquisition = instrument.acquisition;
     auto& raw = instrument.raw;
+    const bool fpvInstalled = installedImage(BootApp::Fpv) != nullptr;
+    screen.setFpvInstalled(fpvInstalled);
+    raw.setFpvInstalled(fpvInstalled);
     auto& discovery = instrument.discovery;
     bool rawMode = fromVision && screen.setInitialCenter(channelFrequency(picked.channel));
     if (rawMode) {
@@ -138,7 +141,7 @@ extern "C" void app_main() {
     static BatteryMonitor battery;
     battery.start(BatteryMode::Spectrum);
     // Recon takes over the IMU. Hand it the gyro offset this session measured.
-    auto restartIntoRecon = [&] {
+    auto restartIntoSelectedImage = [&] {
         float bias[3];
         if (poseSampler.bias(bias)) iqhandoff::keepGyroBias(bias);
         battery.beforeRestart();
@@ -165,8 +168,11 @@ extern "C" void app_main() {
             ScanObservation row;
             const auto action = raw.touch(input.x(), input.y(), row);
             if (action == ui::RawAction::Recon) {
-                if (returnArmed || armReturnToRecon()) restartIntoRecon();
+                if (returnArmed || armReturnToRecon()) restartIntoSelectedImage();
                 raw.setError("WARDRIVE BOOT FAILED");
+            } else if (action == ui::RawAction::Fpv) {
+                if (selectFpvBoot(BootApp::Analyser)) restartIntoSelectedImage();
+                raw.setError("FPV VIDEO BOOT FAILED");
             } else if (action == ui::RawAction::Targets) {
                 raw.cancelBurst();
                 raw.setError(nullptr);
@@ -205,8 +211,11 @@ extern "C" void app_main() {
                 configure = receiverReady;
                 nextRawPaintMs = 0;
             } else if (action == ui::SpectrumAction::Exit) {
-                if (returnArmed || armReturnToRecon()) restartIntoRecon();
+                if (returnArmed || armReturnToRecon()) restartIntoSelectedImage();
                 screen.setNotice("WARDRIVE BOOT FAILED");
+            } else if (action == ui::SpectrumAction::OpenFpv) {
+                if (selectFpvBoot(BootApp::Analyser)) restartIntoSelectedImage();
+                screen.setNotice("FPV VIDEO BOOT FAILED");
             } else if (action == ui::SpectrumAction::Reconfigure && receiverReady) {
                 acquisition.resetSweep();
                 configure = !screen.sweeping();

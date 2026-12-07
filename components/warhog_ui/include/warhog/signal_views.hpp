@@ -12,7 +12,7 @@ namespace warhog::ui {
 
 // In the instrument image, Targets starts discovery, Plot resumes the previous measurement
 // and Select tunes a network from the last displayed list. Recon restarts into Wardrive.
-enum class RawAction { None, Spectrum, Recon, Targets, Plot, Select };
+enum class RawAction { None, Spectrum, Recon, Targets, Plot, Select, Fpv };
 
 class SignalViews {
 public:
@@ -29,12 +29,11 @@ public:
         activity_ = activity;
     }
     // The mode sheet's rows as the survey image words them for a Vision page, and whether
-    // SPECTRUM on it has a running survey to ask about first. Set them before each render
-    // of the list or of a plot drawn here. Until then the way to Spectrum is closed.
+    // a restart would interrupt a running survey. Set them before rendering the list or plot.
     void setModes(const ModeRow* rows, bool spectrumAsks);
-    // True once after SPECTRUM was chosen on the mode sheet of the list or of a plot drawn
-    // here, and answered with a yes where a running survey was asked about.
-    bool takeSpectrum();
+    // A restart requested from the survey list/plot, once the operator has confirmed it.
+    std::optional<Mode> takeMode();
+    void setFpvInstalled(bool installed) { modeRows_[unsigned(Mode::Fpv)] = fpvModeRow(installed); }
     // A question is up over the list or a plot. It takes every tap until it is answered.
     bool asking() const { return question_.active(); }
     // The mode sheet is up over the page, and takes every tap as a question does.
@@ -76,19 +75,18 @@ private:
     // Which of the two readings is plotted, and whether the last page drawn offered the choice.
     bool plotNetwork_ = true, bothShown_ = false;
     uint16_t shownChannel_ = 0, requestedChannel_ = 0;
-    // The question before the unit restarts into the Spectrum image, what raised it and
-    // the network it is about: a row of the list, the button beside a plot drawn here, or
-    // SPECTRUM on the mode sheet, which is about no network.
+    // A pick or plot can name a network. Mode changes on the sheet carry no network.
     Modal question_;
-    enum class Asked : uint8_t { Row, Plot, Spectrum };
+    enum class Asked : uint8_t { Row, Plot, Spectrum, Fpv };
     Asked askedOf_ = Asked::Row;
     ScanObservation asked_{}, plotted_{};
     bool handoff_ = false;
-    // The way between modes, with the survey image's rows for it. The instrument image's
-    // rows never close, and its trace row names the frequency last drawn.
+    // The survey supplies all its rows. The instrument shares the FPV availability and
+    // names its last tuned frequency in the trace row.
     ModeMenu modes_;
-    ModeRow modeRows_[ModeCount] = {{"BACK TO RECON"}, {"PLOTS ONE SIGNAL AS YOU MOVE"}, {"", false}};
-    bool spectrumAsks_ = false, spectrumChosen_ = false;
+    ModeRow modeRows_[ModeCount] = {{"BACK TO RECON"}, {"PLOTS ONE SIGNAL AS YOU MOVE"}, {"", false}, fpvModeRow(false)};
+    bool spectrumAsks_ = false;
+    std::optional<Mode> chosenMode_;
     char traceLine_[32] = "";
     const char* activity_ = nullptr;
     uint32_t candidateEpoch_ = 0;
@@ -110,6 +108,7 @@ private:
     const ScanObservation* targetAt(int x, int y) const;
     bool touchTargetRail(int x);
     void drawRawModes(Canvas& canvas);
+    void rawModeRows(ModeRow* rows) const;
     void updatePosture(const signal::DirectionPlot& plot);
     void choosePlot(View chosen);
     void ask(const ScanObservation& network, bool fromPlot);

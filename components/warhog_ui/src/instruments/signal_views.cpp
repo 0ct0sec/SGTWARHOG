@@ -799,7 +799,7 @@ void SignalViews::open() {
     shownChannel_ = requestedChannel_ = 0;
     question_.close();
     modes_.close();
-    spectrumChosen_ = false;
+    chosenMode_.reset();
 }
 
 void SignalViews::setModes(const ModeRow* rows, bool spectrumAsks) {
@@ -807,9 +807,9 @@ void SignalViews::setModes(const ModeRow* rows, bool spectrumAsks) {
     spectrumAsks_ = spectrumAsks;
 }
 
-bool SignalViews::takeSpectrum() {
-    const bool chosen = spectrumChosen_;
-    spectrumChosen_ = false;
+std::optional<Mode> SignalViews::takeMode() {
+    const auto chosen = chosenMode_;
+    chosenMode_.reset();
     return chosen;
 }
 
@@ -983,7 +983,9 @@ void SignalViews::render(Canvas& c, const signal::Snapshot& s, const signal::Tar
         const auto& p = c.palette();
         c.fillRect(0, Footer, Width, Height - Footer, p.panel);
         c.fillRect(0, Footer, 3, Height - Footer, p.accent);
-        theme::drawLabel(c, 12, Footer + 3, *opening == Mode::Vision ? "OPENING VISION" : "OPENING SPECTRUM", p.text);
+        char label[32];
+        std::snprintf(label, sizeof(label), "OPENING %s", ModeMenu::name(*opening));
+        theme::drawLabel(c, 12, Footer + 3, label, p.text);
         c.text(12, Footer + 23, "RESTART REQUESTED", p.secondary);
         return;
     }
@@ -1009,6 +1011,7 @@ bool SignalViews::canHandOff() const {
     switch (askedOf_) {
         case Asked::Plot: return shownChannel_ != 0 && shownChannel_ == asked_.channel;
         case Asked::Spectrum: return modeRows_[unsigned(Mode::Spectrum)].open;
+        case Asked::Fpv: return modeRows_[unsigned(Mode::Fpv)].open;
         case Asked::Row: break;
     }
     return handoff_;
@@ -1082,9 +1085,17 @@ void SignalViews::renderRawTargets(Canvas& c, const signal::TargetList& list, co
     drawRawModes(c);
 }
 
+void SignalViews::rawModeRows(ModeRow* rows) const {
+    rows[unsigned(Mode::Wardrive)] = {"RESTART INTO THE SURVEY"};
+    rows[unsigned(Mode::Vision)] = {"PLOTS ONE SIGNAL AS YOU MOVE"};
+    rows[unsigned(Mode::Spectrum)] = {traceLine_};
+    rows[unsigned(Mode::Fpv)] = modeRows_[unsigned(Mode::Fpv)];
+}
+
 void SignalViews::drawRawModes(Canvas& c) {
     modes_.drawKey(c);
-    const ModeRow rows[ModeCount] = {{"RESTART INTO THE SURVEY"}, {"PLOTS ONE SIGNAL AS YOU MOVE"}, {traceLine_}};
+    ModeRow rows[ModeCount];
+    rawModeRows(rows);
     modes_.render(c, Mode::Vision, rows);
 }
 
@@ -1096,11 +1107,13 @@ void SignalViews::choosePlot(View chosen) {
 
 RawAction SignalViews::touchRaw(int x, int y, ScanObservation* selected) {
     if (!active() || x < 0 || x >= Width || y < 0 || y >= Height) return RawAction::None;
-    const ModeRow open[ModeCount]{};
+    ModeRow open[ModeCount];
+    rawModeRows(open);
     switch (modes_.touch(x, y, Mode::Vision, open)) {
         case ModeMenu::Pick::None: break;
         // The plot stays up until the unit restarts, so a restart that fails can say so.
         case ModeMenu::Pick::Wardrive: return RawAction::Recon;
+        case ModeMenu::Pick::Fpv: return RawAction::Fpv;
         case ModeMenu::Pick::Spectrum:
             view_ = View::Closed;
             return RawAction::Spectrum;
@@ -1144,25 +1157,28 @@ bool SignalViews::touch(int x, int y, Bssid& selected) {
         if (question_.touch(x, y, canHandOff()) != Modal::Answer::Proceed) return false;
         selectionError_ = nullptr;
         switch (askedOf_) {
-            case Asked::Spectrum: spectrumChosen_ = true; return false;
+            case Asked::Spectrum: chosenMode_ = Mode::Spectrum; return false;
+            case Asked::Fpv: chosenMode_ = Mode::Fpv; return false;
             case Asked::Plot: requestedChannel_ = asked_.channel; return false;
             case Asked::Row: break;
         }
         selected = asked_.bssid;
         return true;
     }
-    switch (modes_.touch(x, y, Mode::Vision, modeRows_)) {
+    const auto pick = modes_.touch(x, y, Mode::Vision, modeRows_);
+    switch (pick) {
         case ModeMenu::Pick::None: break;
         case ModeMenu::Pick::Wardrive:
             view_ = View::Closed;
             return false;
         case ModeMenu::Pick::Spectrum:
+        case ModeMenu::Pick::Fpv:
             // A paused or stopped survey has nothing to lose to the instrument.
             selectionError_ = nullptr;
-            if (!spectrumAsks_) spectrumChosen_ = true;
+            if (!spectrumAsks_) chosenMode_ = pick == ModeMenu::Pick::Fpv ? Mode::Fpv : Mode::Spectrum;
             else {
-                askedOf_ = Asked::Spectrum;
-                question_.ask(questions::OpenSpectrum);
+                askedOf_ = pick == ModeMenu::Pick::Fpv ? Asked::Fpv : Asked::Spectrum;
+                question_.ask(askedOf_ == Asked::Fpv ? questions::OpenFpv : questions::OpenSpectrum);
             }
             return false;
         default: return false;

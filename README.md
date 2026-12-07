@@ -12,7 +12,7 @@ Porkchop, promoted to road duty. A touch companion and automatic dual-band Wi-Fi
 4. Open **RECON** to see discoveries as they come in. New networks feed progression. A location fix is optional for discovery. WiGLE CSV requires fresh usable coordinates and valid UTC from GPS or NTP.
 5. Tap **AAR LOG → Export CSV** to write eligible observations to `/warhog`. The result shows how many CSVs were saved, when existing files are current, or when the journal has no eligible rows. **Sync WiGLE** sends ready files over saved Wi-Fi. Survey resumes after synchronization.
 
-The four tabs are **RECON** for the survey, **WARHOG** for the companion, **AAR LOG** for the after-action report log and **COMMS** for connection settings. Tap **MODE** in the upper-right corner to open [Vision](#vision) or [Spectrum](#spectrum). **CLOSE** returns to the current page.
+The four tabs are **RECON** for the survey, **WARHOG** for the companion, **AAR LOG** for the after-action report log and **COMMS** for connection settings. Tap **MODE** in the upper-right corner to open [Vision](#vision), [Spectrum](#spectrum) or [FPV Video](#fpv-video). **CLOSE** returns to the current page.
 
 On **RECON → GPS FIX**, `FUSED` means the M8U is using satellites and dead reckoning together. `DR` means the current position comes from dead reckoning alone. `GNSS` identifies a satellite-only fix reported by NAV-PVT. `NMEA` means there is a position, but the fallback message leaves the contribution from the inertial sensors unspecified. The line below shows the receiver's fusion or sensor calibration status. A drive can show `FUSED` while the sensors are still calibrating. If accuracy drops past 100 m, the fix stays visible with `NO GEOTAG` and WARHOG skips tagging observations with it. [M8U setup and calibration](docs/HARDWARE.md#m8u-dead-reckoning)
 
@@ -53,6 +53,10 @@ One reading is drawn as heat, returns and lock, the network’s first. **PLOT RA
 **Mode key → SPECTRUM** opens the raw-I/Q instrument. With a survey running it asks **Open Spectrum?** first, because Wardrive stops while the instrument has the radio. **Keep scanning** changes nothing, and a paused survey opens the instrument at once. Tap **SWEEP**, choose **2.4 GHz** or **5 GHz**, then tap a peak in the whole-band plot to open its live trace and waterfall. **SWEEP** takes you back to the overview. The instrument takes exclusive control of the C5 radio in a second bootable image. **WARDRIVE** on the mode sheet there restarts the unit into Recon, which restores the survey's running or paused state and starts the GPS reader again.
 
 Choose **TUNE → TRIGGER**, then **ARM** to freeze on a burst that reaches the selected level in dBFS. Tap a frozen waterfall row, or step with **OLDER** and **NEWER**, to inspect a burst's frequency bins and compare their levels with that burst's median. While inspecting an older automatic peak, **LATEST** returns to the newest burst and keeps the trace frozen. Both images are included in the standard build. [Controls and measurement limits](docs/SPECTRUM_ANALYSER.md)
+
+### FPV Video
+
+Open **MODE → FPV VIDEO** for a live grayscale preview from a 5.8 GHz analog racing-drone transmitter. WARHOG uses its onboard ESP32-C5 radio and draws the recovered PAL or NTSC picture on the touchscreen. Opening FPV pauses an active survey. The preview updates as video lines arrive, so different parts of a moving image can show different moments. [Controls, receiver design and bench checks](docs/FPV.md)
 
 ### Startup
 

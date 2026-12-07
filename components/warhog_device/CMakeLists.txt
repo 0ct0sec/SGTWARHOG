@@ -1,5 +1,6 @@
 idf_component_register(
     SRCS
+        "src/boot_image.cpp"
         "src/battery_log.cpp"
         "src/battery_monitor.cpp"
         "src/config_store.cpp"

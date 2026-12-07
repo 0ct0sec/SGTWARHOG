@@ -7,6 +7,7 @@
 - Wi-Fi QR rendering uses Project Nayuki's MIT-licensed QR Code generator. Its pinned source and retained license are under `components/warhog_ui/donor/qr/`; [QR provenance](components/warhog_ui/QR_PROVENANCE.md) records the payload and verification contract.
 - Waveshare's ESP32-C5-Touch-LCD-2.8 BSP and Espressif drivers inform `warhog_board`. Its retained Apache-2.0 notice/license and pinned source links are in that component and `docs/HARDWARE.md`.
 - The classic bitmap font retains Adafruit Industries' BSD license in its header.
+- The standalone FPV Video image uses the FPV_Intercept / ESPsoup grayscale receiver. Its [source notice](fpv/NOTICE.md) records the source revision, modifications and [GNU GPL version 3 license](fpv/LICENSE).
 - Host-only WiGLE parsing tests vendor cJSON, with its MIT license in `tests/vendor/cjson/LICENSE`.
 - ESP-IDF is a separately installed build dependency, with its own bundled component notices.
 

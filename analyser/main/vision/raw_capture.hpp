@@ -30,6 +30,7 @@ public:
     void setError(const char* message) { error = message; }
     ui::RawAction touch(int x, int y, ScanObservation& picked) { return views.touchRaw(x, y, &picked); }
     bool wantsTargets() const { return views.wantsTargets(); }
+    void setFpvInstalled(bool installed) { views.setFpvInstalled(installed); }
     void rejectPick(signal::TargetPick reason) { views.selectionResult(reason); }
     void renderTargets(ui::Canvas& canvas, const signal::TargetList& list, const char* notice) {
         views.renderRawTargets(canvas, list, beacons.target(), notice ? notice : error);

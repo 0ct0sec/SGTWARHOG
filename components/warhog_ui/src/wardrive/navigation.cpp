@@ -60,17 +60,19 @@ Action Ui::touch(int x, int y, const Model& m) {
     }
     ModeRow rows[ModeCount];
     surveyModes(m, Mode::Wardrive, rows);
-    switch (modes_.touch(x, y, Mode::Wardrive, rows)) {
+    const auto pick = modes_.touch(x, y, Mode::Wardrive, rows);
+    switch (pick) {
         case ModeMenu::Pick::None: break;
         case ModeMenu::Pick::Vision:
             // The list's way back says RECON, from whichever tab it was opened.
             setPage(Page::Survey);
             return Action::OpenVision;
         case ModeMenu::Pick::Spectrum:
+        case ModeMenu::Pick::Fpv:
             // A paused or stopped survey has nothing to lose to the instrument.
-            if (!spectrumAsks(m)) return Action::OpenSpectrum;
-            asked_ = Action::OpenSpectrum;
-            question_.ask(questions::OpenSpectrum);
+            asked_ = pick == ModeMenu::Pick::Fpv ? Action::OpenFpv : Action::OpenSpectrum;
+            if (!spectrumAsks(m)) return asked_;
+            question_.ask(asked_ == Action::OpenFpv ? questions::OpenFpv : questions::OpenSpectrum);
             return Action::None;
         default: return Action::None;
     }

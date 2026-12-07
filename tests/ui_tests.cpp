@@ -459,7 +459,7 @@ static void checkSurveyStatus() {
 }
 
 // The mode key in the heading row's corner and the rows of the sheet it raises.
-constexpr int KeyX = 292, KeyY = 33, ModeRowX = 160, WardriveRowY = 147, VisionRowY = 182, SpectrumRowY = 217;
+constexpr int KeyX = 292, KeyY = 33, ModeRowX = 160, WardriveRowY = 112, VisionRowY = 147, SpectrumRowY = 182, FpvRowY = 217;
 static Action pickMode(Ui& ui, const Model& m, int rowY) {
     assert(!ui.choosingMode());
     assert(ui.touch(KeyX,KeyY,m)==Action::None && ui.choosingMode());
@@ -524,7 +524,8 @@ static void checkModeSheet() {
             if (tab==0) {
                 // The page goes on under the sheet: a changed reading shows in its shaded part.
                 Model later = m;
-                later.networks24 = 77;
+                later.battery.percent = 75;
+                later.battery.millivolts = 3990;
                 ui.render(canvas,later,2100);
                 assert(frame != page);
                 sameRegion(frame,page,0,ModeMenu::Top,Width,Height-ModeMenu::Top);
@@ -532,7 +533,7 @@ static void checkModeSheet() {
             // Nothing else answers: the tabs under the sheet, his window above it, the
             // heading row beside the key, or the sheet's own margins and the gaps between
             // its rows.
-            const std::pair<int,int> inert[] = {{240,90},{40,238},{200,238},{300,238},{160,34},{160,125},{4,150},{275,164},{275,199}};
+            const std::pair<int,int> inert[] = {{240,90},{40,238},{200,238},{300,238},{160,34},{160,129},{4,150},{275,164},{275,199}};
             for (auto [x,y] : inert) {
                 assert(ui.touch(x,y,m)==Action::None);
                 assert(ui.choosingMode() && ui.page()==static_cast<Page>(tab));
@@ -548,7 +549,7 @@ static void checkModeSheet() {
             assert(frame == before);
             // With the sheet away its rows' places belong to the page again.
             if (tab==0) assert(ui.touch(275,180,m)==Action::PauseResume);
-            assert(ui.touch(ModeRowX,SpectrumRowY,m)==Action::None && ui.page()==Page::Journal);
+            assert(ui.touch(ModeRowX,FpvRowY,m)==Action::None && ui.page()==Page::Journal);
             ui.setPage(static_cast<Page>(tab));
             // VISION opens the target list, once. WARDRIVE on the list's own sheet reads
             // BACK TO RECON, so RECON is the tab left under the list.
@@ -637,13 +638,13 @@ static void checkModeSheet() {
     state = m; state.activity=Activity::Paused; state.scanning=false; state.spectrumInstalled=false;
     assert(ui.touch(KeyX,KeyY,state)==Action::None);
     ui.render(canvas,state,0);
-    expectText(frame,18,166+22,276,"RESUME THE SURVEY TO LIST NETWORKS",Classic.muted,Classic.background);
-    expectText(frame,18,201+22,276,"NOT INSTALLED ON THIS UNIT",Classic.muted,Classic.background);
-    expectText(frame,18,131+22,252,"LOGS NETWORKS AS YOU MOVE",Classic.onAccent,Classic.accent);
+    expectText(frame,18,131+22,276,"RESUME THE SURVEY TO LIST NETWORKS",Classic.muted,Classic.background);
+    expectText(frame,18,166+22,276,"NOT INSTALLED ON THIS UNIT",Classic.muted,Classic.background);
+    expectText(frame,18,96+22,252,"LOGS NETWORKS AS YOU MOVE",Classic.onAccent,Classic.accent);
     assert(canvas.readPixel(12,VisionRowY)==Classic.background && canvas.readPixel(12,SpectrumRowY)==Classic.background);
     // The ways open again as their cause clears, under a sheet that stayed up.
     ui.render(canvas,m,0);
-    expectText(frame,18,166+22,276,pick,Classic.secondary,Classic.panel);
+    expectText(frame,18,131+22,276,pick,Classic.secondary,Classic.panel);
     assert(ui.touch(ModeRowX,VisionRowY,m)==Action::OpenVision);
 
     // A page that takes the place of the tabs has its own footer and no key.
@@ -660,6 +661,21 @@ static void checkSpectrumQuestion() {
     Model m;
     m.ownerReady=m.radioReady=m.storageReady=m.journalCountsValid=m.spectrumInstalled=true;
     m.scanning=true; m.activity=Activity::Surveying;
+    {
+        Ui viewer;
+        assert(pickMode(viewer,m,FpvRowY)==Action::None && viewer.choosingMode());
+        m.fpvInstalled=true;
+        assert(viewer.touch(ModeRowX,FpvRowY,m)==Action::None && viewer.asking());
+        m.uploadBusy=true;
+        assert(viewer.touch(240,215,m)==Action::None && viewer.asking());
+        m.uploadBusy=false;
+        assert(viewer.touch(40,215,m)==Action::None && !viewer.asking());
+        assert(pickMode(viewer,m,FpvRowY)==Action::None && viewer.asking());
+        assert(viewer.touch(240,215,m)==Action::OpenFpv);
+        m.activity=Activity::Paused;
+        assert(pickMode(viewer,m,FpvRowY)==Action::OpenFpv && !viewer.asking());
+        m.activity=Activity::Surveying;
+    }
     // A still companion makes two frames of one moment comparable.
     m.reducedMotion=true;
     for (bool daylight : {false, true}) {

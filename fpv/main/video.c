@@ -1,0 +1,198 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * Finite capture adapted from the ESPsoup / FPV_Intercept C5 receiver.
+ * See ../NOTICE.md for revision, authors and modifications.
+ */
+#include "video.h"
+#include "c5_receiver.h"
+#include "esp_attr.h"
+#include "esp_cpu.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_memory_utils.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "soc/soc.h"
+#include <stdlib.h>
+#include <string.h>
+
+#define VF_DUMP_ATTR IRAM_ATTR
+#define VFP_ATTR IRAM_ATTR
+#include "vendor/demod_dsp.h"
+
+#if CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ != 240 || CONFIG_PM_ENABLE
+#error "FPV gap timing depends on the fixed 240 MHz CPU clock."
+#endif
+
+// The private ABI is qualified by the shared c5_receiver.cmake archive checks.
+extern void phy_change_channel(int mhz, int, int, int);
+extern void phy_stop_tx_tone(unsigned);
+extern void phy_pbus_workmode(void);
+extern void phy_pbus_xpd_tx_off(void);
+extern void phy_pbus_xpd_rx_on(unsigned);
+extern void phy_set_rxclk_en(unsigned);
+extern void force_rx_gain(unsigned, unsigned, unsigned);
+
+enum {
+    words = 8192, bins_per_block = words / 4, max_lines = 12, max_runs = 384,
+    sram_owner = 0x60095004, dump_ctrl = 0x600a9004, dump_mode = 0x600a9008,
+    dump_pack = 0x600a9018, dump_done = 1u << 18, dump_enable = 1u << 31,
+};
+// c5_receiver reserves the entire 128 KiB modem bank from the IDF heap.
+static const void *const modem_buffer = (const void *)0x40820000u;
+static uint32_t *capture;
+static uint8_t *table, *records;
+static int16_t *bins;
+static vf_run_t *runs;
+static vf_t video;
+static uint32_t saved_owner, start_cycle, previous_cycle;
+static int64_t start_us, next_gain_check;
+static unsigned gain, gain_ceiling;
+static bool running, have_previous, gate_checked;
+
+static void* working_buffer(size_t size) {
+    // Keep room for the screen task, Wi-Fi driver and system callbacks. The
+    // modem never writes these buffers directly, so external RAM is usable.
+    const uint32_t fast = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    if (heap_caps_get_free_size(fast) >= size + 12 * 1024) {
+        void* p = heap_caps_malloc(size, fast);
+        if (p) return p;
+    }
+    return heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
+
+bool fpv_video_reserve(void) {
+    capture = working_buffer(words * sizeof(*capture));
+    table = working_buffer(sizeof(vf_atan_tab));
+    records = working_buffer(max_lines * (VF_REC + fpv_width));
+    bins = working_buffer((bins_per_block + 1) * sizeof(*bins));
+    runs = heap_caps_malloc(max_runs * sizeof(*runs), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!capture || !table || !records || !bins || !runs) {
+        free(capture);
+        free(table);
+        free(records);
+        free(bins);
+        free(runs);
+        return false;
+    }
+    memcpy(table, vf_atan_tab, sizeof(vf_atan_tab));
+    ESP_LOGI("fpv", "Capture block in %s", esp_ptr_external_ram(capture) ? "PSRAM" : "internal RAM");
+    return true;
+}
+
+static void release_bank(void) {
+    REG_CLR_BIT(dump_ctrl, dump_enable);
+    REG_WRITE(dump_ctrl, 0);
+    REG_WRITE(sram_owner, saved_owner);
+    __asm__ volatile ("fence rw,rw" ::: "memory");
+    (void)REG_READ(sram_owner);
+    running = false;
+}
+
+void fpv_video_stop(void) {
+    if (running) release_bank();
+}
+
+bool fpv_video_init(void) {
+    return c5_receiver_init() && esp_register_shutdown_handler(fpv_video_stop) == ESP_OK;
+}
+
+static void start_block(void) {
+    saved_owner = REG_READ(sram_owner);
+    REG_WRITE(dump_ctrl, 0);
+    REG_WRITE(dump_mode, (REG_READ(dump_mode) & ~0x00e00000u) | (2u << 21));
+    REG_WRITE(0x600a9c04, 0xffffffffu);
+    REG_SET_BIT(0x600a0800, 4);
+    REG_WRITE(dump_ctrl, words);
+    REG_WRITE(dump_pack, (REG_READ(dump_pack) & ~0xffffffu) | 24u | (25u << 6) | (26u << 12) | (27u << 18) | (1u << 24));
+    REG_WRITE(sram_owner, (saved_owner & ~0x10f00u) | 0x200u);
+    __asm__ volatile ("fence rw,rw" ::: "memory");
+    (void)REG_READ(sram_owner);
+    // Source 15. Accessing this gate costs nearly a millisecond on the C5.
+    if (!gate_checked) {
+        if (REG_READ(0x600a20b4) & 1u) REG_CLR_BIT(0x600a20b4, 1u);
+        gate_checked = true;
+    }
+    REG_WRITE(dump_mode, (REG_READ(dump_mode) & ~0x001e0000u) | (15u << 17));
+    unsigned irq = portSET_INTERRUPT_MASK_FROM_ISR();
+    start_us = esp_timer_get_time();
+    start_cycle = esp_cpu_get_cycle_count();
+    REG_SET_BIT(dump_ctrl, dump_enable);
+    REG_SET_BIT(dump_ctrl, 1u << 19);
+    REG_CLR_BIT(dump_ctrl, 1u << 19);
+    running = true;
+    portCLEAR_INTERRUPT_MASK_FROM_ISR(irq);
+}
+
+void fpv_video_tune(unsigned carrier_mhz) {
+    fpv_video_stop();
+    // The donor's 5 GHz path first selects a baseband profile, then sets the
+    // exact analog LO. Keep bright video within the discriminator's passband.
+    (void)esp_wifi_set_channel(140, WIFI_SECOND_CHAN_NONE);
+    phy_change_channel((int)carrier_mhz + 1, 1, 0, 0);
+    phy_stop_tx_tone(1);
+    phy_pbus_workmode();
+    phy_pbus_xpd_tx_off();
+    phy_pbus_xpd_rx_on(1);
+    phy_set_rxclk_en(1);
+    const unsigned maximum = c5_receiver_gain_max();
+    gain_ceiling = maximum < 50 ? maximum : 50;
+    gain = gain_ceiling;
+    next_gain_check = 0;
+    force_rx_gain(1, gain, 0);
+    video = (vf_t){.fin = 20000000, .D = 2, .px = fpv_width, .sel = VF_SEL_NOVBI,
+                   .dump_hot = 1, .tab = table, .bins = bins, .runs = runs, .maxruns = max_runs};
+    vf_init(&video);
+    have_previous = false;
+    start_block();
+}
+
+// A nearby VTX can saturate both ADC rails at the starting gain. Back off
+// promptly when it clips and restore sensitivity more slowly if it fades.
+static void check_gain(int64_t now) {
+    if (now < next_gain_check) return;
+    unsigned clipped = 0, peak = 0;
+    for (unsigned j = 0; j < words; j += 31) {
+        const uint32_t word = capture[j];
+        const int i = (int32_t)(word << 22) >> 22;
+        const int q = (int32_t)(word << 12) >> 22;
+        unsigned amplitude = (unsigned)(abs(i) + abs(q));
+        if (amplitude > peak) peak = amplitude;
+        if (i <= -511 || i >= 510 || q <= -511 || q >= 510) ++clipped;
+    }
+    unsigned adjusted = gain;
+    if (clipped >= 3 && gain > 6)
+        adjusted = gain > 10 ? gain - 4 : 6;
+    else if (peak < 64 && gain < gain_ceiling)
+        adjusted = gain_ceiling - gain > 2 ? gain + 2 : gain_ceiling;
+    next_gain_check = now + (clipped >= 3 ? 25000 : 150000);
+    if (adjusted != gain) {
+        gain = adjusted;
+        force_rx_gain(1, gain, 0);
+    }
+}
+
+bool fpv_video_read(fpv_block_t *block) {
+    const int64_t deadline = esp_timer_get_time() + 100000;
+    while (!(REG_READ(dump_ctrl) & dump_done)) {
+        if (esp_timer_get_time() >= deadline) {
+            fpv_video_stop();
+            return false;
+        }
+    }
+    const uint32_t cycle = start_cycle;
+    const int64_t timestamp = start_us;
+    release_bank();
+    memcpy(capture, modem_buffer, words * sizeof(*capture));
+    check_gain(timestamp);
+    start_block();  // Acquire the next block while the CPU decodes this one.
+    const unsigned elapsed_samples = have_previous ? ((cycle - previous_cycle) + 6u) / 12u : words;
+    const unsigned gap = elapsed_samples > words ? elapsed_samples - words : 0;
+    previous_cycle = cycle;
+    have_previous = true;
+    block->lines = vf_block(&video, capture, words, gap, timestamp, records, max_lines);
+    block->records = records;
+    block->standard = video.locked && video.vlocked && video.since_vs < 1250 ? (unsigned)video.std : 0;
+    return true;
+}

@@ -1,0 +1,5 @@
+# FPV receiver source and license
+
+The standalone `warhog_fpv` firmware combines WARHOG's board and display support with the analog receiver from [FPV_Intercept, revision 96b65d99f32ec31f17374719eb87801e4432845a](https://github.com/skickar/FPV_Intercept/tree/96b65d99f32ec31f17374719eb87801e4432845a). The receiver derives from [ESPsoup](https://github.com/pit711/espsoup-firmware/tree/0a7a405b370b349c056184950aa54db4e6e92c04) and [ESP-SDR](https://github.com/ESPARGOS/esp-sdr). Copyright © ESP-SDR contributors (ESPARGOS) and 2026 ESPsoup contributors / Peter Holzhauser. The combined FPV image is provided under GNU GPL version 3. See [LICENSE](LICENSE) and the [WARHOG third-party notices](../THIRD_PARTY.md) for individual components.
+
+On 2026-12-07 WARHOG extracted the grayscale finite-capture decoder, phase lookup table and PAL/NTSC row mapping under `main/vendor`. The finite block scheduler and 5 GHz tuning in `main/video.c` adapt the same revision's `c5_engine.h`, `c5_cont.h`, `tuning.h` and `fpv_local.h` to WARHOG's pinned C5 PHY. The viewer uses WARHOG's shared touch, panel and boot drivers. All corresponding app source is included in this repository.

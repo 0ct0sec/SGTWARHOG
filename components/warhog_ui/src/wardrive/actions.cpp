@@ -39,6 +39,10 @@ void surveyModes(const Model& m, Mode here, ModeRow* rows) {
         !instrument ? waiting :
         spectrumAsks(m) ? "SWEEP THE BAND / WARDRIVE STOPS" : "SWEEP THE BAND / NOTHING IS LOGGED THERE",
         instrument};
+    auto fpv = fpvModeRow(m.fpvInstalled);
+    if (fpv.open && waiting) fpv = {waiting, false};
+    else if (fpv.open && spectrumAsks(m)) fpv.line = "VIEW ANALOG VIDEO / WARDRIVE STOPS";
+    rows[unsigned(Mode::Fpv)] = fpv;
 }
 // The survey task is scanning, or will again by itself after a failed dwell.
 bool spectrumAsks(const Model& m) {
@@ -65,6 +69,7 @@ bool actionAvailable(Action action, const Model& m) {
     switch (action) {
         case Action::PauseResume: return m.radioReady;
         case Action::OpenSpectrum: return m.spectrumInstalled;
+        case Action::OpenFpv: return m.fpvInstalled;
         case Action::OpenVision: return m.radioReady && m.activity != Activity::Paused;
         case Action::OpenRawVision: return m.rawVisionInstalled && m.radioReady && m.activity == Activity::Surveying;
         case Action::Sync: return m.radioReady && m.wifiConfigured;

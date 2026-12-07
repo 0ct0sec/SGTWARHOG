@@ -184,6 +184,7 @@ void Runtime::surveyTask() {
         publishBoot({"checking channels", 85});
     bool paused = consumeSpectrumPause();
     const auto *analyser = installedImage(BootApp::Analyser);
+    const bool fpvInstalled = installedImage(BootApp::Fpv) != nullptr;
     const bool rawInstalled = analyser && iqhandoff::available(BootApp::Analyser);
     std::vector<uint8_t> channels;
     wifi_country_t country{};
@@ -210,6 +211,7 @@ void Runtime::surveyTask() {
         Lock l(modelMutex);
         model.ownerReady = true;
         model.spectrumInstalled = analyser != nullptr;
+        model.fpvInstalled = fpvInstalled;
         model.rawVisionInstalled = rawInstalled;
         model.channelCount = uint8_t(channels.size());
         if (!radioReady)
@@ -276,16 +278,19 @@ void Runtime::surveyTask() {
             break;
         }
         case ui::Action::OpenSpectrum:
+        case ui::Action::OpenFpv: {
             if (paused && !rememberSpectrumPause()) {
                 status("CANNOT SAVE SURVEY PAUSE");
                 break;
             }
-            if (analyser && esp_ota_set_boot_partition(analyser) == ESP_OK)
+            const bool fpv = action == ui::Action::OpenFpv;
+            if (fpv ? selectFpvBoot(BootApp::Recon) : analyser && esp_ota_set_boot_partition(analyser) == ESP_OK)
                 restartIntoOtherImage();
             if (paused)
                 consumeSpectrumPause();
-            status("ANALYSER IMAGE UNAVAILABLE");
+            status(fpv ? "FPV VIDEO BOOT FAILED" : "ANALYSER IMAGE UNAVAILABLE");
             break;
+        }
         case ui::Action::SaveConfig:
             savePendingConfig(config, homeSeen);
             break;

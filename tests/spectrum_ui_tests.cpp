@@ -32,7 +32,7 @@ Pixels render(const SpectrumUi& screen, bool daylight = false) {
     return pixels;
 }
 // The mode key in the header's corner and the rows of the sheet it raises.
-constexpr int KeyX = 292, KeyY = 17, ModeRowX = 160, WardriveRowY = 147, VisionRowY = 182, SpectrumRowY = 217;
+constexpr int KeyX = 292, KeyY = 17, ModeRowX = 160, WardriveRowY = 112, VisionRowY = 147, SpectrumRowY = 182, FpvRowY = 217;
 SpectrumAction pickMode(SpectrumUi& s, int rowY) {
     assert(!s.choosingMode());
     assert(s.touch(KeyX, KeyY) == SpectrumAction::None && s.choosingMode());
@@ -1189,6 +1189,11 @@ void axisLabels() {
 void modeSheet() {
     using ui::ModeMenu;
     using ui::ModeRow;
+    SpectrumUi viewer;
+    assert(viewer.touch(KeyX, KeyY) == SpectrumAction::None);
+    assert(viewer.touch(ModeRowX, FpvRowY) == SpectrumAction::None && viewer.choosingMode());
+    viewer.setFpvInstalled(true);
+    assert(viewer.touch(ModeRowX, FpvRowY) == SpectrumAction::OpenFpv && !viewer.choosingMode());
     const auto same = [](const Pixels& a, const Pixels& b, int x, int y, int w, int h) {
         for (int py = y; py < y + h; ++py)
             for (int px = x; px < x + w; ++px)
@@ -1247,7 +1252,7 @@ void modeSheet() {
                 under.setDaylight(daylight);
                 const ModeRow rows[ui::ModeCount] = {{"RESTART INTO THE SURVEY"},
                                                      {view == Sweep5 ? "PLOT 5180 MHz AS YOU MOVE" : "PLOT 2412 MHz AS YOU MOVE"},
-                                                     {"SWEEPS AND TRACES THE BAND"}};
+                                                     {"SWEEPS AND TRACES THE BAND"}, ui::fpvModeRow(false)};
                 ModeMenu sheet(ModeMenu::Place::Header);
                 assert(sheet.touch(KeyX, KeyY, ui::Mode::Spectrum, rows) == ModeMenu::Pick::Taken);
                 sheet.render(under, ui::Mode::Spectrum, rows);
@@ -1259,7 +1264,7 @@ void modeSheet() {
             // it, or its margins and gaps.
             for (auto [x, y] : std::initializer_list<std::pair<int, int>>{
                      {230, 15}, {52, 18}, {130, 20}, {160, 60}, {20, 237}, {120, 237}, {200, 237}, {300, 237},
-                     {160, 125}, {4, 150}, {160, 164}, {160, 199}}) {
+                     {160, 129}, {4, 150}, {160, 164}, {160, 199}}) {
                 assert(s.touch(x, y) == SpectrumAction::None && s.choosingMode());
             }
             assert(s.sweeping() == sweeping && !s.frozen() && render(s, daylight) == raised);
@@ -1288,7 +1293,7 @@ void modeSheet() {
     s.touch(210, 15);
     const auto row = [&](const char* line) {
         if (!s.choosingMode()) s.touch(KeyX, KeyY);
-        expectLabel(render(s), 18, 166 + 22, line, ui::Classic.secondary, ui::Classic.panel);
+        expectLabel(render(s), 18, 131 + 22, line, ui::Classic.secondary, ui::Classic.panel);
         s.touch(KeyX, KeyY);
     };
     row("PLOT 2437 MHz AS YOU MOVE");
@@ -1307,7 +1312,7 @@ void modeSheet() {
     stepped.touch(210, 15);
     assert(stepped.sweeping());
     stepped.touch(KeyX, KeyY);
-    expectLabel(render(stepped), 18, 166 + 22, "PLOT 2417 MHz AS YOU MOVE", ui::Classic.secondary, ui::Classic.panel);
+    expectLabel(render(stepped), 18, 131 + 22, "PLOT 2417 MHz AS YOU MOVE", ui::Classic.secondary, ui::Classic.panel);
     assert(stepped.touch(ModeRowX, VisionRowY) == SpectrumAction::OpenRaw && stepped.settings().centerMHz == 2417);
     // The sheet is put away by nothing but its own taps: a burst arriving leaves it up.
     s.touch(KeyX, KeyY);

@@ -1,4 +1,5 @@
 #include "../components/warhog_device/src/vision_handoff.cpp"
+#include "../components/warhog_device/src/boot_image.cpp"
 #include <cassert>
 #include <vector>
 using namespace warhog;
@@ -7,14 +8,16 @@ using namespace warhog::iqhandoff;
 namespace {
 esp_partition_t recon{ESP_PARTITION_SUBTYPE_APP_FACTORY, "factory", {"sgtwarhog", {1}, {}}};
 esp_partition_t spectrum{ESP_PARTITION_SUBTYPE_APP_OTA_0, "analyser", {"warhog_analyser", {2}, {}}};
+esp_partition_t fpv{ESP_PARTITION_SUBTYPE_APP_OTA_1, "fpv", {"warhog_fpv", {3}, {}}};
 const esp_partition_t *current = &recon, *next = &recon;
 std::vector<uint8_t> blob;
 bool compatibleImages = true, failBoot = false, failCommit = false, failNvsInit = false;
+int fpvReturn = -1;
 int reset = ESP_RST_SW;
 }
 
 const esp_partition_t* esp_partition_find_first(int, int subtype, const char* label) {
-    const auto* p = subtype == recon.subtype ? &recon : &spectrum;
+    const auto* p = subtype == recon.subtype ? &recon : subtype == spectrum.subtype ? &spectrum : &fpv;
     return std::strcmp(label, p->label) == 0 ? p : nullptr;
 }
 const esp_partition_t* esp_ota_get_running_partition() { return current; }
@@ -49,14 +52,50 @@ esp_err_t nvs_get_blob(nvs_handle_t, const char*, void* out, size_t* size) {
     std::memcpy(out, blob.data(), blob.size()); *size = blob.size();
     return ESP_OK;
 }
-esp_err_t nvs_erase_key(nvs_handle_t, const char*) {
+esp_err_t nvs_set_u8(nvs_handle_t, const char* key, uint8_t value) {
+    assert(!std::strcmp(key, "fpv_return"));
+    fpvReturn = value;
+    return ESP_OK;
+}
+esp_err_t nvs_get_u8(nvs_handle_t, const char* key, uint8_t* value) {
+    assert(!std::strcmp(key, "fpv_return"));
+    if (fpvReturn < 0) return ESP_ERR_NVS_NOT_FOUND;
+    *value = static_cast<uint8_t>(fpvReturn);
+    return ESP_OK;
+}
+esp_err_t nvs_erase_key(nvs_handle_t, const char* key) {
     if (failCommit) return ESP_FAIL;
-    blob.clear();
+    if (!std::strcmp(key, "fpv_return")) fpvReturn = -1;
+    else blob.clear();
     return ESP_OK;
 }
 esp_err_t nvs_commit(nvs_handle_t) { return failCommit ? ESP_FAIL : ESP_OK; }
 
 int main() {
+    for (const auto caller : {BootApp::Recon, BootApp::Analyser}) {
+        current = installedImage(caller);
+        assert(selectFpvBoot(caller) && next == &fpv);
+        assert(fpvReturn == (caller == BootApp::Analyser ? 1 : 0));
+        current = next;
+        failBoot = true;
+        assert(!prepareFpvReturn() && fpvReturn >= 0);
+        failBoot = false;
+        assert(prepareFpvReturn() && next == installedImage(caller) && fpvReturn == -1);
+    }
+    current = next = &recon;
+    assert(!selectFpvBoot(BootApp::Analyser) && next == &recon);
+    fpv.desc.project_name[0] = 'x';
+    assert(!selectFpvBoot(BootApp::Recon) && next == &recon);
+    fpv.desc.project_name[0] = 'w';
+    failBoot = true;
+    assert(!selectFpvBoot(BootApp::Recon) && fpvReturn == -1 && next == &recon);
+    failBoot = false;
+    failCommit = true;
+    assert(!selectFpvBoot(BootApp::Recon) && next == &recon);
+    failCommit = false;
+    failNvsInit = true;
+    assert(prepareFpvReturn() && next == &recon);
+    failNvsInit = false;
     ScanObservation ap, out;
     ap.bssid = {2, 1, 2, 3, 4, 5};
     ap.channel = 100; ap.rssi = -56; ap.auth = Auth::Wpa2;
