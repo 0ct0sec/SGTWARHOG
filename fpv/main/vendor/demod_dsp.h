@@ -11,7 +11,8 @@
  *        discriminator -> 0.2 us frequency bins -> sync detection, line
  *        flywheel, vertical sync / line numbering -> per line px luminance
  *        bytes over the active picture.  Output: line records (see vf_block).
- * WARHOG 2026-12-07: grayscale dump-word path only.
+ * WARHOG 2026-12-07: grayscale dump-word path only.  Line lock is given up when lines
+ *        without a pulse of H sync length outnumber lines with one (h_credit).
  */
 #pragma once
 #include <stdint.h>
@@ -43,6 +44,7 @@
 #define VF_SEL_NOVBI 1u
 #define VF_SEL_FULL 2u
 #define VF_BPU 5                  /* bins per microsecond (0.2 us bins) */
+#define VF_H_CREDIT 48u           /* WARHOG: lines without an H sync pulse that a line lock outlasts (vf_lines) */
 
 typedef struct { int32_t e8; int32_t len; } vf_run_t;  /* leading edge (Q8 bins, block-local); length in bins (< 0: open at block end) */
 typedef struct {
@@ -59,6 +61,7 @@ typedef struct {
     int32_t tip16, blank16, T16;                    /* z levels (Q4), line period (Q16 bins) */
     int64_t blk0, pred, last_meas, line_ctr, last_meas_line;
     unsigned lineno, since_vs, miss_run, vs_bad, vs_off, acq_wait; int prev_seen, prev_broad;
+    unsigned h_credit;                              /* WARHOG: lines with an H sync pulse less lines without, 0..VF_H_CREDIT */
     /* a source that is not interlaced (FPV_Intercept): vs_prog = lines in its field (0: interlaced), vs_base = first
      * line number of that field; vs_at / vs_ln = line counter and line number of the last vertical sync pattern,
      * taken or not; vs_pc / vs_pf = that pattern came one field after one of its own kind, and the field length */
@@ -262,6 +265,7 @@ static int64_t vf_acquire(vf_t *s, unsigned nb) {
     s->pol = bpol; s->std = s->std_force ? (int)s->std_force : bstd;
     s->T16 = VF_T16[s->std]; s->tip16 = btip * 16; s->blank16 = bblank * 16;
     s->locked = 1; s->vlocked = 0; s->miss_run = 0; s->since_vs = 1000; s->last_meas = INT64_MIN; s->acq++;
+    s->h_credit = VF_H_CREDIT;
     s->prev_seen = 0; s->prev_broad = 0; s->vs_bad = 0;
     s->vs_ln = 0; s->vs_pc = 0;                          /* vs_prog stays: the same source is back at once */
     return bfirst;
@@ -388,6 +392,14 @@ static unsigned DM_ATTR vf_lines(vf_t *s, unsigned nb, int64_t t0_16, uint8_t *o
                 if (s->blank16 - s->tip16 < 64) s->blank16 = s->tip16 + 64;
             }
         } else { s->l_fly++; s->miss_run++; }
+        /* WARHOG: a lock on nothing.  When a source dies away the levels follow it down into the receiver's
+         * noise, which then crosses the threshold on half the lines.  Each crossing passed for a pulse, so
+         * miss_run never reached its limit: the flywheel ran on for good and took a field from the noise a few
+         * times in five seconds.  One line in six of that noise has a pulse as long as an H sync, 3.4 to 6 us.
+         * Nine in ten have one in the weakest picture that holds lock.  A line with one adds to the lock's
+         * credit and a line without one takes from it, and a lock with none left is given up below. */
+        if (found && rlen >= 17 && rlen <= 30) { if (s->h_credit < VF_H_CREDIT) s->h_credit++; }
+        else if (s->h_credit) s->h_credit--;
         /* vertical sync: broad pulses (> 15 us) at the line start (h0) / half a line later (h1).
          * PAL: (E,B) = 313, (B,E) = 3, (B,B) after a seen line without broad pulse = 1.
          * NTSC: (E,B) = 266, (B,E) = 269, (B,B) after such a line = 4.  The first match of a field wins. */
@@ -457,7 +469,7 @@ static unsigned DM_ATTR vf_lines(vf_t *s, unsigned nb, int64_t t0_16, uint8_t *o
         s->pred = s->blk0 + e + T; s->line_ctr++;
         vf_count(s, nlines);
         s->since_vs++;
-        if (s->miss_run > 48) { s->locked = 0; s->vlocked = 0; s->relocks++; break; }
+        if (s->miss_run > 48 || !s->h_credit) { s->locked = 0; s->vlocked = 0; s->relocks++; break; }
     }
     uint32_t c2 = DM_CYC();
     s->cyc_slice += slice_cyc; s->cyc_sync += (c2 - c1) - slice_cyc;
