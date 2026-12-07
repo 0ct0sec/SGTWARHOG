@@ -193,6 +193,7 @@ void sweepCoverage() {
         assert(sweep.lowMHz() == (high ? 5150 : 2400) && sweep.highMHz() == (high ? 5895 : 2483));
         assert(sweep.dwellCount() == (high ? 124 : 14));
         assert(sweep.centerMHz() == sweep.lowMHz() + 5 && sweep.passes() == 0);
+        assert(sweep.visiblePass() == 1 && sweep.attemptedDwells() == 0 && sweep.scanFrontColumn() == -1);
         assert(sweep.peakNear(0) == -1 && sweep.peakNear(-1) == -1 && sweep.peakNear(Columns) == -1);
         int previous = 0;
         for (int i = 0; i < sweep.dwellCount(); ++i) {
@@ -201,6 +202,11 @@ void sweepCoverage() {
             assert(!i || (center > previous && center - previous <= 6));
             previous = center;
             sweep.advance(&constant);
+            assert(sweep.visiblePass() == 1 && sweep.attemptedDwells() == i + 1);
+            const int front = sweep.scanFrontColumn();
+            assert(front >= 0 && front < Columns && sweep.column(front).frequencyKHz);
+            if (front < Columns - 1)
+                assert(!sweep.column(front + 1).frequencyKHz);
             if (i == 0)
                 assert(sweep.column(0).frequencyKHz && !sweep.column(Columns - 1).frequencyKHz);
         }
@@ -217,15 +223,21 @@ void sweepCoverage() {
             assert(sample.dbfs == -80 && sweep.peakNear(col) == -1);
         }
 
-        // Until the second pass is published, a tap still refers to the visible first pass.
+        // A missed first dwell starts a fresh pass with a scan position and no signal.
         sweep.advance(nullptr);
-        assert(sweep.column(0).frequencyKHz && !sweep.missedDwells());
+        assert(sweep.visiblePass() == 2 && sweep.attemptedDwells() == 1 && sweep.missedDwells() == 1);
+        assert(sweep.scanFrontColumn() == (high ? 3 : 34) && sweep.strongestColumn() == -1);
+        for (int col = 0; col < Columns; ++col)
+            assert(!sweep.column(col).frequencyKHz);
         while (sweep.passes() == 1)
             sweep.advance(&constant);
+        assert(sweep.visiblePass() == 2 && sweep.attemptedDwells() == sweep.dwellCount());
+        assert(sweep.scanFrontColumn() == Columns - 1);
         assert(!sweep.column(0).frequencyKHz && sweep.peakNear(0) == -1);
         assert(sweep.column(Columns - 1).frequencyKHz && sweep.missedDwells() == 1);
         while (sweep.passes() == 2)
             sweep.advance(nullptr);
+        assert(sweep.visiblePass() == 3 && sweep.scanFrontColumn() == Columns - 1);
         assert(sweep.missedDwells() == sweep.dwellCount() && sweep.strongestColumn() == -1);
         for (int col = 0; col < Columns; ++col)
             assert(!sweep.column(col).frequencyKHz);
@@ -322,10 +334,10 @@ void sweepBinBoundaries(Processor &dsp) {
     assert(sweep.strongestColumn() == 23 && sweep.column(23).dbfs == -9);
     while (!sweep.passes())
         sweep.advance(nullptr);
-    const auto shownPeak = sweep.strongestColumn();
+    assert(sweep.strongestColumn() == 23);
     dwell[32] = 1.f;
     sweep.advance(&dwell);
-    assert(shownPeak == 23 && sweep.strongestColumn() == shownPeak);
+    assert(sweep.strongestColumn() == 19 && sweep.peakNear(19) == 19);
     while (sweep.passes() == 1)
         sweep.advance(nullptr);
     assert(sweep.strongestColumn() == 19 && sweep.column(19).dbfs == 0);

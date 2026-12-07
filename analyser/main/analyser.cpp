@@ -101,6 +101,7 @@ extern "C" void app_main() {
     if (!configValid) ESP_LOGW("spectrum", "Using display defaults: %s", error.c_str());
     ui::Canvas canvas(pixels);
     canvas.setDaylight(preferences.daylight);
+    screen.setReducedMotion(preferences.reducedMotion);
     ui::BootScreen boot(ui::BootMode::Spectrum);
     ui::BootStatus bootStatus{"starting receiver", 25};
     bool booting = true, lit = false, firstPlotShown = false;
@@ -145,7 +146,6 @@ extern "C" void app_main() {
     };
     ui::BatteryPage batteryPage;
     int64_t nextCapture = 0;
-    int64_t nextSweepPaintMs = 0;
     int64_t nextRawPaintMs = 0;
     unsigned bursts = 0, misses = 0;
     int64_t observedFrom = 0;
@@ -260,14 +260,14 @@ extern "C" void app_main() {
                 input.keepAwake(now);
         }
         const auto& settings = screen.settings();
-        bool acquiringSweep = false, panoramaChanged = false, traceUpdated = false;
+        bool acquiringSweep = false, captureUpdated = false;
         if (screen.sweeping()) {
             // A tap is delivered on release. Keep the pressed panorama stable
             // so its selected bin belongs to the trace the operator touched.
             acquiringSweep = receiverReady && !screen.frozen() && (batteryPage.active() || !(valid && contact.contacts));
-            if (acquiringSweep) panoramaChanged = acquisition.stepSweep(screen);
+            if (acquiringSweep) captureUpdated = acquisition.stepSweep(screen);
         } else if (configure) {
-            traceUpdated = true;
+            captureUpdated = true;
             configure = false;
             // A fixed gain set in Spectrum gives way to AGC while a network is watched.
             const int gain = settings.autoGain || (rawMode && raw.agc()) ? -1 : settings.gainIndex;
@@ -288,7 +288,7 @@ extern "C" void app_main() {
                 screen.setTuneFailed();
             }
         } else if (tuned && (rawMode || !screen.frozen()) && now >= nextCapture) {
-            traceUpdated = true;
+            captureUpdated = true;
             const auto count = static_cast<unsigned>(settings.fftSize);
             const auto result = rawMode ? raw.capture(acquisition, settings)
                                         : acquisition.capture(count, settings.rateMHz);
@@ -331,10 +331,7 @@ extern "C" void app_main() {
             }
         }
         if (booting) drawBoot();
-        // Publish every visible first-pass update and bank swap before polling touch again.
-        // While a later pass fills the hidden bank, only the progress readout needs refreshing.
-        const bool sweepProgress = acquiringSweep && now >= nextSweepPaintMs;
-        const bool instrumentUpdated = !batteryPage.active() && (traceUpdated || panoramaChanged || sweepProgress);
+        const bool instrumentUpdated = !batteryPage.active() && captureUpdated;
         if (!booting && !sleeping && (batteryUpdated || instrumentUpdated || tapped || !controlsVisible ||
                                       (rawMode && now >= nextRawPaintMs))) {
             if (batteryPage.active()) batteryPage.render(canvas, battery.details, true, battery.status, battery.usbHost);
@@ -344,7 +341,6 @@ extern "C" void app_main() {
             }
             else screen.render(canvas);
             controlsVisible = present();
-            if (screen.sweeping()) nextSweepPaintMs = esp_timer_get_time() / 1000 + 100;
             if (controlsVisible && !firstPlotShown) {
                 firstPlotShown = true;
                 input = ScreenInput(esp_timer_get_time() / 1000);

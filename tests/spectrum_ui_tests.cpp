@@ -963,6 +963,47 @@ void sweepHeatCoverage() {
         }
     }
 }
+void sweepHeadFollowsAcquisition() {
+    for (bool high : {false, true}) {
+        SpectrumUi s;
+        s.touch(210, 15);
+        if (high) s.touch(120, 220);
+        spectrum::Sweep::Dwell dwell;
+        dwell.fill(0.000001f); // Flat -60 dBFS leaves the scan head visible above the trace.
+        const auto& sweep = s.sweep();
+        while (!sweep.passes()) s.finishSweepDwell(&dwell, (sweep.dwellIndex() + 1) * 30);
+        s.finishSweepDwell(nullptr, 30); // New pass starts even if the receiver misses.
+        const int missedX = 37 + sweep.scanFrontColumn();
+        assert(!sweep.column(spectrum::Columns - 1).frequencyKHz);
+        for (bool daylight : {false, true}) {
+            const auto view = render(s, daylight);
+            const auto& p = daylight ? ui::Daylight : ui::Classic;
+            assert(pixelAt(view, missedX, 52) == p.accent);
+            assert(pixelAt(view, missedX, 64) == pixelAt(view, missedX + 1, 64));
+            assert(pixelAt(view, missedX, 143) == p.edge);
+        }
+        s.finishSweepDwell(&dwell, 60);
+        const int headX = 37 + sweep.scanFrontColumn();
+        assert(headX > missedX);
+        for (bool daylight : {false, true}) {
+            const auto& p = daylight ? ui::Daylight : ui::Classic;
+            const auto live = render(s, daylight);
+            assert(pixelAt(live, headX, 52) == p.accent && pixelAt(live, missedX, 52) != p.accent);
+            s.setReducedMotion(true);
+            const auto still = render(s, daylight);
+            s.setReducedMotion(false);
+            assert(pixelAt(still, headX, 52) != p.accent);
+            assert(pixelAt(live, headX - 1, 64) != pixelAt(still, headX - 1, 64));
+            assert(pixelAt(live, headX - 1, 133) == pixelAt(still, headX - 1, 133)); // Heat fill.
+            s.touch(200, 220);
+            s.finishSweepDwell(&dwell, 90);
+            const auto paused = render(s, daylight);
+            assert(pixelAt(paused, headX, 64) == pixelAt(still, headX, 64));
+            assert(sweep.attemptedDwells() == 2);
+            s.touch(200, 220);
+        }
+    }
+}
 void shownTimeFollowsVisiblePass() {
     SpectrumUi s;
     s.touch(210, 15);
@@ -986,8 +1027,9 @@ void shownTimeFollowsVisiblePass() {
     s.finishSweepDwell(nullptr, 60);
     expectPass("PARTIAL PASS", "1", "1/124", "0.06 s");
     for (int i = 3; i <= 124; ++i) s.finishSweepDwell(&dwell, i * 30);
-    s.finishSweepDwell(&dwell, 60);
     expectPass("SHOWN PASS", "1", "123/124", "3.72 s");
+    s.finishSweepDwell(&dwell, 60);
+    expectPass("PARTIAL PASS", "2", "1/124", "0.06 s");
     for (int i = 2; i <= 124; ++i) s.finishSweepDwell(&dwell, i * 60);
     expectPass("SHOWN PASS", "2", "124/124", "7.44 s");
     s.touch(40, 220);
@@ -1235,6 +1277,7 @@ int main() {
     sweepPeakDrillDown(true);
     sweepPeakAtPlotEdge();
     sweepHeatCoverage();
+    sweepHeadFollowsAcquisition();
     shownTimeFollowsVisiblePass();
     emptyAndHeldReadouts();
     std::cout << "Spectrum UI controls, markers, capture history, trigger, sweep and peak drill-down passed\n";

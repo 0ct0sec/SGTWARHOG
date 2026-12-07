@@ -36,12 +36,16 @@ Peak measurePeak(const float *power, unsigned count, unsigned peak, float binHz)
 
 void Sweep::reset(bool highBand) {
     highBand_ = highBand;
-    writing_ = dwell_ = 0;
+    dwell_ = 0;
     passes_ = 0;
-    for (auto &bank : columns_)
-        std::fill_n(bank, Columns, SweepColumn{});
-    misses_[0] = misses_[1] = 0;
-    strongestColumn_[0] = strongestColumn_[1] = -1;
+    clearMeasurements();
+}
+
+void Sweep::clearMeasurements() {
+    std::fill_n(columns_, Columns, SweepColumn{});
+    misses_ = 0;
+    strongestColumn_ = -1;
+    scanFront_ = -1;
 }
 
 int Sweep::dwellCount() const {
@@ -56,40 +60,40 @@ int Sweep::centerMHz() const {
 }
 
 void Sweep::advance(const Dwell *dwell) {
+    if (completedPassVisible())
+        clearMeasurements();
+
+    constexpr int limit = SweepHalfWidthKHz * FftSize / (RateMHz * 1000);
+    // Keep frequencies in units of 1/FftSize MHz through masking and binning.
+    const int center = (centerMHz() - lowMHz()) * FftSize;
+    const int width = (highMHz() - lowMHz()) * FftSize;
+    const auto columnAt = [width](int offset) { return std::min(Columns - 1, offset * Columns / width); };
+    scanFront_ = columnAt(center + limit * RateMHz);
     if (dwell) {
-        constexpr int limit = SweepHalfWidthKHz * FftSize / (RateMHz * 1000);
         const int lowKHz = lowMHz() * 1000;
-        // Keep frequencies in units of 1/FftSize MHz through masking and binning.
-        const int center = (centerMHz() - lowMHz()) * FftSize;
-        const int width = (highMHz() - lowMHz()) * FftSize;
         for (int bin = -limit; bin <= limit; ++bin) {
             const int offset = center + bin * RateMHz;
             if (std::abs(bin) <= 1 || offset < 0 || offset > width)
                 continue;
-            const int dest = std::min(Columns - 1, offset * Columns / width);
+            const int dest = columnAt(offset);
             const float power = (*dwell)[bin < 0 ? bin + FftSize : bin];
-            auto &sample = columns_[writing_][dest];
+            auto &sample = columns_[dest];
             // Empty columns always accept their first bin, including digital silence.
             if (!sample.frequencyKHz || power > strongest_[dest]) {
                 strongest_[dest] = power;
                 sample.frequencyKHz = lowKHz + (offset * 1000 + FftSize / 2) / FftSize;
                 sample.dbfs = static_cast<int8_t>(std::lround(dbfs(power)));
-                int &peak = strongestColumn_[writing_];
-                if (sample.dbfs > FloorDbfs && (peak < 0 || power > strongest_[peak]))
-                    peak = dest;
+                if (sample.dbfs > FloorDbfs && (strongestColumn_ < 0 || power > strongest_[strongestColumn_]))
+                    strongestColumn_ = dest;
             }
         }
     } else {
-        ++misses_[writing_];
+        ++misses_;
     }
 
     if (++dwell_ == dwellCount()) {
         dwell_ = 0;
         ++passes_;
-        writing_ = 1 - writing_;
-        std::fill_n(columns_[writing_], Columns, SweepColumn{});
-        misses_[writing_] = 0;
-        strongestColumn_[writing_] = -1;
     }
 }
 

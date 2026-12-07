@@ -25,7 +25,7 @@ void SpectrumAcquisition::tuneSweep(const ui::SpectrumUi& screen) {
     sweep_.captureAtUs = esp_timer_get_time() + SettleUs;
 }
 
-// Returns true whenever the panorama available for tap-to-tune changes.
+// Each attempted dwell advances the visible sweep, including a missed capture.
 bool SpectrumAcquisition::stepSweep(ui::SpectrumUi& screen) {
     using spectrum::Sweep;
     if (!sweep_.captureAtUs) tuneSweep(screen);
@@ -48,9 +48,8 @@ bool SpectrumAcquisition::stepSweep(ui::SpectrumUi& screen) {
                  center < 3000 ? "2.4" : "5", sweep.passes(), bursts, misses,
                  static_cast<long long>(elapsedMs), double(bursts) * Sweep::FftSize / Sweep::RateMHz);
     }
-    const bool panoramaChanged = !sweep.passes() || sweep.dwellIndex() == 0;
     tuneSweep(screen); // The next dwell settles during paint, input polling and the task delay.
-    return panoramaChanged;
+    return true;
 }
 
 TickType_t SpectrumAcquisition::waitTicks() const {

@@ -34,6 +34,7 @@ public:
     bool triggerArmed() const { return capture_ == Capture::Armed; }
     int triggerDbfs() const { return triggerDbfs_; }
     void setGainMax(int value);
+    void setReducedMotion(bool enabled) { reducedMotion_ = enabled; }
     void setBattery(const warhog_battery_status_t& battery, bool usbHost) {
         battery_ = battery;
         usbHost_ = usbHost;
@@ -66,6 +67,7 @@ private:
     Capture capture_ = Capture::Live;
     int triggerDbfs_ = 0; // Off until the operator selects a negative threshold.
     bool setup_ = false, iso_ = false, hold_ = false, gapPending_ = false, sweeping_ = false;
+    bool reducedMotion_ = false;
     SpectrumReceiver receiver_ = SpectrumReceiver::Ready;
     bool retryMessage_ = false;
     char error_[48]{};

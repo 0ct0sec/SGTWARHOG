@@ -297,7 +297,7 @@ SpectrumAction SpectrumUi::startSweep(bool highBand) {
 void SpectrumUi::finishSweepDwell(const spectrum::Sweep::Dwell* dwell, uint64_t passElapsedMs) {
     if (!sweeping_ || frozen()) return;
     sweep_.advance(dwell);
-    if (!sweep_.passes() || sweep_.dwellIndex() == 0) shownSweepMs_ = passElapsedMs;
+    shownSweepMs_ = passElapsedMs;
     if (dwell) setStatus(nullptr);
     else if (!error_[0]) setStatus("MISSED DWELL");
 }
@@ -675,11 +675,28 @@ void SpectrumUi::drawSweep(Canvas& c) const {
 
     constexpr uint8_t missing = SweepBottom + 1;
     std::array<uint8_t, spectrum::Columns> ridge;
-    c.fillRect(X, TraceTop, spectrum::Columns, SweepBottom - TraceTop + 1,
-               lerp565(p.background, p.panel, 4));
+    const uint16_t plotFace = lerp565(p.background, p.panel, 4);
+    c.fillRect(X, TraceTop, spectrum::Columns, SweepBottom - TraceTop + 1, plotFace);
     for (int i = 0; i < spectrum::Columns; ++i) {
         const auto& col = sweep_.column(i);
         ridge[i] = col.frequencyKHz ? SweepBottom - level(col.dbfs, SweepBottom - TraceTop) : missing;
+    }
+    // The bright edge follows the last attempted receiver window. Lay its afterglow
+    // behind the measured trace so the heat colors and peak heights stay readable.
+    const int front = sweep_.scanFrontColumn();
+    if (front >= 0 && !reducedMotion_ && !frozen()) {
+        constexpr int trail = 16;
+        const uint16_t glow = lerp565(plotFace, p.accent, 4);
+        for (int col = std::max(0, front - trail + 1); col <= front; ++col) {
+            if (ridge[col] == missing) continue;
+            const int strength = trail - (front - col);
+            const auto ink = lerp565<trail * trail>(plotFace, glow, strength * strength);
+            c.fillRect(X + col, TraceTop, 1, ridge[col] - TraceTop, ink);
+        }
+        // A short cap still shows the tuned position when this dwell was missed.
+        const int cap = std::min(front + 1, 5);
+        c.fillRect(X + front + 1 - cap, TraceTop, cap, 1, p.accent);
+        c.fillRect(X + front, TraceTop, 1, 3, p.accent);
     }
     fillSpectrum(c, ridge, X, TraceTop, SweepBottom);
     grid(c, SweepBottom, floorDb_);
@@ -702,7 +719,7 @@ void SpectrumUi::drawSweep(Canvas& c) const {
     centered(c, LastX, AxisLabelY, label, p.secondary);
     const int strongest = sweep_.strongestColumn();
     const bool markedPeak = strongest >= 0 && sweep_.peakNear(strongest) == strongest;
-    const int attempted = sweep_.passes() ? sweep_.dwellCount() : sweep_.dwellIndex();
+    const int attempted = sweep_.attemptedDwells();
     const int measured = attempted - sweep_.missedDwells();
     readoutSurface(c);
     if (markedPeak) {
@@ -722,15 +739,15 @@ void SpectrumUi::drawSweep(Canvas& c) const {
         emptyMeasurement(c, empty);
     }
     liftContour(c, X, TraceTop, LastX, SweepBottom, false);
-    // Keep the plotted pass with its peak. Only the first pass fills in as it arrives.
+    // The completed pass stays on screen until the next pass has a dwell to show.
     constexpr int summaryY = 176, countDivider = 138, timeDivider = 232, right = Width - 8;
     c.fillRect(4, summaryY, Width - 8, 9, p.panel);
     c.fillRect(theme::Margin, summaryY - 1, right - theme::Margin, 1, p.edge);
     c.fillRect(countDivider, summaryY + 2, 1, 6, p.edge);
     c.fillRect(timeDivider, summaryY + 2, 1, 6, p.edge);
-    const char* passLabel = sweep_.passes() ? "SHOWN PASS" : "PARTIAL PASS";
+    const char* passLabel = attempted == sweep_.dwellCount() ? "SHOWN PASS" : "PARTIAL PASS";
     c.text(theme::Margin, summaryY + 1, passLabel, p.secondary);
-    std::snprintf(label, sizeof(label), "%u", std::max(1u, sweep_.passes()));
+    std::snprintf(label, sizeof(label), "%u", sweep_.visiblePass());
     c.text(theme::Margin + (int(std::strlen(passLabel)) + 1) * 6, summaryY + 1, label, p.text);
     c.text(countDivider + 6, summaryY + 1, "DWELLS", p.secondary);
     std::snprintf(label, sizeof(label), "%d/%d", measured, sweep_.dwellCount());
