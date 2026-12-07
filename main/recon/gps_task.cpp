@@ -5,7 +5,6 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "warhog_board.h"
-#include <ctime>
 #include <inttypes.h>
 #include <sys/time.h>
 
@@ -60,10 +59,15 @@ void populate(ui::Model &snapshot) {
     snapshot.timeValid = utc > 0;
     snapshot.timeFromGps = trustedClock.source(fixNow) == TimeSource::Gnss;
     if (utc > 0) {
-        time_t t = utc;
-        tm tmUtc{};
-        gmtime_r(&t, &tmUtc);
-        snprintf(snapshot.time, sizeof(snapshot.time), "%02d:%02d", tmUtc.tm_hour, tmUtc.tm_min);
+        // The rail only shows UTC hours and minutes. A POSIX day has 86,400 seconds.
+        const unsigned minutesOfDay = static_cast<unsigned>(utc % 86400) / 60;
+        const unsigned hour = minutesOfDay / 60, minute = minutesOfDay % 60;
+        snapshot.time[0] = char('0' + hour / 10);
+        snapshot.time[1] = char('0' + hour % 10);
+        snapshot.time[2] = ':';
+        snapshot.time[3] = char('0' + minute / 10);
+        snapshot.time[4] = char('0' + minute % 10);
+        snapshot.time[5] = '\0';
     }
 }
 bool clockReady() {

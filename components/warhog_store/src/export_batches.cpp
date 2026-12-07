@@ -37,10 +37,11 @@ JournalRead readJournal(FILE *source, uint64_t sequence, JournalEvent &event) {
         return JournalRead::Corrupt;
     return JournalRead::Ok;
 }
-JournalRead renderCsv(FILE *source, uint64_t first, uint64_t last, std::string &csv) {
+template <typename Append>
+JournalRead renderCsv(FILE *source, uint64_t first, uint64_t last, const Append &append) {
     if (!seekable(first) || fseek(source, long((first - 1) * kJournalFrameSize), SEEK_SET) != 0)
         return JournalRead::Failed;
-    csv.clear();
+    bool wroteHeader = false;
     for (uint64_t seq = first; seq <= last; ++seq) {
         JournalEvent event;
         const auto result = readJournal(source, seq, event);
@@ -49,13 +50,27 @@ JournalRead renderCsv(FILE *source, uint64_t first, uint64_t last, std::string &
         if (event.type == EventType::Observation) {
             const auto row = wigleRow(event.record);
             if (!row.empty()) {
-                if (csv.empty())
-                    csv = wigleHeader();
-                csv += row;
+                if (!wroteHeader) {
+                    append(wigleHeader());
+                    wroteHeader = true;
+                }
+                append(row);
             }
         }
     }
     return JournalRead::Ok;
+}
+
+bool matchesNextBytes(FILE *file, const std::string &expected) {
+    char chunk[512];
+    for (size_t offset = 0; offset < expected.size();) {
+        const size_t count = std::min(sizeof(chunk), expected.size() - offset);
+        if (fread(chunk, 1, count, file) != count ||
+            memcmp(chunk, expected.data() + offset, count) != 0)
+            return false;
+        offset += count;
+    }
+    return true;
 }
 } // namespace
 
@@ -93,20 +108,39 @@ void Store::remember(uint64_t first, uint64_t last, bool marker, size_t bytes, u
     proven_.insert(at, std::move(item));
 }
 Store::Proof Store::proveCsv(const Batch &b) {
-    std::string expected;
-    const auto read = renderCsv(journal_, b.first, b.last, expected);
+    FILE *file = fopen(path(b).c_str(), "rb");
+    bool equal = file != nullptr;
+    const bool canonical = b.name == csvName(b.first, b.last);
+    size_t bytes = 0;
+    uint32_t checksum = 0;
+    // Keep only the current row on the heap. Always finish checking journal frames:
+    // damage to the journal takes precedence over a missing or mismatched CSV.
+    const auto read = renderCsv(journal_, b.first, b.last, [&](const std::string &part) {
+        if (!equal)
+            return;
+        equal = matchesNextBytes(file, part);
+        bytes += part.size();
+        if (canonical)
+            checksum = crc32(reinterpret_cast<const uint8_t *>(part.data()), part.size(), checksum);
+    });
+    bool readOk = false;
+    if (file) {
+        if (equal && fgetc(file) != EOF)
+            equal = false;
+        readOk = !ferror(file);
+        if (fclose(file) != 0)
+            readOk = false;
+    }
     if (read == JournalRead::Corrupt)
         return Proof::Corrupt;
     if (read != JournalRead::Ok)
         return Proof::ReadFailed;
-    const auto comparison = compareExport(path(b), expected);
-    if (comparison == CsvComparison::ReadFailed)
+    if (!readOk)
         return Proof::Unreadable;
-    if (expected.empty() || comparison != CsvComparison::Equal)
+    if (!equal || bytes == 0)
         return Proof::Mismatch;
-    if (b.name == csvName(b.first, b.last))
-        remember(b.first, b.last, false, expected.size(),
-                 crc32(reinterpret_cast<const uint8_t *>(expected.data()), expected.size()));
+    if (canonical)
+        remember(b.first, b.last, false, bytes, checksum);
     return Proof::Proven;
 }
 Store::Proof Store::proveMarker(uint64_t first, uint64_t last, const std::string &name) {
@@ -262,7 +296,8 @@ bool Store::exportBatches(uint64_t last, ExportReport *report) {
 }
 bool Store::exportJournal(uint64_t last, ExportReport &report) {
     const auto render = [&](uint64_t first, uint64_t end, std::string &csv) {
-        const auto read = renderCsv(journal_, first, end, csv);
+        const auto read = renderCsv(journal_, first, end,
+                                    [&](const std::string &part) { csv += part; });
         if (read == JournalRead::Corrupt)
             return fail("JOURNAL CORRUPT / PRESERVED");
         return read == JournalRead::Ok || operationFail("EXPORT READ FAILED");
@@ -377,7 +412,7 @@ bool Store::exportJournal(uint64_t last, ExportReport &report) {
             return false;
         const bool empty = csv.empty();
         const auto name = empty ? markerName(first, end) : csvName(first, end);
-        if (!durableFile(root_ + "/" + name, empty ? EmptyMarker : csv))
+        if (!durableFile(root_ + "/" + name, empty ? std::string_view(EmptyMarker) : csv))
             return operationFail("EXPORT WRITE FAILED");
         remember(first, end, empty, csv.size(),
                  crc32(reinterpret_cast<const uint8_t *>(csv.data()), csv.size()));

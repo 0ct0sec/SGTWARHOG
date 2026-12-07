@@ -13,6 +13,5 @@ std::string submissionCsvName(const char *filename);
 bool fingerprint(const std::string &path, size_t &length, uint32_t &checksum);
 
 enum class CsvComparison { Equal, Different, ReadFailed };
-CsvComparison compareExport(const std::string &path, const std::string &expected);
 CsvComparison compareCsv(const std::string &leftPath, const std::string &rightPath, size_t bytes);
 } // namespace warhog::batch_files

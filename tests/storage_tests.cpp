@@ -551,6 +551,30 @@ int main() {
                ObserveResult::StorageError);
         assert(engine.sequence() == 1 && contents(journal) == damaged);
     }
+    {
+        // A bad CSV header must not hide a corrupt later journal frame while
+        // the incremental proof compares rows as it reads them.
+        const auto target = root + "/csv-and-journal-damage";
+        {
+            SurveyEngine engine(10);
+            Store store(target);
+            assert(store.open(engine));
+            captureContinues(engine, store, clock);
+            captureContinues(engine, store, clock);
+            assert(store.exportBatches(engine.sequence()));
+            assert(durableFile(store.path(store.batches().front()), "bad header"));
+        }
+        SurveyEngine engine(10);
+        Store store(target);
+        assert(store.open(engine) && engine.sequence() == 2);
+        const auto journal = target + "/journal.bin";
+        auto damaged = contents(journal);
+        damaged[kJournalFrameSize + 30] ^= 0x7f;
+        std::ofstream(journal, std::ios::binary).write(damaged.data(), damaged.size());
+        assert(!store.proveNextExport(engine.sequence()));
+        assert(!store.ready() && store.error() == "JOURNAL CORRUPT / PRESERVED");
+        assert(contents(journal) == damaged);
+    }
     // If a committed frame disappears after replay, even the incremental
     // check must stop appends before the survey starts its next dwell.
     for (bool csv : {true, false}) {

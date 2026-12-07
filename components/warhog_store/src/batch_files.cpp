@@ -73,25 +73,6 @@ bool fingerprint(const std::string &path, size_t &length, uint32_t &checksum) {
     return ok;
 }
 
-CsvComparison compareExport(const std::string &path, const std::string &expected) {
-    FILE *file = fopen(path.c_str(), "rb");
-    if (!file)
-        return CsvComparison::ReadFailed;
-    size_t offset = 0, count;
-    uint8_t chunk[512];
-    bool equal = true;
-    while ((count = fread(chunk, 1, sizeof(chunk), file)) != 0) {
-        if (count > expected.size() - offset || memcmp(chunk, expected.data() + offset, count)) {
-            equal = false;
-            break;
-        }
-        offset += count;
-    }
-    const bool readOk = !ferror(file);
-    if (fclose(file) != 0 || !readOk)
-        return CsvComparison::ReadFailed;
-    return equal && offset == expected.size() ? CsvComparison::Equal : CsvComparison::Different;
-}
 CsvComparison compareCsv(const std::string &leftPath, const std::string &rightPath, size_t bytes) {
     FILE *left = fopen(leftPath.c_str(), "rb");
     if (!left)

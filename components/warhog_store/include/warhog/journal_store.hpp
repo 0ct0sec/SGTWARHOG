@@ -3,6 +3,7 @@
 #include "warhog/upload_receipt.hpp"
 #include <cstdio>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -105,5 +106,5 @@ class Store {
     size_t nextUnproven_ = 0;
     bool unprovenListed_ = false, proofPassDone_ = false;
 };
-bool durableFile(const std::string &path, const std::string &data);
+bool durableFile(const std::string &path, std::string_view data);
 } // namespace warhog

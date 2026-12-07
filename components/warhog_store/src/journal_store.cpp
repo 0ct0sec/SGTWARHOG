@@ -18,7 +18,7 @@ bool regularOrMissing(const std::string &path, bool &exists) {
 }
 } // namespace
 
-bool durableFile(const std::string &path, const std::string &data) {
+bool durableFile(const std::string &path, std::string_view data) {
     const auto bak = path + ".bak";
     bool existed, hadBackup;
     if (!regularOrMissing(path, existed) || !regularOrMissing(bak, hadBackup))
@@ -27,7 +27,7 @@ bool durableFile(const std::string &path, const std::string &data) {
     FILE *f = fopen(tmp.c_str(), "wb");
     if (!f)
         return false;
-    bool ok = fwrite(data.data(), 1, data.size(), f) == data.size() && flush(f);
+    bool ok = (data.empty() || fwrite(data.data(), 1, data.size(), f) == data.size()) && flush(f);
     if (fclose(f) != 0)
         ok = false;
     if (!ok)

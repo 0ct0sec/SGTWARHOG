@@ -1,10 +1,30 @@
 #include "warhog/canvas.hpp"
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 
 namespace warhog::ui {
 namespace {
 #include "glcdfont.h"
+
+// Headings and controls use 2x2 pixels per font dot. Once the glyph fits, both
+// common sizes can write their dots directly to the framebuffer.
+template<int Scale>
+void drawVisibleGlyph(uint16_t* origin, int stride, const uint8_t* glyph, uint16_t color) {
+    for (int col = 0; col < 5; ++col) {
+        uint8_t bits = glyph[col];
+        for (int offset = col * Scale; bits; offset += stride * Scale, bits >>= 1) {
+            if (bits & 1) {
+                origin[offset] = color;
+                if constexpr (Scale == 2) {
+                    origin[offset + 1] = color;
+                    origin[offset + stride] = color;
+                    origin[offset + stride + 1] = color;
+                }
+            }
+        }
+    }
+}
 } // namespace
 
 uint8_t fontColumn(unsigned char glyph, int column) {
@@ -28,7 +48,20 @@ void Canvas::fillRect(int x, int y, int w, int h, uint16_t color) {
     if (!pixels_ || w <= 0 || h <= 0) return;
     const int x0 = std::max(x, clip_.x0), y0 = std::max(y, clip_.y0);
     const int x1 = std::min(x + w, clip_.x1), y1 = std::min(y + h, clip_.y1);
-    for (int py = y0; py < y1; ++py) for (int px = x0; px < x1; ++px) pixels_[py * width_ + px] = color;
+    if (x0 >= x1 || y0 >= y1) return;
+    if (x0 == 0 && x1 == width_) {
+        auto* first = pixels_ + y0 * width_;
+        const auto count = size_t(y1 - y0) * width_;
+        if (uint8_t(color) == (color >> 8))
+            std::memset(first, uint8_t(color), count * sizeof(*first));
+        else
+            std::fill_n(first, count, color);
+        return;
+    }
+    for (int py = y0; py < y1; ++py) {
+        auto* row = pixels_ + py * width_;
+        for (int px = x0; px < x1; ++px) row[px] = color;
+    }
 }
 void Canvas::shade(int x, int y, int w, int h, uint16_t color) {
     if (!pixels_ || w <= 0 || h <= 0) return;
@@ -56,21 +89,20 @@ void Canvas::drawLine(int x0, int y0, int x1, int y1, uint16_t color) {
 void Canvas::text(int x, int y, const char* value, uint16_t color, int scale) {
     if (!pixels_ || !value || scale < 1 || scale > 5) return;
     if (y >= clip_.y1 || y <= clip_.y0 - 8 * scale) return;
+    const bool rowsVisible = y >= clip_.y0 && y <= clip_.y1 - 8 * scale;
     for (size_t i = 0; i < 80 && x < clip_.x1 && value[i]; ++i, x += 6 * scale) {
         const auto* glyph = font + static_cast<unsigned char>(value[i]) * 5;
-        // A fully visible, unscaled glyph needs only one bounds check for all its pixels.
-        const bool direct = scale == 1 && x >= clip_.x0 && x <= clip_.x1 - 5 &&
-                            y >= clip_.y0 && y <= clip_.y1 - 8;
+        if (scale <= 2 && rowsVisible && x >= clip_.x0 && x <= clip_.x1 - 5 * scale) {
+            auto* origin = pixels_ + y * width_ + x;
+            if (scale == 1) drawVisibleGlyph<1>(origin, width_, glyph, color);
+            else drawVisibleGlyph<2>(origin, width_, glyph, color);
+            continue;
+        }
         for (int col = 0; col < 5; ++col) {
             uint8_t bits = glyph[col];
             const int left = x + col * scale;
-            if (direct) {
-                for (int row = y; bits; ++row, bits >>= 1)
-                    if (bits & 1) pixels_[row * width_ + left] = color;
-            } else {
-                for (int top = y; bits; top += scale, bits >>= 1)
-                    if (bits & 1) fillRect(left, top, scale, scale, color);
-            }
+            for (int top = y; bits; top += scale, bits >>= 1)
+                if (bits & 1) fillRect(left, top, scale, scale, color);
         }
     }
 }

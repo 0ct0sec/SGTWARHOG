@@ -287,15 +287,12 @@ void Runtime::displayTask() {
             // could cross a decay boundary between admission and the next input sample.
             tickCare();
             refreshCare();
-        }
-        // Reflect admission and save completion in the frame submitted now,
-        // rather than leaving an actionable-looking button for one extra frame.
-        {
+            // A tap can reserve a command or publish a notice after the frame snapshot.
             Lock l(modelMutex);
             snapshot.commandPending = model.commandPending;
             snapshot.pendingAction = model.pendingAction;
             snapshot.noticeVisible = model.noticeVisible;
-            copyText(snapshot.status, model.status);
+            std::memcpy(snapshot.status, model.status, sizeof(snapshot.status));
         }
         if (!signalView.active())
             stopPose();

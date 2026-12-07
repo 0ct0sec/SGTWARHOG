@@ -328,14 +328,11 @@ static bool strip_row_matches(const uint16_t *frame, unsigned strip_y, unsigned 
     return memcmp(frame + offset, last_presented + offset, STRIP_ROWS * sizeof(uint16_t)) == 0;
 }
 
-esp_err_t warhog_board_present(const uint16_t *rgb565)
+static esp_err_t present_rows(const uint16_t *rgb565, unsigned first_row, unsigned end_row)
 {
-    if (!rgb565) return ESP_ERR_INVALID_ARG;
-    esp_err_t result = lock_display();
-    if (result != ESP_OK) return result;
     for (unsigned y = 0; y < NATIVE_HEIGHT; y += STRIP_ROWS) {
         const uint16_t strip_bit = (uint16_t)(1U << (y / STRIP_ROWS));
-        unsigned top = 0, bottom = WARHOG_SCREEN_HEIGHT;
+        unsigned top = first_row, bottom = end_row;
         if (last_presented && (valid_strip_mask & strip_bit)) {
             while (top < bottom && strip_row_matches(rgb565, y, top))
                 ++top;
@@ -354,21 +351,20 @@ esp_err_t warhog_board_present(const uint16_t *rgb565)
                 dma_strip[row * span + (bottom - 1 - logical_y)] = (uint16_t)((pixel << 8) | (pixel >> 8));
             }
         }
-        result = esp_lcd_panel_draw_bitmap(panel, NATIVE_WIDTH - bottom, y,
-                                           NATIVE_WIDTH - top, y + STRIP_ROWS, dma_strip);
+        esp_err_t result = esp_lcd_panel_draw_bitmap(panel, NATIVE_WIDTH - bottom, y,
+                                                     NATIVE_WIDTH - top, y + STRIP_ROWS, dma_strip);
         if (result != ESP_OK) {
             /* The panel contents are uncertain after a failed submission.
              * Redraw this whole strip even if the caller changes the frame again. */
             valid_strip_mask &= (uint16_t)~strip_bit;
-            break;
+            return result;
         }
         if (xSemaphoreTake(transfer_done, pdMS_TO_TICKS(250)) != pdTRUE) {
             /* DMA still owns the strip. The caller may reuse the source frame,
              * so repaint this strip from the next frame once the callback arrives. */
             awaiting_lcd_completion = true;
             valid_strip_mask &= (uint16_t)~strip_bit;
-            result = ESP_ERR_TIMEOUT;
-            break;
+            return ESP_ERR_TIMEOUT;
         }
         if (last_presented) {
             /* Keep history in the source layout so a clean row needs no rotation. */
@@ -378,6 +374,38 @@ esp_err_t warhog_board_present(const uint16_t *rgb565)
             }
             valid_strip_mask |= strip_bit;
         }
+    }
+    return ESP_OK;
+}
+
+esp_err_t warhog_board_present(const uint16_t *rgb565)
+{
+    if (!rgb565) return ESP_ERR_INVALID_ARG;
+    esp_err_t result = lock_display();
+    if (result != ESP_OK) return result;
+    enum { all_strips = (1U << (NATIVE_HEIGHT / STRIP_ROWS)) - 1, band_rows = 16 };
+    _Static_assert(WARHOG_SCREEN_HEIGHT % band_rows == 0, "compare complete row bands");
+    if (!last_presented || valid_strip_mask != all_strips) {
+        /* Missing or uncertain history requires a complete pass to restore it. */
+        result = present_rows(rgb565, 0, WARHOG_SCREEN_HEIGHT);
+    } else {
+        /* Compare contiguous PSRAM in landscape order. A clean band between
+         * two changed regions can stay on the panel; join adjacent dirty bands
+         * so full-screen repaints still use one transfer per portrait strip. */
+        unsigned first = 0;
+        for (unsigned row = 0; row < WARHOG_SCREEN_HEIGHT; row += band_rows) {
+            const size_t offset = row * WARHOG_SCREEN_WIDTH;
+            if (memcmp(rgb565 + offset, last_presented + offset,
+                       band_rows * WARHOG_SCREEN_WIDTH * sizeof(uint16_t)) != 0)
+                continue;
+            if (first < row) {
+                result = present_rows(rgb565, first, row);
+                if (result != ESP_OK) break;
+            }
+            first = row + band_rows;
+        }
+        if (result == ESP_OK && first < WARHOG_SCREEN_HEIGHT)
+            result = present_rows(rgb565, first, WARHOG_SCREEN_HEIGHT);
     }
     xSemaphoreGive(present_mutex);
     return result;

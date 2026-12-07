@@ -187,7 +187,17 @@ static void display_update_contracts(void) {
     frame[77 * WARHOG_SCREEN_WIDTH + STRIP_ROWS] ^= 4;
     frame[full_frame - 1] ^= 8;
     assert(warhog_board_present(frame) == ESP_OK);
-    assert(fake_bitmap_pixels == full_frame + (101 + 1 + 1) * STRIP_ROWS);
+    /* Clean landscape bands separate the isolated changes in the first strip. */
+    assert(fake_bitmap_pixels == full_frame + 4 * STRIP_ROWS);
+    check_panel_pixels(frame);
+
+    /* A change crossing a landscape band boundary stays in one transfer. */
+    const unsigned before = fake_bitmap_count;
+    fake_bitmap_pixels = 0;
+    frame[15 * WARHOG_SCREEN_WIDTH] ^= 1;
+    frame[16 * WARHOG_SCREEN_WIDTH] ^= 1;
+    assert(warhog_board_present(frame) == ESP_OK && fake_bitmap_count == before + 1);
+    assert(fake_bitmap_pixels == 2 * STRIP_ROWS);
     check_panel_pixels(frame);
 
     fake_bitmap_pixels = 0;
