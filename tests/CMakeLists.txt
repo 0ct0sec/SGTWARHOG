@@ -105,6 +105,9 @@ add_contract(c5_receiver c5_receiver c5_receiver_tests.c ${instrument_dir}/c5_re
 target_include_directories(c5_receiver_tests PRIVATE ${instrument_dir})
 target_link_libraries(c5_receiver_tests PRIVATE receiver_sdk)
 
+add_contract(fpv_search fpv_channel_search fpv_search_tests.cpp)
+target_include_directories(fpv_search_tests PRIVATE ../fpv/main)
+
 add_contract(fpv_video fpv_analog_video fpv_video_tests.c)
 target_include_directories(fpv_video_tests SYSTEM PRIVATE ../fpv/main/vendor)
 target_link_libraries(fpv_video_tests PRIVATE m)

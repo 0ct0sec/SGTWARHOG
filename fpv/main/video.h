@@ -10,9 +10,33 @@ enum { fpv_width = 128, fpv_max_rows = 288 };
 typedef struct {
     // PAL = 1, NTSC = 2. Zero means no fresh field sync.
     unsigned standard;
+    bool line_lock; // Line sync is being followed, with or without a field.
     unsigned lines;
     const uint8_t *records; // Each line: 8 header bytes followed by 128 luminance samples.
 } fpv_block_t;
+
+// What the receiver and decoder are doing, for the console. Totals count from the last
+// tune. Read without a lock from another task: good to a block.
+typedef struct {
+    unsigned gain;        // Forced receive gain index.
+    unsigned clipped_pm;  // Sampled words at an ADC rail in the last level check, per thousand.
+    unsigned peak;        // Largest |I| + |Q| in that check. Either rail is 511.
+    uint32_t seen;        // Lines the decoder stepped through, blanking included.
+    uint32_t synced;      // Of those, lines placed by their own sync pulse, not the flywheel.
+    uint32_t lines;       // Picture lines handed to the page.
+    uint32_t fields;      // Vertical syncs taken.
+    uint32_t relocks;     // Times line lock was lost and looked for again.
+    int tip_khz;          // Sync tip and blanking level as the decoder last fitted them, in kHz
+    int blank_khz;        // from the tuned frequency. A transmitter on another channel moves both.
+    uint32_t gap_max_us;  // Longest stretch between two blocks since the last read of these figures.
+    uint32_t long_gaps;   // Stretches of more than 2 ms between blocks since the receiver started.
+    uint32_t work_us;     // Time spent copying and decoding blocks since the receiver started.
+    uint32_t wait_us;     // Time spent waiting for a block to finish: the decoder's slack.
+} fpv_stats_t;
+void fpv_video_stats(fpv_stats_t *out);
+// The page's share of the reader's time while it draws, per thousand. Zero leaves it the
+// small share it always has for polling the panel.
+void fpv_video_page_share(unsigned per_mille);
 
 // Single capture-task ownership. Reserve decoder buffers once the panel owns its DMA memory.
 bool fpv_video_reserve(void);

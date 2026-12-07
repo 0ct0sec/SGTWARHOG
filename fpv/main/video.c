@@ -13,6 +13,7 @@
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "soc/soc.h"
 #include <stdlib.h>
 #include <string.h>
@@ -48,7 +49,32 @@ static vf_run_t *runs;
 static vf_t video;
 static uint32_t saved_owner, start_cycle, previous_cycle;
 static int64_t start_us, next_gain_check;
-static unsigned gain, gain_ceiling;
+static unsigned gain, gain_ceiling, last_clipped_pm, last_peak;
+static uint32_t work_us, wait_us, gap_max_us, long_gaps;
+// The modem takes most of a millisecond over a block, the decoder less. The reader sleeps
+// through the difference so the page can draw, and is woken a little before the block is due.
+enum { wake_early_us = 120, shortest_sleep_us = 100 };
+static esp_timer_handle_t wake_timer;
+static TaskHandle_t reader;
+static uint32_t capture_us; // Shortest time seen from a block's trigger to its completion.
+
+// A locked picture's decoding takes as long as the modem takes to fill the next block, so
+// the reader would never sleep. It owes the page a share of each block's time instead:
+// a little always, and what the page asks for while it draws. Paid a block at a time,
+// the debt costs the picture a few lines in every block and never a run of fields.
+enum { idle_share_pm = 50, owed_limit_us = 1500 };
+static volatile unsigned page_share_pm = idle_share_pm;
+static int64_t last_read_us;
+static int32_t owed_us;
+
+void fpv_video_page_share(unsigned per_mille) {
+    page_share_pm = per_mille > idle_share_pm ? per_mille : idle_share_pm;
+}
+
+static void wake_reader(void *unused) {
+    (void)unused;
+    if (reader) xTaskNotifyGive(reader);
+}
 static bool running, have_previous, gate_checked;
 
 static void* working_buffer(size_t size) {
@@ -95,7 +121,9 @@ void fpv_video_stop(void) {
 }
 
 bool fpv_video_init(void) {
-    return c5_receiver_init() && esp_register_shutdown_handler(fpv_video_stop) == ESP_OK;
+    const esp_timer_create_args_t wake = {.callback = wake_reader, .name = "fpv_block"};
+    return c5_receiver_init() && esp_register_shutdown_handler(fpv_video_stop) == ESP_OK &&
+           esp_timer_create(&wake, &wake_timer) == ESP_OK;
 }
 
 static void start_block(void) {
@@ -148,8 +176,9 @@ void fpv_video_tune(unsigned carrier_mhz) {
     start_block();
 }
 
-// A nearby VTX can saturate both ADC rails at the starting gain. Back off
-// promptly when it clips and restore sensitivity more slowly if it fades.
+// A nearby VTX can saturate both ADC rails at the starting gain. Back off within a
+// few blocks while it clips, so a search hears its channel in time, and restore
+// sensitivity more slowly if it fades.
 static void check_gain(int64_t now) {
     if (now < next_gain_check) return;
     unsigned clipped = 0, peak = 0;
@@ -161,26 +190,59 @@ static void check_gain(int64_t now) {
         if (amplitude > peak) peak = amplitude;
         if (i <= -511 || i >= 510 || q <= -511 || q >= 510) ++clipped;
     }
+    last_clipped_pm = clipped * 1000u / ((words + 30u) / 31u);
+    last_peak = peak;
     unsigned adjusted = gain;
     if (clipped >= 3 && gain > 6)
         adjusted = gain > 10 ? gain - 4 : 6;
     else if (peak < 64 && gain < gain_ceiling)
         adjusted = gain_ceiling - gain > 2 ? gain + 2 : gain_ceiling;
-    next_gain_check = now + (clipped >= 3 ? 25000 : 150000);
+    next_gain_check = now + (clipped >= 3 ? 2000 : 150000);
     if (adjusted != gain) {
         gain = adjusted;
         force_rx_gain(1, gain, 0);
     }
 }
 
+void fpv_video_stats(fpv_stats_t *out) {
+    const uint32_t longest = gap_max_us;
+    gap_max_us = 0;
+    *out = (fpv_stats_t){.gain = gain, .clipped_pm = last_clipped_pm, .peak = last_peak,
+                         .seen = video.lines, .synced = video.l_sync, .lines = video.l_out,
+                         .fields = video.vsyncs, .work_us = work_us, .wait_us = wait_us,
+                         .tip_khz = (int)(-(int64_t)video.pol * video.tip16 * 625 / 512),
+                         .blank_khz = (int)(-(int64_t)video.pol * video.blank16 * 625 / 512),
+                         .gap_max_us = longest, .long_gaps = long_gaps,
+                         .relocks = video.relocks};
+}
+
 bool fpv_video_read(fpv_block_t *block) {
-    const int64_t deadline = esp_timer_get_time() + 100000;
+    const int64_t entered = esp_timer_get_time();
+    const int64_t deadline = entered + 100000;
+    if (last_read_us) owed_us += (int32_t)((entered - last_read_us) * page_share_pm / 1000);
+    last_read_us = entered;
+    if (owed_us > owed_limit_us) owed_us = owed_limit_us;
+    int64_t sleep_us = capture_us ? start_us + capture_us - wake_early_us - entered : 0;
+    if (sleep_us < owed_us) sleep_us = owed_us;
+    if (sleep_us >= shortest_sleep_us) {
+        reader = xTaskGetCurrentTaskHandle();
+        (void)ulTaskNotifyTake(pdTRUE, 0);
+        if (esp_timer_start_once(wake_timer, (uint64_t)sleep_us) == ESP_OK &&
+            !ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(4)))
+            (void)esp_timer_stop(wake_timer);
+        owed_us -= (int32_t)(esp_timer_get_time() - entered);
+        if (owed_us < 0) owed_us = 0;
+    }
     while (!(REG_READ(dump_ctrl) & dump_done)) {
         if (esp_timer_get_time() >= deadline) {
             fpv_video_stop();
             return false;
         }
     }
+    const int64_t finished = esp_timer_get_time();
+    wait_us += (uint32_t)(finished - entered);
+    const int64_t took = finished - start_us;
+    if (took > 0 && took < 5000 && (!capture_us || took < capture_us)) capture_us = (uint32_t)took;
     const uint32_t cycle = start_cycle;
     const int64_t timestamp = start_us;
     release_bank();
@@ -189,10 +251,14 @@ bool fpv_video_read(fpv_block_t *block) {
     start_block();  // Acquire the next block while the CPU decodes this one.
     const unsigned elapsed_samples = have_previous ? ((cycle - previous_cycle) + 6u) / 12u : words;
     const unsigned gap = elapsed_samples > words ? elapsed_samples - words : 0;
+    if (gap / 20 > gap_max_us) gap_max_us = gap / 20;
+    if (gap > 40000) ++long_gaps;
     previous_cycle = cycle;
     have_previous = true;
     block->lines = vf_block(&video, capture, words, gap, timestamp, records, max_lines);
     block->records = records;
     block->standard = video.locked && video.vlocked && video.since_vs < 1250 ? (unsigned)video.std : 0;
+    block->line_lock = video.locked != 0;
+    work_us += (uint32_t)(esp_timer_get_time() - finished);
     return true;
 }
