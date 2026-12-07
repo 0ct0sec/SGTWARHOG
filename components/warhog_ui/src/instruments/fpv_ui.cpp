@@ -24,7 +24,14 @@ static_assert(FpvUi::PictureColumns * 5 == Width * 2);
 
 void FpvUi::drawRow(Canvas& c, int y, const uint8_t* levels) {
     if (y < 0 || y >= c.height() || c.width() != Width) return;
-    uint16_t* out = static_cast<uint16_t*>(c.getBuffer()) + y * Width;
+    spreadRow(static_cast<uint16_t*>(c.getBuffer()) + y * Width, levels);
+}
+
+bool FpvUi::coversRow(int y, const FpvStatus& s) const {
+    return controlsVisible(s) && (y < HeaderH || (y >= RailY && !s.fault));
+}
+
+void FpvUi::spreadRow(uint16_t* out, const uint8_t* levels) {
     if (!levels) {
         for (int x = 0; x < Width; ++x) out[x] = Gray[0];
         return;

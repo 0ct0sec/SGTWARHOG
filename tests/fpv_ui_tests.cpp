@@ -62,6 +62,16 @@ void checkRows() {
     FpvUi::drawRow(c, Height, row);
     for (const uint16_t word : memory) assert(word == Beneath);
 
+    // A row spread for the panel is the row a frame gets.
+    for (int x = 0; x < FpvUi::PictureColumns; ++x) row[x] = uint8_t(x * 37 + 11);
+    uint16_t spread[Width + 2] = {Beneath};
+    spread[Width + 1] = Beneath;
+    FpvUi::spreadRow(spread + 1, row);
+    FpvUi::drawRow(c, 9, row);
+    for (int x = 0; x < Width; ++x) assert(spread[x + 1] == pixel(x, 9));
+    FpvUi::spreadRow(spread + 1, nullptr);
+    for (int x = 0; x < Width; ++x) assert(spread[x + 1] == 0);
+    assert(spread[0] == Beneath && spread[Width + 1] == Beneath);
     // A rising line stays rising across the panel, in grays, from its first level to its last.
     for (int x = 0; x < FpvUi::PictureColumns; ++x) row[x] = uint8_t(x * 2);
     FpvUi::drawRow(c, 9, row);
@@ -193,12 +203,15 @@ void checkPicturePage(bool daylight) {
             if (y < HeaderH || y >= RailY)
                 for (int x = 0; x < Width; ++x) assert(!gray(at(frame, x, y)) || at(frame, x, y) == p.background);
 
+        // The rows under the header and the rail are the page's. The rest are the picture's.
+        for (int y = 0; y < Height; ++y) assert(ui.coversRow(y, s) == (y < HeaderH || y >= RailY));
         // The header's readout takes no tap. A tap on the picture puts the header and rail away.
         assert(ui.touch(100, 10, s) == FpvAction::None && ui.controlsVisible(s));
         assert(ui.touch(160, 120, s) == FpvAction::None && !ui.controlsVisible(s));
         frame = picture;
         ui.render(c, s);
         assert(frame == picture);
+        for (int y = 0; y < Height; ++y) assert(!ui.coversRow(y, s));
         // With them away the whole panel is picture: a tap where a key was only brings them back.
         assert(ui.touch(KeyX, KeyY, s) == FpvAction::None && ui.controlsVisible(s));
         ui.touch(160, 120, s);

@@ -23,9 +23,14 @@ struct FpvStatus {
 class FpvUi {
 public:
     static constexpr int PictureColumns = 128;
-    // One picture row across the panel from 128 brightness levels, 0 black to 255 white.
-    // A null row is black.
+    // One picture row across the panel: 320 pixels from 128 brightness levels, 0 black to
+    // 255 white. A null row is black.
+    static void spreadRow(uint16_t* out, const uint8_t* levels);
+    // The same row drawn into a frame.
     static void drawRow(Canvas& c, int y, const uint8_t* levels);
+    // The header or the rail stands over this row of a picture, so the row is the page's
+    // and not the picture's.
+    bool coversRow(int y, const FpvStatus& status) const;
     // Draw over the picture's rows, which the caller has drawn when status.standard is set.
     void render(Canvas& c, const FpvStatus& status);
     FpvAction touch(int x, int y, const FpvStatus& status);
