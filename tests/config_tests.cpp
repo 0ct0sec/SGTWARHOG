@@ -1,6 +1,7 @@
 #include "warhog/device/config_store.hpp"
 #include <cassert>
 #include <cerrno>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -12,6 +13,7 @@ using namespace warhog;
 namespace fs = std::filesystem;
 namespace {
 bool failSync = false;
+std::string fatDirectory;
 unsigned renameCalls = 0;
 std::set<unsigned> failRenames;
 void clearFaults() { failSync = false; renameCalls = 0; failRenames.clear(); }
@@ -235,6 +237,21 @@ void failures(const std::string &root) {
     unchanged(old);
 }
 
+void directoryAtConfigPath(const std::string &root) {
+    const auto path = scenario(root, "directory-at-config");
+    Config loaded = existing();
+    std::string error;
+    for (const std::string &obstruction : {path, path + ".bak"}) {
+        fs::create_directory(obstruction);
+        fatDirectory = obstruction;
+        assert(!loadConfig(loaded, path.c_str(), error) && !error.empty());
+        unchanged(loaded);
+        assert(fs::is_directory(obstruction));
+        fatDirectory.clear();
+        fs::remove(obstruction);
+    }
+}
+
 void recovery(const std::string &root) {
     Config old = existing(), replacement = old;
     replacement.wifiNetworks[0].ssid = "replacement";
@@ -342,6 +359,15 @@ void repairWithBackup(const std::string &root) {
 }
 } // namespace
 
+extern "C" FILE *__real_fopen(const char *, const char *);
+extern "C" FILE *__wrap_fopen(const char *path, const char *mode) {
+    if (fatDirectory == path) {
+        // FatFs reports FR_NO_FILE (ENOENT) when asked to open a directory.
+        errno = ENOENT;
+        return nullptr;
+    }
+    return __real_fopen(path, mode);
+}
 extern "C" int __real_rename(const char *, const char *);
 extern "C" int __wrap_rename(const char *from, const char *to) {
     if (failRenames.count(++renameCalls)) { errno = EIO; return -1; }
@@ -355,7 +381,8 @@ extern "C" int __wrap_fsync(int descriptor) {
 int main() {
     char temp[] = "/tmp/sgtwarhog-config-XXXXXX";
     assert(mkdtemp(temp));
-    parsing(temp); gpsTransport(temp); roundTrip(temp); failures(temp); recovery(temp); repairWithBackup(temp);
+    parsing(temp); gpsTransport(temp); roundTrip(temp); failures(temp); directoryAtConfigPath(temp);
+    recovery(temp); repairWithBackup(temp);
     fs::remove_all(temp);
     std::cout << "configuration profiles, validation and persistence recovery passed\n";
 }

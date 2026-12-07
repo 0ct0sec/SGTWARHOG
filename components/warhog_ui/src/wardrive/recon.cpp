@@ -77,12 +77,11 @@ void gpsCard(Canvas& c, const Model& m) {
     }
 
     char line[24];
+    drawLabel(c, 14, 173, fixLabel(m), p.text);
     if (m.gpsFresh) {
-        drawLabel(c, 14, 173, fixLabel(m), p.text);
         std::snprintf(line, sizeof(line), "%u SAT", unsigned(m.satellites));
         textRight(c, 128, 165, line, p.secondary);
     } else {
-        drawLabel(c, 14, 173, positionSourceText(m.receiverFix), p.text);
         textRight(c, 128, 165, "NO GEOTAG", p.accent);
     }
     const char* accuracy = line;

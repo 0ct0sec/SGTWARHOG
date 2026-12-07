@@ -82,7 +82,7 @@ void companionButton(Canvas& c, Rect r, const char* label, const char* detail, b
     drawStackedButton(c, r.x, r.y, r.w, r.h, label, detail, enabled, primary, false);
 }
 const char* fixLabel(const Model& m) {
-    if (!m.gpsFresh) return "NO FIX";
+    if (!m.gpsFresh) return positionSourceText(m.receiverFix);
     // GGA/RMC supplies an HDOP estimate and cannot distinguish a fused satellite fix.
     if (m.fixSource == FixSource::Gnss && m.accuracyEstimated) return "NMEA";
     return positionSourceText(m.fixSource);

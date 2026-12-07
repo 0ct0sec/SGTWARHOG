@@ -91,12 +91,15 @@ def gallery_images(directory):
         animate(path)
     # Include newly converted reels and those saved by an earlier run.
     images.update((path.stem, path) for path in directory.glob('reel-*.png'))
-    return images
+    # Pair a boot reel only with a still from the same colour scheme.
+    boot_stills = [name for name in images if name.startswith('boot-')]
+    replays = {name: images.pop('reel-' + name) for name in boot_stills if 'reel-' + name in images}
+    return images, replays
 
 
 root = Path(sys.argv[1] if len(sys.argv) > 1 else 'output/ui')
-frames = gallery_images(root)
-daylight = gallery_images(root / 'daylight')
+frames, classic_replays = gallery_images(root)
+daylight, daylight_replays = gallery_images(root / 'daylight')
 if not (frames or daylight):
     sys.exit(f'{root}: no preview frames found; run a host preview first')
 
@@ -129,7 +132,7 @@ groups = {
     'urboarOS startup': ['boot-wardrive', 'boot-spectrum', 'boot-wardrive-fault', 'boot-spectrum-fault', 'urboar-chew'],
     'Main screens': ['survey', 'avatar', 'journal', 'settings'],
     'Battery': ['battery-log', 'battery-review', 'battery-sd-error'],
-    'Survey and journal': ['first-boot', 'survey-quiet', 'survey-notice', 'survey-working', 'paused', 'syncing',
+    'Survey and journal': ['first-boot', 'survey-quiet', 'survey-dr', 'survey-notice', 'survey-working', 'paused', 'syncing',
                            'survey-unchanged', 'survey-ascended',
                            'survey-sd-error', 'survey-radio-error', 'survey-retrying',
                            'journal-notice', 'journal-loading', 'journal-exporting', 'journal-radio-offline',
@@ -176,16 +179,17 @@ groups = {
                  'spectrum-armed', 'spectrum-retrying', 'spectrum-triggered', 'spectrum-status',
                  'spectrum-controls', 'spectrum-controls-fixed', 'spectrum-controls-status'],
 }
-boot_replays = {name[5:]: name for name in available if name.startswith('reel-boot-') and name[5:] in available}
-groups['Additional frames'] = sorted(available.difference(boot_replays.values(), *groups.values()))
+groups['Additional frames'] = sorted(available.difference(*groups.values()))
 page_titles = {'survey': 'Recon', 'avatar': 'Warhog', 'journal': 'AAR log', 'settings': 'Comms',
+               'survey-dr': 'Recon with dead reckoning',
                'urboar-chew': 'Five chewing poses', 'boot-wardrive': 'Wardrive', 'boot-spectrum': 'Spectrum',
                'boot-wardrive-fault': 'Journal offline', 'boot-spectrum-fault': 'Receiver initialization failed'}
 
 def comparison(name):
     title = page_titles.get(name, name.replace('-', ' '))
-    pair = ''.join(figure(images[name], label, title, images.get(boot_replays.get(name))) for label, images in
-                   [('Classic', frames), ('Daylight', daylight)] if name in images)
+    schemes = [('Classic', frames, classic_replays), ('Daylight', daylight, daylight_replays)]
+    pair = ''.join(figure(images[name], label, title, replays.get(name))
+                   for label, images, replays in schemes if name in images)
     layout = 'sheet' if name in ('porkchop-atlas', 'porkchop-cosmetics') or name.startswith('sarge-') else 'pair'
     # Keep IDs whitespace-free, then encode their literal percent signs in fragment links.
     anchor = 'frame-' + quote(name, safe='')

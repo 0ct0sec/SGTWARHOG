@@ -98,11 +98,13 @@ void comms(Canvas& c, const Model& m) {
     commsRow(c,84,"WIGLE",m.wigleConfigured ? "KEY SAVED" : "NO API KEY",KeyIcon,m.wigleConfigured);
     char fix[24];
     const char* gps = gpsLinkLabel(m.gpsLink);
-    if (m.gpsLink == GpsLink::Ready && m.gpsFresh) {
-        std::snprintf(fix,sizeof(fix),"%s / %u SAT",fixLabel(m),unsigned(m.satellites));
+    const bool hasFix = m.gpsLink == GpsLink::Ready && (m.gpsFresh || m.receiverFix != FixSource::None);
+    if (hasFix) {
+        if (m.gpsFresh) std::snprintf(fix,sizeof(fix),"%s / %u SAT",fixLabel(m),unsigned(m.satellites));
+        else std::snprintf(fix,sizeof(fix),"%s / NO GEOTAG",fixLabel(m));
         gps = fix;
     }
-    commsRow(c,116,"GPS",gps,PinIcon,m.gpsLink == GpsLink::Ready && m.gpsFresh);
+    commsRow(c,116,"GPS",gps,PinIcon,hasFix);
     caption(c,m,m.configError[0] ? Caption{m.configError,sizeof(m.configError),true}
                                  : Caption{m.uploadStatus,sizeof(m.uploadStatus),false});
     const auto sync = syncControl(m);

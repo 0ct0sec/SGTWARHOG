@@ -152,6 +152,16 @@ void fusionEpochAcquisition() {
     assert(gps.fusionStatus(5002).calibration == SensorCalibration::Calibrated);
     feed(gps, esfStatus(4010, 1, sensors), 7500);
     assert(gps.fusionStatus(7503).mode == FusionMode::Unknown);
+
+    // ESF can jump to a different timebase after a previously solved PVT
+    // stream goes quiet. Recover as soon as both reports agree again.
+    gps.resetStream();
+    feed(gps, pvt(1000), 1000);
+    feed(gps, esfStatus(1000, 1, sensors), 1001);
+    feed(gps, esfStatus(123456, 0, {}), 4000);
+    feed(gps, pvt(5000), 5000);
+    feed(gps, esfStatus(5000, 1, sensors), 5001);
+    assert(gps.fusionStatus(5001).calibration == SensorCalibration::Calibrated);
 }
 
 void statusFraming() {

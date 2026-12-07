@@ -78,11 +78,17 @@ def check_gallery(root, options):
         frame.write_bytes(still.read_bytes())
     replay = root / f'reel-{special}.idx'
     replay.write_bytes(reel.read_bytes())
+    # Both daylight reels lack a daylight still. One has a complete Classic pair.
+    orphan = daylight / f'reel-{special.replace("%20", " ")}.idx'
+    orphan.write_bytes(reel.read_bytes())
+    daylight_replay = daylight / replay.name
+    daylight_replay.write_bytes(reel.read_bytes())
     command = [sys.executable, *options, str(CONVERTER), str(root)]
     subprocess.run(command, check=True, capture_output=True)
     gallery = (root / 'index.html').read_text(encoding='utf-8')
     assert 'daylight/survey.png' in gallery and 'daylight/reel-test.png' in gallery
-    check_links(root, gallery, {path.with_suffix('.png') for path in [*stills, reel, replay]})
+    expected = [*stills, reel, replay, orphan, daylight_replay]
+    check_links(root, gallery, {path.with_suffix('.png') for path in expected})
     still_png = still.with_suffix('.png').read_bytes()
     reel_png = reel.with_suffix('.png').read_bytes()
     assert not reel.exists() and b'IDAT' in still_png

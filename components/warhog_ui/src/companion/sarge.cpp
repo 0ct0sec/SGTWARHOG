@@ -23,6 +23,7 @@ using namespace sarge;
 
 namespace {
 constexpr uint32_t TickMs = 16, GapMs = 4000, DrowsyAfterMs = 240000, QuietAfterMs = 150000;
+constexpr uint32_t PokeWindowMs = 9000;
 void countUp(uint32_t& counter, uint32_t stepMs) {
     counter = counter > 0xF0000000u ? counter : counter + stepMs;
 }
@@ -47,6 +48,8 @@ void Sarge::update(const Model& model, uint64_t frameMs, int sceneWidth, int sce
     sceneHeight = std::clamp(sceneHeight, 48, 240);
     const bool first = !started_;
     const uint64_t elapsed = first ? 0 : frameMs - frameMs_;
+    // Pokes age in real time, including while the scene is hidden or parked.
+    countUp(sincePoke_, static_cast<uint32_t>(std::min<uint64_t>(elapsed, PokeWindowMs)));
     // The page was hidden, the screen slept or the clock went backwards.
     const bool gap = elapsed > GapMs;
     // The operator moved him to his other window, or changed the scheme he is drawn in.
@@ -180,7 +183,7 @@ Sarge::Mood Sarge::mood() const {
 
 void Sarge::poke(int sceneX) {
     if (still_ || !started_ || gag_ == Gag::Hide || gag_ == Gag::Enter) return;
-    pokes_ = sincePoke_ < 9000 ? static_cast<uint8_t>(std::min(pokes_ + 1, 20)) : 1;
+    pokes_ = sincePoke_ < PokeWindowMs ? static_cast<uint8_t>(std::min(pokes_ + 1, 20)) : 1;
     sincePoke_ = 0;
     stir();
     // A tap beside him gets his attention from that side.
@@ -296,7 +299,7 @@ void Sarge::tick(uint32_t stepMs) {
     drain(blinkMs_); drain(twitchMs_); drain(jitterMs_); drain(tapMs_); drain(sniffMs_); drain(moodMs_);
     for (auto& print : prints_)
         print.leftMs = print.leftMs > stepMs ? static_cast<uint16_t>(print.leftMs - stepMs) : 0;
-    countUp(sincePoke_, stepMs); countUp(sinceFind_, stepMs); countUp(sinceAlert_, stepMs);
+    countUp(sinceFind_, stepMs); countUp(sinceAlert_, stepMs);
     countUp(sinceCaptureLine_, stepMs); countUp(sinceMoveLine_, stepMs); countUp(sinceGpsLine_, stepMs);
     drain(familiarLeftMs_);
     countUp(burstMs_, stepMs); countUp(sinceUsbLine_, stepMs); countUp(sinceWindowLine_, stepMs);

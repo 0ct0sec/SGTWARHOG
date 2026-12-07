@@ -189,6 +189,10 @@ static void checkReconFusion() {
         expectPanelLabel(frame,14,173,"DR",p.text,p);
         expectText(frame,74,165,54,"NO GEOTAG",p.accent,p.panel);
         expectText(frame,74,177,54,"ACC >100m",p.secondary,p.panel);
+        ui.setPage(Page::Settings);
+        ui.render(canvas, model, 0);
+        expectPanelLabel(frame,88,123,"DR / NO GEOTAG",p.text,p);
+        ui.setPage(Page::Survey);
         model.receiverFix = FixSource::None;
         model.gpsFresh = true;
         model.accuracyM = 3.0f;

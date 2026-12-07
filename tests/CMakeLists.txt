@@ -64,7 +64,7 @@ target_link_libraries(network_tests PRIVATE network_sdk warhog_test_json warhog_
 
 add_contract(config config_persistence config_tests.cpp)
 target_link_libraries(config_tests PRIVATE warhog_test_config)
-target_link_options(config_tests PRIVATE -Wl,--wrap=rename -Wl,--wrap=fsync)
+target_link_options(config_tests PRIVATE -Wl,--wrap=rename -Wl,--wrap=fsync -Wl,--wrap=fopen)
 
 add_contract(settings_exchange settings_save_handoff settings_exchange_tests.cpp ../main/recon/settings_exchange.cpp)
 target_include_directories(settings_exchange_tests PRIVATE ../main)

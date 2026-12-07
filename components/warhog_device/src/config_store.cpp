@@ -134,8 +134,12 @@ bool parseConfig(const std::string &text, Config &config, std::string &error) {
 ReadResult readFile(const std::string &path, std::string &data, std::string &error) {
     FILE *file = fopen(path.c_str(), "rb");
     if (!file) {
-        if (errno == ENOENT)
-            return ReadResult::Missing;
+        if (errno == ENOENT) {
+            // FatFs also reports ENOENT when the name belongs to a directory.
+            struct stat info{};
+            if (stat(path.c_str(), &info) != 0 && errno == ENOENT)
+                return ReadResult::Missing;
+        }
         fail(error, "CONFIG READ FAILED");
         return ReadResult::Failed;
     }

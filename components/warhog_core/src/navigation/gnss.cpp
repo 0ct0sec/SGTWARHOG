@@ -399,9 +399,11 @@ bool GnssParser::parseEsfStatus(const uint8_t* p, size_t length, uint64_t nowMs)
     const bool solvedPvt = haveUbxEpoch_ && haveUbxTime_ && ubxTimeTow_ == ubxTow_ &&
                            nowMs - lastUbxPositionMs_ <= kPositionMaxAgeMs;
     const bool nearPvt = solvedPvt && nearbyEpochs(tow, ubxTow_);
-    // At startup a queued ESF packet may still carry the provisional timebase.
-    // Only the exact solved NAV epoch can re-anchor a backwards ESF stream.
-    const bool reanchor = !esfEpochConfirmed_ && solvedPvt && tow == ubxTow_;
+    // ESF can change timebase during startup or a gap in NAV reports.
+    // An exact NAV match restores it. Keep the ordering fence if the last
+    // confirmed ESF is still near NAV (the next ESF can arrive before NAV).
+    const bool reanchor = solvedPvt && tow == ubxTow_ &&
+                          (!esfEpochConfirmed_ || !nearbyEpochs(esfTow_, ubxTow_));
     if ((solvedPvt && !nearPvt) || (continuous && delta > kGpsWeekMs / 2 && !reanchor)) {
         ++rejectedMessages_;
         return false;

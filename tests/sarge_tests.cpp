@@ -1372,6 +1372,18 @@ void checkTouch() {
     assert(rig.count(Classic.pig.body) > 500);
     rig.sarge.poke();
     assert(rig.sarge.gag() == Gag::PokeHappy || rig.sarge.gag() == Gag::PokeStartled);
+
+    // Time on another page counts toward his nine-second patience window.
+    for (const uint32_t gap : {8999u, 9000u}) {
+        Rig away;
+        away.quietMoment();
+        for (int i = 0; i < 3; ++i) away.sarge.poke();
+        away.now += gap - FrameMs;
+        away.frame();
+        away.sarge.poke();
+        if (gap < 9000) assert(away.sarge.gag() == Gag::PokeAnnoyed);
+        else assert(away.sarge.gag() == Gag::PokeHappy || away.sarge.gag() == Gag::PokeStartled);
+    }
 }
 
 void checkCareReactions() {
