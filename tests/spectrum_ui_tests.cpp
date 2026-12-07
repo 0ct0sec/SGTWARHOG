@@ -105,6 +105,8 @@ void batteryHeader() {
         s.touch(120, 220);             // 5 GHz sweep
         s.setBattery({4200, 100, WARHOG_BATTERY_TREND_STEADY, -1}, true);
         check(174, "USB V FLAT");
+        s.setBattery({4200, 100, WARHOG_BATTERY_TREND_NO_SAMPLE, -1}, true);
+        check(174, "USB V HELD");
         assert(pickMode(s, WardriveRowY) == SpectrumAction::Exit);
     }
 }

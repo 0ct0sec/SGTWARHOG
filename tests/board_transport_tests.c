@@ -383,6 +383,7 @@ static warhog_battery_status_t gauge_sample(unsigned now_ms, unsigned mv) {
     warhog_battery_status_t status;
     const bool fresh = warhog_board_sample_battery(now_ms, &status);
     assert(fresh == (fake_battery_result == ESP_OK && mv >= 2500 && mv <= 4350));
+    assert((status.trend != WARHOG_BATTERY_TREND_NO_SAMPLE) == fresh);
     return status;
 }
 
@@ -414,7 +415,7 @@ static void battery_gauge_contracts(void) {
     fake_battery_result = ESP_ERR_TIMEOUT;
     warhog_battery_status_t lost = gauge_sample(now, 4015);
     assert(lost.millivolts == s.millivolts && lost.percent == s.percent);
-    assert(lost.minutes_remaining == -1 && lost.trend == WARHOG_BATTERY_TREND_UNKNOWN);
+    assert(lost.minutes_remaining == -1);
     lost = gauge_sample(now + 20000, 4015);
     assert(lost.millivolts == 0 && lost.percent == -1 && lost.minutes_remaining == -1);
 

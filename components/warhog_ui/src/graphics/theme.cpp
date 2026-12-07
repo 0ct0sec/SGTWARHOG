@@ -34,7 +34,8 @@ void theme::drawActivityMark(Canvas& c, int x, int y, ActivityMark mark, uint16_
 }
 
 int16_t batteryMinutesLeft(const warhog_battery_status_t& battery, bool usbHost) {
-    if (!battery.millivolts || usbHost || battery.trend == WARHOG_BATTERY_TREND_RISING) return -1;
+    if (!battery.millivolts || usbHost || battery.trend == WARHOG_BATTERY_TREND_RISING ||
+        battery.trend == WARHOG_BATTERY_TREND_NO_SAMPLE) return -1;
     return battery.minutes_remaining;
 }
 
@@ -61,7 +62,10 @@ void theme::drawBattery(Canvas& c, const warhog_battery_status_t& battery, bool 
 
     const char* detail = usbHost ? "USB HOST" : "";
     char remaining[16];
-    if (battery.millivolts) {
+    if (battery.trend == WARHOG_BATTERY_TREND_NO_SAMPLE) {
+        if (battery.millivolts) detail = usbHost ? "USB V HELD" : "V HELD";
+        else detail = usbHost ? "USB / NO V" : "NO SAMPLE";
+    } else if (battery.millivolts) {
         const int minutes = batteryMinutesLeft(battery, usbHost);
         if (minutes >= 0) {
             if (minutes < 100) std::snprintf(remaining, sizeof(remaining), "~%dm LEFT", minutes);

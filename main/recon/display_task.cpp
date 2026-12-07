@@ -186,11 +186,13 @@ void Runtime::displayTask() {
             continue;
         }
         blanked = false;
-        // The battery page has no animation or survey readouts. Keep polling input
-        // and power while its displayed frame is current.
-        if (batteryPage.active() && controlsVisible && !tapped && !batteryUpdated &&
-            appliedBrightness == brightness &&
-            &canvas.palette() == (daylight ? &ui::Daylight : &ui::Classic)) {
+        // Settings, the keyboard and QR codes change only on a tap or a save result.
+        // The battery page also follows the sampler and the saved display preferences.
+        const bool editorCurrent = editor.active() && !saveResult;
+        const bool batteryCurrent = batteryPage.active() && !batteryUpdated &&
+                                    appliedBrightness == brightness &&
+                                    &canvas.palette() == (daylight ? &ui::Daylight : &ui::Classic);
+        if (controlsVisible && !tapped && (editorCurrent || batteryCurrent)) {
             vTaskDelayUntil(&wake, pdMS_TO_TICKS(40));
             continue;
         }

@@ -27,8 +27,6 @@ void surveyLog(Canvas& c, const Model& m) {
 Caption surveyCaption(const Model& m) {
     if (m.activity == Activity::RadioError)
         return fault(m.ownerReady ? "RADIO UNAVAILABLE / SURVEY STOPPED" : "SURVEY TASK UNAVAILABLE");
-    if (m.activity == Activity::Exporting) return state("EXPORTING CSV / SURVEY HELD");
-    if (m.activity == Activity::Saving) return state("SAVING CHANGES / SURVEY HELD");
     if (m.activity == Activity::Starting && m.journalCountsValid) return state("STARTING RADIO");
     if (!m.ownerReady || m.activity == Activity::Starting) return loadCaption(m);
     if (!m.storageReady) return storageFault(m);

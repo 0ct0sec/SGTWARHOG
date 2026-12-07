@@ -212,6 +212,11 @@ static void visionPreview(const std::filesystem::path& dir, Canvas& c,
     views.touch(200, 220, picked); // and back to following the tilt
     shoot("vision-thru", {true, 1, 30.f, 50.f, now});
     shoot("vision-thru-out-of-view", {true, 1, 200.f, 50.f, now});
+    views.touch(30, 220, picked); // Browse from the local plot, then page away from its network.
+    views.render(c, snapshot, tracker.targets(now));
+    views.touch(280, 220, picked);
+    views.render(c, snapshot, tracker.targets(now));
+    save("vision-targets-return");
 
     warhog::spectrum::Processor fft;
     std::mt19937 generator(1129);
@@ -353,6 +358,11 @@ static void renderFrames(const std::filesystem::path& dir, bool daylight) {
     batteryLog.usingProfile = true;
     batteryPage.render(c, batteryLog, false, m.battery, false);
     ppm(dir / "battery-log.ppm", data.data(), Width, Height);
+    auto missed = batteryLog;
+    missed.log = BatteryLogState::Waiting;
+    missed.usingProfile = false;
+    batteryPage.render(c, missed, false, {3900, 65, WARHOG_BATTERY_TREND_NO_SAMPLE, -1}, false);
+    ppm(dir / "battery-held.ppm", data.data(), Width, Height);
     BatteryDetails logFault;
     logFault.log = BatteryLogState::Error;
     batteryPage.render(c, logFault, false, m.battery, false);

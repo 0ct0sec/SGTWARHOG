@@ -36,7 +36,7 @@ bool BatteryMonitor::run() {
     BatteryLog log("/sdcard/battery", mode_);
     Reply reply;
     Request request{};
-    bool host = false;
+    bool host = false, freshSample = false;
     for (;;) {
         if (xQueueReceive(requests_, &request, portMAX_DELAY) != pdTRUE) continue;
         if (request.command == Command::Stop) {
@@ -49,12 +49,13 @@ bool BatteryMonitor::run() {
             reply.serial = request.serial;
         } else {
             host = request.host;
+            freshSample = request.mv != 0;
             if (request.gap) log.interrupt();
             log.sample(request.ms, request.mv, host, &stopping_);
         }
         reply.details.log = !log.ready() ? BatteryLogState::Error :
                             host ? BatteryLogState::Host :
-                            log.recording() ? BatteryLogState::Recording : BatteryLogState::Waiting;
+                            log.recording() && freshSample ? BatteryLogState::Recording : BatteryLogState::Waiting;
         reply.profile = log.profile();
         reply.details.profileSeconds = reply.profile.durationSeconds;
         reply.details.recordingId = log.recordingId();

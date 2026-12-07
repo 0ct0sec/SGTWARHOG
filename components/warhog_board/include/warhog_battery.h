@@ -6,7 +6,8 @@ typedef enum {
     WARHOG_BATTERY_TREND_UNKNOWN,
     WARHOG_BATTERY_TREND_STEADY,
     WARHOG_BATTERY_TREND_RISING,
-    WARHOG_BATTERY_TREND_FALLING
+    WARHOG_BATTERY_TREND_FALLING,
+    WARHOG_BATTERY_TREND_NO_SAMPLE /* Latest poll failed. Nonzero voltage is the last reading. */
 } warhog_battery_trend_t;
 
 typedef struct {

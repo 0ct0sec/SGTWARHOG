@@ -131,13 +131,13 @@ available = frames.keys() | daylight.keys()
 groups = {
     'urboarOS startup': ['boot-wardrive', 'boot-spectrum', 'boot-wardrive-fault', 'boot-spectrum-fault', 'urboar-chew'],
     'Main screens': ['survey', 'avatar', 'journal', 'settings'],
-    'Battery': ['battery-log', 'battery-review', 'battery-sd-error'],
+    'Battery': ['battery-log', 'battery-held', 'battery-review', 'battery-sd-error'],
     'Survey and journal': ['first-boot', 'survey-quiet', 'survey-dr', 'survey-notice', 'survey-working', 'paused', 'syncing',
                            'survey-unchanged', 'survey-ascended',
                            'survey-sd-error', 'survey-radio-error', 'survey-retrying',
                            'journal-notice', 'journal-loading', 'journal-exporting', 'journal-radio-offline',
                            'journal-max-counters', 'journal-unavailable-counts', 'journal-no-sd'],
-    'Vision': ['vision-targets', 'vision-targets-page-two', 'vision-targets-empty', 'vision-targets-opening',
+    'Vision': ['vision-targets', 'vision-targets-page-two', 'vision-targets-return', 'vision-targets-empty', 'vision-targets-opening',
                'vision-rad', 'vision-rad-faint', 'vision-rad-old-lock',
                'vision-rad-no-pose', 'vision-thru', 'vision-thru-held', 'vision-thru-out-of-view',
                'vision-iq-waiting', 'vision-iq-rad', 'vision-iq-thru',
@@ -182,6 +182,8 @@ groups = {
 groups['Additional frames'] = sorted(available.difference(*groups.values()))
 page_titles = {'survey': 'Recon', 'avatar': 'Warhog', 'journal': 'AAR log', 'settings': 'Comms',
                'survey-dr': 'Recon with dead reckoning',
+               'battery-held': 'Last battery reading after a missed sample',
+               'vision-targets-return': 'Return to the plot from another target page',
                'urboar-chew': 'Five chewing poses', 'boot-wardrive': 'Wardrive', 'boot-spectrum': 'Spectrum',
                'boot-wardrive-fault': 'Journal offline', 'boot-spectrum-fault': 'Receiver initialization failed'}
 

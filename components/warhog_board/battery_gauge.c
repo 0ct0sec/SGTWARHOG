@@ -183,7 +183,7 @@ bool warhog_board_sample_battery(uint64_t now_ms, warhog_battery_status_t *statu
     if (result == ESP_OK) {
         filter_voltage(mv, now_ms);
         observe_trend(now_ms, status);
-    }
+    } else status->trend = WARHOG_BATTERY_TREND_NO_SAMPLE;
     if (gauge.filtered_units) {
         status->millivolts = filtered_mv();
         status->percent = (int8_t)gauge.percent;

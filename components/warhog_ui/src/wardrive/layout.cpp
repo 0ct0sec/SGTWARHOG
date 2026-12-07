@@ -159,6 +159,10 @@ void caption(Canvas& c, const Model& m, Caption fallback) {
     } else if (fallback.fault) {
         drawMessage(c, NoticeY, bounded(fallback.text, fallback.capacity));
     } else {
+        if (m.activity == Activity::Exporting)
+            fallback = state(m.pendingAction == Action::Sync ? "PREPARING CSV FOR SYNC / SURVEY HELD"
+                                                             : "EXPORTING CSV / SURVEY HELD");
+        else if (m.activity == Activity::Saving) fallback = state("SAVING CHANGES / SURVEY HELD");
         boundedText(c, 8, CaptionY, fallback.text, fallback.capacity, 50, c.palette().secondary);
     }
 }

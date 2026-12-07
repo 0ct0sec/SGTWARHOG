@@ -424,6 +424,37 @@ static void checkSurveyStatus() {
         m.noticeVisible = false;
         ui.render(canvas,m,0);
         expectCaption(frame,"WAITING FOR SCAN",p);
+
+        // A previous upload result can outlive a transfer. Every tab identifies the
+        // current work until the survey resumes, then AAR and COMMS show results again.
+        std::strcpy(m.uploadStatus,"UPLOAD UNKNOWN / CHECK ACCOUNT");
+        m.commandPending = true;
+        for (auto page : {Page::Survey, Page::Avatar, Page::Journal, Page::Settings}) {
+            ui.setPage(page);
+            m.activity = Activity::Exporting;
+            m.pendingAction = Action::Export;
+            ui.render(canvas,m,0);
+            expectCaption(frame,"EXPORTING CSV / SURVEY HELD",p);
+            m.pendingAction = Action::Sync;
+            ui.render(canvas,m,0);
+            expectCaption(frame,"PREPARING CSV FOR SYNC / SURVEY HELD",p);
+            m.activity = Activity::Saving;
+            m.pendingAction = Action::SaveConfig;
+            ui.render(canvas,m,0);
+            expectCaption(frame,"SAVING CHANGES / SURVEY HELD",p);
+        }
+        std::strcpy(m.configError,"CONFIG FILE INVALID");
+        ui.render(canvas,m,0);
+        expectMessage(frame,m.configError,p);
+        m.configError[0] = '\0';
+        m.commandPending = false;
+        m.pendingAction = Action::None;
+        m.activity = Activity::Surveying;
+        for (auto page : {Page::Journal, Page::Settings}) {
+            ui.setPage(page);
+            ui.render(canvas,m,0);
+            expectCaption(frame,m.uploadStatus,p);
+        }
     }
 }
 
@@ -1131,6 +1162,13 @@ static void batteryCalibrationPage() {
         expectRowHeading(93, "RUNTIME PROFILE", "PACK CURVE SAVED");
         expectRowValue(105, "48h 00m");
         expectRowValue(143, "NONE TO REVIEW");
+        info.log = BatteryLogState::Waiting;
+        const warhog_battery_status_t held{3900, 65, WARHOG_BATTERY_TREND_NO_SAMPLE, -1};
+        page.render(c, info, false, held, false);
+        expectRowHeading(55, "VOLTAGE LOG", "RUN 99999999");
+        expectRowValue(67, "WAITING FOR SAMPLE");
+        expectText(image, 251, 5, 61, "V HELD", p.secondary, p.panel);
+        info.log = BatteryLogState::Recording;
         page.render(c, info, true, WARHOG_BATTERY_UNKNOWN, true);
         expectText(image, 8, 5, 114, "SPECTRUM / BATTERY", p.secondary, p.panel);
         expectText(image, 215, 5, 36, "-- V", p.text, p.panel);
@@ -1701,6 +1739,10 @@ int main() {
         };
         checkBattery(WARHOG_BATTERY_UNKNOWN, false, "--", 0, "-- V", "");
         checkBattery(WARHOG_BATTERY_UNKNOWN, true, "--", 0, "-- V", "USB HOST");
+        checkBattery({3890, 65, WARHOG_BATTERY_TREND_NO_SAMPLE, -1}, false, "~65%", 8, "3.89V", "V HELD");
+        checkBattery({3890, 65, WARHOG_BATTERY_TREND_NO_SAMPLE, -1}, true, "~65%", 8, "3.89V", "USB V HELD");
+        checkBattery({0, -1, WARHOG_BATTERY_TREND_NO_SAMPLE, -1}, false, "--", 0, "-- V", "NO SAMPLE");
+        checkBattery({0, -1, WARHOG_BATTERY_TREND_NO_SAMPLE, -1}, true, "--", 0, "-- V", "USB / NO V");
         checkBattery({3355, 0, WARHOG_BATTERY_TREND_UNKNOWN, -1}, false, "~0%", 0, "3.36V", "SAMPLING");
         checkBattery({3784, 50, WARHOG_BATTERY_TREND_STEADY, -1}, false, "~50%", 7, "3.78V", "V STEADY");
         checkBattery({3789, 50, WARHOG_BATTERY_TREND_RISING, -1}, false, "~50%", 7, "3.79V", "V RISING");

@@ -78,6 +78,8 @@ void check(bool daylight) {
     // The list carries the owner's failure in its caption row. A pick that expired says so first.
     views.render(c, s, list);
     const auto expired = a;
+    assert(!views.touch(80, 219, requested)); // Disabled PREV preserves the failure and the rows.
+    assert(views.touch(12, 58, requested) && requested == list.rows[0].bssid);
     views.render(c, s, list, false, "VISION BOOT FAILED / RETRY");
     assert(a == expired);
     {
@@ -192,9 +194,30 @@ void check(bool daylight) {
     views.selectionResult(true);
     views.render(c, s, list);
     assert(!equalArea(a, right, 8, 51, 191, 125)); // returns to the user's last plot
-    // The rail holds Vision's own pages. WARDRIVE on the mode sheet is the way out.
+    // Once another network could launch the instrument, PLOT still returns locally to this one.
+    views.setHandoff(true);
+    const auto previousPlot = a;
     views.touch(30, 220, requested);
     assert(views.wantsTargets());
+    views.render(c, s, list);
+    Frame rail{};
+    Canvas reference(rail.data() + 1);
+    reference.setDaylight(daylight);
+    const theme::RailItem lastPage[] = {{0, "PLOT"}, {107, "PREV"}, {214, "NEXT", false, false}};
+    theme::drawRail(reference, 204, lastPage, 3);
+    assert(equalArea(a, rail, 0, 204, Width, Height - 204));
+    assert(!views.touch(107, 219, requested)); // PREV at its first column.
+    views.render(c, s, list);
+    assert(!views.touch(214, 219, requested)); // NEXT, then PLOT at its last column.
+    views.render(c, s, list);
+    const auto previousPick = requested;
+    assert(!views.touch(106, 219, requested) && !views.wantsTargets() && !views.asking());
+    assert(requested == previousPick && !views.takeRawChannel());
+    views.render(c, s, list);
+    assert(a == previousPlot);
+    // WARDRIVE on the mode sheet is the way out.
+    views.touch(30, 220, requested);
+    views.render(c, s, list);
     views.touch(KeyX, KeyY, requested);
     assert(views.choosingMode() && views.active());
     views.touch(ModeRowX, WardriveRowY, requested);
@@ -1393,6 +1416,10 @@ void instrumentTargets(bool daylight) {
     views.renderRawTargets(c, list, &picked);
     theme::drawMessage(reference, 189, "CHANNEL UNAVAILABLE / CHOOSE ANOTHER");
     assert(views.wantsTargets() && equalArea(frame, expected, 8, 189, 304, 12));
+    assert(views.touchRaw(107, 220) == RawAction::None); // Disabled PREV preserves the visible selection.
+    assert(views.touchRaw(16, 95, &selected) == RawAction::Select && selected.bssid == displayed.bssid);
+    views.renderRawTargets(c, list, &picked);
+    assert(equalArea(frame, expected, 8, 189, 304, 12));
     assert(views.touchRaw(319, 220) == RawAction::None);
     assert(views.touchRaw(16, 60, &selected) == RawAction::None); // next page has yet to render
     views.renderRawTargets(c, list, &picked);
@@ -1744,9 +1771,8 @@ void emptyList(bool daylight) {
     views.render(c, s, list);
     reference.clear();
     reference.fillRect(8, 49, 304, 124, p.panel);
-    theme::drawLabel(reference, 16, 85, "NO NETWORKS YET", p.text);
-    reference.text(16, 111, "TARGETS APPEAR AS THE SURVEY HEARS THEM.", p.secondary);
-    assert(16 + 40 * 6 <= 312 - 8); // The line ends inside the panel.
+    theme::drawLabel(reference, 16, 85, "NO RECENT NETWORKS", p.text);
+    reference.text(16, 111, "NETWORKS HEARD IN THE LAST 2 MIN APPEAR HERE.", p.secondary);
     // The panel, and the band between it and the rail, which holds nothing.
     assert(equalArea(frame, expected, 0, 49, Width, 204 - 49));
     const Frame empty = frame;

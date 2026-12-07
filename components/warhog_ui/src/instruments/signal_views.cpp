@@ -11,7 +11,7 @@
 namespace warhog::ui {
 namespace {
 constexpr int Footer = 204, ListY = 49, RowStep = 35, RowHeight = 33;
-// The plot and instrument picker have three cells. The survey picker has two.
+// The initial picker has two cells. A picker opened from a plot adds a way back.
 constexpr int RailThru = 107, RailRad = 214, RailNext = 160;
 constexpr int PlotX = 8, PlotY = 51, PlotW = 191, PlotH = 125;
 constexpr int CenterX = PlotX + PlotW / 2, CenterY = PlotY + PlotH / 2;
@@ -933,8 +933,8 @@ void SignalViews::drawTargets(Canvas& c, const ScanObservation* current, const s
     }
     if (!rows_) {
         c.fillRect(8, ListY, 304, 124, p.panel);
-        theme::drawLabel(c, 16, 85, "NO NETWORKS YET", p.text);
-        c.text(16, 111, instrument ? "LISTENING FOR NEARBY NETWORKS." : "TARGETS APPEAR AS THE SURVEY HEARS THEM.", p.secondary);
+        theme::drawLabel(c, 16, 85, "NO RECENT NETWORKS", p.text);
+        c.text(16, 111, "NETWORKS HEARD IN THE LAST 2 MIN APPEAR HERE.", p.secondary);
     }
     if (launchPending_) return;
     // A pick that could not be taken says so first. Otherwise the owner's word on the
@@ -955,7 +955,7 @@ void SignalViews::drawTargets(Canvas& c, const ScanObservation* current, const s
             break;
         }
     }
-    if (instrument) {
+    if (view_ == View::TargetsFromPlot) {
         const theme::RailItem rail[] = {{0, "PLOT"}, {RailThru, "PREV", false, page_ > 0},
                                         {RailRad, "NEXT", false, page_ + 1 < pages_}};
         theme::drawRail(c, Footer, rail, 3);
@@ -1108,11 +1108,7 @@ RawAction SignalViews::touchRaw(int x, int y, ScanObservation* selected) {
     }
     if (wantsTargets()) {
         if (y >= Footer) {
-            if (x < RailThru) {
-                view_ = lastPlot_;
-                return RawAction::Plot;
-            }
-            turnPage(x >= RailRad);
+            if (touchTargetRail(x)) return RawAction::Plot;
         } else if (const auto* ap = targetAt(x, y); selected && ap && instrumentTarget(*ap)) {
             *selected = *ap;
             return RawAction::Select;
@@ -1126,7 +1122,7 @@ RawAction SignalViews::touchRaw(int x, int y, ScanObservation* selected) {
         return RawAction::None;
     }
     if (x < RailThru) {
-        view_ = View::Targets;
+        view_ = View::TargetsFromPlot;
         page_ = rows_ = 0;
         sortDue_ = true;
         selectionError_ = nullptr;
@@ -1173,7 +1169,7 @@ bool SignalViews::touch(int x, int y, Bssid& selected) {
     }
     if (wantsTargets()) {
         if (y >= Footer) {
-            turnPage(x >= RailNext);
+            touchTargetRail(x);
         } else if (const auto* ap = targetAt(x, y)) {
             if (handoff_ && ap->channel != 14) {
                 ask(*ap, false);
@@ -1183,7 +1179,7 @@ bool SignalViews::touch(int x, int y, Bssid& selected) {
             return true;
         }
     } else if (y >= Footer) {
-        if (x < RailThru) { view_ = View::Targets; rows_ = 0; sortDue_ = true; }
+        if (x < RailThru) { view_ = View::TargetsFromPlot; rows_ = 0; sortDue_ = true; }
         else choosePlot(x < RailRad ? View::Thru : View::Rad);
     } else if (x >= RawX && x < RawX + RawW && y >= RawY && y < RawY + RawH) {
         // The button is drawn only while the Spectrum image can take the plot.
@@ -1198,12 +1194,20 @@ const ScanObservation* SignalViews::targetAt(int x, int y) const {
     return row < rows_ ? &shown_[row] : nullptr;
 }
 
-void SignalViews::turnPage(bool next) {
-    const unsigned previous = page_;
-    if (next && page_ + 1 < pages_) ++page_;
-    if (!next && page_) --page_;
+bool SignalViews::touchTargetRail(int x) {
+    const bool fromPlot = view_ == View::TargetsFromPlot;
+    if (fromPlot && x < RailThru) {
+        view_ = lastPlot_;
+        selectionError_ = nullptr;
+        return true;
+    }
+    const bool next = x >= (fromPlot ? RailRad : RailNext);
+    if (next ? page_ + 1 >= pages_ : page_ == 0) return false;
+    if (next) ++page_;
+    else --page_;
     rows_ = 0;
     selectionError_ = nullptr;
-    if (page_ != previous) sortDue_ = true;
+    sortDue_ = true;
+    return false;
 }
 } // namespace warhog::ui

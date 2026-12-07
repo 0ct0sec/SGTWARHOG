@@ -40,7 +40,7 @@ public:
     // The mode sheet is up over the page, and takes every tap as a question does.
     bool choosingMode() const { return modes_.active(); }
     bool active() const { return view_ != View::Closed; }
-    bool wantsTargets() const { return view_ == View::Targets; }
+    bool wantsTargets() const { return view_ == View::Targets || view_ == View::TargetsFromPlot; }
     // rawAvailable puts the way into the Spectrum image's Vision beside a plot drawn here.
     // A reserved launch replaces navigation until the survey owner releases it.
     void render(Canvas& canvas, const signal::Snapshot& snapshot, const signal::TargetList& list,
@@ -66,7 +66,7 @@ public:
     }
 
 private:
-    enum class View { Closed, Targets, Thru, Rad };
+    enum class View { Closed, Targets, TargetsFromPlot, Thru, Rad };
     static constexpr unsigned PageSize = 4;
     View view_ = View::Closed, lastPlot_ = View::Rad, candidate_ = View::Closed;
     unsigned page_ = 0, pages_ = 0, rows_ = 0;
@@ -108,7 +108,7 @@ private:
     void drawTargets(Canvas& canvas, const ScanObservation* current, const signal::TargetList& list,
                      const char* notice, bool instrument);
     const ScanObservation* targetAt(int x, int y) const;
-    void turnPage(bool next);
+    bool touchTargetRail(int x);
     void drawRawModes(Canvas& canvas);
     void updatePosture(const signal::DirectionPlot& plot);
     void choosePlot(View chosen);

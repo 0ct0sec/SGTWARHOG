@@ -91,7 +91,7 @@ void BatteryPage::render(Canvas& c, const BatteryDetails& info, bool spectrum,
         c.text(15, 152, "ALL POWER CABLES STAYED UNPLUGGED, AND", p.text);
         c.text(15, 167, "THE UNIT SHUT DOWN ON BATTERY.", p.text);
     } else {
-        if (info.recordingId && info.log == BatteryLogState::Recording) {
+        if (info.recordingId && (info.log == BatteryLogState::Recording || info.log == BatteryLogState::Waiting)) {
             std::snprintf(run, sizeof(run), "RUN %08u", unsigned(info.recordingId));
         }
         detailRow(c, 52, "VOLTAGE LOG", logLabel(info.log), run);
