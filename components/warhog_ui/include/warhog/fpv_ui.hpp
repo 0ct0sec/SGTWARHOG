@@ -28,8 +28,10 @@ public:
     static void spreadRow(uint16_t* out, const uint8_t* levels);
     // The same row drawn into a frame.
     static void drawRow(Canvas& c, int y, const uint8_t* levels);
-    // The header or the rail stands over this row of a picture, so the row is the page's
-    // and not the picture's.
+    // The rows the picture shows in, from `first` up to `end`. The header and the rail
+    // stand over the rest while they are shown, and those rows are the page's.
+    struct Rows { int first, end; };
+    Rows pictureRows(const FpvStatus& status) const;
     bool coversRow(int y, const FpvStatus& status) const;
     // Draw over the picture's rows, which the caller has drawn when status.standard is set.
     void render(Canvas& c, const FpvStatus& status);
@@ -38,5 +40,20 @@ public:
 
 private:
     bool controls_ = true;
+};
+
+// Picture rows for a panel that is sent them directly: the pixels spreadRow gives, each
+// with its high byte first, from samples as a decoder hands them over. `brightness` gives
+// the level of each sample value. Every blend of two levels is looked up, so a row costs
+// a few loads a pixel on a processor the receiver leaves little of.
+class FpvPanelRows {
+public:
+    explicit FpvPanelRows(uint8_t (*brightness)(uint8_t));
+    // A null row is black.
+    void spread(uint16_t* out, const uint8_t* samples) const;
+
+private:
+    uint8_t level_[256];
+    uint16_t shade_[5 * 255 + 1]; // The panel's word for a fifth of each sum of five levels.
 };
 } // namespace warhog::ui

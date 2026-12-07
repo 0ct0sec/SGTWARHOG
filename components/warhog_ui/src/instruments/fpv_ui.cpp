@@ -27,8 +27,14 @@ void FpvUi::drawRow(Canvas& c, int y, const uint8_t* levels) {
     spreadRow(static_cast<uint16_t*>(c.getBuffer()) + y * Width, levels);
 }
 
+FpvUi::Rows FpvUi::pictureRows(const FpvStatus& s) const {
+    if (!controlsVisible(s)) return {0, Height};
+    return {HeaderH, s.fault ? Height : RailY};
+}
+
 bool FpvUi::coversRow(int y, const FpvStatus& s) const {
-    return controlsVisible(s) && (y < HeaderH || (y >= RailY && !s.fault));
+    const Rows picture = pictureRows(s);
+    return y < picture.first || y >= picture.end;
 }
 
 void FpvUi::spreadRow(uint16_t* out, const uint8_t* levels) {
@@ -46,6 +52,34 @@ void FpvUi::spreadRow(uint16_t* out, const uint8_t* levels) {
         *out++ = Gray[(a + 4 * b + 2) / 5];
         *out++ = Gray[(4 * b + next + 2) / 5];
         *out++ = Gray[(2 * b + 3 * next + 2) / 5];
+    }
+}
+
+FpvPanelRows::FpvPanelRows(uint8_t (*brightness)(uint8_t)) {
+    for (unsigned value = 0; value < 256; ++value) level_[value] = brightness(uint8_t(value));
+    for (unsigned sum = 0; sum < sizeof(shade_) / sizeof(shade_[0]); ++sum) {
+        const uint16_t shade = Gray[(sum + 2) / 5];
+        shade_[sum] = uint16_t((shade << 8) | (shade >> 8));
+    }
+}
+
+void FpvPanelRows::spread(uint16_t* out, const uint8_t* samples) const {
+    if (!samples) {
+        for (int x = 0; x < Width; ++x) out[x] = shade_[0];
+        return;
+    }
+    // spreadRow's five columns for every two samples, each from the sum its blend divides.
+    unsigned a = level_[samples[0]];
+    for (int i = 0; i < FpvUi::PictureColumns; i += 2) {
+        const unsigned b = level_[samples[i + 1]];
+        const unsigned next = i + 2 < FpvUi::PictureColumns ? level_[samples[i + 2]] : b;
+        out[0] = shade_[5 * a];
+        out[1] = shade_[3 * a + 2 * b];
+        out[2] = shade_[a + 4 * b];
+        out[3] = shade_[4 * b + next];
+        out[4] = shade_[2 * b + 3 * next];
+        out += 5;
+        a = next;
     }
 }
 

@@ -72,6 +72,41 @@ void checkRows() {
     FpvUi::spreadRow(spread + 1, nullptr);
     for (int x = 0; x < Width; ++x) assert(spread[x + 1] == 0);
     assert(spread[0] == Beneath && spread[Width + 1] == Beneath);
+    // A row sent straight to the panel is that row with each pixel's bytes exchanged, for
+    // any brightness curve: every pair of levels in every blend, then rows of noise.
+    using Curve = uint8_t (*)(uint8_t);
+    const Curve curves[] = {[](uint8_t v) { return v; },
+                            [](uint8_t v) { return uint8_t(v < 64 ? 0 : v > 213 ? 255 : (v - 64) * 255 / 149); },
+                            [](uint8_t v) { return uint8_t(255 - v); }};
+    uint32_t noise = 12345;
+    for (const Curve curve : curves) {
+        const FpvPanelRows panel(curve);
+        uint8_t samples[FpvUi::PictureColumns], levels[FpvUi::PictureColumns];
+        const auto check = [&] {
+            for (int x = 0; x < FpvUi::PictureColumns; ++x) levels[x] = curve(samples[x]);
+            uint16_t sent[Width + 2] = {Beneath}, drawn[Width];
+            sent[Width + 1] = Beneath;
+            panel.spread(sent + 1, samples);
+            FpvUi::spreadRow(drawn, levels);
+            for (int x = 0; x < Width; ++x) assert(sent[x + 1] == uint16_t((drawn[x] << 8) | (drawn[x] >> 8)));
+            assert(sent[0] == Beneath && sent[Width + 1] == Beneath);
+        };
+        for (int a = 0; a < 256; ++a) {
+            for (int first = 0; first < 256; first += FpvUi::PictureColumns / 2) {
+                for (int x = 0; x < FpvUi::PictureColumns; ++x) samples[x] = uint8_t(x & 1 ? first + x / 2 : a);
+                check();
+            }
+        }
+        for (int row = 0; row < 64; ++row) {
+            for (auto& sample : samples) sample = uint8_t((noise = noise * 1664525u + 1013904223u) >> 24);
+            check();
+        }
+        uint16_t sent[Width + 2] = {Beneath};
+        sent[Width + 1] = Beneath;
+        panel.spread(sent + 1, nullptr);
+        for (int x = 0; x < Width; ++x) assert(sent[x + 1] == 0);
+        assert(sent[0] == Beneath && sent[Width + 1] == Beneath);
+    }
     // A rising line stays rising across the panel, in grays, from its first level to its last.
     for (int x = 0; x < FpvUi::PictureColumns; ++x) row[x] = uint8_t(x * 2);
     FpvUi::drawRow(c, 9, row);
@@ -205,6 +240,7 @@ void checkPicturePage(bool daylight) {
 
         // The rows under the header and the rail are the page's. The rest are the picture's.
         for (int y = 0; y < Height; ++y) assert(ui.coversRow(y, s) == (y < HeaderH || y >= RailY));
+        assert(ui.pictureRows(s).first == HeaderH && ui.pictureRows(s).end == RailY);
         // The header's readout takes no tap. A tap on the picture puts the header and rail away.
         assert(ui.touch(100, 10, s) == FpvAction::None && ui.controlsVisible(s));
         assert(ui.touch(160, 120, s) == FpvAction::None && !ui.controlsVisible(s));
@@ -212,6 +248,7 @@ void checkPicturePage(bool daylight) {
         ui.render(c, s);
         assert(frame == picture);
         for (int y = 0; y < Height; ++y) assert(!ui.coversRow(y, s));
+        assert(ui.pictureRows(s).first == 0 && ui.pictureRows(s).end == Height);
         // With them away the whole panel is picture: a tap where a key was only brings them back.
         assert(ui.touch(KeyX, KeyY, s) == FpvAction::None && ui.controlsVisible(s));
         ui.touch(160, 120, s);
