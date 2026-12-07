@@ -315,7 +315,7 @@ static void VFP_ATTR vf_slice(const vf_t *s, unsigned nb, int64_t a0l, int64_t L
     const int32_t sm = s->pol > 0 ? 0 : -1;                             /* (d ^ sm) - sm = pol * d */
     unsigned jb = (unsigned)(a0 >> 16); int32_t acc = 0;
     int32_t Up = ((a0 >> 8) & 255) * v[jb], x = a0;
-    if (n3) {                                            /* WARHOG: in a loop of its own, which a test inside the other cost 20 us a block */
+    if (n3) {                                            /* WARHOG: in a loop of its own: a test inside the other loop cost 9 us a block more */
         Up = 4096 * (v[jb] - v[jb - 1]) + ((a0 >> 8) & 255) * (16 * (v[jb - 1] + v[jb + 1]) + 7 * v[jb]);
         for (unsigned p = 0; p < px; p++) {
             x += step;
