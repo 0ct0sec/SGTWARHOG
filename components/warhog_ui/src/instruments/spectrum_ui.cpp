@@ -675,11 +675,13 @@ void SpectrumUi::drawSweep(Canvas& c) const {
 
     constexpr uint8_t missing = SweepBottom + 1;
     std::array<uint8_t, spectrum::Columns> ridge;
+    bool hasTrace = false;
     const uint16_t plotFace = lerp565(p.background, p.panel, 4);
     c.fillRect(X, TraceTop, spectrum::Columns, SweepBottom - TraceTop + 1, plotFace);
     for (int i = 0; i < spectrum::Columns; ++i) {
         const auto& col = sweep_.column(i);
         ridge[i] = col.frequencyKHz ? SweepBottom - level(col.dbfs, SweepBottom - TraceTop) : missing;
+        hasTrace = hasTrace || col.frequencyKHz != 0;
     }
     // The bright edge follows the last attempted receiver window. Lay its afterglow
     // behind the measured trace so the heat colors and peak heights stay readable.
@@ -728,10 +730,10 @@ void SpectrumUi::drawSweep(Canvas& c) const {
             Clipped plot(c, X, TraceTop, spectrum::Columns, SweepBottom - TraceTop + 1);
             marker(c, X + strongest, SweepBottom - level(peak.dbfs, SweepBottom - TraceTop), p.text);
         }
-        measurement(c, "PEAK", peak.frequencyKHz / 1000.0, peak.dbfs, true);
+        measurement(c, strongest > front ? "PREV" : "PEAK", peak.frequencyKHz / 1000.0, peak.dbfs, true);
     } else {
         const char* empty = "NO MEASURABLE PEAK";
-        if (!measured) {
+        if (!hasTrace) {
             if (!attempted && !frozen() && receiver_ != SpectrumReceiver::Unavailable)
                 empty = "WAITING FOR FIRST DWELL";
             else empty = "NO DWELLS CAPTURED";
@@ -739,7 +741,7 @@ void SpectrumUi::drawSweep(Canvas& c) const {
         emptyMeasurement(c, empty);
     }
     liftContour(c, X, TraceTop, LastX, SweepBottom, false);
-    // The completed pass stays on screen until the next pass has a dwell to show.
+    // Dwell totals and timing refer to the pass named here.
     constexpr int summaryY = 176, countDivider = 138, timeDivider = 232, right = Width - 8;
     c.fillRect(4, summaryY, Width - 8, 9, p.panel);
     c.fillRect(theme::Margin, summaryY - 1, right - theme::Margin, 1, p.edge);
@@ -759,7 +761,7 @@ void SpectrumUi::drawSweep(Canvas& c) const {
     c.text(right - int(std::strlen(label)) * 6, summaryY + 1, label, p.text);
     if (error_[0]) theme::drawMessage(c, StatusY, error_);
     else if (markedPeak) c.text(theme::Margin, 187, "TAP A PEAK TO OPEN ITS TRACE", p.muted);
-    else if (frozen() && !measured) c.text(theme::Margin, 187, "RESUME TO COLLECT DWELLS", p.muted);
+    else if (frozen() && !hasTrace) c.text(theme::Margin, 187, "RESUME TO COLLECT DWELLS", p.muted);
     const bool high = sweep_.lowMHz() >= 3000;
     const theme::RailItem rail[] = {{0, "2.4 GHz", !high}, {HighBandX, "5 GHz", high},
                                     {PauseX, frozen() ? "RESUME" : "PAUSE", frozen()},

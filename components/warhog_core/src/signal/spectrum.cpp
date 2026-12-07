@@ -38,13 +38,8 @@ void Sweep::reset(bool highBand) {
     highBand_ = highBand;
     dwell_ = 0;
     passes_ = 0;
-    clearMeasurements();
-}
-
-void Sweep::clearMeasurements() {
     std::fill_n(columns_, Columns, SweepColumn{});
     misses_ = 0;
-    strongestColumn_ = -1;
     scanFront_ = -1;
 }
 
@@ -60,15 +55,21 @@ int Sweep::centerMHz() const {
 }
 
 void Sweep::advance(const Dwell *dwell) {
-    if (completedPassVisible())
-        clearMeasurements();
+    if (completedPassVisible()) {
+        misses_ = 0;
+        scanFront_ = -1;
+    }
 
     constexpr int limit = SweepHalfWidthKHz * FftSize / (RateMHz * 1000);
     // Keep frequencies in units of 1/FftSize MHz through masking and binning.
     const int center = (centerMHz() - lowMHz()) * FftSize;
     const int width = (highMHz() - lowMHz()) * FftSize;
     const auto columnAt = [width](int offset) { return std::min(Columns - 1, offset * Columns / width); };
-    scanFront_ = columnAt(center + limit * RateMHz);
+    const int nextFront = columnAt(center + limit * RateMHz);
+    // Retire old measurements as their columns come into range, even on a miss.
+    // The overlap behind the front already contains this pass's maxima.
+    std::fill(columns_ + (scanFront_ + 1), columns_ + (nextFront + 1), SweepColumn{});
+    scanFront_ = nextFront;
     if (dwell) {
         const int lowKHz = lowMHz() * 1000;
         for (int bin = -limit; bin <= limit; ++bin) {
@@ -83,8 +84,6 @@ void Sweep::advance(const Dwell *dwell) {
                 strongest_[dest] = power;
                 sample.frequencyKHz = lowKHz + (offset * 1000 + FftSize / 2) / FftSize;
                 sample.dbfs = static_cast<int8_t>(std::lround(dbfs(power)));
-                if (sample.dbfs > FloorDbfs && (strongestColumn_ < 0 || power > strongest_[strongestColumn_]))
-                    strongestColumn_ = dest;
             }
         }
     } else {
@@ -95,6 +94,15 @@ void Sweep::advance(const Dwell *dwell) {
         dwell_ = 0;
         ++passes_;
     }
+}
+
+int Sweep::strongestColumn() const {
+    int peak = -1;
+    for (int i = 0; i < Columns; ++i) {
+        if (columns_[i].dbfs > FloorDbfs && (peak < 0 || strongest_[i] > strongest_[peak]))
+            peak = i;
+    }
+    return peak;
 }
 
 int Sweep::peakNear(int tapped) const {

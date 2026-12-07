@@ -48,24 +48,23 @@ class Sweep {
     unsigned passes() const { return passes_; }
     // Submit one dwell at centerMHz() with the profile above. A null dwell marks a miss.
     void advance(const Dwell *dwell);
-    // Keep the finished pass visible until the first attempt of the next pass.
+    // Pass and dwell counts follow the scan front. Columns ahead retain the preceding pass.
     unsigned visiblePass() const { return completedPassVisible() ? passes_ : passes_ + 1; }
     int attemptedDwells() const { return completedPassVisible() ? dwellCount() : dwell_; }
     int scanFrontColumn() const { return scanFront_; } // Last attempted passband edge, or -1 before scanning.
     const SweepColumn &column(int index) const { return columns_[index]; }
     int missedDwells() const { return misses_; }
-    int strongestColumn() const { return strongestColumn_; }
+    int strongestColumn() const; // Strongest displayed bin, including ahead of the scan front.
     int peakNear(int column) const; // Nearby peak in this measured segment, or -1.
 
   private:
     SweepColumn columns_[Columns]{};
-    float strongest_[Columns]{}; // Unrounded maxima for the pass being assembled.
-    int misses_ = 0, strongestColumn_ = -1, scanFront_ = -1;
+    float strongest_[Columns]{}; // Unrounded power of each displayed column's winning bin.
+    int misses_ = 0, scanFront_ = -1;
     bool highBand_ = false;
     int dwell_ = 0;
     unsigned passes_ = 0;
     bool completedPassVisible() const { return passes_ && dwell_ == 0; }
-    void clearMeasurements();
 };
 
 class Processor {

@@ -974,13 +974,15 @@ void sweepHeadFollowsAcquisition() {
         while (!sweep.passes()) s.finishSweepDwell(&dwell, (sweep.dwellIndex() + 1) * 30);
         s.finishSweepDwell(nullptr, 30); // New pass starts even if the receiver misses.
         const int missedX = 37 + sweep.scanFrontColumn();
-        assert(!sweep.column(spectrum::Columns - 1).frequencyKHz);
         for (bool daylight : {false, true}) {
             const auto view = render(s, daylight);
             const auto& p = daylight ? ui::Daylight : ui::Classic;
             assert(pixelAt(view, missedX, 52) == p.accent);
             assert(pixelAt(view, missedX, 64) == pixelAt(view, missedX + 1, 64));
             assert(pixelAt(view, missedX, 143) == p.edge);
+            assert(pixelAt(view, missedX + 1, 143) == p.secondary);
+            assert(pixelAt(view, 292, 143) == p.secondary);
+            expectEmpty(view, "NO MEASURABLE PEAK", p); // Prior flat trace is still on the plot.
         }
         s.finishSweepDwell(&dwell, 60);
         const int headX = 37 + sweep.scanFrontColumn();
@@ -1003,6 +1005,52 @@ void sweepHeadFollowsAcquisition() {
             s.touch(200, 220);
         }
     }
+}
+void sweepReplacesPreviousTrace() {
+    using Dwell = spectrum::Sweep::Dwell;
+    SpectrumUi s;
+    s.touch(210, 15);
+    Dwell dwell;
+    const int count = s.sweep().dwellCount();
+    for (int i = 1; i <= count; ++i) {
+        dwell.fill(0.01f); // Flat -20 dBFS between two distinct peaks.
+        if (i == 1) dwell[64] = 0.5f;       // 2407.500 MHz, -3 dBFS.
+        if (i == count) dwell[32] = 0.25f;  // 2479.250 MHz, -6 dBFS.
+        s.finishSweepDwell(&dwell, i * 30);
+    }
+    expectMeasurement(render(s), "PEAK", "2407.500", "-3", ui::Classic);
+
+    dwell.fill(0.000001f);
+    dwell[64] = 0.0001f; // Same near peak at -40 dBFS, above a new -60 dBFS floor.
+    s.finishSweepDwell(&dwell, 30);
+    for (bool daylight : {false, true}) {
+        const auto& p = daylight ? ui::Daylight : ui::Classic;
+        const auto mixed = render(s, daylight);
+        expectMeasurement(mixed, "PREV", "2479.250", "-6", p);
+        // Check the contours and the heat fill on both sides, away from the head.
+        constexpr int nearX = 37 + 6, farX = 37 + 211;
+        assert(pixelAt(mixed, nearX, 110) == p.text && pixelAt(mixed, farX, 71) == p.text);
+        assert(pixelAt(mixed, nearX, 90) != pixelAt(mixed, 300, 90));
+        assert(pixelAt(mixed, farX, 90) == pixelAt(mixed, 300, 90));
+        for (int x : {nearX, farX}) {
+            assert(pixelAt(mixed, x, 125) == pixelAt(mixed, 300, 125));
+            assert(pixelAt(mixed, x, 143) == p.secondary);
+        }
+    }
+    // Both peaks on this frame open the trace at their measured frequency.
+    for (auto [column, center] : {std::pair{23, 2407}, std::pair{244, 2478}}) {
+        SpectrumUi detail = s;
+        detail.touch(200, 220);
+        assert(detail.frozen());
+        detail.finishSweepDwell(nullptr, 60);
+        assert(detail.touch(37 + column, 90) == SpectrumAction::Reconfigure);
+        assert(!detail.sweeping() && detail.settings().centerMHz == center);
+    }
+    for (int i = 2; i <= count; ++i) s.finishSweepDwell(nullptr, i * 30);
+    const auto complete = render(s);
+    expectMeasurement(complete, "PEAK", "2407.500", "-40", ui::Classic);
+    assert(pixelAt(complete, 37 + 244, 143) == ui::Classic.edge);
+    assert(s.touch(37 + 244, 90) == SpectrumAction::None && s.sweeping());
 }
 void shownTimeFollowsVisiblePass() {
     SpectrumUi s;
@@ -1278,6 +1326,7 @@ int main() {
     sweepPeakAtPlotEdge();
     sweepHeatCoverage();
     sweepHeadFollowsAcquisition();
+    sweepReplacesPreviousTrace();
     shownTimeFollowsVisiblePass();
     emptyAndHeldReadouts();
     std::cout << "Spectrum UI controls, markers, capture history, trigger, sweep and peak drill-down passed\n";

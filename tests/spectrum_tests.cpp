@@ -223,12 +223,13 @@ void sweepCoverage() {
             assert(sample.dbfs == -80 && sweep.peakNear(col) == -1);
         }
 
-        // A missed first dwell starts a fresh pass with a scan position and no signal.
+        // A miss clears the reached frequencies and leaves the rest of the trace in place.
         sweep.advance(nullptr);
         assert(sweep.visiblePass() == 2 && sweep.attemptedDwells() == 1 && sweep.missedDwells() == 1);
-        assert(sweep.scanFrontColumn() == (high ? 3 : 34) && sweep.strongestColumn() == -1);
+        assert(sweep.scanFrontColumn() == (high ? 3 : 34));
+        assert(sweep.strongestColumn() == sweep.scanFrontColumn() + 1); // Equal power picks the lower column.
         for (int col = 0; col < Columns; ++col)
-            assert(!sweep.column(col).frequencyKHz);
+            assert(bool(sweep.column(col).frequencyKHz) == (col > sweep.scanFrontColumn()));
         while (sweep.passes() == 1)
             sweep.advance(&constant);
         assert(sweep.visiblePass() == 2 && sweep.attemptedDwells() == sweep.dwellCount());
@@ -242,6 +243,38 @@ void sweepCoverage() {
         for (int col = 0; col < Columns; ++col)
             assert(!sweep.column(col).frequencyKHz);
     }
+}
+
+void rollingSweepPeaks() {
+    Sweep sweep;
+    Sweep::Dwell dwell{};
+    dwell[32] = 0.5f; // First tuning, 2406.250 MHz.
+    sweep.advance(&dwell);
+    while (sweep.dwellIndex() + 1 < sweep.dwellCount())
+        sweep.advance(nullptr);
+    dwell[32] = 0.130f; // Last tuning, 2479.250 MHz.
+    sweep.advance(&dwell);
+    constexpr int low = 19, high = 244;
+    assert(sweep.strongestColumn() == low && sweep.column(high).frequencyKHz == 2479250);
+
+    // The refreshed low peak falls to the same rounded level as the retained high peak.
+    dwell[32] = 0.125f;
+    dwell[128] = 0.120f;
+    sweep.advance(&dwell);
+    assert(sweep.column(low).dbfs == -9 && sweep.column(high).dbfs == -9);
+    assert(sweep.peakNear(low) == low && sweep.peakNear(high) == high && sweep.strongestColumn() == high);
+    dwell.fill(0.f);
+    sweep.advance(&dwell);
+    assert(sweep.column(30).frequencyKHz == 2410000 && sweep.column(30).dbfs == -9); // Current-pass overlap.
+
+    // The high peak stays tappable right up to the dwell that replaces it with a gap.
+    while (sweep.scanFrontColumn() < high) {
+        assert(sweep.strongestColumn() == high && sweep.peakNear(high) == high);
+        sweep.advance(nullptr);
+    }
+    assert(!sweep.column(high).frequencyKHz && sweep.peakNear(high) == -1 && sweep.strongestColumn() == low);
+    sweep.reset(true);
+    assert(sweep.scanFrontColumn() == -1 && sweep.strongestColumn() == -1 && !sweep.column(low).frequencyKHz);
 }
 
 void sweptTones(Processor &dsp) {
@@ -357,6 +390,7 @@ int main() {
     peakCandidates(dsp);
     silenceClippingAndErrors(dsp);
     sweepCoverage();
+    rollingSweepPeaks();
     sweptTones(dsp);
     nearbySweepPeaks();
     sweepBinBoundaries(dsp);
