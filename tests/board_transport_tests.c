@@ -16,6 +16,7 @@ static void reset_fake(void) {
     fake_bitmap_pixels = 0;
     fake_bitmap_result = ESP_OK;
     fake_panel_command_result = fake_backlight_result = ESP_OK;
+    fake_swap_xy = fake_mirror_x = fake_mirror_y = false;
     init_attempted = false;
     fake_delayed_ticks = fake_i2c_init_count = fake_i2c_reset_count = 0;
     memset(fake_i2c_probe_failures, 0, sizeof(fake_i2c_probe_failures));
@@ -862,11 +863,62 @@ static void walking_transport_contracts(void) {
     assert(warhog_board_stop_pose() == ESP_OK);
 }
 
+/* A row of the frame under test, in the panel's byte order. */
+static unsigned live_rows_asked;
+static void live_row(void *context, unsigned row, uint16_t *out) {
+    const uint16_t *frame = context;
+    assert(row < WARHOG_SCREEN_HEIGHT);
+    ++live_rows_asked;
+    for (unsigned x = 0; x < WARHOG_SCREEN_WIDTH; ++x) {
+        const uint16_t rgb = frame[row * WARHOG_SCREEN_WIDTH + x];
+        out[x] = (uint16_t)((rgb << 8) | (rgb >> 8));
+    }
+}
+
+static void live_display_contracts(void) {
+    static uint16_t frame[WARHOG_SCREEN_HEIGHT * WARHOG_SCREEN_WIDTH];
+    const size_t full_frame = WARHOG_SCREEN_WIDTH * WARHOG_SCREEN_HEIGHT;
+    reset_fake();
+    assert(warhog_board_init() == ESP_OK);
+    for (size_t i = 0; i < full_frame; ++i) frame[i] = (uint16_t)(7 * i + 3);
+    assert(warhog_board_present_live(NULL, frame) == ESP_ERR_INVALID_ARG);
+    /* Every row is asked for once and lands where the page's own transfer puts it. */
+    live_rows_asked = 0;
+    assert(warhog_board_present_live(live_row, frame) == ESP_OK && fake_bitmap_pixels == full_frame);
+    assert(live_rows_asked == WARHOG_SCREEN_HEIGHT);
+    check_panel_pixels(frame);
+    /* The controller is left as the page's transfers expect it. */
+    assert(!fake_swap_xy && !fake_mirror_x && !fake_mirror_y);
+    /* A picture is sent whole every time, changed or not, in transfers of one buffer. */
+    assert(warhog_board_present_live(live_row, frame) == ESP_OK && fake_bitmap_pixels == 2 * full_frame);
+    assert(fake_bitmap_count == 2 * (NATIVE_HEIGHT / STRIP_ROWS));
+    /* It keeps no history. The page that follows is sent whole once and compared after that. */
+    frame[5] ^= 1;
+    assert(warhog_board_present(frame) == ESP_OK && fake_bitmap_pixels == 3 * full_frame);
+    check_panel_pixels(frame);
+    assert(warhog_board_present(frame) == ESP_OK && fake_bitmap_pixels == 3 * full_frame);
+    /* A failed transfer is reported with the controller put back, and the next frame is whole. */
+    fake_bitmap_result = ESP_FAIL;
+    assert(warhog_board_present_live(live_row, frame) == ESP_FAIL);
+    assert(!fake_swap_xy && !fake_mirror_x && !fake_mirror_y);
+    fake_bitmap_result = ESP_OK;
+    fake_bitmap_pixels = 0;
+    frame[77] ^= 9;
+    assert(warhog_board_present_live(live_row, frame) == ESP_OK && fake_bitmap_pixels == full_frame);
+    check_panel_pixels(frame);
+    /* A controller that refuses the turn sends nothing. */
+    fake_panel_command_result = ESP_FAIL;
+    fake_bitmap_pixels = 0;
+    assert(warhog_board_present_live(live_row, frame) == ESP_FAIL && fake_bitmap_pixels == 0);
+    fake_panel_command_result = ESP_OK;
+}
+
 int main(void) {
     onboard_probe_contracts();
     touch_report_contracts();
     display_power_contracts();
     display_update_contracts();
+    live_display_contracts();
     delayed_display_completion();
     uart_contracts();
     ddc_contracts();

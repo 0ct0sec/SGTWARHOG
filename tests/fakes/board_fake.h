@@ -258,14 +258,36 @@ static inline esp_err_t esp_lcd_panel_io_tx_param(esp_lcd_panel_io_handle_t io, 
     ++fake_panel_command_count;
     return fake_panel_command_result;
 }
+/* The controller's address order as ST7789 defines it: MV exchanges the axes a window
+ * is given in, and MX and MY reverse the physical column and row. */
+static bool fake_swap_xy, fake_mirror_x, fake_mirror_y;
+static inline esp_err_t esp_lcd_panel_swap_xy(esp_lcd_panel_handle_t p, bool swap) {
+    (void)p;
+    if (fake_panel_command_result != ESP_OK) return fake_panel_command_result;
+    fake_swap_xy = swap;
+    return ESP_OK;
+}
+static inline esp_err_t esp_lcd_panel_mirror(esp_lcd_panel_handle_t p, bool x, bool y) {
+    (void)p;
+    if (fake_panel_command_result != ESP_OK) return fake_panel_command_result;
+    fake_mirror_x = x;
+    fake_mirror_y = y;
+    return ESP_OK;
+}
 static inline esp_err_t esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t p, int left, int top,
                                                   int right, int bottom, const void *pixels) {
     (void)p;
-    assert(0 <= left && left < right && right <= 240 && 0 <= top && top < bottom && bottom <= 320);
+    const int across = fake_swap_xy ? 320 : 240, down = fake_swap_xy ? 240 : 320;
+    assert(0 <= left && left < right && right <= across && 0 <= top && top < bottom && bottom <= down);
     if (fake_bitmap_result != ESP_OK) return fake_bitmap_result;
     const size_t width = (size_t)(right - left);
-    for (int y = top; y < bottom; ++y)
-        memcpy(&fake_panel_ram[y][left], (const uint16_t *)pixels + (y - top) * width, width * sizeof(uint16_t));
+    for (int y = top; y < bottom; ++y) {
+        for (int x = left; x < right; ++x) {
+            const int column = fake_swap_xy ? y : x, line = fake_swap_xy ? x : y;
+            fake_panel_ram[fake_mirror_y ? 319 - line : line][fake_mirror_x ? 239 - column : column] =
+                ((const uint16_t *)pixels)[(size_t)(y - top) * width + (size_t)(x - left)];
+        }
+    }
     ++fake_bitmap_count;
     fake_bitmap_pixels += width * (bottom - top);
     if (!fake_defer_completion)

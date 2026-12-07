@@ -411,6 +411,38 @@ esp_err_t warhog_board_present(const uint16_t *rgb565)
     return result;
 }
 
+esp_err_t warhog_board_present_live(warhog_row_source_t source, void *context)
+{
+    if (!source) return ESP_ERR_INVALID_ARG;
+    esp_err_t result = lock_display();
+    if (result != ESP_OK) return result;
+    /* One transfer buffer holds this many landscape rows. */
+    enum { live_rows = NATIVE_WIDTH * STRIP_ROWS / WARHOG_SCREEN_WIDTH };
+    _Static_assert(WARHOG_SCREEN_HEIGHT % live_rows == 0, "whole transfers cover the panel");
+    /* The history describes none of what follows, so the next page is sent whole. */
+    valid_strip_mask = 0;
+    /* Exchange the controller's axes and mirror its short one. Memory then fills
+     * in landscape row order: physical (px,py) still shows logical (py,239-px). */
+    result = esp_lcd_panel_swap_xy(panel, true);
+    if (result == ESP_OK) result = esp_lcd_panel_mirror(panel, true, false);
+    for (unsigned row = 0; result == ESP_OK && row < WARHOG_SCREEN_HEIGHT; row += live_rows) {
+        for (unsigned i = 0; i < live_rows; ++i)
+            source(context, row + i, dma_strip + i * WARHOG_SCREEN_WIDTH);
+        result = esp_lcd_panel_draw_bitmap(panel, 0, (int)row, WARHOG_SCREEN_WIDTH, (int)(row + live_rows), dma_strip);
+        if (result == ESP_OK && xSemaphoreTake(transfer_done, pdMS_TO_TICKS(250)) != pdTRUE) {
+            /* DMA still owns the buffer. The next transfer waits for its callback. */
+            awaiting_lcd_completion = true;
+            result = ESP_ERR_TIMEOUT;
+        }
+    }
+    /* Leave the controller as the page's transfers expect it, whatever happened. */
+    const esp_err_t straight = esp_lcd_panel_swap_xy(panel, false);
+    const esp_err_t unmirrored = esp_lcd_panel_mirror(panel, false, false);
+    if (result == ESP_OK) result = straight != ESP_OK ? straight : unmirrored;
+    xSemaphoreGive(present_mutex);
+    return result;
+}
+
 esp_err_t warhog_board_touch_read(warhog_touch_t *sample)
 {
     if (!sample) return ESP_ERR_INVALID_ARG;

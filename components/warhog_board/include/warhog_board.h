@@ -52,6 +52,13 @@ void warhog_board_reset_battery(void);
 /* Present a complete landscape, native-endian RGB565 frame. Synchronous: the
  * source pixels may be reused on return. This function serializes callers. */
 esp_err_t warhog_board_present(const uint16_t *rgb565);
+/* Send a frame in landscape row order straight from its source, for a picture that
+ * changes throughout. `source` fills one row of WARHOG_SCREEN_WIDTH pixels in the
+ * panel's byte order, RGB565 with the high byte first. Nothing is rotated, compared
+ * or kept: the controller takes rows in this order for the duration, and the next
+ * warhog_board_present sends a complete frame. */
+typedef void (*warhog_row_source_t)(void *context, unsigned row, uint16_t *panel_pixels);
+esp_err_t warhog_board_present_live(warhog_row_source_t source, void *context);
 esp_err_t warhog_board_touch_read(warhog_touch_t *sample);
 
 typedef struct {
