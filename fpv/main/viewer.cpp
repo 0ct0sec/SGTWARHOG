@@ -228,12 +228,13 @@ void displayTask(void*) {
             fpv_video_stats(&stats);
             const auto since = [](uint32_t now, uint32_t then) { return now >= then ? now - then : now; };
             const uint32_t unlocked = unlockedBlocks.load(std::memory_order_relaxed);
-            ESP_LOGI("fpv", "signal gain=%u clip_pm=%u peak=%u tip_khz=%d blank_khz=%d seen=%u synced=%u lines=%u fields=%u relocks=%u unlocked_blocks=%u",
+            ESP_LOGI("fpv", "signal gain=%u clip_pm=%u peak=%u tip_khz=%d blank_khz=%d seen=%u synced=%u lines=%u fields=%u relocks=%u unlocked_blocks=%u blind_blocks=%u",
                      stats.gain, stats.clipped_pm, stats.peak, stats.tip_khz, stats.blank_khz,
                      (unsigned)since(stats.seen, before.seen),
                      (unsigned)since(stats.synced, before.synced), (unsigned)since(stats.lines, before.lines),
                      (unsigned)since(stats.fields, before.fields),
-                     (unsigned)since(stats.relocks, before.relocks), (unsigned)(unlocked - previousUnlocked));
+                     (unsigned)since(stats.relocks, before.relocks), (unsigned)(unlocked - previousUnlocked),
+                     (unsigned)(stats.blind_blocks - before.blind_blocks));
             // Where the time goes: per block, the decoder's work and its wait for the next
             // one, and per second the page's drawing, the panel transfer and the turns the
             // receiver gave the page.

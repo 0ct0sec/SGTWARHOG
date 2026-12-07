@@ -37,6 +37,8 @@ typedef struct {
     uint32_t lent_us;     // Of that, time the reader stood aside for the page, and how many
     uint32_t turns;       // times it did, since the receiver started.
     uint32_t turn_max_us; // The longest of those since the last read of these figures.
+    uint32_t blind_blocks; // Blocks with a field in sync in which two or more lines had no sync
+                          // pulse, since the receiver started. Their rows are placed unseen.
 } fpv_stats_t;
 void fpv_video_stats(fpv_stats_t *out);
 // The task that draws the page. The reader runs above it and lends it up to a quarter of

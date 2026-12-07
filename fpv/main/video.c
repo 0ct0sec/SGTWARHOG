@@ -50,7 +50,7 @@ static vf_t video;
 static uint32_t saved_owner, start_cycle, previous_cycle;
 static int64_t start_us, next_gain_check;
 static unsigned gain, gain_ceiling, last_clipped_pm, last_peak;
-static uint32_t work_us, wait_us, gap_max_us, long_gaps;
+static uint32_t work_us, wait_us, gap_max_us, long_gaps, blind_blocks;
 // The modem takes most of a millisecond over a block, the decoder less. The reader sleeps
 // through the difference so the page can draw, and is woken a little before the block is due.
 enum { wake_early_us = 120, shortest_sleep_us = 100 };
@@ -148,14 +148,26 @@ void fpv_video_stop(void) {
     if (running) release_bank();
 }
 
+static void start_block(void);
+
 bool fpv_video_init(void) {
     const esp_timer_create_args_t wake = {.callback = wake_reader, .name = "fpv_block"};
     const esp_timer_create_args_t turn = {.callback = end_turn, .name = "fpv_turn"};
-    return c5_receiver_init() && esp_register_shutdown_handler(fpv_video_stop) == ESP_OK &&
+    // A start_block that has found its way back into flash would bring the bands back.
+    return esp_ptr_in_iram((const void *)start_block) && c5_receiver_init() &&
+           esp_register_shutdown_handler(fpv_video_stop) == ESP_OK &&
            esp_timer_create(&wake, &wake_timer) == ESP_OK && esp_timer_create(&turn, &turn_timer) == ESP_OK;
 }
 
-static void start_block(void) {
+// The decoder looks for each line's sync pulse within 0.6 us of where the lines before
+// put it, across the gap between blocks too, so it must know when a block's capture began
+// to a fraction of that. The time is taken a few instructions before the trigger. Run from
+// flash, a cache line boundary lay between the two, and whenever that line had been
+// evicted the processor waited 2 to 3 us for it after the time was taken: one block in
+// twelve. The decoder then found no sync pulse in the whole block and placed its rows
+// blind, a band of five or six shifted sideways. From RAM the trigger follows the time by
+// 114 cycles every time. Nothing this function calls or reads is in flash.
+static void IRAM_ATTR __attribute__((noinline)) start_block(void) {
     saved_owner = REG_READ(sram_owner);
     REG_WRITE(dump_ctrl, 0);
     REG_WRITE(dump_mode, (REG_READ(dump_mode) & ~0x00e00000u) | (2u << 21));
@@ -243,7 +255,7 @@ void fpv_video_stats(fpv_stats_t *out) {
                          .blank_khz = (int)(-(int64_t)video.pol * video.blank16 * 625 / 512),
                          .gap_max_us = longest, .long_gaps = long_gaps,
                          .relocks = video.relocks, .lent_us = lent_us, .turns = turns,
-                         .turn_max_us = turn_max_us};
+                         .turn_max_us = turn_max_us, .blind_blocks = blind_blocks};
     turn_max_us = 0;
 }
 
@@ -297,9 +309,11 @@ bool fpv_video_read(fpv_block_t *block) {
     if (gap > 40000) ++long_gaps;
     previous_cycle = cycle;
     have_previous = true;
+    const uint32_t unsynced = video.l_fly;
     block->lines = vf_block(&video, capture, words, gap, timestamp, records, max_lines);
     block->records = records;
     block->standard = video.locked && video.vlocked && video.since_vs < 1250 ? (unsigned)video.std : 0;
+    if (block->standard && video.l_fly - unsynced >= 2) ++blind_blocks;
     block->line_lock = video.locked != 0;
     work_us += (uint32_t)(esp_timer_get_time() - finished);
     return true;
