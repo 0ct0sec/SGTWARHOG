@@ -18,6 +18,8 @@ static void reset_fake(void) {
     fake_panel_command_result = fake_backlight_result = ESP_OK;
     fake_swap_xy = fake_mirror_x = fake_mirror_y = false;
     fake_write_open = false;
+    fake_waiter_outranks = false;
+    fake_isr_yields = 0;
     init_attempted = false;
     fake_delayed_ticks = fake_i2c_init_count = fake_i2c_reset_count = 0;
     memset(fake_i2c_probe_failures, 0, sizeof(fake_i2c_probe_failures));
@@ -218,6 +220,17 @@ static void display_update_contracts(void) {
     fake_bitmap_pixels = 0;
     assert(warhog_board_present(frame) == ESP_OK && fake_bitmap_pixels == full_frame);
     check_panel_pixels(frame);
+
+    /* The end of a transfer asks for the switch to the task that waits for it, once for
+     * each transfer, when that task outranks the one that was running. The panel layer
+     * drops the callback's own answer, and the waiting task would run at the next tick. */
+    assert(fake_isr_yields == 0);
+    fake_bitmap_count = 0;
+    fake_waiter_outranks = true;
+    assert(warhog_board_present(frame) == ESP_OK);
+    assert(fake_bitmap_count == NATIVE_HEIGHT / STRIP_ROWS && fake_isr_yields == fake_bitmap_count);
+    fake_waiter_outranks = false;
+    assert(warhog_board_present(frame) == ESP_OK && fake_isr_yields == NATIVE_HEIGHT / STRIP_ROWS);
 }
 
 static void delayed_display_completion(void) {

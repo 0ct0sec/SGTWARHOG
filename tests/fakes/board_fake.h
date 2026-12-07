@@ -41,11 +41,16 @@ static inline int xSemaphoreTake(SemaphoreHandle_t m, unsigned ticks) {
     return !fake_mutex_busy;
 }
 static inline void xSemaphoreGive(SemaphoreHandle_t m) { (void)m; ++fake_unlock_calls; }
+/* Whether the task that waits for a transfer outranks the one its interrupt found
+ * running, and how often the interrupt asked for the switch to it. */
+static bool fake_waiter_outranks;
+static unsigned fake_isr_yields;
 static inline void xSemaphoreGiveFromISR(SemaphoreHandle_t m, BaseType_t *wake) {
     assert(m == (void *)2 && !fake_transfer_done);
     fake_transfer_done = true;
-    *wake = 0;
+    *wake = fake_waiter_outranks ? pdTRUE : pdFALSE;
 }
+static inline void portYIELD_FROM_ISR(void) { ++fake_isr_yields; }
 static unsigned fake_delayed_ticks;
 static inline void vTaskDelay(unsigned ticks) { fake_delayed_ticks += ticks; }
 

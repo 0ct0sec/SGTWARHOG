@@ -132,6 +132,10 @@ static bool lcd_transfer_done(esp_lcd_panel_io_handle_t io,
     (void)event;
     BaseType_t wake = pdFALSE;
     xSemaphoreGiveFromISR((SemaphoreHandle_t)context, &wake);
+    /* The SPI panel layer has nowhere to pass this function's answer on, so the task
+     * switch is asked for here. Without it the task that waits for the transfer stays
+     * where it is until the next tick, up to a millisecond after every transfer. */
+    if (wake == pdTRUE) portYIELD_FROM_ISR();
     return wake == pdTRUE;
 }
 
