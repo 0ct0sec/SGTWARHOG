@@ -411,29 +411,41 @@ esp_err_t warhog_board_present(const uint16_t *rgb565)
     return result;
 }
 
-esp_err_t warhog_board_present_live(warhog_row_source_t source, void *context)
+esp_err_t warhog_board_present_live(warhog_row_source_t source, void *context,
+                                    unsigned first_row, unsigned end_row)
 {
-    if (!source) return ESP_ERR_INVALID_ARG;
+    if (!source || first_row >= end_row || end_row > WARHOG_SCREEN_HEIGHT) return ESP_ERR_INVALID_ARG;
     esp_err_t result = lock_display();
     if (result != ESP_OK) return result;
     /* One transfer buffer holds this many landscape rows. */
     enum { live_rows = NATIVE_WIDTH * STRIP_ROWS / WARHOG_SCREEN_WIDTH };
-    _Static_assert(WARHOG_SCREEN_HEIGHT % live_rows == 0, "whole transfers cover the panel");
     /* The history describes none of what follows, so the next page is sent whole. */
     valid_strip_mask = 0;
     /* Exchange the controller's axes and mirror its short one. Memory then fills
      * in landscape row order: physical (px,py) still shows logical (py,239-px). */
     result = esp_lcd_panel_swap_xy(panel, true);
     if (result == ESP_OK) result = esp_lcd_panel_mirror(panel, true, false);
-    for (unsigned row = 0; result == ESP_OK && row < WARHOG_SCREEN_HEIGHT; row += live_rows) {
-        for (unsigned i = 0; i < live_rows; ++i)
+    /* One window over the rows. The first transfer starts at its corner and the
+     * rest go on from where the one before stopped, so none names the window again. */
+    const uint8_t columns[] = {0, 0, (WARHOG_SCREEN_WIDTH - 1) >> 8, (WARHOG_SCREEN_WIDTH - 1) & 0xff};
+    const uint8_t rows[] = {(uint8_t)(first_row >> 8), (uint8_t)first_row,
+                            (uint8_t)((end_row - 1) >> 8), (uint8_t)(end_row - 1)};
+    if (result == ESP_OK) result = esp_lcd_panel_io_tx_param(panel_io, LCD_CMD_CASET, columns, sizeof(columns));
+    if (result == ESP_OK) result = esp_lcd_panel_io_tx_param(panel_io, LCD_CMD_RASET, rows, sizeof(rows));
+    int write = LCD_CMD_RAMWR;
+    for (unsigned row = first_row; result == ESP_OK && row < end_row;) {
+        const unsigned count = end_row - row < live_rows ? end_row - row : live_rows;
+        for (unsigned i = 0; i < count; ++i)
             source(context, row + i, dma_strip + i * WARHOG_SCREEN_WIDTH);
-        result = esp_lcd_panel_draw_bitmap(panel, 0, (int)row, WARHOG_SCREEN_WIDTH, (int)(row + live_rows), dma_strip);
+        result = esp_lcd_panel_io_tx_color(panel_io, write, dma_strip,
+                                           count * WARHOG_SCREEN_WIDTH * sizeof(uint16_t));
         if (result == ESP_OK && xSemaphoreTake(transfer_done, pdMS_TO_TICKS(250)) != pdTRUE) {
             /* DMA still owns the buffer. The next transfer waits for its callback. */
             awaiting_lcd_completion = true;
             result = ESP_ERR_TIMEOUT;
         }
+        write = LCD_CMD_RAMWRC;
+        row += count;
     }
     /* Leave the controller as the page's transfers expect it, whatever happened. */
     const esp_err_t straight = esp_lcd_panel_swap_xy(panel, false);

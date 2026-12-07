@@ -59,21 +59,48 @@ static TaskHandle_t reader;
 static uint32_t capture_us; // Shortest time seen from a block's trigger to its completion.
 
 // A locked picture's decoding takes as long as the modem takes to fill the next block, so
-// the reader would never sleep. It owes the page a share of each block's time instead:
-// a little always, and what the page asks for while it draws. Paid a block at a time,
-// the debt costs the picture a few lines in every block and never a run of fields.
-enum { idle_share_pm = 50, owed_limit_us = 1500 };
-static volatile unsigned page_share_pm = idle_share_pm;
-static int64_t last_read_us;
+// the reader would never sleep. It owes the page a share of its time instead, and pays
+// between blocks, when the page is waiting for the processor: it steps below the page
+// until the page has nothing more to do or the turn is spent. A turn costs the picture
+// a few lines after one block and never a run of fields, and a page that is idle or
+// waiting for the panel costs it nothing.
+enum { page_share_pm = 250, owed_limit_us = 1500, longest_turn_us = 600 };
+// A reader that never sleeps leaves the idle task nothing, and the task watchdog reports
+// that with a dump that stops everything for milliseconds. This often, when the page is
+// not waiting either, the reader sleeps the shortest time it can.
+enum { idle_period_us = 500000 };
+static TaskHandle_t page;
+static esp_timer_handle_t turn_timer;
+static UBaseType_t reader_priority;
+static int64_t last_read_us, last_idle_us;
 static int32_t owed_us;
+static uint32_t lent_us, turns, turn_max_us;
 
-void fpv_video_page_share(unsigned per_mille) {
-    page_share_pm = per_mille > idle_share_pm ? per_mille : idle_share_pm;
-}
+void fpv_video_page_task(TaskHandle_t task) { page = task; }
 
 static void wake_reader(void *unused) {
     (void)unused;
     if (reader) xTaskNotifyGive(reader);
+}
+
+static void end_turn(void *unused) {
+    (void)unused;
+    if (reader) vTaskPrioritySet(reader, reader_priority);
+}
+
+// Let the page run for at most `limit_us`. Returns how long the reader stood aside.
+static int32_t give_turn(int32_t limit_us) {
+    const int64_t began = esp_timer_get_time();
+    reader = xTaskGetCurrentTaskHandle();
+    reader_priority = uxTaskPriorityGet(NULL);
+    if (esp_timer_start_once(turn_timer, (uint64_t)limit_us) != ESP_OK) return 0;
+    // Just above idle: this returns when the page blocks, or once the timer has put the
+    // reader back over it.
+    vTaskPrioritySet(NULL, tskIDLE_PRIORITY + 1);
+    (void)esp_timer_stop(turn_timer);
+    vTaskPrioritySet(NULL, reader_priority);
+    ++turns;
+    return (int32_t)(esp_timer_get_time() - began);
 }
 static bool running, have_previous, gate_checked;
 
@@ -122,8 +149,9 @@ void fpv_video_stop(void) {
 
 bool fpv_video_init(void) {
     const esp_timer_create_args_t wake = {.callback = wake_reader, .name = "fpv_block"};
+    const esp_timer_create_args_t turn = {.callback = end_turn, .name = "fpv_turn"};
     return c5_receiver_init() && esp_register_shutdown_handler(fpv_video_stop) == ESP_OK &&
-           esp_timer_create(&wake, &wake_timer) == ESP_OK;
+           esp_timer_create(&wake, &wake_timer) == ESP_OK && esp_timer_create(&turn, &turn_timer) == ESP_OK;
 }
 
 static void start_block(void) {
@@ -213,7 +241,9 @@ void fpv_video_stats(fpv_stats_t *out) {
                          .tip_khz = (int)(-(int64_t)video.pol * video.tip16 * 625 / 512),
                          .blank_khz = (int)(-(int64_t)video.pol * video.blank16 * 625 / 512),
                          .gap_max_us = longest, .long_gaps = long_gaps,
-                         .relocks = video.relocks};
+                         .relocks = video.relocks, .lent_us = lent_us, .turns = turns,
+                         .turn_max_us = turn_max_us};
+    turn_max_us = 0;
 }
 
 bool fpv_video_read(fpv_block_t *block) {
@@ -222,8 +252,11 @@ bool fpv_video_read(fpv_block_t *block) {
     if (last_read_us) owed_us += (int32_t)((entered - last_read_us) * page_share_pm / 1000);
     last_read_us = entered;
     if (owed_us > owed_limit_us) owed_us = owed_limit_us;
+    // Time the reader has no use for is the page's first, and counts against the debt.
     int64_t sleep_us = capture_us ? start_us + capture_us - wake_early_us - entered : 0;
-    if (sleep_us < owed_us) sleep_us = owed_us;
+    const bool page_waits = page && eTaskGetState(page) == eReady;
+    if (sleep_us < shortest_sleep_us && !page_waits && entered - last_idle_us >= idle_period_us)
+        sleep_us = shortest_sleep_us;
     if (sleep_us >= shortest_sleep_us) {
         reader = xTaskGetCurrentTaskHandle();
         (void)ulTaskNotifyTake(pdTRUE, 0);
@@ -232,6 +265,14 @@ bool fpv_video_read(fpv_block_t *block) {
             (void)esp_timer_stop(wake_timer);
         owed_us -= (int32_t)(esp_timer_get_time() - entered);
         if (owed_us < 0) owed_us = 0;
+        // With the page not waiting, that sleep was the idle task's.
+        if (!page_waits) last_idle_us = entered;
+    }
+    if (owed_us >= shortest_sleep_us && page && eTaskGetState(page) == eReady) {
+        const int32_t lent = give_turn(owed_us < longest_turn_us ? owed_us : longest_turn_us);
+        lent_us += (uint32_t)lent;
+        if ((uint32_t)lent > turn_max_us) turn_max_us = (uint32_t)lent;
+        owed_us = lent < owed_us ? owed_us - lent : 0;
     }
     while (!(REG_READ(dump_ctrl) & dump_done)) {
         if (esp_timer_get_time() >= deadline) {

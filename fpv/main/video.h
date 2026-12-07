@@ -1,6 +1,8 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -31,12 +33,15 @@ typedef struct {
     uint32_t gap_max_us;  // Longest stretch between two blocks since the last read of these figures.
     uint32_t long_gaps;   // Stretches of more than 2 ms between blocks since the receiver started.
     uint32_t work_us;     // Time spent copying and decoding blocks since the receiver started.
-    uint32_t wait_us;     // Time spent waiting for a block to finish: the decoder's slack.
+    uint32_t wait_us;     // Time from asking for a block to having it, the page's turns included.
+    uint32_t lent_us;     // Of that, time the reader stood aside for the page, and how many
+    uint32_t turns;       // times it did, since the receiver started.
+    uint32_t turn_max_us; // The longest of those since the last read of these figures.
 } fpv_stats_t;
 void fpv_video_stats(fpv_stats_t *out);
-// The page's share of the reader's time while it draws, per thousand. Zero leaves it the
-// small share it always has for polling the panel.
-void fpv_video_page_share(unsigned per_mille);
+// The task that draws the page. The reader runs above it and lends it up to a quarter of
+// its time, between blocks and only while that task is waiting for the processor.
+void fpv_video_page_task(TaskHandle_t task);
 
 // Single capture-task ownership. Reserve decoder buffers once the panel owns its DMA memory.
 bool fpv_video_reserve(void);

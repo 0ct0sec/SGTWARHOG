@@ -243,7 +243,8 @@ static inline esp_err_t esp_lcd_new_panel_st7789(esp_lcd_panel_io_handle_t io,
 static inline esp_err_t esp_lcd_panel_init(esp_lcd_panel_handle_t p) { (void)p; return ESP_OK; }
 static inline esp_err_t esp_lcd_panel_invert_color(esp_lcd_panel_handle_t p, bool b) { (void)p; (void)b; return ESP_OK; }
 static inline esp_err_t esp_lcd_panel_disp_on_off(esp_lcd_panel_handle_t p, bool b) { (void)p; (void)b; return ESP_OK; }
-enum { LCD_CMD_SLPIN = 0x10, LCD_CMD_SLPOUT = 0x11 };
+enum { LCD_CMD_SLPIN = 0x10, LCD_CMD_SLPOUT = 0x11, LCD_CMD_CASET = 0x2A, LCD_CMD_RASET = 0x2B,
+       LCD_CMD_RAMWR = 0x2C, LCD_CMD_RAMWRC = 0x3C };
 static esp_err_t fake_panel_command_result;
 static int fake_panel_command;
 static uint8_t fake_backlight_at_command;
@@ -251,12 +252,26 @@ static unsigned fake_panel_command_count, fake_bitmap_count;
 static uint16_t fake_panel_ram[320][240];
 static size_t fake_bitmap_pixels;
 static esp_err_t fake_bitmap_result;
+/* The address window as CASET and RASET carry it, both ends included, and how far a
+ * write has gone into it. Any command but a continued write ends the write. */
+static int fake_window_left, fake_window_right, fake_window_top, fake_window_bottom;
+static size_t fake_window_written;
+static bool fake_write_open;
 static inline esp_err_t esp_lcd_panel_io_tx_param(esp_lcd_panel_io_handle_t io, int cmd, const void *data, size_t n) {
-    (void)io; (void)data; (void)n;
+    (void)io;
     fake_panel_command = cmd;
     fake_backlight_at_command = fake_backlight;
     ++fake_panel_command_count;
-    return fake_panel_command_result;
+    if (fake_panel_command_result != ESP_OK) return fake_panel_command_result;
+    fake_write_open = false;
+    if (cmd == LCD_CMD_CASET || cmd == LCD_CMD_RASET) {
+        const uint8_t *ends = data;
+        assert(n == 4);
+        const int first = ends[0] << 8 | ends[1], last = ends[2] << 8 | ends[3];
+        if (cmd == LCD_CMD_CASET) fake_window_left = first, fake_window_right = last;
+        else fake_window_top = first, fake_window_bottom = last;
+    }
+    return ESP_OK;
 }
 /* The controller's address order as ST7789 defines it: MV exchanges the axes a window
  * is given in, and MX and MY reverse the physical column and row. */
@@ -264,33 +279,58 @@ static bool fake_swap_xy, fake_mirror_x, fake_mirror_y;
 static inline esp_err_t esp_lcd_panel_swap_xy(esp_lcd_panel_handle_t p, bool swap) {
     (void)p;
     if (fake_panel_command_result != ESP_OK) return fake_panel_command_result;
+    fake_write_open = false;
     fake_swap_xy = swap;
     return ESP_OK;
 }
 static inline esp_err_t esp_lcd_panel_mirror(esp_lcd_panel_handle_t p, bool x, bool y) {
     (void)p;
     if (fake_panel_command_result != ESP_OK) return fake_panel_command_result;
+    fake_write_open = false;
     fake_mirror_x = x;
     fake_mirror_y = y;
     return ESP_OK;
 }
+/* Pixels into the window, left to right and then down, from its corner for RAMWR and
+ * from where the last write stopped for RAMWRC. */
+static inline esp_err_t esp_lcd_panel_io_tx_color(esp_lcd_panel_io_handle_t io, int cmd,
+                                                  const void *pixels, size_t bytes) {
+    (void)io;
+    const int across = fake_swap_xy ? 320 : 240, down = fake_swap_xy ? 240 : 320;
+    assert(0 <= fake_window_left && fake_window_left <= fake_window_right && fake_window_right < across);
+    assert(0 <= fake_window_top && fake_window_top <= fake_window_bottom && fake_window_bottom < down);
+    assert(cmd == LCD_CMD_RAMWR || (cmd == LCD_CMD_RAMWRC && fake_write_open));
+    if (fake_bitmap_result != ESP_OK) return fake_bitmap_result;
+    if (cmd == LCD_CMD_RAMWR) fake_window_written = 0;
+    fake_write_open = true;
+    const size_t width = (size_t)(fake_window_right - fake_window_left + 1);
+    const size_t count = bytes / sizeof(uint16_t);
+    assert(bytes % sizeof(uint16_t) == 0 && count > 0);
+    assert(fake_window_written + count <= width * (size_t)(fake_window_bottom - fake_window_top + 1));
+    for (size_t i = 0; i < count; ++i, ++fake_window_written) {
+        const int x = fake_window_left + (int)(fake_window_written % width);
+        const int y = fake_window_top + (int)(fake_window_written / width);
+        const int column = fake_swap_xy ? y : x, line = fake_swap_xy ? x : y;
+        fake_panel_ram[fake_mirror_y ? 319 - line : line][fake_mirror_x ? 239 - column : column] =
+            ((const uint16_t *)pixels)[i];
+    }
+    ++fake_bitmap_count;
+    fake_bitmap_pixels += count;
+    if (!fake_defer_completion)
+        fake_lcd_io.on_color_trans_done(NULL, NULL, fake_lcd_io.user_ctx);
+    return ESP_OK;
+}
+/* The panel driver's own call: a window and one write that fills it. */
 static inline esp_err_t esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t p, int left, int top,
                                                   int right, int bottom, const void *pixels) {
     (void)p;
     const int across = fake_swap_xy ? 320 : 240, down = fake_swap_xy ? 240 : 320;
     assert(0 <= left && left < right && right <= across && 0 <= top && top < bottom && bottom <= down);
     if (fake_bitmap_result != ESP_OK) return fake_bitmap_result;
-    const size_t width = (size_t)(right - left);
-    for (int y = top; y < bottom; ++y) {
-        for (int x = left; x < right; ++x) {
-            const int column = fake_swap_xy ? y : x, line = fake_swap_xy ? x : y;
-            fake_panel_ram[fake_mirror_y ? 319 - line : line][fake_mirror_x ? 239 - column : column] =
-                ((const uint16_t *)pixels)[(size_t)(y - top) * width + (size_t)(x - left)];
-        }
-    }
-    ++fake_bitmap_count;
-    fake_bitmap_pixels += width * (bottom - top);
-    if (!fake_defer_completion)
-        fake_lcd_io.on_color_trans_done(NULL, NULL, fake_lcd_io.user_ctx);
-    return ESP_OK;
+    fake_window_left = left, fake_window_right = right - 1;
+    fake_window_top = top, fake_window_bottom = bottom - 1;
+    const esp_err_t result = esp_lcd_panel_io_tx_color(NULL, LCD_CMD_RAMWR, pixels,
+                                                       (size_t)(right - left) * (bottom - top) * sizeof(uint16_t));
+    fake_write_open = false;
+    return result;
 }

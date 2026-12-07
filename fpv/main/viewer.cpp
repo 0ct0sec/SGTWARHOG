@@ -35,13 +35,15 @@ constexpr unsigned ChannelCount = BandCount * ChannelsPerBand;
 // A search listens this long for line sync before it calls a channel empty, and this long
 // to a channel that has it.
 constexpr uint32_t EmptyMs = 120, ScoreMs = 700;
-// The receiver runs above the page. It sleeps while the modem fills a block, and the page
-// draws in those gaps: a page that drew first left the receiver blind for 28 ms a frame,
-// longer than the decoder can hold line sync.
+// The receiver runs above the page. The page draws while the receiver waits for the modem
+// to fill a block, and in the turns the receiver gives it between blocks: a page that
+// drew first left the receiver blind for 28 ms a frame, longer than the decoder can hold
+// line sync.
 constexpr UBaseType_t ScreenPriority = 2, ReceiverPriority = 5;
-constexpr uint32_t FrameMs = 60, ReportMs = 5000;
-// The page's share of the receiver's time while it draws a frame, per thousand.
-constexpr unsigned DrawShare = 250;
+// A picture goes to the panel this often, start to start: about as often as the receiver
+// places each of its rows again.
+constexpr uint32_t FrameMs = 33, ReportMs = 5000;
+static_assert(fpv_width == warhog::ui::FpvUi::PictureColumns);
 
 struct Status {
     unsigned band = 1, channel = 3, standard = 0;
@@ -57,7 +59,7 @@ Field* field;
 portMUX_TYPE guard = portMUX_INITIALIZER_UNLOCKED;
 QueueHandle_t actions;
 uint16_t* pixels;
-uint8_t brightnessOf[256]; // Decoder sample to picture brightness.
+const warhog::ui::FpvPanelRows panelRows(fpv_luma); // Decoder samples to the panel's pixels.
 Status published;
 std::atomic<uint32_t> completedBlocks{0}, unlockedBlocks{0};
 bool daylight;
@@ -109,35 +111,31 @@ warhog::ui::FpvStatus shown(const Status& status) {
 
 // One frame of a picture, as the panel driver asks for its rows.
 struct LiveFrame {
-    const warhog::ui::FpvUi* page;
-    warhog::ui::FpvStatus view;
-    unsigned height; // Rows in a field of this standard.
+    warhog::ui::FpvUi::Rows picture; // The rows the picture shows in. The rest are the page's.
+    unsigned height;                 // Rows in a field of this standard.
+    uint32_t began;                  // When the frame was begun, to tell a stale row by.
 };
 
 // The receiver goes on placing rows while a frame is sent, so a row can be newer than
-// anything the frame began with. Its age is signed.
-bool fresh(uint32_t updated) { return updated && static_cast<int32_t>(nowMs() - updated) <= 300; }
+// the frame it goes out in. Its age is signed.
+bool fresh(uint32_t updated, uint32_t now) { return updated && static_cast<int32_t>(now - updated) <= 300; }
 
 void liveRow(void* context, unsigned y, uint16_t* out) {
     const auto& frame = *static_cast<const LiveFrame*>(context);
-    if (frame.page->coversRow(static_cast<int>(y), frame.view)) {
+    if (static_cast<int>(y) < frame.picture.first || static_cast<int>(y) >= frame.picture.end) {
         // The header and rail are in the page's frame.
         const uint16_t* drawn = pixels + y * Width;
         for (unsigned x = 0; x < Width; ++x) out[x] = static_cast<uint16_t>((drawn[x] << 8) | (drawn[x] >> 8));
         return;
     }
     const unsigned source = y * frame.height / Height;
-    uint8_t levels[fpv_width];
+    uint8_t samples[fpv_width];
     portENTER_CRITICAL(&guard);
     const uint32_t updated = field->updated[source];
-    std::memcpy(levels, field->rows[source], sizeof(levels));
+    std::memcpy(samples, field->rows[source], sizeof(samples));
     portEXIT_CRITICAL(&guard);
     // Never show a row from an old field as live after a prolonged gap.
-    const bool live = fresh(updated);
-    if (live)
-        for (auto& sample : levels) sample = brightnessOf[sample];
-    warhog::ui::FpvUi::spreadRow(out, live ? levels : nullptr);
-    for (unsigned x = 0; x < Width; ++x) out[x] = static_cast<uint16_t>((out[x] << 8) | (out[x] >> 8));
+    panelRows.spread(out, fresh(updated, frame.began) ? samples : nullptr);
 }
 
 void displayTask(void*) {
@@ -146,7 +144,7 @@ void displayTask(void*) {
     warhog::ui::FpvUi page;
     warhog::ScreenInput input(nowMs());
     bool lit = false;
-    uint32_t lastDraw = 0, lastReport = nowMs(), presents = 0, previousBlocks = 0, previousUnlocked = 0;
+    uint32_t lastReport = nowMs(), presents = 0, previousBlocks = 0, previousUnlocked = 0;
     unsigned failedPresents = 0;
     fpv_stats_t before{};
     uint32_t paintUs = 0, presentUs = 0;
@@ -167,22 +165,26 @@ void displayTask(void*) {
             if (action != Action::None) xQueueSend(actions, &action, 0);
             redraw = true;
         }
-        // A picture is redrawn at the frame rate. A page without one only when it changes.
+        // A picture is sent every time round. A page without one only when it changes.
         const auto view = shown(status);
         const bool changed = redraw || !lit || view.band != drawn.band || view.channel != drawn.channel ||
                              view.standard != drawn.standard || view.searching != drawn.searching ||
                              view.fault != drawn.fault || page.controlsVisible(view) != drawnControls;
-        if (status.standard ? changed || now - lastDraw >= FrameMs : changed) {
+        if (status.standard || changed) {
             const int64_t paintStart = esp_timer_get_time();
-            fpv_video_page_share(DrawShare);
-            // The header and rail go into the page's frame when they change. A picture's own
-            // rows go from the field straight to the panel, in the order they lie in.
+            // The header and rail go into the page's frame when they change, and to the panel
+            // with that frame's picture. After that only the picture's rows are sent, from
+            // the field straight to the panel in the order they lie in.
             if (!status.standard || changed) page.render(canvas, view);
             const int64_t presentStart = esp_timer_get_time();
-            const LiveFrame frame{&page, view, status.standard == 2 ? 240u : 288u};
-            const bool presented = (status.standard ? warhog_board_present_live(liveRow, const_cast<LiveFrame*>(&frame))
-                                                    : warhog_board_present(pixels)) == ESP_OK;
-            fpv_video_page_share(0);
+            bool presented;
+            if (status.standard) {
+                LiveFrame frame{page.pictureRows(view), status.standard == 2 ? 240u : 288u, nowMs()};
+                presented = warhog_board_present_live(liveRow, &frame, changed ? 0 : frame.picture.first,
+                                                      changed ? Height : frame.picture.end) == ESP_OK;
+            } else {
+                presented = warhog_board_present(pixels) == ESP_OK;
+            }
             paintUs += static_cast<uint32_t>(presentStart - paintStart);
             presentUs += static_cast<uint32_t>(esp_timer_get_time() - presentStart);
             if (presented) {
@@ -205,13 +207,12 @@ void displayTask(void*) {
                 xQueueSend(actions, &back, 0);
                 failedPresents = 0;
             }
-            lastDraw = now;
         }
         if (now - lastReport >= ReportMs) {
             unsigned freshRows = 0;
             portENTER_CRITICAL(&guard);
             for (auto updated : field->updated)
-                if (fresh(updated)) ++freshRows;
+                if (fresh(updated, now)) ++freshRows;
             portEXIT_CRITICAL(&guard);
             const uint32_t blocks = completedBlocks.load(std::memory_order_relaxed);
             ESP_LOGI("fpv", "%c%u %u MHz sync=%s blocks=%u lcd_presents=%u interval_ms=%u fresh_rows=%u internal_heap=%u screen_stack_min=%u state=%s",
@@ -234,12 +235,15 @@ void displayTask(void*) {
                      (unsigned)since(stats.fields, before.fields),
                      (unsigned)since(stats.relocks, before.relocks), (unsigned)(unlocked - previousUnlocked));
             // Where the time goes: per block, the decoder's work and its wait for the next
-            // one, and per second the page's drawing and the panel transfer.
+            // one, and per second the page's drawing, the panel transfer and the turns the
+            // receiver gave the page.
             const uint32_t reported = blocks - previousBlocks ? blocks - previousBlocks : 1;
-            ESP_LOGI("fpv", "time block_work_us=%u block_wait_us=%u paint_ms_per_s=%u present_ms_per_s=%u gap_max_us=%u long_gaps=%u",
+            ESP_LOGI("fpv", "time block_work_us=%u block_wait_us=%u paint_ms_per_s=%u present_ms_per_s=%u lent_ms_per_s=%u turns=%u turn_max_us=%u gap_max_us=%u long_gaps=%u",
                      (unsigned)((stats.work_us - before.work_us) / reported),
                      (unsigned)((stats.wait_us - before.wait_us) / reported),
                      (unsigned)(paintUs / (now - lastReport)), (unsigned)(presentUs / (now - lastReport)),
+                     (unsigned)((stats.lent_us - before.lent_us) / (now - lastReport)),
+                     (unsigned)(stats.turns - before.turns), (unsigned)stats.turn_max_us,
                      (unsigned)stats.gap_max_us, (unsigned)(stats.long_gaps - before.long_gaps));
             paintUs = presentUs = 0;
             before = stats;
@@ -248,7 +252,9 @@ void displayTask(void*) {
             presents = 0;
             lastReport = now;
         }
-        vTaskDelay(pdMS_TO_TICKS(20));
+        // A picture's frames begin FrameMs apart. Without one the panel is polled for a tap.
+        const uint32_t spent = nowMs() - now;
+        vTaskDelay(pdMS_TO_TICKS(!status.standard ? 20 : spent < FrameMs ? FrameMs - spent : 1));
     }
 }
 
@@ -284,10 +290,11 @@ extern "C" void app_main() {
             brightness = settings.brightness;
         }
     }
-    for (unsigned i = 0; i < 256; ++i) brightnessOf[i] = fpv_luma(static_cast<uint8_t>(i));
     publish(status);
-    if (xTaskCreate(displayTask, "fpv_screen", 8192, nullptr, ScreenPriority, nullptr) != pdPASS)
+    TaskHandle_t screen = nullptr;
+    if (xTaskCreate(displayTask, "fpv_screen", 8192, nullptr, ScreenPriority, &screen) != pdPASS)
         returnWithoutDisplay(armed);
+    fpv_video_page_task(screen);
     if (!status.fault) tune(status);
     vTaskPrioritySet(nullptr, ReceiverPriority);
     orderChannels();
