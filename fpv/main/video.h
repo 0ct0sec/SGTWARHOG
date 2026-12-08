@@ -29,7 +29,10 @@ typedef struct {
     uint32_t fields;      // Vertical syncs taken.
     uint32_t relocks;     // Times line lock was lost and looked for again.
     int tip_khz;          // Sync tip and blanking level as the decoder last fitted them, in kHz
-    int blank_khz;        // from the tuned frequency. A transmitter on another channel moves both.
+    int blank_khz;        // from the receiver's frequency. The decoder cannot tell a frequency
+                          // from one 10 MHz away, so these are good to 10 MHz.
+    int mean_khz;         // Mean frequency of the samples in the last level check, from the
+                          // receiver's frequency, good to 20 MHz: which side the picture is on.
     uint32_t gap_max_us;  // Longest stretch between two blocks since the last read of these figures.
     uint32_t long_gaps;   // Stretches of more than 2 ms between blocks since the receiver started.
     uint32_t work_us;     // Time spent copying and decoding blocks since the receiver started.

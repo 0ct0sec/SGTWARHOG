@@ -4,6 +4,7 @@
  */
 #include "video.h"
 #include "c5_receiver.h"
+#include "carrier.h"
 #include "esp_attr.h"
 #include "esp_cpu.h"
 #include "esp_heap_caps.h"
@@ -50,6 +51,7 @@ static vf_t video;
 static uint32_t saved_owner, start_cycle, previous_cycle;
 static int64_t start_us, next_gain_check;
 static unsigned gain, gain_ceiling, last_clipped_pm, last_peak;
+static int last_mean_khz;
 static uint32_t work_us, wait_us, gap_max_us, long_gaps, blind_blocks;
 // The modem takes most of a millisecond over a block, the decoder less. The reader sleeps
 // through the difference so the page can draw, and is woken a little before the block is due.
@@ -223,8 +225,12 @@ void fpv_video_tune(unsigned carrier_mhz) {
 static void check_gain(int64_t now) {
     if (now < next_gain_check) return;
     unsigned clipped = 0, peak = 0;
-    for (unsigned j = 0; j < words; j += 31) {
+    // The same words, each with the one after it, say where the signal is over the whole
+    // 20 MHz of the capture. The decoder alone cannot: it folds every 10 MHz together.
+    fpv_turn_t turn = {0, 0};
+    for (unsigned j = 0; j + 1 < words; j += 31) {
         const uint32_t word = capture[j];
+        fpv_turn_add(&turn, word, capture[j + 1]);
         const int i = (int32_t)(word << 22) >> 22;
         const int q = (int32_t)(word << 12) >> 22;
         unsigned amplitude = (unsigned)(abs(i) + abs(q));
@@ -233,6 +239,7 @@ static void check_gain(int64_t now) {
     }
     last_clipped_pm = clipped * 1000u / ((words + 30u) / 31u);
     last_peak = peak;
+    last_mean_khz = fpv_turn_khz(turn);
     unsigned adjusted = gain;
     if (clipped >= 3 && gain > 6)
         adjusted = gain > 10 ? gain - 4 : 6;
@@ -253,6 +260,7 @@ void fpv_video_stats(fpv_stats_t *out) {
                          .fields = video.vsyncs, .work_us = work_us, .wait_us = wait_us,
                          .tip_khz = (int)(-(int64_t)video.pol * video.tip16 * 625 / 512),
                          .blank_khz = (int)(-(int64_t)video.pol * video.blank16 * 625 / 512),
+                         .mean_khz = last_mean_khz,
                          .gap_max_us = longest, .long_gaps = long_gaps,
                          .relocks = video.relocks, .lent_us = lent_us, .turns = turns,
                          .turn_max_us = turn_max_us, .blind_blocks = blind_blocks};

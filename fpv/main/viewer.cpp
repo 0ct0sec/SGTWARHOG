@@ -306,8 +306,8 @@ void displayTask(void*) {
             fpv_video_stats(&stats);
             const auto since = [](uint32_t now, uint32_t then) { return now >= then ? now - then : now; };
             const uint32_t unlocked = unlockedBlocks.load(std::memory_order_relaxed);
-            ESP_LOGI("fpv", "signal gain=%u clip_pm=%u peak=%u tip_khz=%d blank_khz=%d seen=%u synced=%u lines=%u fields=%u relocks=%u unlocked_blocks=%u blind_blocks=%u",
-                     stats.gain, stats.clipped_pm, stats.peak, stats.tip_khz, stats.blank_khz,
+            ESP_LOGI("fpv", "signal gain=%u clip_pm=%u peak=%u tip_khz=%d blank_khz=%d mean_khz=%d seen=%u synced=%u lines=%u fields=%u relocks=%u unlocked_blocks=%u blind_blocks=%u",
+                     stats.gain, stats.clipped_pm, stats.peak, stats.tip_khz, stats.blank_khz, stats.mean_khz,
                      (unsigned)since(stats.seen, before.seen),
                      (unsigned)since(stats.synced, before.synced), (unsigned)since(stats.lines, before.lines),
                      (unsigned)since(stats.fields, before.fields),
@@ -462,10 +462,11 @@ extern "C" void app_main() {
                 // well. The pass keeps the one nearest to it.
                 fpv_stats_t stats;
                 fpv_video_stats(&stats);
-                const uint32_t penalty = fpv::searchPenalty(scanPixels, foldedPixels, stats.tip_khz);
-                ESP_LOGI("fpv", "search %c%u %u MHz line_lock_ms=%u samples=%u folded=%u tip_khz=%d blank_khz=%d penalty=%u gain=%u clip_pm=%u peak=%u relocks=%u",
+                const uint32_t penalty = fpv::searchPenalty(scanPixels, foldedPixels, stats.tip_khz, stats.mean_khz);
+                ESP_LOGI("fpv", "search %c%u %u MHz line_lock_ms=%u samples=%u folded=%u tip_khz=%d blank_khz=%d mean_khz=%d off_khz=%d penalty=%u gain=%u clip_pm=%u peak=%u relocks=%u",
                          bandOf(index), numberOf(index), frequencyOf(index), (unsigned)(lineLockAt - tunedAt),
-                         scanPixels, foldedPixels, stats.tip_khz, stats.blank_khz, (unsigned)penalty,
+                         scanPixels, foldedPixels, stats.tip_khz, stats.blank_khz, stats.mean_khz,
+                         fpv::tipOffsetKhz(stats.tip_khz, stats.mean_khz), (unsigned)penalty,
                          stats.gain, stats.clipped_pm, stats.peak, (unsigned)stats.relocks);
                 if (penalty < bestPenalty) {
                     bestPenalty = penalty;
