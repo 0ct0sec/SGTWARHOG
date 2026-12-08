@@ -186,6 +186,20 @@ void displayTask(void*) {
     int sync = -1, dbfs = 0;
     unsigned gain = 0;
     bool level = false;
+    // The panel reports what is on it at the moment it is read, so a tap is seen only if
+    // a reading falls while the finger is down. A tap that ended while a page was drawn
+    // or sent waits here for the next turn. The longest time between two readings goes
+    // to the console.
+    bool tapped = false;
+    uint32_t lastRead = 0, readGapMs = 0;
+    const auto readPanel = [&] {
+        const uint32_t at = nowMs();
+        if (lastRead && at - lastRead > readGapMs) readGapMs = at - lastRead;
+        lastRead = at;
+        warhog_touch_t touch{};
+        const bool sampled = warhog_board_touch_read(&touch) == ESP_OK;
+        if (input.sample(at, sampled, touch.contacts, touch.x, touch.y, lit)) tapped = true;
+    };
     for (;;) {
         Status status;
         portENTER_CRITICAL(&guard);
@@ -208,10 +222,10 @@ void displayTask(void*) {
             lastReading = now;
         }
         // A tap is taken on release, where the finger went down, as on every other page.
-        warhog_touch_t touch{};
-        const bool sampled = warhog_board_touch_read(&touch) == ESP_OK;
+        readPanel();
         bool redraw = false;
-        if (input.sample(now, sampled, touch.contacts, touch.x, touch.y, lit)) {
+        if (tapped) {
+            tapped = false;
             const Action action = page.touch(input.x(), input.y(), shown(status));
             if (action != Action::None) {
                 const Request request{action, page.tuneTo(), false};
@@ -243,6 +257,12 @@ void displayTask(void*) {
             // the field straight to the panel in the order they lie in. The table of
             // channels is all the page's, and goes out as any other page does.
             if (changed) page.render(canvas, view);
+            const int64_t painted = esp_timer_get_time();
+            // Drawing the table takes some 40 ms and sending it as long again, and a search
+            // draws it for each frequency it listens to. A tap that began and ended within
+            // those 80 ms was never seen, so the panel is read between the two and after.
+            // A picture's frames are short, and go out as they did.
+            if (!live) readPanel();
             const int64_t presentStart = esp_timer_get_time();
             bool presented;
             if (live) {
@@ -253,8 +273,9 @@ void displayTask(void*) {
             } else {
                 presented = warhog_board_present(pixels) == ESP_OK;
             }
-            paintUs += static_cast<uint32_t>(presentStart - paintStart);
+            paintUs += static_cast<uint32_t>(painted - paintStart);
             presentUs += static_cast<uint32_t>(esp_timer_get_time() - presentStart);
+            if (!live) readPanel();
             if (presented) {
                 // A frame the panel did not take is drawn again.
                 drawn = view;
@@ -308,14 +329,15 @@ void displayTask(void*) {
             // one, and per second the page's drawing, the panel transfer and the turns the
             // receiver gave the page.
             const uint32_t reported = blocks - previousBlocks ? blocks - previousBlocks : 1;
-            ESP_LOGI("fpv", "time block_work_us=%u block_wait_us=%u paint_ms_per_s=%u present_ms_per_s=%u lent_ms_per_s=%u turns=%u turn_max_us=%u gap_max_us=%u long_gaps=%u",
+            ESP_LOGI("fpv", "time block_work_us=%u block_wait_us=%u paint_ms_per_s=%u present_ms_per_s=%u lent_ms_per_s=%u turns=%u turn_max_us=%u gap_max_us=%u long_gaps=%u touch_gap_max_ms=%u",
                      (unsigned)((stats.work_us - before.work_us) / reported),
                      (unsigned)((stats.wait_us - before.wait_us) / reported),
                      (unsigned)(paintUs / (now - lastReport)), (unsigned)(presentUs / (now - lastReport)),
                      (unsigned)((stats.lent_us - before.lent_us) / (now - lastReport)),
                      (unsigned)(stats.turns - before.turns), (unsigned)stats.turn_max_us,
-                     (unsigned)stats.gap_max_us, (unsigned)(stats.long_gaps - before.long_gaps));
-            paintUs = presentUs = 0;
+                     (unsigned)stats.gap_max_us, (unsigned)(stats.long_gaps - before.long_gaps),
+                     (unsigned)readGapMs);
+            paintUs = presentUs = readGapMs = 0;
             before = stats;
             previousUnlocked = unlocked;
             previousBlocks = blocks;
