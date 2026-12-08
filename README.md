@@ -56,7 +56,7 @@ Choose **TUNE → TRIGGER**, then **ARM** to freeze on a burst that reaches the 
 
 ### FPV Video
 
-Open **MODE → FPV VIDEO** for a live grayscale preview from a 5.8 GHz analog racing-drone transmitter. WARHOG uses its onboard ESP32-C5 radio and draws the recovered PAL or NTSC picture on the touchscreen. Opening FPV pauses an active survey. The preview updates as video lines arrive, so different parts of a moving image can show different moments. [Controls, receiver design and bench checks](docs/FPV.md)
+Open **MODE → FPV VIDEO** for a live grayscale preview from a 5.8 GHz analog racing-drone transmitter. WARHOG uses its onboard ESP32-C5 radio and draws the recovered PAL or NTSC picture on the touchscreen. Opening FPV pauses an active survey. Until a picture arrives the page is a table of the 40 channels: tap one to tune, or tap **FIND** to search them all and mark where it heard video. The header shows the battery and how much of the picture’s line sync the receiver finds, and **MODE** leads back to Wardrive, Vision or Spectrum. The preview updates as video lines arrive, so different parts of a moving image can show different moments. [Controls, receiver design and bench checks](docs/FPV.md)
 
 ### Startup
 
