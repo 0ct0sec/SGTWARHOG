@@ -41,6 +41,15 @@ typedef struct {
                           // pulse, since the receiver started. Their rows are placed unseen.
 } fpv_stats_t;
 void fpv_video_stats(fpv_stats_t *out);
+// What the page reads out. Reading these disturbs none of the console's figures, so the
+// page may take them as often as it likes. The line totals count from the last tune.
+typedef struct {
+    uint32_t synced; // Lines captured and placed by their own sync pulse.
+    uint32_t flown;  // Lines captured with no pulse found, placed by the count from the lines before.
+    unsigned gain;   // Forced receive gain index.
+    unsigned peak;   // Largest |I| + |Q| in the last level check. Both rails together are 1022.
+} fpv_signal_t;
+void fpv_video_signal(fpv_signal_t *out);
 // The task that draws the page. The reader runs above it and lends it up to a quarter of
 // its time, between blocks and only while that task is waiting for the processor.
 void fpv_video_page_task(TaskHandle_t task);

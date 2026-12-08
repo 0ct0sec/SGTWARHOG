@@ -11,6 +11,9 @@ namespace {
 // Spectrum's frequency and tools do.
 constexpr int HeaderH = 36, KeyY = 4, KeyH = 27, RailY = 200, CellW = Width / 4;
 constexpr int MessageY = 106, HintY = 124;
+// The battery stands after the longest channel name, as it does after Spectrum's
+// frequency, and the sync reading over the standard, both ending short of the key.
+constexpr int BatteryX = 138, SyncX = 210;
 // The table's state row stands where the instrument's acquisition state does. Under it
 // are the channel numbers, a row of cells for each band and a line that says what a tap
 // and a bar mean.
@@ -47,7 +50,13 @@ void drawState(Canvas& c, const FpvStatus& s) {
                             s.searching || s.standard ? theme::ActivityMark::Running : theme::ActivityMark::Idle,
                             p.secondary);
     c.text(theme::Margin + 12, StateY + 2, state, p.text);
-    if (!s.searching) return;
+    if (!s.searching) {
+        // What reaches the converter here, with or without a picture in it.
+        char level[32] = "LEVEL -- dBFS  GAIN --";
+        if (s.level) std::snprintf(level, sizeof(level), "LEVEL %d dBFS  GAIN %u", int(s.dbfs), unsigned(s.gain));
+        c.text(DetailX + 4, StateY + 2, level, s.level ? p.secondary : p.muted);
+        return;
+    }
     // The pass and how far round it the search is, as the sweep shows its dwells.
     char label[16];
     std::snprintf(label, sizeof(label), "PASS %u", unsigned(s.pass));
@@ -175,7 +184,15 @@ void FpvUi::render(Canvas& c, const FpvStatus& s) {
     std::snprintf(title, sizeof(title), "%c%u  %u MHz", FpvChannels::letter(s.channel),
                   FpvChannels::number(s.channel), unsigned(FpvChannels::mhz(s.channel)));
     theme::drawHeading(c, title, 18);
-    if (s.standard && !s.fault) theme::drawBadge(c, ModeMenu::BesideKey, 20, s.standard == 2 ? "NTSC" : "PAL");
+    theme::drawBattery(c, s.battery, s.usbHost, BatteryX, 16, true);
+    if (!s.fault) {
+        if (s.standard) theme::drawBadge(c, ModeMenu::BesideKey, 20, s.standard == 2 ? "NTSC" : "PAL");
+        c.text(SyncX, 5, "SYNC", p.secondary);
+        char share[8] = "--%";
+        if (s.sync >= 0) std::snprintf(share, sizeof(share), "%d%%", s.sync < 100 ? int(s.sync) : 100);
+        // The reading ends on the column the standard's tag ends on.
+        c.text(ModeMenu::BesideKey - int(std::strlen(share)) * 6 + 1, 5, share, s.sync >= 0 ? p.text : p.muted);
+    }
     theme::drawButton(c, ModeMenu::KeyX, KeyY, ModeMenu::KeyWidth, KeyH, "BACK", true, false, true);
     if (s.fault) return;
     const theme::RailItem rail[] = {{0, "BANDS", !picture}, {CellW, "CH -"}, {2 * CellW, "CH +"},

@@ -1,6 +1,8 @@
+#include "readings.hpp"
 #include "search.hpp"
 #include "video.h"
 #include "vendor/fpv_pixels.h"
+#include "warhog/device/battery_monitor.hpp"
 #include "warhog/device/boot_image.hpp"
 #include "warhog/device/config_store.hpp"
 #include "warhog/device/screen_input.hpp"
@@ -35,6 +37,8 @@ constexpr UBaseType_t ScreenPriority = 2, ReceiverPriority = 5;
 // A picture goes to the panel this often, start to start: about as often as the receiver
 // places each of its rows again.
 constexpr uint32_t FrameMs = 33, ReportMs = 5000;
+// The header's sync share and the table's level are taken over this long.
+constexpr uint32_t ReadingMs = 1000;
 static_assert(fpv_width == warhog::ui::FpvUi::PictureColumns);
 
 struct Status {
@@ -163,12 +167,34 @@ void displayTask(void*) {
     uint32_t paintUs = 0, presentUs = 0;
     warhog::ui::FpvStatus drawn;
     bool drawnControls = true, drawnTable = true;
+    // The gauge alone. The battery log is the survey's and the instrument's to write.
+    static warhog::BatteryMonitor battery;
+    fpv_signal_t signalBefore{};
+    uint32_t lastReading = nowMs();
+    int sync = -1, dbfs = 0;
+    unsigned gain = 0;
+    bool level = false;
     for (;;) {
         Status status;
         portENTER_CRITICAL(&guard);
         status = published;
         portEXIT_CRITICAL(&guard);
         const uint32_t now = nowMs();
+        battery.poll(now);
+        if (now - lastReading >= ReadingMs && !status.fault) {
+            fpv_signal_t signal;
+            fpv_video_signal(&signal);
+            // The decoder counts from each tune, so a total that fell started again. A
+            // search retunes several times a second and has no share worth reading.
+            const auto since = [](uint32_t now, uint32_t then) { return now >= then ? now - then : now; };
+            sync = status.scanning ? -1 : fpv::syncShare(since(signal.synced, signalBefore.synced),
+                                                         since(signal.flown, signalBefore.flown));
+            dbfs = fpv::levelDbfs(signal.peak);
+            gain = signal.gain;
+            level = true;
+            signalBefore = signal;
+            lastReading = now;
+        }
         // A tap is taken on release, where the finger went down, as on every other page.
         warhog_touch_t touch{};
         const bool sampled = warhog_board_touch_read(&touch) == ESP_OK;
@@ -182,7 +208,13 @@ void displayTask(void*) {
             redraw = true;
         }
         // A picture is sent every time round. The page's own rows only when they change.
-        const auto view = shown(status);
+        auto view = shown(status);
+        view.sync = static_cast<int8_t>(sync);
+        view.level = level && !status.fault;
+        view.dbfs = static_cast<int8_t>(dbfs);
+        view.gain = static_cast<uint8_t>(gain);
+        view.battery = battery.status;
+        view.usbHost = battery.usbHost;
         const bool changed = redraw || !lit || !(view == drawn) || page.controlsVisible(view) != drawnControls ||
                              page.tableVisible(view) != drawnTable;
         const auto picture = page.pictureRows(view);
@@ -234,9 +266,9 @@ void displayTask(void*) {
                 if (fresh(updated, now)) ++freshRows;
             portEXIT_CRITICAL(&guard);
             const uint32_t blocks = completedBlocks.load(std::memory_order_relaxed);
-            ESP_LOGI("fpv", "%c%u %u MHz sync=%s blocks=%u lcd_presents=%u interval_ms=%u fresh_rows=%u internal_heap=%u screen_stack_min=%u state=%s",
+            ESP_LOGI("fpv", "%c%u %u MHz sync=%s sync_pct=%d level_dbfs=%d blocks=%u lcd_presents=%u interval_ms=%u fresh_rows=%u internal_heap=%u screen_stack_min=%u state=%s",
                      bandOf(status.channel), numberOf(status.channel), frequencyOf(status.channel),
-                     status.standard == 1 ? "PAL" : status.standard == 2 ? "NTSC" : "none",
+                     status.standard == 1 ? "PAL" : status.standard == 2 ? "NTSC" : "none", sync, dbfs,
                      (unsigned)(blocks - previousBlocks), (unsigned)presents,
                      (unsigned)(now - lastReport), freshRows,
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),

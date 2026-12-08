@@ -166,7 +166,16 @@ static void renderFpv(const fs::path& path, bool daylight) {
         return uint8_t((std::strchr(ui::FpvChannels::Letters, band) - ui::FpvChannels::Letters) *
                        ui::FpvChannels::PerBand + number - 1);
     };
-    ui::FpvStatus status;
+    // What the page reads out: the pack, and the converter's own noise at the top of the
+    // gain table with nothing on the air.
+    const warhog_battery_status_t pack{3900, 65, WARHOG_BATTERY_TREND_FALLING, 90};
+    const auto quiet = [&] {
+        ui::FpvStatus status;
+        status.battery = pack;
+        status.level = true; status.dbfs = -42; status.gain = 50;
+        return status;
+    };
+    ui::FpvStatus status = quiet();
     ui::FpvUi page;
     // Without a picture the page is the table of channels.
     page.render(canvas, status);
@@ -179,22 +188,27 @@ static void renderFpv(const fs::path& path, bool daylight) {
     page.render(canvas, status);
     save(path / "fpv-searching.ppm", canvas);
     // The search heard two, tuned to the nearer, and that one has since gone off.
-    status = {};
+    status = quiet();
     status.channel = channel('E', 3);
     status.heard = uint64_t(1) << channel('E', 3) | uint64_t(1) << channel('R', 5);
     page.render(canvas, status);
     save(path / "fpv-heard.ppm", canvas);
     status = {};
+    status.battery = pack;
     status.fault = "RADIO CAPTURE TIMED OUT";
     page.render(canvas, status);
     save(path / "fpv-fault.ppm", canvas);
-    status = {};
+    // A picture from a transmitter across the room, and a weaker one on a low pack.
+    status = quiet();
     status.standard = 1;
+    status.sync = 99; status.dbfs = -9; status.gain = 44;
     card();
     page.render(canvas, status);
     save(path / "fpv-picture.ppm", canvas);
     status.standard = 2;
     status.channel = channel('E', 8);
+    status.sync = 87; status.dbfs = -31; status.gain = 50;
+    status.battery = {3420, 10, WARHOG_BATTERY_TREND_FALLING, 9};
     card();
     page.render(canvas, status);
     save(path / "fpv-picture-ntsc.ppm", canvas);

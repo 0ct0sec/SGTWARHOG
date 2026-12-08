@@ -259,6 +259,10 @@ void fpv_video_stats(fpv_stats_t *out) {
     turn_max_us = 0;
 }
 
+void fpv_video_signal(fpv_signal_t *out) {
+    *out = (fpv_signal_t){.synced = video.l_sync, .flown = video.l_fly, .gain = gain, .peak = last_peak};
+}
+
 bool fpv_video_read(fpv_block_t *block) {
     const int64_t entered = esp_timer_get_time();
     const int64_t deadline = entered + 100000;

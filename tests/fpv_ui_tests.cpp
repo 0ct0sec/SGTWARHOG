@@ -19,6 +19,9 @@ constexpr int HeaderH = 36, RailY = 200, KeyX = 292, KeyY = 17;
 constexpr int StateY = 37, StateEnd = 156, DetailX = 158, NumbersY = 52, CaptionY = 189;
 constexpr int GridX = 33, GridY = 62, ColumnStep = 35, ColumnW = 34, RowStep = 25, RowH = 24;
 constexpr int Bands = 40, Previous = 120, Next = 200, Find = 280, RailTap = 220;
+// The header's readings: the battery after the channel's name, the sync share over the standard.
+constexpr int BatteryX = 138, SyncX = 210;
+constexpr warhog_battery_status_t Pack{3900, 65, WARHOG_BATTERY_TREND_FALLING, 90};
 
 uint16_t at(const Frame& f, int x, int y) { return f[y * Width + x]; }
 bool sameRegion(const Frame& a, const Frame& b, int x, int y, int w, int h) {
@@ -187,6 +190,15 @@ void checkStatus() {
     other.searchOf = 39; assert(!(plain == other)); other = {};
     other.pass = 1; assert(!(plain == other)); other = {};
     other.heard = bit(39); assert(!(plain == other)); other = {};
+    other.sync = 0; assert(!(plain == other)); other = {};
+    other.level = true; assert(!(plain == other)); other = {};
+    other.dbfs = -1; assert(!(plain == other)); other = {};
+    other.gain = 1; assert(!(plain == other)); other = {};
+    other.battery.millivolts = 3900; assert(!(plain == other)); other = {};
+    other.battery.percent = 65; assert(!(plain == other)); other = {};
+    other.battery.trend = WARHOG_BATTERY_TREND_FALLING; assert(!(plain == other)); other = {};
+    other.battery.minutes_remaining = 90; assert(!(plain == other)); other = {};
+    other.usbHost = true; assert(!(plain == other)); other = {};
     other.fault = "RECEIVER INIT FAILED"; assert(!(plain == other));
 }
 
@@ -199,7 +211,14 @@ void drawHeader(Canvas& reference, const FpvStatus& s) {
     std::snprintf(title, sizeof(title), "%c%u  %u MHz", FpvChannels::letter(s.channel),
                   FpvChannels::number(s.channel), unsigned(FpvChannels::mhz(s.channel)));
     theme::drawHeading(reference, title, 18);
-    if (s.standard && !s.fault) theme::drawBadge(reference, ModeMenu::BesideKey, 20, s.standard == 2 ? "NTSC" : "PAL");
+    theme::drawBattery(reference, s.battery, s.usbHost, BatteryX, 16, true);
+    if (!s.fault) {
+        if (s.standard) theme::drawBadge(reference, ModeMenu::BesideKey, 20, s.standard == 2 ? "NTSC" : "PAL");
+        reference.text(SyncX, 5, "SYNC", p.secondary);
+        char share[8] = "--%";
+        if (s.sync >= 0) std::snprintf(share, sizeof(share), "%d%%", int(s.sync));
+        reference.text(ModeMenu::BesideKey - int(std::strlen(share)) * 6 + 1, 5, share, s.sync >= 0 ? p.text : p.muted);
+    }
     theme::drawButton(reference, ModeMenu::KeyX, 4, ModeMenu::KeyWidth, 27, "BACK", true, false, true);
 }
 
@@ -228,6 +247,9 @@ void checkTable(bool daylight) {
     searching.channel = channel('B', 2);
     heard.channel = channel('E', 3);
     heard.heard = bit(channel('E', 3)) | bit(channel('R', 5));
+    // Nothing on the air: the converter's own noise at the top of the gain table.
+    heard.level = true; heard.dbfs = -42; heard.gain = 50;
+    heard.battery = Pack;
     heardSearching = searching;
     // The last listen of the longest pass number: a full meter beside the widest count.
     heardSearching.pass = 65535; heardSearching.searchAt = heardSearching.searchOf = 39;
@@ -236,9 +258,15 @@ void checkTable(bool daylight) {
     heardSearching.heard = bit(channel('R', 8));
     receiving.standard = 2;
     receiving.channel = channel('E', 8);
+    receiving.sync = 97;
+    receiving.level = true; receiving.dbfs = -8; receiving.gain = 46;
+    receiving.battery = Pack;
     receivingHeard = receiving;
     receivingHeard.standard = 1;
     receivingHeard.heard = bit(channel('A', 1));
+    // The longest level line: nothing at all at the converter.
+    receivingHeard.sync = 100; receivingHeard.dbfs = -60; receivingHeard.gain = 50;
+    receivingHeard.usbHost = true;
     const TablePage pages[] = {
         {waiting, "WAITING FOR VIDEO SYNC", theme::ActivityMark::Idle, "TAP A CHANNEL TO TUNE / FIND SEARCHES ALL 40"},
         {searching, "SEARCHING", theme::ActivityMark::Running, "STOP KEEPS THIS CHANNEL"},
@@ -291,6 +319,13 @@ void checkTable(bool daylight) {
             // last listen of a pass fills it.
             assert(at(frame, meterX + 2, StateY + 5) == p.accent);
             assert(at(frame, meterEnd - 3, StateY + 5) == (s.searchAt < s.searchOf ? p.panel : p.accent));
+        } else {
+            // What reaches the converter, picture or not, and the gain it was read at.
+            char level[32] = "LEVEL -- dBFS  GAIN --";
+            if (s.level) std::snprintf(level, sizeof(level), "LEVEL %d dBFS  GAIN %u", int(s.dbfs), unsigned(s.gain));
+            reference.text(DetailX + 4, StateY + 2, level, s.level ? p.secondary : p.muted);
+            // The line ends inside its strip.
+            assert(DetailX + 4 + int(std::strlen(level)) * 6 <= Width - theme::Margin - 4);
         }
         // The channel numbers over the columns and the band letters beside the rows.
         reference.text(10, NumbersY, "CH", p.muted);
@@ -494,16 +529,84 @@ void checkPicturePage(bool daylight) {
     }
 }
 
-// Every channel's name fits the header beside the widest standard and BACK.
+// Every channel's name ends six columns short of the battery.
 void checkTitles() {
     for (unsigned i = 0; i < FpvChannels::Count; ++i) {
         char title[24];
         const int length = std::snprintf(title, sizeof(title), "%c%u  %u MHz", FpvChannels::letter(i),
                                          FpvChannels::number(i), unsigned(FpvChannels::mhz(i)));
         assert(length > 0 && length < int(sizeof(title)));
-        const int badge = 4 * 6 + 5;
-        assert(theme::Margin + 10 + theme::labelWidth(title) + 6 <= ModeMenu::BesideKey - badge);
+        assert(theme::Margin + 10 + theme::labelWidth(title) + 6 <= BatteryX);
     }
+}
+
+// The header's readings at their longest stand apart: the channel, the battery, the sync
+// share over the standard, and the key. A column between each pair holds no ink.
+void checkHeader(bool daylight) {
+    Frame frame, expected;
+    Canvas c(frame.data()), reference(expected.data());
+    c.setDaylight(daylight);
+    reference.setDaylight(daylight);
+    const auto& p = c.palette();
+    const warhog_battery_status_t packs[] = {
+        {4200, 100, WARHOG_BATTERY_TREND_FALLING, 599}, // ~9h59 LEFT
+        {4200, 100, WARHOG_BATTERY_TREND_STEADY, -1},   // USB V FLAT, with a host
+        {4200, 100, WARHOG_BATTERY_TREND_NO_SAMPLE, -1},
+        {0, -1, WARHOG_BATTERY_TREND_NO_SAMPLE, -1},    // USB / NO V
+        WARHOG_BATTERY_UNKNOWN,
+    };
+    for (const auto& pack : packs) {
+        for (const bool host : {false, true}) {
+            for (const int sync : {-1, 0, 7, 100}) {
+                FpvStatus s;
+                s.channel = channel('R', 8);
+                s.standard = 2;
+                s.sync = int8_t(sync);
+                s.battery = pack;
+                s.usbHost = host;
+                FpvUi ui;
+                frame.fill(Beneath);
+                ui.render(c, s);
+                expected.fill(Beneath);
+                drawHeader(reference, s);
+                assert(sameRegion(frame, expected, 0, 0, Width, HeaderH));
+                const auto clear = [&](int x0, int x1) {
+                    for (int x = x0; x < x1; ++x)
+                        for (int y = 0; y < HeaderH - 1; ++y) assert(at(frame, x, y) == p.panel);
+                };
+                clear(theme::Margin + 10 + theme::labelWidth("R8  5917 MHz"), BatteryX);
+                clear(SyncX - 3, SyncX);
+                clear(ModeMenu::BesideKey, ModeMenu::KeyX);
+                // A share that is known is in text ink and one that is not is muted: the
+                // last column of the reading is the percent sign's.
+                bool ink = false;
+                for (int y = 5; y < 13; ++y) ink |= at(frame, ModeMenu::BesideKey - 2, y) == (sync >= 0 ? p.text : p.muted);
+                assert(ink);
+            }
+        }
+    }
+    // A share over the top reads as the top.
+    FpvStatus over, full;
+    over.sync = 127;
+    full.sync = 100;
+    Frame other;
+    Canvas d(other.data());
+    d.setDaylight(daylight);
+    FpvUi().render(c, over);
+    FpvUi().render(d, full);
+    assert(frame == other);
+    // After a fault the receiver reads nothing out, and the battery is still read.
+    FpvStatus fault;
+    fault.fault = "RADIO CAPTURE TIMED OUT";
+    fault.sync = 50;
+    fault.battery = Pack;
+    FpvUi().render(c, fault);
+    for (int x = SyncX; x < ModeMenu::BesideKey; ++x)
+        for (int y = 0; y < HeaderH - 1; ++y) assert(at(frame, x, y) == p.panel);
+    bool battery = false;
+    for (int x = BatteryX; x < SyncX - 3; ++x)
+        for (int y = 16; y < 33; ++y) battery |= at(frame, x, y) != p.panel;
+    assert(battery);
 }
 
 // Off the panel is nobody's, whatever the page shows.
@@ -527,6 +630,7 @@ int main() {
     checkTitles();
     checkEdges();
     for (const bool daylight : {false, true}) {
+        checkHeader(daylight);
         checkTable(daylight);
         checkFaultPage(daylight);
         checkPicturePage(daylight);

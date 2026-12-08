@@ -1,5 +1,6 @@
 #pragma once
 #include "warhog/canvas.hpp"
+#include "warhog_battery.h"
 #include <cstdint>
 
 namespace warhog::ui {
@@ -33,6 +34,17 @@ struct FpvStatus {
     uint16_t pass = 0;
     // The channels the last search heard a transmitter on, a bit for each index.
     uint64_t heard = 0;
+    // Of the lines the receiver captured in the last second, the share it placed by their
+    // own sync pulse and not by the count from the lines before, in percent. -1 while it
+    // follows no lines.
+    int8_t sync = -1;
+    // The largest sample of the receiver's last level check, in dB under the converter's
+    // full scale, and the gain index it was taken at. Unknown before the first check.
+    bool level = false;
+    int8_t dbfs = 0;
+    uint8_t gain = 0;
+    warhog_battery_status_t battery = WARHOG_BATTERY_UNKNOWN;
+    bool usbHost = false;
     // A capital line for a receiver that cannot go on. It closes the tuning rail.
     const char* fault = nullptr;
 };
@@ -40,11 +52,15 @@ struct FpvStatus {
 inline bool operator==(const FpvStatus& a, const FpvStatus& b) {
     return a.channel == b.channel && a.standard == b.standard && a.searching == b.searching &&
            a.searchAt == b.searchAt && a.searchOf == b.searchOf && a.pass == b.pass && a.heard == b.heard &&
-           a.fault == b.fault;
+           a.sync == b.sync && a.level == b.level && a.dbfs == b.dbfs && a.gain == b.gain &&
+           a.battery.millivolts == b.battery.millivolts && a.battery.percent == b.battery.percent &&
+           a.battery.trend == b.battery.trend && a.battery.minutes_remaining == b.battery.minutes_remaining &&
+           a.usbHost == b.usbHost && a.fault == b.fault;
 }
 
-// The FPV Video image's one page. A header names the channel and holds BACK in the corner
-// the MODE key has elsewhere, and a rail tunes. Between them is the picture, or a table
+// The FPV Video image's one page. A header names the channel, reads out the battery and
+// how much of the picture's line sync the receiver finds, and holds BACK in the corner
+// the MODE key has elsewhere. A rail tunes. Between them is the picture, or a table
 // of every channel that tunes to the one tapped. The table stands there whenever there
 // is no picture to show, and BANDS in the rail puts it over a picture and away again.
 // A tap on the picture puts the header and the rail away and a second tap brings them back.
