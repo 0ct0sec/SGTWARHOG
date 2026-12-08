@@ -3,6 +3,7 @@
 #include "graphics/theme.hpp"
 #include <array>
 #include <cstdio>
+#include <cstring>
 
 namespace warhog::ui {
 namespace {
@@ -10,7 +11,14 @@ namespace {
 // Spectrum's frequency and tools do.
 constexpr int HeaderH = 36, KeyY = 4, KeyH = 27, RailY = 200, CellW = Width / 4;
 constexpr int MessageY = 106, HintY = 124;
-constexpr FpvAction RailActions[] = {FpvAction::Band, FpvAction::Previous, FpvAction::Next, FpvAction::Find};
+// The table's state row stands where the instrument's acquisition state does. Under it
+// are the channel numbers, a row of cells for each band and a line that says what a tap
+// and a bar mean.
+constexpr int StateY = 37, StateH = 11, StateEnd = 156, DetailX = 158, DetailEnd = Width - theme::Margin;
+constexpr int NumbersY = 52, GridX = 33, GridY = 62, ColumnStep = 35, ColumnW = 34, RowStep = 25, RowH = 24;
+constexpr int LetterX = 12, CaptionY = 189;
+static_assert(GridX + int(FpvChannels::PerBand - 1) * ColumnStep + ColumnW == Width - theme::Margin);
+static_assert(GridY + int(FpvChannels::Bands - 1) * RowStep + RowH + 2 < CaptionY && CaptionY + 8 + 2 < RailY);
 
 constexpr std::array<uint16_t, 256> grayRamp() {
     std::array<uint16_t, 256> ramp{};
@@ -20,6 +28,69 @@ constexpr std::array<uint16_t, 256> grayRamp() {
 }
 constexpr auto Gray = grayRamp();
 static_assert(FpvUi::PictureColumns * 5 == Width * 2);
+
+int cellAt(int x, int y) {
+    if (x < GridX || y < GridY) return -1;
+    const int column = (x - GridX) / ColumnStep, row = (y - GridY) / RowStep;
+    if (column >= int(FpvChannels::PerBand) || row >= int(FpvChannels::Bands)) return -1;
+    if ((x - GridX) % ColumnStep >= ColumnW || (y - GridY) % RowStep >= RowH) return -1;
+    return row * int(FpvChannels::PerBand) + column;
+}
+
+void drawState(Canvas& c, const FpvStatus& s) {
+    const auto& p = c.palette();
+    c.fillRect(theme::Margin, StateY, StateEnd - theme::Margin, StateH, p.panel);
+    c.fillRect(DetailX, StateY, DetailEnd - DetailX, StateH, p.panel);
+    const char* state = s.searching ? "SEARCHING" : s.standard == 2 ? "RECEIVING NTSC"
+                      : s.standard ? "RECEIVING PAL" : "WAITING FOR VIDEO SYNC";
+    theme::drawActivityMark(c, theme::Margin + 2, StateY + 2,
+                            s.searching || s.standard ? theme::ActivityMark::Running : theme::ActivityMark::Idle,
+                            p.secondary);
+    c.text(theme::Margin + 12, StateY + 2, state, p.text);
+    if (!s.searching) return;
+    // The pass and how far round it the search is, as the sweep shows its dwells.
+    char label[16];
+    std::snprintf(label, sizeof(label), "PASS %u", unsigned(s.pass));
+    c.text(DetailX + 4, StateY + 2, label, p.text);
+    const int countX = DetailX + 4 + (int(std::strlen(label)) + 1) * 6;
+    std::snprintf(label, sizeof(label), "%u/%u", unsigned(s.searchAt), unsigned(s.searchOf));
+    c.text(countX, StateY + 2, label, p.secondary);
+    const int meterX = countX + 6 * 6 + 2; // Space for 40/40.
+    if (s.searchOf)
+        theme::drawMeter(c, meterX, StateY + 3, DetailEnd - 4 - meterX, 100u * s.searchAt / s.searchOf, true);
+}
+
+void drawTable(Canvas& c, const FpvStatus& s) {
+    const auto& p = c.palette();
+    c.fillRect(0, HeaderH, Width, RailY - HeaderH, p.background);
+    drawState(c, s);
+    c.text(LetterX - 2, NumbersY, "CH", p.muted);
+    for (unsigned number = 0; number < FpvChannels::PerBand; ++number) {
+        const char digit[] = {char('1' + number), 0};
+        c.text(GridX + int(number) * ColumnStep + (ColumnW - 5) / 2, NumbersY, digit, p.secondary);
+    }
+    for (unsigned band = 0; band < FpvChannels::Bands; ++band) {
+        const char letter[] = {FpvChannels::Letters[band], 0};
+        theme::drawLabel(c, LetterX, GridY + int(band) * RowStep + (RowH - 14) / 2, letter, p.text);
+    }
+    for (unsigned channel = 0; channel < FpvChannels::Count; ++channel) {
+        const auto cell = FpvUi::tableCell(channel);
+        const bool tuned = channel == s.channel;
+        theme::drawControlSurface(c, cell.x, cell.y, cell.width, cell.height, true, tuned);
+        char mhz[8];
+        std::snprintf(mhz, sizeof(mhz), "%u", unsigned(FpvChannels::mhz(channel)));
+        c.text(cell.x + (cell.width - 4 * 6 + 1) / 2, cell.y + (cell.height - 8) / 2, mhz, tuned ? p.onAccent : p.text);
+        // A channel the last search heard a transmitter on: a bar under its frequency.
+        if (s.heard >> channel & 1)
+            c.fillRect(cell.x + 5, cell.y + cell.height - 6, cell.width - 10, 2, tuned ? p.onAccent : p.accent);
+    }
+    const bool marks = (s.heard & ((uint64_t(1) << FpvChannels::Count) - 1)) != 0;
+    const char* caption = s.searching ? (marks ? "STOP KEEPS THIS CHANNEL / BAR = VIDEO HEARD" : "STOP KEEPS THIS CHANNEL")
+                        : marks ? "TAP A CHANNEL TO TUNE / BAR = VIDEO HEARD BY FIND"
+                        : s.standard ? "TAP A CHANNEL TO TUNE / BANDS SHOWS THE PICTURE"
+                                     : "TAP A CHANNEL TO TUNE / FIND SEARCHES ALL 40";
+    c.text(theme::Margin, CaptionY, caption, p.secondary);
+}
 } // namespace
 
 void FpvUi::drawRow(Canvas& c, int y, const uint8_t* levels) {
@@ -27,14 +98,15 @@ void FpvUi::drawRow(Canvas& c, int y, const uint8_t* levels) {
     spreadRow(static_cast<uint16_t*>(c.getBuffer()) + y * Width, levels);
 }
 
-FpvUi::Rows FpvUi::pictureRows(const FpvStatus& s) const {
-    if (!controlsVisible(s)) return {0, Height};
-    return {HeaderH, s.fault ? Height : RailY};
+FpvUi::Cell FpvUi::tableCell(unsigned channel) {
+    return {GridX + int(channel % FpvChannels::PerBand) * ColumnStep,
+            GridY + int(channel / FpvChannels::PerBand) * RowStep, ColumnW, RowH};
 }
 
-bool FpvUi::coversRow(int y, const FpvStatus& s) const {
-    const Rows picture = pictureRows(s);
-    return y < picture.first || y >= picture.end;
+FpvUi::Rows FpvUi::pictureRows(const FpvStatus& s) const {
+    if (!showsPicture(s)) return {0, 0};
+    if (!controls_) return {0, Height};
+    return {HeaderH, RailY};
 }
 
 void FpvUi::spreadRow(uint16_t* out, const uint8_t* levels) {
@@ -85,43 +157,63 @@ void FpvPanelRows::spread(uint16_t* out, const uint8_t* samples) const {
 
 void FpvUi::render(Canvas& c, const FpvStatus& s) {
     const auto& p = c.palette();
-    const bool picture = s.standard != 0;
-    if (!picture) {
-        controls_ = true;
+    const bool picture = showsPicture(s);
+    // The header and the rail are there for whatever takes a picture's place.
+    if (!picture) controls_ = true;
+    else if (!controls_) return;
+    if (s.fault) {
         c.clear();
-        theme::drawMessage(c, MessageY, s.fault ? s.fault : s.searching ? "SEARCHING FOR ANALOG VIDEO"
-                                                                         : "WAITING FOR VIDEO SYNC");
-        c.text(15, HintY, s.fault ? "BACK RETURNS TO THE MODE YOU CAME FROM."
-                          : s.searching ? "STOP KEEPS THIS CHANNEL."
-                                        : "FIND SEARCHES ALL 40 CHANNELS.", p.secondary);
-    } else if (!controls_) {
-        return;
+        theme::drawMessage(c, MessageY, s.fault);
+        c.text(15, HintY, "BACK RETURNS TO THE MODE YOU CAME FROM.", p.secondary);
+    } else if (!picture) {
+        drawTable(c, s);
     }
     c.fillRect(0, 0, Width, HeaderH, p.panel);
     c.fillRect(0, HeaderH - 1, Width, 1, p.edge);
     c.text(theme::Margin, 5, "ANALOG FPV  5.8 GHz", p.muted);
     char title[24];
-    std::snprintf(title, sizeof(title), "%c%u  %u MHz", s.band, unsigned(s.channel), unsigned(s.mhz));
+    std::snprintf(title, sizeof(title), "%c%u  %u MHz", FpvChannels::letter(s.channel),
+                  FpvChannels::number(s.channel), unsigned(FpvChannels::mhz(s.channel)));
     theme::drawHeading(c, title, 18);
-    if (picture) theme::drawBadge(c, ModeMenu::BesideKey, 20, s.standard == 2 ? "NTSC" : "PAL");
+    if (s.standard && !s.fault) theme::drawBadge(c, ModeMenu::BesideKey, 20, s.standard == 2 ? "NTSC" : "PAL");
     theme::drawButton(c, ModeMenu::KeyX, KeyY, ModeMenu::KeyWidth, KeyH, "BACK", true, false, true);
     if (s.fault) return;
-    const theme::RailItem rail[] = {{0, "BAND"}, {CellW, "CH -"}, {2 * CellW, "CH +"},
+    const theme::RailItem rail[] = {{0, "BANDS", !picture}, {CellW, "CH -"}, {2 * CellW, "CH +"},
                                     {3 * CellW, s.searching ? "STOP" : "FIND", s.searching}};
     theme::drawRail(c, RailY, rail, 4);
 }
 
 FpvAction FpvUi::touch(int x, int y, const FpvStatus& s) {
     if (x < 0 || y < 0 || x >= Width || y >= Height) return FpvAction::None;
-    const bool picture = s.standard != 0;
-    if (controlsVisible(s)) {
-        if (x >= ModeMenu::KeyX && x < ModeMenu::KeyX + ModeMenu::KeyWidth && y >= KeyY && y < KeyY + KeyH)
-            return FpvAction::Back;
-        if (y >= RailY && !s.fault) return RailActions[x / CellW];
-        // The rest of the header is a readout, and so is the page while there is no picture.
-        if (y < HeaderH || !picture) return FpvAction::None;
+    if (!controlsVisible(s)) {
+        // The whole panel is picture. A tap anywhere only brings the header and rail back.
+        controls_ = true;
+        return FpvAction::None;
     }
-    controls_ = !controls_;
+    if (x >= ModeMenu::KeyX && x < ModeMenu::KeyX + ModeMenu::KeyWidth && y >= KeyY && y < KeyY + KeyH)
+        return FpvAction::Back;
+    // The rest of the header is a readout, and so is a page that cannot tune.
+    if (y < HeaderH || s.fault) return FpvAction::None;
+    if (y >= RailY) {
+        switch (x / CellW) {
+            case 0:
+                // Over a picture the table comes and goes. Without one it is the page.
+                if (s.standard && !s.searching) table_ = !table_;
+                return FpvAction::None;
+            case 1: table_ = false; return FpvAction::Previous;
+            case 2: table_ = false; return FpvAction::Next;
+            default: table_ = false; return FpvAction::Find;
+        }
+    }
+    if (tableVisible(s)) {
+        const int cell = cellAt(x, y);
+        if (cell < 0) return FpvAction::None;
+        // Tuning is a request for what is there: the picture, as soon as there is one.
+        picked_ = uint8_t(cell);
+        table_ = false;
+        return FpvAction::Tune;
+    }
+    controls_ = false;
     return FpvAction::None;
 }
 } // namespace warhog::ui

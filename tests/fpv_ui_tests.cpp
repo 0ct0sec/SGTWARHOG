@@ -15,6 +15,10 @@ namespace {
 // Neither palette nor the gray ramp holds this color.
 constexpr uint16_t Beneath = 0x1234;
 constexpr int HeaderH = 36, RailY = 200, KeyX = 292, KeyY = 17;
+// The table: a state row, the channel numbers, five rows of eight cells and a caption.
+constexpr int StateY = 37, StateEnd = 156, DetailX = 158, NumbersY = 52, CaptionY = 189;
+constexpr int GridX = 33, GridY = 62, ColumnStep = 35, ColumnW = 34, RowStep = 25, RowH = 24;
+constexpr int Bands = 40, Previous = 120, Next = 200, Find = 280, RailTap = 220;
 
 uint16_t at(const Frame& f, int x, int y) { return f[y * Width + x]; }
 bool sameRegion(const Frame& a, const Frame& b, int x, int y, int w, int h) {
@@ -24,6 +28,11 @@ bool sameRegion(const Frame& a, const Frame& b, int x, int y, int w, int h) {
     return true;
 }
 bool gray(uint16_t c) { return (c >> 11) == (c & 31) && ((c >> 5) & 63) >> 1 == (c & 31); }
+uint8_t channel(char band, unsigned number) {
+    return uint8_t((std::strchr(FpvChannels::Letters, band) - FpvChannels::Letters) * FpvChannels::PerBand + number - 1);
+}
+uint64_t bit(uint8_t index) { return uint64_t{1} << index; }
+bool same(FpvUi::Rows rows, int first, int end) { return rows.first == first && rows.end == end; }
 
 // A picture no page element resembles: a ramp across, stepped down the panel.
 void drawPicture(Canvas& c) {
@@ -137,77 +146,262 @@ void checkRows() {
     }
 }
 
-struct Wording { FpvStatus status; const char* message; const char* hint; };
+// The plan every analog 5.8 GHz transmitter and receiver shares.
+void checkChannels() {
+    assert(FpvChannels::Count == 40 && std::strlen(FpvChannels::Letters) == FpvChannels::Bands);
+    assert(FpvChannels::mhz(channel('R', 1)) == 5658 && FpvChannels::mhz(channel('R', 8)) == 5917);
+    assert(FpvChannels::mhz(channel('F', 4)) == 5800 && FpvChannels::mhz(channel('A', 1)) == 5865);
+    assert(FpvChannels::mhz(channel('B', 8)) == 5866 && FpvChannels::mhz(channel('E', 3)) == 5665);
+    assert(FpvChannels::mhz(channel('E', 4)) == 5645 && FpvChannels::mhz(channel('E', 8)) == 5945);
+    unsigned shared = 0;
+    for (unsigned i = 0; i < FpvChannels::Count; ++i) {
+        assert(FpvChannels::letter(i) == FpvChannels::Letters[i / 8] && FpvChannels::number(i) == i % 8 + 1);
+        assert(FpvChannels::mhz(i) >= 5645 && FpvChannels::mhz(i) <= 5945);
+        for (unsigned j = i + 1; j < FpvChannels::Count; ++j) shared += FpvChannels::mhz(i) == FpvChannels::mhz(j);
+    }
+    // F8 and R7 are one frequency. Every other channel has its own.
+    assert(shared == 1 && FpvChannels::mhz(channel('F', 8)) == FpvChannels::mhz(channel('R', 7)));
+    // The receiver starts where the page's first status says: F4.
+    assert(FpvStatus{}.channel == channel('F', 4));
 
-void checkWaitingPage(bool daylight) {
+    // The cells tile the table: eight to a band, a pixel apart, from the content edge's
+    // inset on the right back to the band letters, and clear of the caption under them.
+    for (unsigned i = 0; i < FpvChannels::Count; ++i) {
+        const auto cell = FpvUi::tableCell(i);
+        assert(cell.x == GridX + int(i % 8) * ColumnStep && cell.y == GridY + int(i / 8) * RowStep);
+        assert(cell.width == ColumnW && cell.height == RowH);
+    }
+    const auto last = FpvUi::tableCell(FpvChannels::Count - 1);
+    assert(last.x + last.width == Width - theme::Margin && last.y + last.height < CaptionY - 1);
+}
+
+// Two statuses that differ in anything the page draws are not the same to it.
+void checkStatus() {
+    const FpvStatus plain;
+    assert(plain == FpvStatus{});
+    FpvStatus other;
+    other.channel = 12; assert(!(plain == other)); other = {};
+    other.standard = 1; assert(!(plain == other)); other = {};
+    other.searching = true; assert(!(plain == other)); other = {};
+    other.searchAt = 1; assert(!(plain == other)); other = {};
+    other.searchOf = 39; assert(!(plain == other)); other = {};
+    other.pass = 1; assert(!(plain == other)); other = {};
+    other.heard = bit(39); assert(!(plain == other)); other = {};
+    other.fault = "RECEIVER INIT FAILED"; assert(!(plain == other));
+}
+
+void drawHeader(Canvas& reference, const FpvStatus& s) {
+    const auto& p = reference.palette();
+    reference.fillRect(0, 0, Width, HeaderH, p.panel);
+    reference.fillRect(0, HeaderH - 1, Width, 1, p.edge);
+    reference.text(theme::Margin, 5, "ANALOG FPV  5.8 GHz", p.muted);
+    char title[24];
+    std::snprintf(title, sizeof(title), "%c%u  %u MHz", FpvChannels::letter(s.channel),
+                  FpvChannels::number(s.channel), unsigned(FpvChannels::mhz(s.channel)));
+    theme::drawHeading(reference, title, 18);
+    if (s.standard && !s.fault) theme::drawBadge(reference, ModeMenu::BesideKey, 20, s.standard == 2 ? "NTSC" : "PAL");
+    theme::drawButton(reference, ModeMenu::KeyX, 4, ModeMenu::KeyWidth, 27, "BACK", true, false, true);
+}
+
+void drawRail(Canvas& reference, bool table, bool searching) {
+    const theme::RailItem rail[] = {{0, "BANDS", table}, {80, "CH -"}, {160, "CH +"},
+                                    {240, searching ? "STOP" : "FIND", searching}};
+    theme::drawRail(reference, RailY, rail, 4);
+}
+
+struct TablePage {
+    FpvStatus status;
+    const char* state;
+    theme::ActivityMark mark;
+    const char* caption;
+};
+
+void checkTable(bool daylight) {
     Frame frame, expected;
     Canvas c(frame.data()), reference(expected.data());
     c.setDaylight(daylight);
     reference.setDaylight(daylight);
     const auto& p = c.palette();
-    FpvStatus waiting, searching, fault;
+    FpvStatus waiting, searching, heard, heardSearching, receiving, receivingHeard;
     searching.searching = true;
-    searching.band = 'R'; searching.channel = 8; searching.mhz = 5917;
-    fault.fault = "RECEIVER INIT FAILED";
-    const Wording pages[] = {
-        {waiting, "WAITING FOR VIDEO SYNC", "FIND SEARCHES ALL 40 CHANNELS."},
-        {searching, "SEARCHING FOR ANALOG VIDEO", "STOP KEEPS THIS CHANNEL."},
-        {fault, "RECEIVER INIT FAILED", "BACK RETURNS TO THE MODE YOU CAME FROM."},
+    searching.pass = 1; searching.searchAt = 14; searching.searchOf = 39;
+    searching.channel = channel('B', 2);
+    heard.channel = channel('E', 3);
+    heard.heard = bit(channel('E', 3)) | bit(channel('R', 5));
+    heardSearching = searching;
+    // The last listen of the longest pass number: a full meter beside the widest count.
+    heardSearching.pass = 65535; heardSearching.searchAt = heardSearching.searchOf = 39;
+    heardSearching.channel = channel('R', 8);
+    heardSearching.standard = 1; // A search that is listening to a transmitter still shows the table.
+    heardSearching.heard = bit(channel('R', 8));
+    receiving.standard = 2;
+    receiving.channel = channel('E', 8);
+    receivingHeard = receiving;
+    receivingHeard.standard = 1;
+    receivingHeard.heard = bit(channel('A', 1));
+    const TablePage pages[] = {
+        {waiting, "WAITING FOR VIDEO SYNC", theme::ActivityMark::Idle, "TAP A CHANNEL TO TUNE / FIND SEARCHES ALL 40"},
+        {searching, "SEARCHING", theme::ActivityMark::Running, "STOP KEEPS THIS CHANNEL"},
+        {heard, "WAITING FOR VIDEO SYNC", theme::ActivityMark::Idle, "TAP A CHANNEL TO TUNE / BAR = VIDEO HEARD BY FIND"},
+        {heardSearching, "SEARCHING", theme::ActivityMark::Running, "STOP KEEPS THIS CHANNEL / BAR = VIDEO HEARD"},
+        {receiving, "RECEIVING NTSC", theme::ActivityMark::Running, "TAP A CHANNEL TO TUNE / BANDS SHOWS THE PICTURE"},
+        {receivingHeard, "RECEIVING PAL", theme::ActivityMark::Running, "TAP A CHANNEL TO TUNE / BAR = VIDEO HEARD BY FIND"},
     };
     for (const auto& page : pages) {
         const FpvStatus& s = page.status;
         FpvUi ui;
+        // Without a picture the table is the page. Over one, BANDS brings it.
+        const bool overPicture = s.standard && !s.searching;
+        if (overPicture) {
+            assert(!ui.tableVisible(s) && same(ui.pictureRows(s), HeaderH, RailY));
+            assert(ui.touch(Bands, RailTap, s) == FpvAction::None);
+        }
+        assert(ui.tableVisible(s) && ui.controlsVisible(s) && same(ui.pictureRows(s), 0, 0));
         frame.fill(Beneath);
         ui.render(c, s);
         // The page is whole: nothing of what was on the panel before shows through.
         for (const uint16_t word : frame) assert(word != Beneath);
-        assert(ui.controlsVisible(s));
+
         expected.fill(p.background);
-        theme::drawMessage(reference, 106, page.message);
-        reference.text(15, 124, page.hint, p.secondary);
-        assert(sameRegion(frame, expected, 0, HeaderH, Width, RailY - HeaderH));
-        // The header names the channel beside BACK, and shows no standard without a picture.
-        reference.fillRect(0, 0, Width, HeaderH, p.panel);
-        reference.fillRect(0, HeaderH - 1, Width, 1, p.edge);
-        reference.text(theme::Margin, 5, "ANALOG FPV  5.8 GHz", p.muted);
-        char title[24];
-        std::snprintf(title, sizeof(title), "%c%u  %u MHz", s.band, unsigned(s.channel), unsigned(s.mhz));
-        theme::drawHeading(reference, title, 18);
-        theme::drawButton(reference, ModeMenu::KeyX, 4, ModeMenu::KeyWidth, 27, "BACK", true, false, true);
+        drawHeader(reference, s);
         assert(sameRegion(frame, expected, 0, 0, Width, HeaderH));
-        // The rail tunes, and FIND reads STOP on a filled tab while the search runs.
-        if (s.fault) {
-            for (int y = RailY; y < Height; ++y)
-                for (int x = 0; x < Width; ++x) assert(at(frame, x, y) == p.background);
-        } else {
-            const theme::RailItem rail[] = {{0, "BAND"}, {80, "CH -"}, {160, "CH +"},
-                                            {240, s.searching ? "STOP" : "FIND", s.searching}};
-            theme::drawRail(reference, RailY, rail, 4);
-            assert(sameRegion(frame, expected, 0, RailY, Width, Height - RailY));
-            assert((at(frame, 280, RailY + 8) == p.accent) == s.searching);
+        drawRail(reference, true, s.searching);
+        assert(sameRegion(frame, expected, 0, RailY, Width, Height - RailY));
+        // BANDS and a running search each have a filled tab.
+        assert(at(frame, Bands, RailY + 8) == p.accent && (at(frame, Find, RailY + 8) == p.accent) == s.searching);
+
+        // The state row: what the receiver is doing, and how far round a search is.
+        reference.fillRect(theme::Margin, StateY, StateEnd - theme::Margin, 11, p.panel);
+        reference.fillRect(DetailX, StateY, Width - theme::Margin - DetailX, 11, p.panel);
+        theme::drawActivityMark(reference, theme::Margin + 2, StateY + 2, page.mark, p.secondary);
+        reference.text(theme::Margin + 12, StateY + 2, page.state, p.text);
+        if (s.searching) {
+            char label[16];
+            std::snprintf(label, sizeof(label), "PASS %u", unsigned(s.pass));
+            reference.text(DetailX + 4, StateY + 2, label, p.text);
+            const int countX = DetailX + 4 + (int(std::strlen(label)) + 1) * 6;
+            std::snprintf(label, sizeof(label), "%u/%u", unsigned(s.searchAt), unsigned(s.searchOf));
+            reference.text(countX, StateY + 2, label, p.secondary);
+            // The count ends short of the meter, and the meter ends inside the strip.
+            const int meterX = countX + 38, meterEnd = Width - theme::Margin - 4;
+            assert(countX + int(std::strlen(label)) * 6 <= meterX && meterEnd - meterX >= 40);
+            theme::drawMeter(reference, meterX, StateY + 3, meterEnd - meterX, 100u * s.searchAt / s.searchOf, true);
+            assert(at(frame, meterX, StateY + 5) == p.edge && at(frame, meterEnd - 1, StateY + 5) == p.edge);
+            // A meter that is part filled shows both its fill and its empty track, and the
+            // last listen of a pass fills it.
+            assert(at(frame, meterX + 2, StateY + 5) == p.accent);
+            assert(at(frame, meterEnd - 3, StateY + 5) == (s.searchAt < s.searchOf ? p.panel : p.accent));
         }
-        // The header's rows are the page's, and the rail's while there is a rail.
-        assert(ui.pictureRows(s).first == HeaderH && ui.pictureRows(s).end == (s.fault ? Height : RailY));
-        for (int y = 0; y < Height; ++y) assert(ui.coversRow(y, s) == (y < HeaderH || (y >= RailY && !s.fault)));
-        // A tap on the page itself does nothing, and the header and rail stay.
-        for (const auto [x, y] : {std::pair{160, 120}, {20, 60}, {300, 190}, {100, 10}, {271, 17}}) {
-            assert(ui.touch(x, y, s) == FpvAction::None && ui.controlsVisible(s));
+        // The channel numbers over the columns and the band letters beside the rows.
+        reference.text(10, NumbersY, "CH", p.muted);
+        for (int number = 0; number < 8; ++number) {
+            const char digit[] = {char('1' + number), 0};
+            reference.text(GridX + number * ColumnStep + 14, NumbersY, digit, p.secondary);
         }
-        // They are still there for a picture that arrives before the next frame is drawn.
-        FpvStatus arrived = s;
-        arrived.standard = 1;
-        arrived.fault = nullptr;
-        assert(ui.controlsVisible(arrived));
-        assert(ui.touch(KeyX, KeyY, s) == FpvAction::Back);
-        const FpvAction cells[] = {FpvAction::Band, FpvAction::Previous, FpvAction::Next, FpvAction::Find};
-        for (int x = 0; x < Width; ++x) {
-            const FpvAction wanted = s.fault ? FpvAction::None : cells[x / 80];
-            assert(ui.touch(x, RailY, s) == wanted && ui.touch(x, Height - 1, s) == wanted);
-            assert(ui.touch(x, RailY - 1, s) == FpvAction::None);
+        for (int band = 0; band < 5; ++band) {
+            const char letter[] = {FpvChannels::Letters[band], 0};
+            theme::drawLabel(reference, 12, GridY + band * RowStep + 5, letter, p.text);
         }
-        // Off the panel is nobody's.
-        for (const auto [x, y] : {std::pair{-1, 210}, {Width, 210}, {292, -1}, {40, Height}})
-            assert(ui.touch(x, y, s) == FpvAction::None);
+        unsigned tunedCells = 0;
+        for (unsigned i = 0; i < FpvChannels::Count; ++i) {
+            const auto cell = FpvUi::tableCell(i);
+            const bool tuned = i == s.channel, bar = s.heard >> i & 1;
+            theme::drawControlSurface(reference, cell.x, cell.y, cell.width, cell.height, true, tuned);
+            char mhz[8];
+            std::snprintf(mhz, sizeof(mhz), "%u", unsigned(FpvChannels::mhz(i)));
+            reference.text(cell.x + 5, cell.y + 8, mhz, tuned ? p.onAccent : p.text);
+            if (bar) reference.fillRect(cell.x + 5, cell.y + 18, 24, 2, tuned ? p.onAccent : p.accent);
+            // The tuned channel is the one filled cell. A bar is under a heard channel's
+            // frequency and nowhere else, a clear row below the digits.
+            const uint16_t face = tuned ? p.accent : p.panel;
+            tunedCells += at(frame, cell.x + 2, cell.y + 12) == p.accent;
+            assert(at(frame, cell.x + 2, cell.y + 12) == face);
+            for (int x = cell.x + 5; x < cell.x + 29; ++x) {
+                assert(at(frame, x, cell.y + 16) == face && at(frame, x, cell.y + 17) == face);
+                assert(at(frame, x, cell.y + 18) == (!bar ? face : tuned ? p.onAccent : p.accent));
+                assert(at(frame, x, cell.y + 19) == at(frame, x, cell.y + 18) && at(frame, x, cell.y + 20) == face);
+            }
+        }
+        assert(tunedCells == 1);
+        reference.text(theme::Margin, CaptionY, page.caption, p.secondary);
+        // A caption's last glyph ends inside the content edge.
+        assert(theme::Margin + int(std::strlen(page.caption)) * 6 - 1 <= Width - theme::Margin);
+        assert(sameRegion(frame, expected, 0, HeaderH, Width, RailY - HeaderH));
+
+        // Every pixel between the header and the rail: a cell tunes to its channel, and
+        // the gaps, the letters, the state row and the caption take nothing.
+        for (int y = HeaderH; y < RailY; ++y) {
+            for (int x = 0; x < Width; ++x) {
+                int wanted = -1;
+                for (unsigned i = 0; i < FpvChannels::Count && wanted < 0; ++i) {
+                    const auto cell = FpvUi::tableCell(i);
+                    if (x >= cell.x && x < cell.x + cell.width && y >= cell.y && y < cell.y + cell.height) wanted = int(i);
+                }
+                FpvUi probe = ui;
+                const FpvAction action = probe.touch(x, y, s);
+                assert(action == (wanted < 0 ? FpvAction::None : FpvAction::Tune));
+                if (wanted >= 0) assert(probe.tuneTo() == wanted);
+                // A tuned channel shows its picture when there is one: the table goes away.
+                // A tap that tuned nothing leaves the table up.
+                assert(probe.tableVisible(s) == (wanted < 0 || !overPicture));
+                assert(probe.controlsVisible(s));
+            }
+        }
+        // The gaps are a pixel wide and are nobody's.
+        const auto first = FpvUi::tableCell(0);
+        assert(ui.touch(first.x + first.width, first.y + 5, s) == FpvAction::None);
+        assert(ui.touch(first.x + 5, first.y + first.height, s) == FpvAction::None);
+        assert(ui.touch(first.x - 1, first.y + 5, s) == FpvAction::None);
+        // The header's readout takes no tap either, and the table stays.
+        assert(ui.touch(100, 10, s) == FpvAction::None && ui.tableVisible(s));
+
+        // The rail under the table. BANDS is the table's own tab: over a picture it puts
+        // the table away, and without one, or during a search, the table is the page.
+        FpvUi rail = ui;
+        assert(rail.touch(Bands, RailTap, s) == FpvAction::None);
+        assert(rail.tableVisible(s) == !overPicture);
+        if (overPicture) assert(same(rail.pictureRows(s), HeaderH, RailY));
+        const std::pair<int, FpvAction> keys[] = {{Previous, FpvAction::Previous}, {Next, FpvAction::Next}, {Find, FpvAction::Find}};
+        for (const auto& [x, wanted] : keys) {
+            FpvUi tuning = ui;
+            assert(tuning.touch(x, RailTap, s) == wanted);
+            // Tuning any way asks for what is there, so the picture comes back with it.
+            assert(tuning.tableVisible(s) == !overPicture);
+        }
+    }
+}
+
+void checkFaultPage(bool daylight) {
+    Frame frame, expected;
+    Canvas c(frame.data()), reference(expected.data());
+    c.setDaylight(daylight);
+    reference.setDaylight(daylight);
+    const auto& p = c.palette();
+    FpvStatus s;
+    s.fault = "RECEIVER INIT FAILED";
+    // A receiver that stopped with a search or a picture still on its status shows the fault.
+    for (const int state : {0, 1, 2}) {
+        s.searching = state == 1;
+        s.standard = state == 2 ? 1 : 0;
+        FpvUi ui;
+        frame.fill(Beneath);
+        ui.render(c, s);
+        for (const uint16_t word : frame) assert(word != Beneath);
+        assert(ui.controlsVisible(s) && !ui.tableVisible(s) && same(ui.pictureRows(s), 0, 0));
+        expected.fill(p.background);
+        theme::drawMessage(reference, 106, "RECEIVER INIT FAILED");
+        reference.text(15, 124, "BACK RETURNS TO THE MODE YOU CAME FROM.", p.secondary);
+        // The header names the channel beside BACK and shows no standard, and there is no rail.
+        drawHeader(reference, s);
+        assert(frame == expected);
+        // BACK is the one key. Where the rail and the table would be takes nothing.
+        for (int y = 0; y < Height; ++y) {
+            for (int x = 0; x < Width; ++x) {
+                const bool key = x >= ModeMenu::KeyX && x < ModeMenu::KeyX + ModeMenu::KeyWidth && y >= 4 && y < 31;
+                assert(ui.touch(x, y, s) == (key ? FpvAction::Back : FpvAction::None));
+            }
+        }
+        assert(ui.controlsVisible(s) && !ui.tableVisible(s));
     }
 }
 
@@ -222,19 +416,14 @@ void checkPicturePage(bool daylight) {
         FpvStatus s;
         s.standard = standard;
         FpvUi ui;
+        assert(!ui.tableVisible(s));
         frame = picture;
         ui.render(c, s);
         // The picture shows between the header and the rail, untouched.
         assert(sameRegion(frame, picture, 0, HeaderH, Width, RailY - HeaderH));
         expected = picture;
-        reference.fillRect(0, 0, Width, HeaderH, p.panel);
-        reference.fillRect(0, HeaderH - 1, Width, 1, p.edge);
-        reference.text(theme::Margin, 5, "ANALOG FPV  5.8 GHz", p.muted);
-        theme::drawHeading(reference, "F4  5800 MHz", 18);
-        theme::drawBadge(reference, ModeMenu::BesideKey, 20, standard == 2 ? "NTSC" : "PAL");
-        theme::drawButton(reference, ModeMenu::KeyX, 4, ModeMenu::KeyWidth, 27, "BACK", true, false, true);
-        const theme::RailItem rail[] = {{0, "BAND"}, {80, "CH -"}, {160, "CH +"}, {240, "FIND"}};
-        theme::drawRail(reference, RailY, rail, 4);
+        drawHeader(reference, s);
+        drawRail(reference, false, false);
         assert(frame == expected);
         // No picture row shows through the header or the rail.
         for (int y = 0; y < Height; ++y)
@@ -242,63 +431,104 @@ void checkPicturePage(bool daylight) {
                 for (int x = 0; x < Width; ++x) assert(!gray(at(frame, x, y)) || at(frame, x, y) == p.background);
 
         // The rows under the header and the rail are the page's. The rest are the picture's.
-        for (int y = 0; y < Height; ++y) assert(ui.coversRow(y, s) == (y < HeaderH || y >= RailY));
-        assert(ui.pictureRows(s).first == HeaderH && ui.pictureRows(s).end == RailY);
+        assert(same(ui.pictureRows(s), HeaderH, RailY));
         // The header's readout takes no tap. A tap on the picture puts the header and rail away.
         assert(ui.touch(100, 10, s) == FpvAction::None && ui.controlsVisible(s));
         assert(ui.touch(160, 120, s) == FpvAction::None && !ui.controlsVisible(s));
         frame = picture;
         ui.render(c, s);
         assert(frame == picture);
-        for (int y = 0; y < Height; ++y) assert(!ui.coversRow(y, s));
-        assert(ui.pictureRows(s).first == 0 && ui.pictureRows(s).end == Height);
-        // With them away the whole panel is picture: a tap where a key was only brings them back.
+        assert(same(ui.pictureRows(s), 0, Height));
+        // With them away the whole panel is picture: a tap where a key or a cell was only
+        // brings them back.
         assert(ui.touch(KeyX, KeyY, s) == FpvAction::None && ui.controlsVisible(s));
         ui.touch(160, 120, s);
-        assert(ui.touch(40, 220, s) == FpvAction::None && ui.controlsVisible(s));
+        assert(ui.touch(Bands, RailTap, s) == FpvAction::None && ui.controlsVisible(s) && !ui.tableVisible(s));
         ui.touch(160, 120, s);
-        assert(ui.touch(160, 120, s) == FpvAction::None && ui.controlsVisible(s));
+        const auto cell = FpvUi::tableCell(channel('R', 1));
+        assert(ui.touch(cell.x + 5, cell.y + 5, s) == FpvAction::None && ui.controlsVisible(s) && !ui.tableVisible(s));
         // Shown again, the keys act.
         assert(ui.touch(KeyX, KeyY, s) == FpvAction::Back);
-        assert(ui.touch(40, 220, s) == FpvAction::Band && ui.touch(120, 220, s) == FpvAction::Previous);
-        assert(ui.touch(200, 220, s) == FpvAction::Next && ui.touch(280, 220, s) == FpvAction::Find);
-        assert(ui.controlsVisible(s));
+        assert(ui.touch(Previous, RailTap, s) == FpvAction::Previous && ui.touch(Next, RailTap, s) == FpvAction::Next);
+        assert(ui.touch(Find, RailTap, s) == FpvAction::Find);
+        assert(ui.controlsVisible(s) && !ui.tableVisible(s));
 
-        // A picture that is lost while they were away brings them back, and they stay
-        // when it returns.
+        // BANDS puts the table over the picture and takes it away again. The picture's
+        // rows are the page's while it is up.
+        assert(ui.touch(Bands, RailTap, s) == FpvAction::None && ui.tableVisible(s));
+        assert(same(ui.pictureRows(s), 0, 0));
+        frame = picture;
+        ui.render(c, s);
+        for (int y = HeaderH; y < RailY; ++y)
+            for (int x = 0; x < Width; ++x) assert(!gray(at(frame, x, y)) || at(frame, x, y) == p.background);
+        assert(at(frame, Bands, RailY + 8) == p.accent);
+        // A tap between the cells is not a tap on the picture: the header and rail stay.
+        assert(ui.touch(4, 100, s) == FpvAction::None && ui.controlsVisible(s) && ui.tableVisible(s));
+        assert(ui.touch(Bands, RailTap, s) == FpvAction::None && !ui.tableVisible(s));
+        frame = picture;
+        ui.render(c, s);
+        assert(frame == expected);
+
+        // A cell tunes and hands the panel back to the picture, with the header and rail.
+        ui.touch(Bands, RailTap, s);
+        assert(ui.touch(cell.x + 5, cell.y + 5, s) == FpvAction::Tune && ui.tuneTo() == channel('R', 1));
+        assert(!ui.tableVisible(s) && ui.controlsVisible(s) && same(ui.pictureRows(s), HeaderH, RailY));
+
+        // A picture that is lost while the header and rail were away brings them back
+        // with the table, and they stay when it returns.
         ui.touch(160, 120, s);
         assert(!ui.controlsVisible(s));
         FpvStatus lost = s;
         lost.standard = 0;
-        assert(ui.controlsVisible(lost) && ui.touch(KeyX, KeyY, lost) == FpvAction::Back);
+        assert(ui.controlsVisible(lost) && ui.tableVisible(lost) && ui.touch(KeyX, KeyY, lost) == FpvAction::Back);
         frame.fill(Beneath);
         ui.render(c, lost);
-        assert(at(frame, KeyX, KeyY) != Beneath && at(frame, 40, 220) != Beneath);
-        assert(ui.controlsVisible(s));
+        for (const uint16_t word : frame) assert(word != Beneath);
+        assert(ui.controlsVisible(s) && !ui.tableVisible(s));
+        // A search over a picture shows the table until it settles, and then the picture.
+        FpvStatus hunting = s;
+        hunting.searching = true;
+        assert(ui.tableVisible(hunting) && same(ui.pictureRows(hunting), 0, 0));
+        assert(ui.touch(Bands, RailTap, hunting) == FpvAction::None && ui.tableVisible(hunting));
+        assert(!ui.tableVisible(s) && same(ui.pictureRows(s), HeaderH, RailY));
     }
 }
 
 // Every channel's name fits the header beside the widest standard and BACK.
 void checkTitles() {
-    for (const char band : {'R', 'F', 'A', 'B', 'E'}) {
-        for (unsigned channel = 1; channel <= 8; ++channel) {
-            for (const unsigned mhz : {5645u, 5800u, 5888u, 5945u}) {
-                char title[24];
-                const int length = std::snprintf(title, sizeof(title), "%c%u  %u MHz", band, channel, mhz);
-                assert(length > 0 && length < int(sizeof(title)));
-                const int badge = 4 * 6 + 5;
-                assert(theme::Margin + 10 + theme::labelWidth(title) + 6 <= ModeMenu::BesideKey - badge);
-            }
-        }
+    for (unsigned i = 0; i < FpvChannels::Count; ++i) {
+        char title[24];
+        const int length = std::snprintf(title, sizeof(title), "%c%u  %u MHz", FpvChannels::letter(i),
+                                         FpvChannels::number(i), unsigned(FpvChannels::mhz(i)));
+        assert(length > 0 && length < int(sizeof(title)));
+        const int badge = 4 * 6 + 5;
+        assert(theme::Margin + 10 + theme::labelWidth(title) + 6 <= ModeMenu::BesideKey - badge);
+    }
+}
+
+// Off the panel is nobody's, whatever the page shows.
+void checkEdges() {
+    FpvStatus waiting, picture, fault;
+    picture.standard = 1;
+    fault.fault = "RADIO CAPTURE TIMED OUT";
+    for (const FpvStatus& s : {waiting, picture, fault}) {
+        FpvUi ui;
+        for (const auto [x, y] : {std::pair{-1, 210}, {Width, 210}, {292, -1}, {40, Height}, {-1, 100}, {Width, 100}})
+            assert(ui.touch(x, y, s) == FpvAction::None);
+        assert(ui.controlsVisible(s) && ui.tableVisible(s) == (!s.standard && !s.fault));
     }
 }
 } // namespace
 
 int main() {
     checkRows();
+    checkChannels();
+    checkStatus();
     checkTitles();
+    checkEdges();
     for (const bool daylight : {false, true}) {
-        checkWaitingPage(daylight);
+        checkTable(daylight);
+        checkFaultPage(daylight);
         checkPicturePage(daylight);
     }
     std::cout << "fpv ui tests passed\n";

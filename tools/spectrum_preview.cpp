@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -160,14 +161,29 @@ static void renderFpv(const fs::path& path, bool daylight) {
             ui::FpvUi::drawRow(canvas, y, row);
         }
     };
+    // A channel's index from its name: band letter and number.
+    const auto channel = [](char band, unsigned number) {
+        return uint8_t((std::strchr(ui::FpvChannels::Letters, band) - ui::FpvChannels::Letters) *
+                       ui::FpvChannels::PerBand + number - 1);
+    };
     ui::FpvStatus status;
     ui::FpvUi page;
+    // Without a picture the page is the table of channels.
     page.render(canvas, status);
     save(path / "fpv-waiting.ppm", canvas);
+    // A search a third of the way round its first pass, with one transmitter heard so far.
     status.searching = true;
-    status.band = 'R'; status.channel = 8; status.mhz = 5917;
+    status.pass = 1; status.searchAt = 14; status.searchOf = 39;
+    status.channel = channel('B', 2);
+    status.heard = uint64_t(1) << channel('E', 3);
     page.render(canvas, status);
     save(path / "fpv-searching.ppm", canvas);
+    // The search heard two, tuned to the nearer, and that one has since gone off.
+    status = {};
+    status.channel = channel('E', 3);
+    status.heard = uint64_t(1) << channel('E', 3) | uint64_t(1) << channel('R', 5);
+    page.render(canvas, status);
+    save(path / "fpv-heard.ppm", canvas);
     status = {};
     status.fault = "RADIO CAPTURE TIMED OUT";
     page.render(canvas, status);
@@ -178,10 +194,15 @@ static void renderFpv(const fs::path& path, bool daylight) {
     page.render(canvas, status);
     save(path / "fpv-picture.ppm", canvas);
     status.standard = 2;
-    status.band = 'E'; status.channel = 8; status.mhz = 5945;
+    status.channel = channel('E', 8);
     card();
     page.render(canvas, status);
     save(path / "fpv-picture-ntsc.ppm", canvas);
+    // BANDS puts the table over the picture.
+    page.touch(40, 220, status);
+    page.render(canvas, status);
+    save(path / "fpv-bands.ppm", canvas);
+    page.touch(40, 220, status);
     // A tap on the picture puts the header and the rail away.
     page.touch(160, 120, status);
     card();

@@ -20,18 +20,10 @@
 
 namespace {
 using warhog::ui::Canvas;
+using warhog::ui::FpvChannels;
 using Action = warhog::ui::FpvAction;
-constexpr unsigned BandCount = 5, ChannelsPerBand = 8;
-constexpr char Bands[] = "RFABE";
-constexpr unsigned Frequencies[BandCount][ChannelsPerBand] = {
-    {5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917},
-    {5740, 5760, 5780, 5800, 5820, 5840, 5860, 5880},
-    {5865, 5845, 5825, 5805, 5785, 5765, 5745, 5725},
-    {5733, 5752, 5771, 5790, 5809, 5828, 5847, 5866},
-    {5705, 5685, 5665, 5645, 5885, 5905, 5925, 5945},
-};
 constexpr unsigned Width = WARHOG_SCREEN_WIDTH, Height = WARHOG_SCREEN_HEIGHT;
-constexpr unsigned ChannelCount = BandCount * ChannelsPerBand;
+constexpr unsigned ChannelCount = FpvChannels::Count, ChannelsPerBand = FpvChannels::PerBand;
 // A search listens this long for line sync before it calls a channel empty, and this long
 // to a channel that has it.
 constexpr uint32_t EmptyMs = 120, ScoreMs = 700;
@@ -46,9 +38,18 @@ constexpr uint32_t FrameMs = 33, ReportMs = 5000;
 static_assert(fpv_width == warhog::ui::FpvUi::PictureColumns);
 
 struct Status {
-    unsigned band = 1, channel = 3, standard = 0;
+    unsigned channel = 11, standard = 0; // An index into FpvChannels: F4.
     bool scanning = false;
+    // Where a search is: the frequency it is listening to, counted from 1 in rising order,
+    // in which pass since FIND, and the channels it has taken for a transmitter's own.
+    unsigned searchAt = 0, pass = 0;
+    uint64_t heard = 0;
     const char* fault = nullptr;
+};
+// A tap's request to the receiver. A Tune names its channel.
+struct Request {
+    Action action;
+    uint8_t channel;
 };
 
 struct Field {
@@ -67,16 +68,26 @@ unsigned brightness = 75;
 
 uint32_t nowMs() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 
-unsigned frequencyOf(unsigned index) { return Frequencies[index / ChannelsPerBand][index % ChannelsPerBand]; }
+unsigned frequencyOf(unsigned index) { return FpvChannels::mhz(index); }
+char bandOf(unsigned index) { return FpvChannels::letter(index); }
+unsigned numberOf(unsigned index) { return FpvChannels::number(index); }
 
 // Every channel in rising frequency. A transmitter in reach also decodes on the channels
 // beside its own, so a search hears them one after another and keeps the best.
 uint8_t searchOrder[ChannelCount];
+uint16_t plan[ChannelCount];  // Each channel's frequency, by index.
+unsigned searchFrequencies;   // Two bands share some, and one listen serves both.
 void orderChannels() {
-    for (unsigned i = 0; i < ChannelCount; ++i) searchOrder[i] = static_cast<uint8_t>(i);
+    for (unsigned i = 0; i < ChannelCount; ++i) {
+        searchOrder[i] = static_cast<uint8_t>(i);
+        plan[i] = FpvChannels::mhz(i);
+    }
     std::sort(searchOrder, searchOrder + ChannelCount, [](uint8_t a, uint8_t b) {
         return frequencyOf(a) != frequencyOf(b) ? frequencyOf(a) < frequencyOf(b) : a < b;
     });
+    searchFrequencies = 0;
+    for (unsigned i = 0; i < ChannelCount; ++i)
+        if (!i || plan[searchOrder[i]] != plan[searchOrder[i - 1]]) ++searchFrequencies;
 }
 
 void publish(const Status& status) {
@@ -95,16 +106,18 @@ void tune(Status& status) {
     status.standard = 0;
     clearField();
     publish(status);
-    fpv_video_tune(Frequencies[status.band][status.channel]);
+    fpv_video_tune(frequencyOf(status.channel));
 }
 
 warhog::ui::FpvStatus shown(const Status& status) {
     warhog::ui::FpvStatus page;
-    page.band = Bands[status.band];
-    page.channel = static_cast<uint8_t>(status.channel + 1);
-    page.mhz = static_cast<uint16_t>(Frequencies[status.band][status.channel]);
+    page.channel = static_cast<uint8_t>(status.channel);
     page.standard = static_cast<uint8_t>(status.standard);
     page.searching = status.scanning;
+    page.searchAt = static_cast<uint8_t>(status.searchAt);
+    page.searchOf = static_cast<uint8_t>(searchFrequencies);
+    page.pass = static_cast<uint16_t>(std::min(status.pass, 65535u));
+    page.heard = status.heard;
     page.fault = status.fault;
     return page;
 }
@@ -149,7 +162,7 @@ void displayTask(void*) {
     fpv_stats_t before{};
     uint32_t paintUs = 0, presentUs = 0;
     warhog::ui::FpvStatus drawn;
-    bool drawnControls = true;
+    bool drawnControls = true, drawnTable = true;
     for (;;) {
         Status status;
         portENTER_CRITICAL(&guard);
@@ -162,24 +175,29 @@ void displayTask(void*) {
         bool redraw = false;
         if (input.sample(now, sampled, touch.contacts, touch.x, touch.y, lit)) {
             const Action action = page.touch(input.x(), input.y(), shown(status));
-            if (action != Action::None) xQueueSend(actions, &action, 0);
+            if (action != Action::None) {
+                const Request request{action, page.tuneTo()};
+                xQueueSend(actions, &request, 0);
+            }
             redraw = true;
         }
-        // A picture is sent every time round. A page without one only when it changes.
+        // A picture is sent every time round. The page's own rows only when they change.
         const auto view = shown(status);
-        const bool changed = redraw || !lit || view.band != drawn.band || view.channel != drawn.channel ||
-                             view.standard != drawn.standard || view.searching != drawn.searching ||
-                             view.fault != drawn.fault || page.controlsVisible(view) != drawnControls;
-        if (status.standard || changed) {
+        const bool changed = redraw || !lit || !(view == drawn) || page.controlsVisible(view) != drawnControls ||
+                             page.tableVisible(view) != drawnTable;
+        const auto picture = page.pictureRows(view);
+        const bool live = picture.first < picture.end;
+        if (live || changed) {
             const int64_t paintStart = esp_timer_get_time();
             // The header and rail go into the page's frame when they change, and to the panel
             // with that frame's picture. After that only the picture's rows are sent, from
-            // the field straight to the panel in the order they lie in.
-            if (!status.standard || changed) page.render(canvas, view);
+            // the field straight to the panel in the order they lie in. The table of
+            // channels is all the page's, and goes out as any other page does.
+            if (changed) page.render(canvas, view);
             const int64_t presentStart = esp_timer_get_time();
             bool presented;
-            if (status.standard) {
-                LiveFrame frame{page.pictureRows(view), status.standard == 2 ? 240u : 288u, nowMs()};
+            if (live) {
+                LiveFrame frame{picture, status.standard == 2 ? 240u : 288u, nowMs()};
                 presented = warhog_board_present_live(liveRow, &frame, changed ? 0 : frame.picture.first,
                                                       changed ? Height : frame.picture.end) == ESP_OK;
             } else {
@@ -191,11 +209,12 @@ void displayTask(void*) {
                 // A frame the panel did not take is drawn again.
                 drawn = view;
                 drawnControls = page.controlsVisible(view);
+                drawnTable = page.tableVisible(view);
                 ++presents;
                 if (!lit && warhog_board_set_brightness(brightness) == ESP_OK) {
                     lit = true;
-                    ESP_LOGI("fpv", "Viewer ready: %c%u %u MHz, %s", Bands[status.band],
-                             status.channel + 1, Frequencies[status.band][status.channel],
+                    ESP_LOGI("fpv", "Viewer ready: %c%u %u MHz, %s", bandOf(status.channel),
+                             numberOf(status.channel), frequencyOf(status.channel),
                              status.fault ? status.fault : "receiving");
                 }
             }
@@ -203,7 +222,7 @@ void displayTask(void*) {
                 failedPresents = 0;
             } else if (++failedPresents == 8) {
                 ESP_LOGE("fpv", "Panel presentation failed; returning to launcher");
-                const Action back = Action::Back;
+                const Request back{Action::Back, 0};
                 xQueueSend(actions, &back, 0);
                 failedPresents = 0;
             }
@@ -216,7 +235,7 @@ void displayTask(void*) {
             portEXIT_CRITICAL(&guard);
             const uint32_t blocks = completedBlocks.load(std::memory_order_relaxed);
             ESP_LOGI("fpv", "%c%u %u MHz sync=%s blocks=%u lcd_presents=%u interval_ms=%u fresh_rows=%u internal_heap=%u screen_stack_min=%u state=%s",
-                     Bands[status.band], status.channel + 1, Frequencies[status.band][status.channel],
+                     bandOf(status.channel), numberOf(status.channel), frequencyOf(status.channel),
                      status.standard == 1 ? "PAL" : status.standard == 2 ? "NTSC" : "none",
                      (unsigned)(blocks - previousBlocks), (unsigned)presents,
                      (unsigned)(now - lastReport), freshRows,
@@ -255,7 +274,7 @@ void displayTask(void*) {
         }
         // A picture's frames begin FrameMs apart. Without one the panel is polled for a tap.
         const uint32_t spent = nowMs() - now;
-        vTaskDelay(pdMS_TO_TICKS(!status.standard ? 20 : spent < FrameMs ? FrameMs - spent : 1));
+        vTaskDelay(pdMS_TO_TICKS(!live ? 20 : spent < FrameMs ? FrameMs - spent : 1));
     }
 }
 
@@ -281,7 +300,7 @@ extern "C" void app_main() {
     field = static_cast<Field*>(heap_caps_calloc(1, sizeof(Field), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     pixels = static_cast<uint16_t*>(heap_caps_malloc(Width * Height * sizeof(uint16_t),
                                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    actions = xQueueCreate(4, sizeof(Action));
+    actions = xQueueCreate(4, sizeof(Request));
     if (!field || !pixels || !actions) returnWithoutDisplay(armed);
     if (warhog_board_sd_ready()) {
         warhog::Config settings;
@@ -291,6 +310,7 @@ extern "C" void app_main() {
             brightness = settings.brightness;
         }
     }
+    orderChannels();
     publish(status);
     TaskHandle_t screen = nullptr;
     if (xTaskCreate(displayTask, "fpv_screen", 8192, nullptr, ScreenPriority, &screen) != pdPASS)
@@ -298,38 +318,48 @@ extern "C" void app_main() {
     fpv_video_page_task(screen);
     if (!status.fault) tune(status);
     vTaskPrioritySet(nullptr, ReceiverPriority);
-    orderChannels();
     uint32_t tunedAt = nowMs(), lastActive = 0, lineLockAt = 0;
     unsigned missed = 0, scanPixels = 0, foldedPixels = 0;
     uint32_t blocks = 0, unlocked = 0;
-    // Where the search is in searchOrder, and the best channel of this pass.
+    // Where the search is in searchOrder, the best channel of this pass, and what each
+    // channel was heard with since FIND.
     using fpv::NoCandidate;
     unsigned searchAt = 0, best = 0;
     uint32_t bestPenalty = NoCandidate;
-    const auto listenTo = [&](unsigned index) {
-        status.band = index / ChannelsPerBand;
-        status.channel = index % ChannelsPerBand;
-    };
+    static uint32_t heard[ChannelCount];
+    std::fill(heard, heard + ChannelCount, NoCandidate);
     for (;;) {
-        Action action;
+        Request request;
         bool retune = false;
-        if (xQueueReceive(actions, &action, 0) == pdTRUE) {
+        if (xQueueReceive(actions, &request, 0) == pdTRUE) {
+            const Action action = request.action;
             if (action == Action::Back) {
                 fpv_video_stop();
                 if (armed || warhog::prepareFpvReturn()) esp_restart();
             } else if (!status.fault) {
+                // CH - and CH + go round the band the receiver is in.
+                const unsigned band = status.channel - status.channel % ChannelsPerBand;
+                const unsigned number = status.channel % ChannelsPerBand;
+                const unsigned was = status.channel;
                 switch (action) {
-                case Action::Band: status.band = (status.band + 1) % BandCount; break;
-                case Action::Previous: status.channel = (status.channel + ChannelsPerBand - 1) % ChannelsPerBand; break;
-                case Action::Next: status.channel = (status.channel + 1) % ChannelsPerBand; break;
+                case Action::Previous: status.channel = band + (number + ChannelsPerBand - 1) % ChannelsPerBand; break;
+                case Action::Next: status.channel = band + (number + 1) % ChannelsPerBand; break;
+                case Action::Tune:
+                    if (request.channel < ChannelCount) status.channel = request.channel;
+                    break;
                 default: break;
                 }
+                // A tap on the channel that is showing a picture leaves that picture alone.
+                const bool stay = action == Action::Tune && status.channel == was && !status.scanning;
                 status.scanning = action == Action::Find && !status.scanning;
-                retune = action != Action::Find || status.scanning;
+                retune = !stay && (action != Action::Find || status.scanning);
                 if (status.scanning) {
                     searchAt = 0;
                     bestPenalty = NoCandidate;
-                    listenTo(searchOrder[0]);
+                    std::fill(heard, heard + ChannelCount, NoCandidate);
+                    status.heard = 0;
+                    status.pass = status.searchAt = 1;
+                    status.channel = searchOrder[0];
                 }
                 publish(status);
             }
@@ -349,27 +379,38 @@ extern "C" void app_main() {
                 fpv_video_stats(&stats);
                 const uint32_t penalty = fpv::searchPenalty(scanPixels, foldedPixels, stats.tip_khz);
                 ESP_LOGI("fpv", "search %c%u %u MHz line_lock_ms=%u samples=%u folded=%u tip_khz=%d blank_khz=%d penalty=%u gain=%u clip_pm=%u peak=%u relocks=%u",
-                         Bands[status.band], status.channel + 1, frequencyOf(index), (unsigned)(lineLockAt - tunedAt),
+                         bandOf(index), numberOf(index), frequencyOf(index), (unsigned)(lineLockAt - tunedAt),
                          scanPixels, foldedPixels, stats.tip_khz, stats.blank_khz, (unsigned)penalty,
                          stats.gain, stats.clipped_pm, stats.peak, (unsigned)stats.relocks);
                 if (penalty < bestPenalty) {
                     bestPenalty = penalty;
                     best = index;
                 }
+                // The table marks the channels this search has taken for a transmitter's own.
+                if (penalty != NoCandidate) {
+                    for (unsigned i = 0; i < ChannelCount; ++i)
+                        if (plan[i] == plan[index]) heard[i] = penalty;
+                    status.heard = fpv::transmitters(heard, plan, ChannelCount);
+                }
             }
             // Two bands share some frequencies. One listen serves both.
             do ++searchAt;
             while (searchAt < ChannelCount && frequencyOf(searchOrder[searchAt]) == frequencyOf(index));
             if (searchAt < ChannelCount) {
-                listenTo(searchOrder[searchAt]);
+                status.channel = searchOrder[searchAt];
+                ++status.searchAt;
             } else if (bestPenalty != NoCandidate) {
-                listenTo(best);
+                status.channel = best;
                 status.scanning = false;
-                ESP_LOGI("fpv", "search settled on %c%u %u MHz penalty=%u", Bands[status.band],
-                         status.channel + 1, frequencyOf(best), (unsigned)bestPenalty);
+                // The channels marked, a bit for each: the high byte is band E.
+                ESP_LOGI("fpv", "search settled on %c%u %u MHz penalty=%u heard=%02x%08x", bandOf(best),
+                         numberOf(best), frequencyOf(best), (unsigned)bestPenalty,
+                         (unsigned)(status.heard >> 32), (unsigned)status.heard);
             } else {
                 searchAt = 0;
-                listenTo(searchOrder[0]);
+                status.channel = searchOrder[0];
+                status.searchAt = 1;
+                ++status.pass;
             }
             retune = true;
         }
