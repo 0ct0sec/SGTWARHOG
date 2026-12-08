@@ -38,10 +38,11 @@ struct FpvStatus {
     uint64_t heard = 0;
     // Of the lines the receiver captured in the last second, the share it placed by their
     // own sync pulse and not by the count from the lines before, in percent. -1 while it
-    // follows no lines.
+    // follows no lines, and until it has been on the channel that long.
     int8_t sync = -1;
     // The largest sample of the receiver's last level check, in dB under the converter's
-    // full scale, and the gain index it was taken at. Unknown before the first check.
+    // full scale, and the gain index it was taken at. Unknown until the first checks on
+    // a channel have settled the gain.
     bool level = false;
     int8_t dbfs = 0;
     uint8_t gain = 0;
