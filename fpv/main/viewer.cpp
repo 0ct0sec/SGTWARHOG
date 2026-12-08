@@ -222,9 +222,14 @@ void displayTask(void*) {
         // A picture is sent every time round. The page's own rows only when they change.
         auto view = shown(status);
         view.sync = static_cast<int8_t>(sync);
-        view.level = level && !status.fault;
-        view.dbfs = static_cast<int8_t>(dbfs);
-        view.gain = static_cast<uint8_t>(gain);
+        // The level is read out over the table alone. A status the table is not drawn
+        // from goes without it, so a picture's header is not drawn again each time the
+        // level moves a decibel.
+        if (page.tableVisible(view)) {
+            view.level = level;
+            view.dbfs = static_cast<int8_t>(dbfs);
+            view.gain = static_cast<uint8_t>(gain);
+        }
         view.battery = battery.status;
         view.usbHost = battery.usbHost;
         const bool changed = redraw || !lit || !(view == drawn) || page.controlsVisible(view) != drawnControls ||
