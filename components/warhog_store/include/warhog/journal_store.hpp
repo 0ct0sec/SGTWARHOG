@@ -12,10 +12,21 @@ class SurveyEngine;
 struct JournalEvent;
 
 struct Batch {
-    std::string name;
     uint64_t first = 0, last = 0;
     size_t bytes = 0;
     uint32_t checksum = 0;
+    // The file's name on the card. The spelling this firmware writes for a range is
+    // worked out when asked for and not kept: a card holds hundreds of exports, and a
+    // string apiece comes out of the board's internal heap, which TLS also needs.
+    std::string name() const;
+    // Set the range first. Keeps only a spelling this firmware would not write.
+    void setName(const char *onCard);
+    bool canonical() const {
+        return otherName_.empty();
+    }
+
+  private:
+    std::string otherName_;
 };
 struct UploadBatch {
     Batch batch;
@@ -61,7 +72,7 @@ class Store {
     bool beginUpload(const Batch &);
     bool saveReceipt(const Batch &, const Receipt &);
     std::string path(const Batch &b) const {
-        return root_ + "/" + b.name;
+        return root_ + "/" + b.name();
     }
 
   private:

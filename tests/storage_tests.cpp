@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <new>
 #include <sys/resource.h>
 #include <unistd.h>
 
@@ -20,6 +21,9 @@ static std::string blockedRenameSource;
 // Each open is a linear directory search on the card, and a CSV open is
 // followed by reading the whole file.
 static unsigned csvOpens, receiptOpens;
+// A CSV that opens this many more times and then fails, as a card fault would.
+static std::string failingCsv;
+static int failingCsvOpens;
 static bool endsWith(const std::string &text, const char *suffix) {
     const auto length = strlen(suffix);
     return text.size() >= length && text.compare(text.size() - length, length, suffix) == 0;
@@ -28,6 +32,10 @@ extern "C" FILE *__real_fopen(const char *, const char *);
 extern "C" FILE *__wrap_fopen(const char *path, const char *mode) {
     if (writeLockedJournal == path) {
         errno = EACCES;
+        return nullptr;
+    }
+    if (failingCsv == path && failingCsvOpens-- <= 0) {
+        errno = EIO;
         return nullptr;
     }
     csvOpens += endsWith(path, ".csv");
@@ -41,6 +49,32 @@ extern "C" int __wrap_rename(const char *source, const char *destination) {
         return -1;
     }
     return __real_rename(source, destination);
+}
+// On the board an allocation under 4 KiB comes out of the internal heap, which the
+// radio and TLS also need (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL). Count those.
+static size_t smallLive, smallPeak;
+constexpr size_t SmallLimit = 4096, SizeHeader = 16;
+void *operator new(size_t size) {
+    auto *block = static_cast<size_t *>(std::malloc(size + SizeHeader));
+    if (!block)
+        throw std::bad_alloc();
+    *block = size;
+    if (size < SmallLimit) {
+        smallLive += size;
+        smallPeak = std::max(smallPeak, smallLive);
+    }
+    return reinterpret_cast<char *>(block) + SizeHeader;
+}
+void operator delete(void *memory) noexcept {
+    if (!memory)
+        return;
+    auto *block = reinterpret_cast<size_t *>(static_cast<char *>(memory) - SizeHeader);
+    if (*block < SmallLimit)
+        smallLive -= *block;
+    std::free(block);
+}
+void operator delete(void *memory, size_t) noexcept {
+    operator delete(memory);
 }
 static ScanObservation network(int n) {
     ScanObservation s;
@@ -87,7 +121,7 @@ static void restoreSubmittedCsv(const std::string &root, const TrustedClock &clo
             captureContinues(engine, store, clock);
             assert(store.exportBatches(engine.sequence()));
             const auto batch = store.batches().front();
-            originalName = batch.name;
+            originalName = batch.name();
             const auto file = store.path(batch);
             originalCsv = contents(file);
             if (evidence == ".receipt") {
@@ -107,7 +141,7 @@ static void restoreSubmittedCsv(const std::string &root, const TrustedClock &clo
         assert(store.exportBatches(recovered.sequence(), &report));
         assert(report.outcome == ExportOutcome::Written && report.filesWritten == 2);
         const auto batches = store.batches();
-        assert(batches.size() == 2 && batches[0].name == originalName);
+        assert(batches.size() == 2 && batches[0].name() == originalName);
         assert(contents(store.path(batches[0])) == originalCsv);
         if (evidence == ".receipt")
             assert(store.receipt(batches[0]).state == 'D');
@@ -131,7 +165,7 @@ static void restoreSubmittedCsv(const std::string &root, const TrustedClock &clo
         assert(durableFile(store.root() + "/survey-1-1.csv.receipt", ""));
         assert(!store.exportBatches(engine.sequence()) && store.ready());
         assert(store.error() == "EXPORT GAP / KEEP JOURNAL");
-        assert(store.batches().size() == 1 && store.batches().front().name == batch.name);
+        assert(store.batches().size() == 1 && store.batches().front().name() == batch.name());
     }
     {
         SurveyEngine engine;
@@ -207,7 +241,7 @@ static void earlierHeader(const std::string &root, const TrustedClock &clock) {
         assert(report.outcome == ExportOutcome::Written && report.filesWritten == 1);
         std::vector<UploadBatch> queue;
         assert(store.uploadQueue(queue) && queue.size() == 2);
-        assert(queue[0].batch.name == sentBatch.name);
+        assert(queue[0].batch.name() == sentBatch.name());
         return queue[0].receipt.state;
     };
     // A deleted CSV comes back as the bytes its receipt was written for.
@@ -242,6 +276,124 @@ static void earlierHeader(const std::string &root, const TrustedClock &clock) {
     reopenAndExport("CSV JOURNAL MISMATCH");
     assert(contents(file) == edited);
 }
+// A card holds hundreds of exports. What an export, the inventory after it and the
+// list a sync keeps take in small pieces must not grow with their number.
+static void smallAllocations(const std::string &root, const TrustedClock &clock) {
+    struct Use {
+        size_t exportPeak, inventoryPeak, held;
+    };
+    const auto measure = [&](int files) {
+        const auto target = root + "/small-" + std::to_string(files);
+        {
+            SurveyEngine engine(1000);
+            Store store(target);
+            assert(store.open(engine));
+            for (int i = 0; i < files; ++i) {
+                captureContinues(engine, store, clock);
+                assert(store.exportBatches(engine.sequence()));
+            }
+            const auto saved = store.batches();
+            assert(saved.size() == size_t(files));
+            assert(fs::exists(target + "/survey-000000000000000a-000000000000000a.csv"));
+            // WiGLE's transaction IDs are 14 characters, as here.
+            for (int i = 0; i < files; i += 2) {
+                char id[24];
+                snprintf(id, sizeof(id), "20261208-%05d", i);
+                assert(store.saveReceipt(saved[i], Receipt{'D', id}));
+            }
+        }
+        SurveyEngine engine(1000);
+        Store store(target);
+        assert(store.open(engine) && engine.sequence() == uint64_t(files));
+        Use use{};
+        const auto before = smallLive;
+        // No file is proven yet, so this export reads the whole card with its list held.
+        smallPeak = smallLive;
+        assert(store.exportBatches(engine.sequence()));
+        use.exportPeak = smallPeak - before;
+        smallPeak = smallLive;
+        std::vector<UploadBatch> queue;
+        assert(store.uploadQueue(queue) && queue.size() == size_t(files));
+        use.inventoryPeak = smallPeak - before;
+        // A sync keeps the queue for as long as it is connected.
+        use.held = smallLive - before;
+        assert(queue[0].receipt.state == 'D' && queue[1].receipt.state == 'N');
+        return use;
+    };
+    const auto few = measure(100), many = measure(400);
+    std::cout << "small allocations, 100 and 400 files: export peak " << few.exportPeak << " "
+              << many.exportPeak << ", inventory peak " << few.inventoryPeak << " "
+              << many.inventoryPeak << ", held by the queue " << few.held << " " << many.held
+              << std::endl;
+    assert(many.exportPeak < few.exportPeak + 1024);
+    assert(many.inventoryPeak < few.inventoryPeak + 1024);
+    assert(many.held < few.held + 1024);
+}
+// A CSV under a spelling this firmware would not write keeps its own name.
+static void oddName(const std::string &root, const TrustedClock &clock) {
+    const auto target = root + "/odd-name";
+    SurveyEngine engine(10);
+    Store store(target);
+    assert(store.open(engine));
+    captureContinues(engine, store, clock);
+    assert(store.exportBatches(engine.sequence()));
+    const auto usual = store.batches();
+    assert(usual.size() == 1 && usual[0].canonical());
+    assert(store.path(usual[0]) == target + "/survey-0000000000000001-0000000000000001.csv");
+    fs::rename(store.path(usual[0]), target + "/survey-1-1.csv");
+    const auto odd = store.batches();
+    assert(odd.size() == 1 && !odd[0].canonical() && odd[0].name() == "survey-1-1.csv");
+    assert(store.path(odd[0]) == target + "/survey-1-1.csv");
+    assert(odd[0].bytes == usual[0].bytes && odd[0].checksum == usual[0].checksum);
+    ExportReport report;
+    assert(store.exportBatches(engine.sequence(), &report) && store.error().empty());
+    assert(report.outcome == ExportOutcome::UpToDate);
+    assert(store.saveReceipt(odd[0], Receipt{'D', "20261208-00001"}));
+    assert(fs::exists(target + "/survey-1-1.csv.receipt"));
+    std::vector<UploadBatch> queue;
+    assert(store.uploadQueue(queue) && queue.size() == 1);
+    assert(queue[0].batch.name() == "survey-1-1.csv" && queue[0].receipt.state == 'D');
+}
+// Files with the same contents share one upload. A file with evidence owns its copies,
+// whatever its range. Without evidence the earliest range does.
+static void copies(const std::string &root) {
+    const auto target = root + "/copies";
+    fs::create_directories(target);
+    Store store(target);
+    const auto file = [&](unsigned range) {
+        char name[64];
+        snprintf(name, sizeof(name), "/survey-%016x-%016x.csv", range, range);
+        return target + name;
+    };
+    // The fourth has the length of the others and another CRC32.
+    for (unsigned range = 1; range <= 4; ++range)
+        assert(durableFile(file(range), range == 4 ? "other" : "same!"));
+    const auto firsts = [&] {
+        std::vector<UploadBatch> queue;
+        assert(store.uploadQueue(queue));
+        std::string text;
+        for (const auto &item : queue)
+            text += char('0' + item.batch.first), text += item.receipt.state;
+        return text;
+    };
+    assert(firsts() == "1N4N");
+    const auto all = store.batches();
+    assert(all.size() == 4 && all[0].bytes == all[3].bytes && all[0].checksum != all[3].checksum);
+    assert(store.saveReceipt(all[2], Receipt{'D', "20261208-00003"}));
+    assert(firsts() == "3D4N");
+    // Two receipts for the same contents both stay in view.
+    assert(store.saveReceipt(all[1], Receipt{'P', "20261208-00002"}));
+    assert(firsts() == "2P3D4N");
+    assert(fs::remove(file(2) + ".receipt") && fs::remove(file(3) + ".receipt"));
+    assert(firsts() == "1N4N");
+    // A copy that cannot be read again leaves the queue unknown, not longer.
+    failingCsv = file(1);
+    failingCsvOpens = 1;
+    std::vector<UploadBatch> queue;
+    assert(!store.uploadQueue(queue) && queue.empty());
+    failingCsv.clear();
+    assert(firsts() == "1N4N");
+}
 int main() {
     char temp[] = "/tmp/sgtwarhog-storage-XXXXXX";
     assert(mkdtemp(temp));
@@ -250,6 +402,9 @@ int main() {
     assert(clock.sync(1791882000, 1000, TimeSource::Gnss));
     restoreSubmittedCsv(root, clock);
     earlierHeader(root, clock);
+    smallAllocations(root, clock);
+    oddName(root, clock);
+    copies(root);
     {
         const auto target = root + "/fat-lock";
         SurveyEngine engine;

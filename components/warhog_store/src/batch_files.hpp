@@ -6,6 +6,8 @@
 
 namespace warhog::batch_files {
 std::string csvName(uint64_t first, uint64_t last);
+// csvName() compared without building the string, for a pass over hundreds of names.
+bool isCsvName(const char *name, uint64_t first, uint64_t last);
 std::string markerName(uint64_t first, uint64_t last);
 bool parseCsvName(const char *name, uint64_t &first, uint64_t &last);
 bool parseMarkerName(const char *name, uint64_t &first, uint64_t &last);

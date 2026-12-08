@@ -79,7 +79,7 @@ bool upload(const Config &c, Store &store, const Batch &b, std::string &message,
                 "name=\"donate\"\r\n\r\non\r\n";
     start +=
         "------SGTWARHOGboundary1\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" +
-        b.name + "\"\r\nContent-Type: text/csv\r\n\r\n";
+        b.name() + "\"\r\nContent-Type: text/csv\r\n\r\n";
     const std::string end = "\r\n------SGTWARHOGboundary1--\r\n";
     if (b.bytes > size_t(INT_MAX) - start.size() - end.size()) {
         message = "CSV TOO LARGE FOR UPLOAD";

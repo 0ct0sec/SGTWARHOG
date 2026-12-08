@@ -1,16 +1,38 @@
 #include "batch_files.hpp"
 #include "warhog/journal.hpp"
+#include "warhog/journal_store.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
 
+namespace warhog {
+std::string Batch::name() const {
+    return otherName_.empty() ? batch_files::csvName(first, last) : otherName_;
+}
+void Batch::setName(const char *onCard) {
+    if (batch_files::isCsvName(onCard, first, last))
+        otherName_.clear();
+    else
+        otherName_ = onCard;
+}
+} // namespace warhog
+
 namespace warhog::batch_files {
+namespace {
+struct CsvName {
+    char text[64];
+    CsvName(uint64_t first, uint64_t last) {
+        snprintf(text, sizeof(text), "survey-%016llx-%016llx.csv", (unsigned long long)first,
+                 (unsigned long long)last);
+    }
+};
+} // namespace
 // The names this firmware writes. Only an exact spelling can reuse an earlier proof.
 std::string csvName(uint64_t first, uint64_t last) {
-    char name[64];
-    snprintf(name, sizeof(name), "survey-%016llx-%016llx.csv", (unsigned long long)first,
-             (unsigned long long)last);
-    return name;
+    return CsvName(first, last).text;
+}
+bool isCsvName(const char *name, uint64_t first, uint64_t last) {
+    return strcmp(name, CsvName(first, last).text) == 0;
 }
 
 bool parseCsvName(const char *name, uint64_t &first, uint64_t &last) {

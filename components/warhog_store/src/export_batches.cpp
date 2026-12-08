@@ -130,7 +130,7 @@ Store::Proof Store::proveCsv(const Batch &b) {
     std::string header = wigleHeader();
     const bool positioned = !file || writtenHeader(file, header);
     bool equal = file != nullptr && positioned;
-    const bool canonical = b.name == csvName(b.first, b.last);
+    const bool canonical = b.canonical();
     size_t bytes = 0;
     uint32_t checksum = 0;
     // Keep only the current row on the heap. Always finish checking journal frames:
@@ -225,7 +225,6 @@ bool Store::proveNextExport(uint64_t last) {
         if (!validBatchRange(range.first, range.last, last) || fflush(journal_) != 0)
             return finish();
         Batch batch;
-        batch.name = csvName(range.first, range.last);
         batch.first = range.first;
         batch.last = range.last;
         const auto result =
@@ -271,10 +270,9 @@ std::vector<Batch> Store::listBatches(bool &readable, bool withFingerprints,
             errno = 0;
             continue;
         }
-        b.name = ent->d_name;
+        b.setName(ent->d_name);
         const auto *known =
-            withFingerprints && b.name == csvName(b.first, b.last) ? proven(b.first, b.last, false)
-                                                                   : nullptr;
+            withFingerprints && b.canonical() ? proven(b.first, b.last, false) : nullptr;
         if (known) {
             b.bytes = known->bytes;
             b.checksum = known->checksum;
@@ -333,7 +331,7 @@ bool Store::exportJournal(uint64_t last, ExportReport &report) {
         if (!validBatchRange(b.first, b.last, last))
             return operationFail("CSV JOURNAL MISMATCH");
         // Once per power-up is enough: see Proven.
-        if (b.name != csvName(b.first, b.last) || !proven(b.first, b.last, false)) {
+        if (!b.canonical() || !proven(b.first, b.last, false)) {
             switch (proveCsv(b)) {
             case Proof::Proven:
                 break;
@@ -368,7 +366,7 @@ bool Store::exportJournal(uint64_t last, ExportReport &report) {
             }
             const auto batch = std::lower_bound(exported.begin(), exported.end(), first,
                 [](const Batch &b, uint64_t seq) { return b.first < seq; });
-            if (batch == exported.end() || batch->name != csvName)
+            if (batch == exported.end() || batch->name() != csvName)
                 missing.emplace(csvName, std::make_pair(first, end));
             errno = 0;
             continue;
@@ -421,9 +419,9 @@ bool Store::exportJournal(uint64_t last, ExportReport &report) {
         // carry an earlier header. Under any other header the file would no longer be
         // the one the receipt answers for. Without a receipt that fits, it gets today's.
         Batch restored;
-        restored.name = orphan.first;
         restored.first = orphan.second.first;
         restored.last = orphan.second.second;
+        restored.setName(orphan.first.c_str());
         size_t headerBytes = wigleHeader().size(), age = 0;
         for (; age < kWigleHeaders; ++age) {
             const auto header = wigleHeader(age);

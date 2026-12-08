@@ -319,7 +319,7 @@ void identicalExportsAcrossRestarts(const std::string &root) {
         // This different BSSID and SSID deliberately produce the same CSV length and CRC32.
         addBatch(engine, store, 2, PositionSource::Gnss, "0pj7swi");
         const auto batches = store.batches();
-        assert(batches.size() == 3 && batches[0].name != batches[1].name);
+        assert(batches.size() == 3 && batches[0].name() != batches[1].name());
         original = csvContents(store, batches[0]);
         assert(original == csvContents(store, batches[1]));
         assert(batches[0].bytes == batches[2].bytes && batches[0].checksum == batches[2].checksum);

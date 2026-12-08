@@ -5,7 +5,7 @@
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
-#include <map>
+#include <tuple>
 #include <unistd.h>
 
 namespace warhog {
@@ -52,37 +52,50 @@ bool Store::uploadQueue(std::vector<UploadBatch> &queue) const {
               [](const Evidence &a, const Evidence &b) { return a.first < b.first; });
     std::vector<Receipt> receipts;
     receipts.reserve(files.size());
-    using Fingerprint = std::pair<size_t, uint32_t>;
-    std::multimap<Fingerprint, size_t> owners;
+    // Files of one length and CRC32 are brought together by sorting one flat list.
+    // A tree node for every file came out of the board's internal heap.
+    struct Entry {
+        size_t bytes;
+        uint32_t checksum;
+        bool unsubmitted;
+        size_t index;
+    };
+    std::vector<Entry> order;
+    order.reserve(files.size());
     for (size_t i = 0; i < files.size(); ++i) {
         receipts.push_back(inventoryReceipt(files[i], evidence, readable));
         if (!readable)
             return false;
-        if (receipts.back().state != 'N')
-            owners.emplace(Fingerprint{files[i].bytes, files[i].checksum}, i);
+        order.push_back({files[i].bytes, files[i].checksum, receipts.back().state == 'N', i});
     }
     // Existing submission evidence takes precedence even when its journal
     // range comes later. Two independent receipts must both stay visible.
+    std::sort(order.begin(), order.end(), [](const Entry &a, const Entry &b) {
+        return std::tie(a.bytes, a.checksum, a.unsubmitted, a.index) <
+               std::tie(b.bytes, b.checksum, b.unsubmitted, b.index);
+    });
     std::vector<bool> duplicate(files.size(), false);
-    for (size_t i = 0; i < files.size(); ++i) {
-        if (receipts[i].state != 'N')
+    for (size_t at = 0, group = 0; at < order.size(); ++at) {
+        if (order[at].bytes != order[group].bytes || order[at].checksum != order[group].checksum)
+            group = at;
+        if (!order[at].unsubmitted)
             continue;
-        const auto &file = files[i];
-        const Fingerprint key{file.bytes, file.checksum};
-        const auto candidates = owners.equal_range(key);
-        for (auto it = candidates.first; it != candidates.second; ++it) {
-            const auto comparison = compareCsv(path(file), path(files[it->second]), file.bytes);
+        // Ahead of it in the group: each file with evidence, then the unsubmitted
+        // ones of earlier ranges, of which a copy stands for nothing.
+        const auto &file = files[order[at].index];
+        for (size_t owner = group; owner < at; ++owner) {
+            if (duplicate[order[owner].index])
+                continue;
+            const auto comparison =
+                compareCsv(path(file), path(files[order[owner].index]), file.bytes);
             if (comparison == CsvComparison::ReadFailed)
                 return false;
             if (comparison == CsvComparison::Equal) {
-                duplicate[i] = true;
+                duplicate[order[at].index] = true;
                 break;
             }
         }
-        if (!duplicate[i])
-            owners.emplace(key, i);
     }
-    owners.clear();
     queue.reserve(std::count(duplicate.begin(), duplicate.end(), false));
     for (size_t i = 0; i < files.size(); ++i) {
         if (!duplicate[i])
@@ -96,7 +109,7 @@ bool Store::uploadQueue(std::vector<UploadBatch> &queue) const {
 Receipt Store::inventoryReceipt(const Batch &b, const std::vector<Evidence> &evidence,
                                 bool &readable) const {
     readable = true;
-    if (b.name != csvName(b.first, b.last))
+    if (!b.canonical())
         return receipt(b, &readable);
     bool submitted = false, hasReceipt = false;
     for (auto at = std::lower_bound(evidence.begin(), evidence.end(), b.first,
@@ -214,8 +227,7 @@ bool Store::saveReceipt(const Batch &b, const Receipt &r) {
     const auto checksum = crc32(reinterpret_cast<const uint8_t *>(line), used);
     snprintf(line + used, sizeof(line) - used, " %08x\n", unsigned(checksum));
     const bool saved = durableFile(path(b) + ".receipt", line);
-    if (auto *known =
-            b.name == csvName(b.first, b.last) ? proven(b.first, b.last, false) : nullptr) {
+    if (auto *known = b.canonical() ? proven(b.first, b.last, false) : nullptr) {
         // A failed replacement leaves the card in a state only a fresh read can describe.
         known->receiptRead = saved && known->bytes == b.bytes && known->checksum == b.checksum;
         if (known->receiptRead)
