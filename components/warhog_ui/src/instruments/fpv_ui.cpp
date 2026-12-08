@@ -184,9 +184,9 @@ void FpvPanelRows::shade(uint16_t* out, int y, uint16_t page) {
 void FpvUi::render(Canvas& c, const FpvStatus& s) {
     const auto& p = c.palette();
     const bool picture = showsPicture(s);
-    // The header and the rail are there for whatever takes a picture's place.
-    if (!picture) controls_ = true;
-    else if (!controls_) return;
+    // Put away over a picture, the header and the rail still stand with whatever takes
+    // its place, and are away again when the picture is back.
+    if (picture && !controls_) return;
     if (s.fault) {
         c.clear();
         theme::drawMessage(c, MessageY, s.fault);
@@ -231,6 +231,9 @@ FpvAction FpvUi::touch(int x, int y, const FpvStatus& s) {
         controls_ = true;
         return FpvAction::None;
     }
+    // A tap on what took a lost picture's place is use of the header and rail: they
+    // stay when the picture returns. A break in the picture alone does not bring them.
+    controls_ = true;
     ModeRow rows[ModeCount];
     modeRows(rows);
     switch (modes_.touch(x, y, Mode::Fpv, rows)) {

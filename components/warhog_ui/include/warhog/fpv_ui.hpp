@@ -69,6 +69,8 @@ inline bool operator==(const FpvStatus& a, const FpvStatus& b) {
 // of every channel that tunes to the one tapped. The table stands there whenever there
 // is no picture to show, and BANDS in the rail puts it over a picture and away again.
 // A tap on the picture puts the header and the rail away and a second tap brings them back.
+// A picture that is lost brings them back with the table. When it returns they go away
+// again, unless the page was tapped while it was gone.
 class FpvUi {
 public:
     static constexpr int PictureColumns = 128;

@@ -517,17 +517,44 @@ void checkPicturePage(bool daylight) {
         assert(!ui.tableVisible(s) && ui.controlsVisible(s) && same(ui.pictureRows(s), HeaderH, RailY));
 
         // A picture that is lost while the header and rail were away brings them back
-        // with the table, and they stay when it returns.
+        // with the table.
         ui.touch(160, 120, s);
         assert(!ui.controlsVisible(s));
         FpvStatus lost = s;
         lost.standard = 0;
-        assert(ui.controlsVisible(lost) && ui.tableVisible(lost));
-        assert(ui.touch(KeyX, KeyY, lost) == FpvAction::None && ui.choosingMode());
-        ui.touch(KeyX, KeyY, lost);
+        assert(ui.controlsVisible(lost) && ui.tableVisible(lost) && same(ui.pictureRows(lost), 0, 0));
         frame.fill(Beneath);
         ui.render(c, lost);
         for (const uint16_t word : frame) assert(word != Beneath);
+        // A break in the picture does not undo the choice: when the picture returns with
+        // nothing tapped, the whole panel is picture again and the page draws nothing.
+        assert(!ui.controlsVisible(s) && !ui.tableVisible(s) && same(ui.pictureRows(s), 0, Height));
+        frame = picture;
+        ui.render(c, s);
+        assert(frame == picture);
+        // It holds through a second break, and one tap still brings the header and rail.
+        ui.render(c, lost);
+        assert(!ui.controlsVisible(s));
+        {
+            FpvUi probe = ui;
+            assert(probe.touch(160, 120, s) == FpvAction::None && probe.controlsVisible(s));
+        }
+        // A tap on the page that stood in for the picture is use of the header and rail.
+        // They stay when the picture returns, whatever the tap was on: the mode key, a
+        // key of the rail, a cell, or nothing at all.
+        struct Tap { int x, y; FpvAction action; };
+        const Tap taps[] = {{KeyX, KeyY, FpvAction::None}, {Bands, RailTap, FpvAction::None},
+                            {Previous, RailTap, FpvAction::Previous}, {Next, RailTap, FpvAction::Next},
+                            {Find, RailTap, FpvAction::Find}, {cell.x + 5, cell.y + 5, FpvAction::Tune},
+                            {4, 100, FpvAction::None}, {100, 10, FpvAction::None}};
+        for (const Tap& tap : taps) {
+            FpvUi probe = ui;
+            assert(probe.touch(tap.x, tap.y, lost) == tap.action);
+            assert(probe.controlsVisible(s) && !probe.tableVisible(s));
+            if (!probe.choosingMode()) assert(same(probe.pictureRows(s), HeaderH, RailY));
+        }
+        assert(ui.touch(KeyX, KeyY, lost) == FpvAction::None && ui.choosingMode());
+        ui.touch(KeyX, KeyY, lost);
         assert(ui.controlsVisible(s) && !ui.tableVisible(s));
         // A search over a picture shows the table until it settles, and then the picture.
         FpvStatus hunting = s;
