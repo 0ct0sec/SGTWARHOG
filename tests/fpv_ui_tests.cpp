@@ -16,8 +16,8 @@ namespace {
 constexpr uint16_t Beneath = 0x1234;
 constexpr int HeaderH = 36, RailY = 200, KeyX = 292, KeyY = 17;
 // The table: a state row, the channel numbers, five rows of eight cells and a caption.
-constexpr int StateY = 37, StateEnd = 156, DetailX = 158, NumbersY = 52, CaptionY = 189;
-constexpr int GridX = 33, GridY = 62, ColumnStep = 35, ColumnW = 34, RowStep = 25, RowH = 24;
+constexpr int StateY = 37, StateEnd = 156, DetailX = 158, NumbersY = 53, CaptionY = 190;
+constexpr int GridX = 33, GridY = 64, ColumnStep = 35, ColumnW = 34, RowStep = 25, RowH = 24;
 constexpr int Bands = 40, Previous = 120, Next = 200, Find = 280, RailTap = 220;
 // The header's readings: the battery after the channel's name, the sync share over the standard.
 constexpr int BatteryX = 138, SyncX = 210;
@@ -176,6 +176,8 @@ void checkChannels() {
     }
     const auto last = FpvUi::tableCell(FpvChannels::Count - 1);
     assert(last.x + last.width == Width - theme::Margin && last.y + last.height < CaptionY - 1);
+    // The first row begins where the mode sheet does, so the sheet cuts no cell.
+    assert(FpvUi::tableCell(0).y == ModeMenu::Top);
 }
 
 // Two statuses that differ in anything the page draws are not the same to it.
@@ -199,14 +201,16 @@ void checkStatus() {
     other.battery.trend = WARHOG_BATTERY_TREND_FALLING; assert(!(plain == other)); other = {};
     other.battery.minutes_remaining = 90; assert(!(plain == other)); other = {};
     other.usbHost = true; assert(!(plain == other)); other = {};
-    other.fault = "RECEIVER INIT FAILED"; assert(!(plain == other));
+    other.fault = "RECEIVER INIT FAILED"; assert(!(plain == other)); other = {};
+    other.notice = "WARDRIVE BOOT FAILED"; assert(!(plain == other));
 }
 
 void drawHeader(Canvas& reference, const FpvStatus& s) {
     const auto& p = reference.palette();
     reference.fillRect(0, 0, Width, HeaderH, p.panel);
     reference.fillRect(0, HeaderH - 1, Width, 1, p.edge);
-    reference.text(theme::Margin, 5, "ANALOG FPV  5.8 GHz", p.muted);
+    if (s.notice) theme::drawText(reference, theme::Margin, 5, s.notice, 32, p.text);
+    else reference.text(theme::Margin, 5, "ANALOG FPV  5.8 GHz", p.muted);
     char title[24];
     std::snprintf(title, sizeof(title), "%c%u  %u MHz", FpvChannels::letter(s.channel),
                   FpvChannels::number(s.channel), unsigned(FpvChannels::mhz(s.channel)));
@@ -219,7 +223,7 @@ void drawHeader(Canvas& reference, const FpvStatus& s) {
         if (s.sync >= 0) std::snprintf(share, sizeof(share), "%d%%", int(s.sync));
         reference.text(ModeMenu::BesideKey - int(std::strlen(share)) * 6 + 1, 5, share, s.sync >= 0 ? p.text : p.muted);
     }
-    theme::drawButton(reference, ModeMenu::KeyX, 4, ModeMenu::KeyWidth, 27, "BACK", true, false, true);
+    ModeMenu(ModeMenu::Place::Header).drawKey(reference);
 }
 
 void drawRail(Canvas& reference, bool table, bool searching) {
@@ -425,18 +429,20 @@ void checkFaultPage(bool daylight) {
         assert(ui.controlsVisible(s) && !ui.tableVisible(s) && same(ui.pictureRows(s), 0, 0));
         expected.fill(p.background);
         theme::drawMessage(reference, 106, "RECEIVER INIT FAILED");
-        reference.text(15, 124, "BACK RETURNS TO THE MODE YOU CAME FROM.", p.secondary);
-        // The header names the channel beside BACK and shows no standard, and there is no rail.
+        reference.text(15, 124, "MODE OPENS THE OTHER MODES.", p.secondary);
+        // The header names the channel beside the MODE key and shows no standard, and
+        // there is no rail.
         drawHeader(reference, s);
         assert(frame == expected);
-        // BACK is the one key. Where the rail and the table would be takes nothing.
+        // The MODE key is the one key. Where the rail and the table would be takes nothing.
         for (int y = 0; y < Height; ++y) {
             for (int x = 0; x < Width; ++x) {
                 const bool key = x >= ModeMenu::KeyX && x < ModeMenu::KeyX + ModeMenu::KeyWidth && y >= 4 && y < 31;
-                assert(ui.touch(x, y, s) == (key ? FpvAction::Back : FpvAction::None));
+                FpvUi probe = ui;
+                assert(probe.touch(x, y, s) == FpvAction::None && probe.choosingMode() == key);
             }
         }
-        assert(ui.controlsVisible(s) && !ui.tableVisible(s));
+        assert(ui.controlsVisible(s) && !ui.tableVisible(s) && !ui.choosingMode());
     }
 }
 
@@ -476,14 +482,15 @@ void checkPicturePage(bool daylight) {
         assert(same(ui.pictureRows(s), 0, Height));
         // With them away the whole panel is picture: a tap where a key or a cell was only
         // brings them back.
-        assert(ui.touch(KeyX, KeyY, s) == FpvAction::None && ui.controlsVisible(s));
+        assert(ui.touch(KeyX, KeyY, s) == FpvAction::None && ui.controlsVisible(s) && !ui.choosingMode());
         ui.touch(160, 120, s);
         assert(ui.touch(Bands, RailTap, s) == FpvAction::None && ui.controlsVisible(s) && !ui.tableVisible(s));
         ui.touch(160, 120, s);
         const auto cell = FpvUi::tableCell(channel('R', 1));
         assert(ui.touch(cell.x + 5, cell.y + 5, s) == FpvAction::None && ui.controlsVisible(s) && !ui.tableVisible(s));
         // Shown again, the keys act.
-        assert(ui.touch(KeyX, KeyY, s) == FpvAction::Back);
+        assert(ui.touch(KeyX, KeyY, s) == FpvAction::None && ui.choosingMode());
+        assert(ui.touch(KeyX, KeyY, s) == FpvAction::None && !ui.choosingMode());
         assert(ui.touch(Previous, RailTap, s) == FpvAction::Previous && ui.touch(Next, RailTap, s) == FpvAction::Next);
         assert(ui.touch(Find, RailTap, s) == FpvAction::Find);
         assert(ui.controlsVisible(s) && !ui.tableVisible(s));
@@ -515,7 +522,9 @@ void checkPicturePage(bool daylight) {
         assert(!ui.controlsVisible(s));
         FpvStatus lost = s;
         lost.standard = 0;
-        assert(ui.controlsVisible(lost) && ui.tableVisible(lost) && ui.touch(KeyX, KeyY, lost) == FpvAction::Back);
+        assert(ui.controlsVisible(lost) && ui.tableVisible(lost));
+        assert(ui.touch(KeyX, KeyY, lost) == FpvAction::None && ui.choosingMode());
+        ui.touch(KeyX, KeyY, lost);
         frame.fill(Beneath);
         ui.render(c, lost);
         for (const uint16_t word : frame) assert(word != Beneath);
@@ -526,6 +535,161 @@ void checkPicturePage(bool daylight) {
         assert(ui.tableVisible(hunting) && same(ui.pictureRows(hunting), 0, 0));
         assert(ui.touch(Bands, RailTap, hunting) == FpvAction::None && ui.tableVisible(hunting));
         assert(!ui.tableVisible(s) && same(ui.pictureRows(s), HeaderH, RailY));
+    }
+}
+
+// The MODE key raises the mode sheet over whatever the page shows, and the sheet takes
+// every tap until it is put away or a row restarts the unit.
+void checkModes(bool daylight) {
+    Frame frame, expected, picture;
+    Canvas c(frame.data()), reference(expected.data()), plain(picture.data());
+    c.setDaylight(daylight);
+    reference.setDaylight(daylight);
+    const auto& p = c.palette();
+    drawPicture(plain);
+    struct Unit {
+        bool wardrive, vision, spectrum;
+        ModeRow rows[ModeCount];
+    };
+    const Unit units[] = {
+        {true, true, true, {{"RESTART INTO THE SURVEY", true}, {"PICK A NETWORK TO PLOT AS YOU MOVE", true},
+                            {"SWEEP AND TRACE THE BAND", true}, {"SHOWS ANALOG 5.8 GHz VIDEO", true}}},
+        // A survey image that does not take the request for its list: Vision is opened there.
+        {true, false, true, {{"RESTART INTO THE SURVEY", true}, {"OPEN IT FROM WARDRIVE", false},
+                             {"SWEEP AND TRACE THE BAND", true}, {"SHOWS ANALOG 5.8 GHz VIDEO", true}}},
+        {false, false, false, {{"NOT INSTALLED ON THIS UNIT", false}, {"NOT INSTALLED ON THIS UNIT", false},
+                               {"NOT INSTALLED ON THIS UNIT", false}, {"SHOWS ANALOG 5.8 GHz VIDEO", true}}},
+        // Vision is the survey image's page. Without that image there is no way to it.
+        {false, true, true, {{"NOT INSTALLED ON THIS UNIT", false}, {"PICK A NETWORK TO PLOT AS YOU MOVE", true},
+                             {"SWEEP AND TRACE THE BAND", true}, {"SHOWS ANALOG 5.8 GHz VIDEO", true}}},
+    };
+    FpvStatus waiting, searching, receiving, fault;
+    searching.searching = true;
+    searching.pass = 2; searching.searchAt = 30; searching.searchOf = 39;
+    receiving.standard = 2;
+    receiving.sync = 96;
+    receiving.battery = Pack;
+    fault.fault = "RADIO CAPTURE TIMED OUT";
+    struct Under { FpvStatus status; bool table; };
+    const Under pages[] = {{waiting, false}, {searching, false}, {receiving, false}, {receiving, true}, {fault, false}};
+    for (const auto& unit : units) {
+        for (const auto& row : unit.rows) assert(std::strlen(row.line) <= size_t(ModeMenu::LineCells));
+        for (const auto& under : pages) {
+            const FpvStatus& s = under.status;
+            FpvUi ui;
+            ui.setModes(unit.wardrive, unit.vision, unit.spectrum);
+            if (under.table) ui.touch(Bands, RailTap, s);
+            const bool showsPicture = s.standard && !under.table;
+            // The page as it stands, then the same page under the sheet.
+            assert(!ui.choosingMode() && !ui.shadesPicture());
+            expected = picture;
+            ui.render(reference, s);
+            assert(ui.touch(KeyX, KeyY, s) == FpvAction::None && ui.choosingMode() && ui.shadesPicture());
+            ModeMenu menu(ModeMenu::Place::Header);
+            assert(menu.touch(KeyX, KeyY, Mode::Fpv, unit.rows) == ModeMenu::Pick::Taken);
+            menu.render(reference, Mode::Fpv, unit.rows);
+            frame = picture;
+            ui.render(c, s);
+            assert(frame == expected);
+            // The key reads CLOSE on a filled face, and FPV VIDEO is the filled row.
+            assert(at(frame, ModeMenu::KeyX + 3, 17) == p.accent && at(frame, 12, 96 + 3 * 35 + 16) == p.accent);
+            // A picture keeps the rows between the header and the sheet, for the caller
+            // to send shaded. Under anything else the whole panel is the page's.
+            if (showsPicture) assert(same(ui.pictureRows(s), HeaderH, ModeMenu::Top));
+            else assert(same(ui.pictureRows(s), 0, 0));
+
+            // Every pixel of the panel: the key and the filled row put the sheet away, an
+            // open row restarts the unit, and nothing reaches the page under the sheet.
+            for (int y = 0; y < Height; ++y) {
+                for (int x = 0; x < Width; ++x) {
+                    FpvUi probe = ui;
+                    ModeMenu sheet = menu;
+                    const auto pick = sheet.touch(x, y, Mode::Fpv, unit.rows);
+                    const FpvAction wanted = pick == ModeMenu::Pick::Wardrive ? FpvAction::Wardrive
+                                           : pick == ModeMenu::Pick::Vision ? FpvAction::Vision
+                                           : pick == ModeMenu::Pick::Spectrum ? FpvAction::Spectrum : FpvAction::None;
+                    assert(probe.touch(x, y, s) == wanted);
+                    assert(probe.choosingMode() == sheet.active() && probe.shadesPicture() == sheet.active());
+                    assert(probe.controlsVisible(s) && probe.tableVisible(s) == ui.tableVisible(s));
+                }
+            }
+            // Each row where the sheet draws it. A closed way takes no tap and stays up.
+            const FpvAction ways[] = {FpvAction::Wardrive, FpvAction::Vision, FpvAction::Spectrum};
+            for (int row = 0; row < 3; ++row) {
+                FpvUi probe = ui;
+                assert(probe.touch(160, 96 + row * 35 + 16, s) == (unit.rows[row].open ? ways[row] : FpvAction::None));
+                assert(probe.choosingMode() == !unit.rows[row].open);
+            }
+            FpvUi here = ui;
+            assert(here.touch(160, 96 + 3 * 35 + 16, s) == FpvAction::None && !here.choosingMode());
+            // Put away, the page is as it was and takes its taps again.
+            assert(ui.touch(KeyX, KeyY, s) == FpvAction::None && !ui.choosingMode() && !ui.shadesPicture());
+            if (showsPicture) assert(same(ui.pictureRows(s), HeaderH, RailY));
+            if (!s.fault) assert(ui.touch(Find, RailTap, s) == FpvAction::Find);
+        }
+    }
+    // A picture that is lost under the sheet leaves the sheet up over the table.
+    FpvUi ui;
+    ui.setModes(true, true, true);
+    ui.touch(KeyX, KeyY, receiving);
+    assert(ui.choosingMode() && ui.tableVisible(waiting) && same(ui.pictureRows(waiting), 0, 0));
+    frame.fill(Beneath);
+    ui.render(c, waiting);
+    for (const uint16_t word : frame) assert(word != Beneath);
+    assert(ui.choosingMode() && ui.touch(160, 96 + 16, waiting) == FpvAction::Wardrive);
+
+    // The shade the caller lays over a picture row it sends is the shade the sheet lays
+    // over the page: the same pixels, in the scheme's page color, high byte first.
+    const FpvPanelRows panel([](uint8_t v) { return v; });
+    uint8_t levels[FpvUi::PictureColumns];
+    for (int x = 0; x < FpvUi::PictureColumns; ++x) levels[x] = uint8_t(40 + x);
+    for (const int y : {0, 1, HeaderH, HeaderH + 1, ModeMenu::Top - 1}) {
+        frame.fill(Beneath);
+        FpvUi::drawRow(c, y, levels);
+        c.shade(0, y, Width, 1, p.background);
+        uint16_t sent[Width + 2] = {Beneath};
+        sent[Width + 1] = Beneath;
+        panel.spread(sent + 1, levels);
+        FpvPanelRows::shade(sent + 1, y, p.background);
+        unsigned shaded = 0;
+        for (int x = 0; x < Width; ++x) {
+            assert(sent[x + 1] == uint16_t((at(frame, x, y) << 8) | (at(frame, x, y) >> 8)));
+            shaded += at(frame, x, y) == p.background;
+        }
+        assert(shaded == Width / 2 && sent[0] == Beneath && sent[Width + 1] == Beneath);
+    }
+}
+
+// A notice takes the header's first line until the next key, and ends short of the readings.
+void checkNotice(bool daylight) {
+    Frame frame, expected;
+    Canvas c(frame.data()), reference(expected.data());
+    c.setDaylight(daylight);
+    reference.setDaylight(daylight);
+    const auto& p = c.palette();
+    for (const char* notice : {"WARDRIVE BOOT FAILED", "SPECTRUM BOOT FAILED", "VISION BOOT FAILED",
+                               "A NOTICE THAT RUNS ON PAST THE ROOM THE HEADER HAS FOR IT"}) {
+        for (const uint8_t standard : {uint8_t(0), uint8_t(2)}) {
+            FpvStatus s;
+            s.standard = standard;
+            s.notice = notice;
+            FpvUi ui;
+            frame.fill(Beneath);
+            ui.render(c, s);
+            expected.fill(Beneath);
+            drawHeader(reference, s);
+            assert(sameRegion(frame, expected, 0, 0, Width, HeaderH));
+            // It is lettered in the ink of a reading, where the instrument's name was.
+            bool lettered = false;
+            for (int x = theme::Margin; x < 60; ++x)
+                for (int y = 5; y < 13; ++y) {
+                    lettered |= at(frame, x, y) == p.text;
+                    assert(at(frame, x, y) != p.muted);
+                }
+            assert(lettered);
+            for (int x = SyncX - 6; x < SyncX; ++x)
+                for (int y = 0; y < HeaderH - 1; ++y) assert(at(frame, x, y) == p.panel);
+        }
     }
 }
 
@@ -631,6 +795,8 @@ int main() {
     checkEdges();
     for (const bool daylight : {false, true}) {
         checkHeader(daylight);
+        checkNotice(daylight);
+        checkModes(daylight);
         checkTable(daylight);
         checkFaultPage(daylight);
         checkPicturePage(daylight);

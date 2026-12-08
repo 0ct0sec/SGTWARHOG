@@ -177,6 +177,7 @@ static void renderFpv(const fs::path& path, bool daylight) {
     };
     ui::FpvStatus status = quiet();
     ui::FpvUi page;
+    page.setModes(true, true, true);
     // Without a picture the page is the table of channels.
     page.render(canvas, status);
     save(path / "fpv-waiting.ppm", canvas);
@@ -217,6 +218,21 @@ static void renderFpv(const fs::path& path, bool daylight) {
     page.render(canvas, status);
     save(path / "fpv-bands.ppm", canvas);
     page.touch(40, 220, status);
+    // The mode sheet over the picture, which keeps the rows above it, and over the table.
+    page.touch(292, 17, status);
+    card();
+    page.render(canvas, status);
+    save(path / "modes-fpv-picture.ppm", canvas);
+    {
+        ui::FpvStatus waiting = quiet();
+        page.render(canvas, waiting);
+        save(path / "modes-fpv.ppm", canvas);
+        // A restart that did not happen says so in the header.
+        page.touch(292, 17, waiting);
+        waiting.notice = "SPECTRUM BOOT FAILED";
+        page.render(canvas, waiting);
+        save(path / "fpv-notice.ppm", canvas);
+    }
     // A tap on the picture puts the header and the rail away.
     page.touch(160, 120, status);
     card();

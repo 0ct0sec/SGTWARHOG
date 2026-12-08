@@ -6,6 +6,7 @@
 #include "warhog/device/boot_image.hpp"
 #include "warhog/device/config_store.hpp"
 #include "warhog/device/screen_input.hpp"
+#include "warhog/device/vision_handoff.hpp"
 #include "warhog/fpv_ui.hpp"
 #include "warhog_board.h"
 #include "esp_heap_caps.h"
@@ -49,11 +50,15 @@ struct Status {
     unsigned searchAt = 0, pass = 0;
     uint64_t heard = 0;
     const char* fault = nullptr;
+    const char* notice = nullptr; // A restart into another mode that did not happen.
 };
-// A tap's request to the receiver. A Tune names its channel.
+// A tap's request to the receiver. A Tune names its channel. The page task gives up
+// when the panel stops taking frames, and the unit then restarts into the image that
+// opened this one.
 struct Request {
     Action action;
     uint8_t channel;
+    bool giveUp;
 };
 
 struct Field {
@@ -69,6 +74,8 @@ Status published;
 std::atomic<uint32_t> completedBlocks{0}, unlockedBlocks{0};
 bool daylight;
 unsigned brightness = 75;
+// The ways out the mode sheet offers on this unit.
+bool toWardrive, toVision, toSpectrum;
 
 uint32_t nowMs() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 
@@ -123,6 +130,7 @@ warhog::ui::FpvStatus shown(const Status& status) {
     page.pass = static_cast<uint16_t>(std::min(status.pass, 65535u));
     page.heard = status.heard;
     page.fault = status.fault;
+    page.notice = status.notice;
     return page;
 }
 
@@ -131,6 +139,8 @@ struct LiveFrame {
     warhog::ui::FpvUi::Rows picture; // The rows the picture shows in. The rest are the page's.
     unsigned height;                 // Rows in a field of this standard.
     uint32_t began;                  // When the frame was begun, to tell a stale row by.
+    bool shaded;                     // The mode sheet is up and shades what shows above it,
+    uint16_t page;                   // with this, the scheme's page color.
 };
 
 // The receiver goes on placing rows while a frame is sent, so a row can be newer than
@@ -153,12 +163,14 @@ void liveRow(void* context, unsigned y, uint16_t* out) {
     portEXIT_CRITICAL(&guard);
     // Never show a row from an old field as live after a prolonged gap.
     panelRows.spread(out, fresh(updated, frame.began) ? samples : nullptr);
+    if (frame.shaded) warhog::ui::FpvPanelRows::shade(out, static_cast<int>(y), frame.page);
 }
 
 void displayTask(void*) {
     Canvas canvas(pixels);
     canvas.setDaylight(daylight);
     warhog::ui::FpvUi page;
+    page.setModes(toWardrive, toVision, toSpectrum);
     warhog::ScreenInput input(nowMs());
     bool lit = false;
     uint32_t lastReport = nowMs(), presents = 0, previousBlocks = 0, previousUnlocked = 0;
@@ -202,7 +214,7 @@ void displayTask(void*) {
         if (input.sample(now, sampled, touch.contacts, touch.x, touch.y, lit)) {
             const Action action = page.touch(input.x(), input.y(), shown(status));
             if (action != Action::None) {
-                const Request request{action, page.tuneTo()};
+                const Request request{action, page.tuneTo(), false};
                 xQueueSend(actions, &request, 0);
             }
             redraw = true;
@@ -229,7 +241,8 @@ void displayTask(void*) {
             const int64_t presentStart = esp_timer_get_time();
             bool presented;
             if (live) {
-                LiveFrame frame{picture, status.standard == 2 ? 240u : 288u, nowMs()};
+                LiveFrame frame{picture, status.standard == 2 ? 240u : 288u, nowMs(), page.shadesPicture(),
+                                canvas.palette().background};
                 presented = warhog_board_present_live(liveRow, &frame, changed ? 0 : frame.picture.first,
                                                       changed ? Height : frame.picture.end) == ESP_OK;
             } else {
@@ -254,8 +267,8 @@ void displayTask(void*) {
                 failedPresents = 0;
             } else if (++failedPresents == 8) {
                 ESP_LOGE("fpv", "Panel presentation failed; returning to launcher");
-                const Request back{Action::Back, 0};
-                xQueueSend(actions, &back, 0);
+                const Request leave{Action::None, 0, true};
+                xQueueSend(actions, &leave, 0);
                 failedPresents = 0;
             }
         }
@@ -310,6 +323,22 @@ void displayTask(void*) {
     }
 }
 
+// Restart into the mode the sheet's row named. Comes back only when the unit cannot,
+// with the line that says so.
+const char* leaveFor(Action mode) {
+    using warhog::BootApp;
+    const bool spectrum = mode == Action::Spectrum;
+    const auto* image = warhog::installedImage(spectrum ? BootApp::Analyser : BootApp::Recon);
+    if (image && esp_ota_set_boot_partition(image) == ESP_OK) {
+        // Vision is the survey image's list of networks. It opens on it when asked to
+        // as it starts.
+        if (mode == Action::Vision) warhog::iqhandoff::keepListRequest();
+        fpv_video_stop();
+        esp_restart();
+    }
+    return spectrum ? "SPECTRUM BOOT FAILED" : mode == Action::Vision ? "VISION BOOT FAILED" : "WARDRIVE BOOT FAILED";
+}
+
 void returnWithoutDisplay(bool armed) {
     ESP_LOGE("fpv", "Viewer could not initialize; returning to launcher");
     while (!armed) {
@@ -343,6 +372,11 @@ extern "C" void app_main() {
         }
     }
     orderChannels();
+    toWardrive = warhog::installedImage(warhog::BootApp::Recon) != nullptr;
+    toSpectrum = warhog::installedImage(warhog::BootApp::Analyser) != nullptr;
+    // The request for the list rides the restart in memory both images must place alike.
+    toVision = toWardrive && warhog::iqhandoff::available(warhog::BootApp::Recon);
+    ESP_LOGI("fpv", "Mode sheet: wardrive=%d vision=%d spectrum=%d", toWardrive, toVision, toSpectrum);
     publish(status);
     TaskHandle_t screen = nullptr;
     if (xTaskCreate(displayTask, "fpv_screen", 8192, nullptr, ScreenPriority, &screen) != pdPASS)
@@ -365,10 +399,14 @@ extern "C" void app_main() {
         bool retune = false;
         if (xQueueReceive(actions, &request, 0) == pdTRUE) {
             const Action action = request.action;
-            if (action == Action::Back) {
+            if (request.giveUp) {
                 fpv_video_stop();
                 if (armed || warhog::prepareFpvReturn()) esp_restart();
+            } else if (action == Action::Wardrive || action == Action::Vision || action == Action::Spectrum) {
+                status.notice = leaveFor(action);
+                publish(status);
             } else if (!status.fault) {
+                status.notice = nullptr;
                 // CH - and CH + go round the band the receiver is in.
                 const unsigned band = status.channel - status.channel % ChannelsPerBand;
                 const unsigned number = status.channel % ChannelsPerBand;

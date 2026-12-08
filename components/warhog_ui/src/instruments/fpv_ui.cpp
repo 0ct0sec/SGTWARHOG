@@ -1,5 +1,4 @@
 #include "warhog/fpv_ui.hpp"
-#include "warhog/mode_menu.hpp"
 #include "graphics/theme.hpp"
 #include <array>
 #include <cstdio>
@@ -9,7 +8,7 @@ namespace warhog::ui {
 namespace {
 // The instrument's header and rail, so the channel and the keys stand where
 // Spectrum's frequency and tools do.
-constexpr int HeaderH = 36, KeyY = 4, KeyH = 27, RailY = 200, CellW = Width / 4;
+constexpr int HeaderH = 36, RailY = 200, CellW = Width / 4;
 constexpr int MessageY = 106, HintY = 124;
 // The battery stands after the longest channel name, as it does after Spectrum's
 // frequency, and the sync reading over the standard, both ending short of the key.
@@ -18,10 +17,13 @@ constexpr int BatteryX = 138, SyncX = 210;
 // are the channel numbers, a row of cells for each band and a line that says what a tap
 // and a bar mean.
 constexpr int StateY = 37, StateH = 11, StateEnd = 156, DetailX = 158, DetailEnd = Width - theme::Margin;
-constexpr int NumbersY = 52, GridX = 33, GridY = 62, ColumnStep = 35, ColumnW = 34, RowStep = 25, RowH = 24;
-constexpr int LetterX = 12, CaptionY = 189;
+constexpr int NumbersY = 53, GridX = 33, GridY = 64, ColumnStep = 35, ColumnW = 34, RowStep = 25, RowH = 24;
+constexpr int LetterX = 12, CaptionY = 190;
 static_assert(GridX + int(FpvChannels::PerBand - 1) * ColumnStep + ColumnW == Width - theme::Margin);
-static_assert(GridY + int(FpvChannels::Bands - 1) * RowStep + RowH + 2 < CaptionY && CaptionY + 8 + 2 < RailY);
+static_assert(GridY + int(FpvChannels::Bands - 1) * RowStep + RowH + 2 <= CaptionY && CaptionY + 8 + 2 <= RailY);
+// The mode sheet's edge falls where the cells begin: above it the state row and the
+// channel numbers stay in view, and no cell is cut by it.
+static_assert(GridY == ModeMenu::Top);
 
 constexpr std::array<uint16_t, 256> grayRamp() {
     std::array<uint16_t, 256> ramp{};
@@ -115,7 +117,17 @@ FpvUi::Cell FpvUi::tableCell(unsigned channel) {
 FpvUi::Rows FpvUi::pictureRows(const FpvStatus& s) const {
     if (!showsPicture(s)) return {0, 0};
     if (!controls_) return {0, Height};
-    return {HeaderH, RailY};
+    return {HeaderH, modes_.active() ? ModeMenu::Top : RailY};
+}
+
+// Leaving this mode loses nothing, so no row names a cost.
+void FpvUi::modeRows(ModeRow* rows) const {
+    static constexpr char absent[] = "NOT INSTALLED ON THIS UNIT";
+    rows[unsigned(Mode::Wardrive)] = {wardrive_ ? "RESTART INTO THE SURVEY" : absent, wardrive_};
+    rows[unsigned(Mode::Vision)] = {vision_ ? "PICK A NETWORK TO PLOT AS YOU MOVE"
+                                    : wardrive_ ? "OPEN IT FROM WARDRIVE" : absent, vision_};
+    rows[unsigned(Mode::Spectrum)] = {spectrum_ ? "SWEEP AND TRACE THE BAND" : absent, spectrum_};
+    rows[unsigned(Mode::Fpv)] = {"SHOWS ANALOG 5.8 GHz VIDEO", true};
 }
 
 void FpvUi::spreadRow(uint16_t* out, const uint8_t* levels) {
@@ -164,6 +176,11 @@ void FpvPanelRows::spread(uint16_t* out, const uint8_t* samples) const {
     }
 }
 
+void FpvPanelRows::shade(uint16_t* out, int y, uint16_t page) {
+    const uint16_t word = uint16_t((page << 8) | (page >> 8));
+    for (int x = y & 1; x < Width; x += 2) out[x] = word;
+}
+
 void FpvUi::render(Canvas& c, const FpvStatus& s) {
     const auto& p = c.palette();
     const bool picture = showsPicture(s);
@@ -173,13 +190,15 @@ void FpvUi::render(Canvas& c, const FpvStatus& s) {
     if (s.fault) {
         c.clear();
         theme::drawMessage(c, MessageY, s.fault);
-        c.text(15, HintY, "BACK RETURNS TO THE MODE YOU CAME FROM.", p.secondary);
+        c.text(15, HintY, "MODE OPENS THE OTHER MODES.", p.secondary);
     } else if (!picture) {
         drawTable(c, s);
     }
     c.fillRect(0, 0, Width, HeaderH, p.panel);
     c.fillRect(0, HeaderH - 1, Width, 1, p.edge);
-    c.text(theme::Margin, 5, "ANALOG FPV  5.8 GHz", p.muted);
+    // A notice takes the line that names the instrument, in the ink of a reading.
+    if (s.notice) theme::drawText(c, theme::Margin, 5, s.notice, (SyncX - 6 - theme::Margin) / 6, p.text);
+    else c.text(theme::Margin, 5, "ANALOG FPV  5.8 GHz", p.muted);
     char title[24];
     std::snprintf(title, sizeof(title), "%c%u  %u MHz", FpvChannels::letter(s.channel),
                   FpvChannels::number(s.channel), unsigned(FpvChannels::mhz(s.channel)));
@@ -193,11 +212,16 @@ void FpvUi::render(Canvas& c, const FpvStatus& s) {
         // The reading ends on the column the standard's tag ends on.
         c.text(ModeMenu::BesideKey - int(std::strlen(share)) * 6 + 1, 5, share, s.sync >= 0 ? p.text : p.muted);
     }
-    theme::drawButton(c, ModeMenu::KeyX, KeyY, ModeMenu::KeyWidth, KeyH, "BACK", true, false, true);
-    if (s.fault) return;
-    const theme::RailItem rail[] = {{0, "BANDS", !picture}, {CellW, "CH -"}, {2 * CellW, "CH +"},
-                                    {3 * CellW, s.searching ? "STOP" : "FIND", s.searching}};
-    theme::drawRail(c, RailY, rail, 4);
+    modes_.drawKey(c);
+    if (!s.fault) {
+        const theme::RailItem rail[] = {{0, "BANDS", !picture}, {CellW, "CH -"}, {2 * CellW, "CH +"},
+                                        {3 * CellW, s.searching ? "STOP" : "FIND", s.searching}};
+        theme::drawRail(c, RailY, rail, 4);
+    }
+    // The receiver goes on under the sheet: the unit shows what it hears until it restarts.
+    ModeRow rows[ModeCount];
+    modeRows(rows);
+    modes_.render(c, Mode::Fpv, rows);
 }
 
 FpvAction FpvUi::touch(int x, int y, const FpvStatus& s) {
@@ -207,8 +231,15 @@ FpvAction FpvUi::touch(int x, int y, const FpvStatus& s) {
         controls_ = true;
         return FpvAction::None;
     }
-    if (x >= ModeMenu::KeyX && x < ModeMenu::KeyX + ModeMenu::KeyWidth && y >= KeyY && y < KeyY + KeyH)
-        return FpvAction::Back;
+    ModeRow rows[ModeCount];
+    modeRows(rows);
+    switch (modes_.touch(x, y, Mode::Fpv, rows)) {
+        case ModeMenu::Pick::None: break;
+        case ModeMenu::Pick::Wardrive: return FpvAction::Wardrive;
+        case ModeMenu::Pick::Vision: return FpvAction::Vision;
+        case ModeMenu::Pick::Spectrum: return FpvAction::Spectrum;
+        default: return FpvAction::None;
+    }
     // The rest of the header is a readout, and so is a page that cannot tune.
     if (y < HeaderH || s.fault) return FpvAction::None;
     if (y >= RailY) {

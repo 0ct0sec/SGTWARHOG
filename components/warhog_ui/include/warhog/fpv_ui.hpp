@@ -1,5 +1,6 @@
 #pragma once
 #include "warhog/canvas.hpp"
+#include "warhog/mode_menu.hpp"
 #include "warhog_battery.h"
 #include <cstdint>
 
@@ -21,7 +22,8 @@ struct FpvChannels {
     static constexpr uint16_t mhz(unsigned index) { return Mhz[index / PerBand][index % PerBand]; }
 };
 
-enum class FpvAction : uint8_t { None, Back, Previous, Next, Find, Tune };
+// Wardrive, Vision and Spectrum come from the mode sheet: each restarts the unit.
+enum class FpvAction : uint8_t { None, Wardrive, Vision, Spectrum, Previous, Next, Find, Tune };
 
 // What the receiver is tuned to and what it hears there.
 struct FpvStatus {
@@ -47,6 +49,9 @@ struct FpvStatus {
     bool usbHost = false;
     // A capital line for a receiver that cannot go on. It closes the tuning rail.
     const char* fault = nullptr;
+    // A capital line for something that failed and left the receiver as it was, such as a
+    // restart into another mode. It stands in the header until the next key.
+    const char* notice = nullptr;
 };
 // Two statuses the page draws alike.
 inline bool operator==(const FpvStatus& a, const FpvStatus& b) {
@@ -55,12 +60,12 @@ inline bool operator==(const FpvStatus& a, const FpvStatus& b) {
            a.sync == b.sync && a.level == b.level && a.dbfs == b.dbfs && a.gain == b.gain &&
            a.battery.millivolts == b.battery.millivolts && a.battery.percent == b.battery.percent &&
            a.battery.trend == b.battery.trend && a.battery.minutes_remaining == b.battery.minutes_remaining &&
-           a.usbHost == b.usbHost && a.fault == b.fault;
+           a.usbHost == b.usbHost && a.fault == b.fault && a.notice == b.notice;
 }
 
 // The FPV Video image's one page. A header names the channel, reads out the battery and
-// how much of the picture's line sync the receiver finds, and holds BACK in the corner
-// the MODE key has elsewhere. A rail tunes. Between them is the picture, or a table
+// how much of the picture's line sync the receiver finds, and holds the MODE key in the
+// corner it has on every other page. A rail tunes. Between them is the picture, or a table
 // of every channel that tunes to the one tapped. The table stands there whenever there
 // is no picture to show, and BANDS in the rail puts it over a picture and away again.
 // A tap on the picture puts the header and the rail away and a second tap brings them back.
@@ -74,9 +79,20 @@ public:
     static void drawRow(Canvas& c, int y, const uint8_t* levels);
     // The rows the caller's picture shows in, from `first` up to `end`. The rest are the
     // page's. Both are 0 while the page shows no picture: without one, with the table up
-    // or after a fault.
+    // or after a fault. The mode sheet leaves a picture the rows between the header and
+    // itself, and the caller shades them as the sheet shades the page above it.
     struct Rows { int first, end; };
     Rows pictureRows(const FpvStatus& status) const;
+    bool shadesPicture() const { return modes_.active(); }
+    // The other modes this unit can restart into. Vision is the survey image's list of
+    // networks, open where that image takes a request to start on it.
+    void setModes(bool wardrive, bool vision, bool spectrum) {
+        wardrive_ = wardrive;
+        vision_ = vision;
+        spectrum_ = spectrum;
+    }
+    // The mode sheet is up over the page, and takes every tap.
+    bool choosingMode() const { return modes_.active(); }
     // Draw the page's own rows. A picture's rows are the caller's to send.
     void render(Canvas& c, const FpvStatus& status);
     // Tune means the channel tuneTo() names.
@@ -94,8 +110,11 @@ private:
     bool showsPicture(const FpvStatus& status) const {
         return status.standard && !status.fault && !tableVisible(status);
     }
+    void modeRows(ModeRow* rows) const;
     bool controls_ = true, table_ = false;
     uint8_t picked_ = 0;
+    ModeMenu modes_{ModeMenu::Place::Header};
+    bool wardrive_ = false, vision_ = false, spectrum_ = false;
 };
 
 // Picture rows for a panel that is sent them directly: the pixels spreadRow gives, each
@@ -107,6 +126,9 @@ public:
     explicit FpvPanelRows(uint8_t (*brightness)(uint8_t));
     // A null row is black.
     void spread(uint16_t* out, const uint8_t* samples) const;
+    // The mode sheet's shade over row y of what spread made: every other pixel in the
+    // palette's page color, where Canvas::shade puts it.
+    static void shade(uint16_t* out, int y, uint16_t page);
 
 private:
     uint8_t level_[256];
