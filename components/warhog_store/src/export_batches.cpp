@@ -38,7 +38,8 @@ JournalRead readJournal(FILE *source, uint64_t sequence, JournalEvent &event) {
     return JournalRead::Ok;
 }
 template <typename Append>
-JournalRead renderCsv(FILE *source, uint64_t first, uint64_t last, const Append &append) {
+JournalRead renderCsv(FILE *source, uint64_t first, uint64_t last, const std::string &header,
+                      const Append &append) {
     if (!seekable(first) || fseek(source, long((first - 1) * kJournalFrameSize), SEEK_SET) != 0)
         return JournalRead::Failed;
     bool wroteHeader = false;
@@ -51,7 +52,7 @@ JournalRead renderCsv(FILE *source, uint64_t first, uint64_t last, const Append 
             const auto row = wigleRow(event.record);
             if (!row.empty()) {
                 if (!wroteHeader) {
-                    append(wigleHeader());
+                    append(header);
                     wroteHeader = true;
                 }
                 append(row);
@@ -59,6 +60,23 @@ JournalRead renderCsv(FILE *source, uint64_t first, uint64_t last, const Append 
         }
     }
     return JournalRead::Ok;
+}
+
+// A CSV keeps the header of the firmware that wrote it. One that starts with none
+// of them fails its proof whichever it is held against. Leaves the file at its start.
+bool writtenHeader(FILE *file, std::string &header) {
+    std::string start;
+    for (size_t age = 0; age < kWigleHeaders; ++age) {
+        header = wigleHeader(age);
+        start.resize(header.size());
+        const bool same =
+            fread(start.data(), 1, start.size(), file) == start.size() && start == header;
+        if (fseek(file, 0, SEEK_SET) != 0)
+            return false;
+        if (same)
+            break;
+    }
+    return true;
 }
 
 bool matchesNextBytes(FILE *file, const std::string &expected) {
@@ -109,13 +127,15 @@ void Store::remember(uint64_t first, uint64_t last, bool marker, size_t bytes, u
 }
 Store::Proof Store::proveCsv(const Batch &b) {
     FILE *file = fopen(path(b).c_str(), "rb");
-    bool equal = file != nullptr;
+    std::string header = wigleHeader();
+    const bool positioned = !file || writtenHeader(file, header);
+    bool equal = file != nullptr && positioned;
     const bool canonical = b.name == csvName(b.first, b.last);
     size_t bytes = 0;
     uint32_t checksum = 0;
     // Keep only the current row on the heap. Always finish checking journal frames:
     // damage to the journal takes precedence over a missing or mismatched CSV.
-    const auto read = renderCsv(journal_, b.first, b.last, [&](const std::string &part) {
+    const auto read = renderCsv(journal_, b.first, b.last, header, [&](const std::string &part) {
         if (!equal)
             return;
         equal = matchesNextBytes(file, part);
@@ -127,7 +147,7 @@ Store::Proof Store::proveCsv(const Batch &b) {
     if (file) {
         if (equal && fgetc(file) != EOF)
             equal = false;
-        readOk = !ferror(file);
+        readOk = positioned && !ferror(file);
         if (fclose(file) != 0)
             readOk = false;
     }
@@ -296,7 +316,7 @@ bool Store::exportBatches(uint64_t last, ExportReport *report) {
 }
 bool Store::exportJournal(uint64_t last, ExportReport &report) {
     const auto render = [&](uint64_t first, uint64_t end, std::string &csv) {
-        const auto read = renderCsv(journal_, first, end,
+        const auto read = renderCsv(journal_, first, end, wigleHeader(),
                                     [&](const std::string &part) { csv += part; });
         if (read == JournalRead::Corrupt)
             return fail("JOURNAL CORRUPT / PRESERVED");
@@ -397,6 +417,29 @@ bool Store::exportJournal(uint64_t last, ExportReport &report) {
             return false;
         if (csv.empty())
             return operationFail("CSV JOURNAL MISMATCH");
+        // The receipt beside a missing CSV is for the bytes that were sent, which may
+        // carry an earlier header. Under any other header the file would no longer be
+        // the one the receipt answers for. Without a receipt that fits, it gets today's.
+        Batch restored;
+        restored.name = orphan.first;
+        restored.first = orphan.second.first;
+        restored.last = orphan.second.second;
+        size_t headerBytes = wigleHeader().size(), age = 0;
+        for (; age < kWigleHeaders; ++age) {
+            const auto header = wigleHeader(age);
+            csv.replace(0, headerBytes, header);
+            headerBytes = header.size();
+            restored.bytes = csv.size();
+            restored.checksum = crc32(reinterpret_cast<const uint8_t *>(csv.data()), csv.size());
+            bool readable = false;
+            const bool bound = receipt(restored, &readable).bytes == restored.bytes;
+            if (!readable)
+                return operationFail("RECEIPT READ FAILED");
+            if (bound)
+                break;
+        }
+        if (age == kWigleHeaders)
+            csv.replace(0, headerBytes, wigleHeader());
         if (!durableFile(root_ + "/" + orphan.first, csv))
             return operationFail("EXPORT WRITE FAILED");
         // Bytes rendered from the journal and written by this pass need no second proof.

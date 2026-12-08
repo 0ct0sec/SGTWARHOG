@@ -44,9 +44,16 @@ std::string mac(const ScanObservation& s) {
 
 } // namespace
 
-std::string wigleHeader() {
-    return "WigleWifi-1.6,appRelease=SGT-WARHOG-0.1,model=ESP32-C5-Touch-LCD-2.8,release=0.1,device=SGT-WARHOG,display=240x320,board=ESP32-C5,brand=Waveshare,star=Sol,body=3,subBody=0\r\n"
-           "MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,CurrentLongitude,AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type\r\n";
+std::string wigleHeader(size_t age) {
+    // Files on cards were written with these bytes, so an entry is never edited.
+    // A change to the header goes in as a new first entry, with kWigleHeaders raised.
+    static const char* const written[kWigleHeaders] = {
+        "WigleWifi-1.6,appRelease=SGT-WARHOG-0.1,model=ESP32-C5-Touch-LCD-2.8,release=0.1,device=warhog,display=240x320,board=ESP32-C5,brand=Waveshare,star=Sol,body=3,subBody=0\r\n"
+        "MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,CurrentLongitude,AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type\r\n",
+        "WigleWifi-1.6,appRelease=SGT-WARHOG-0.1,model=ESP32-C5-Touch-LCD-2.8,release=0.1,device=SGT-WARHOG,display=240x320,board=ESP32-C5,brand=Waveshare,star=Sol,body=3,subBody=0\r\n"
+        "MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,CurrentLongitude,AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type\r\n",
+    };
+    return written[age < kWigleHeaders ? age : 0];
 }
 std::string wigleRow(const Record& record) {
     if (!record.exportable()) return {};

@@ -1,5 +1,6 @@
 #include "warhog/core.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -313,6 +314,21 @@ void exportPolicy() {
     CHECK(row.find("\"comma,\"\"quote\"\"  \"") != std::string::npos);
     CHECK(row.find("2026-10-13 12:00:00,36,5180,-57,50.0614300,19.9365800,,3.5,,,WIFI") != std::string::npos);
     CHECK(wigleHeader().find("model=ESP32-C5-Touch-LCD-2.8") != std::string::npos);
+    CHECK(wigleHeader().find(",device=warhog,") != std::string::npos);
+    CHECK(wigleHeader() == wigleHeader(0) && wigleHeader(kWigleHeaders) == wigleHeader());
+    // Cards hold files with these bytes, each with a receipt for them.
+    CHECK(wigleHeader(1) ==
+          "WigleWifi-1.6,appRelease=SGT-WARHOG-0.1,model=ESP32-C5-Touch-LCD-2.8,release=0.1,"
+          "device=SGT-WARHOG,display=240x320,board=ESP32-C5,brand=Waveshare,star=Sol,body=3,"
+          "subBody=0\r\nMAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,"
+          "CurrentLongitude,AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type\r\n");
+    for (size_t age = 0; age < kWigleHeaders; ++age) {
+        const auto header = wigleHeader(age);
+        // WiGLE reads the first line as comma-separated fields and the second as columns.
+        CHECK(header.compare(0, 14, "WigleWifi-1.6,") == 0);
+        CHECK(std::count(header.begin(), header.end(), '\n') == 2 && header.back() == '\n');
+        CHECK(std::count(header.begin(), header.begin() + header.find('\n'), ',') == 10);
+    }
     r.position.valid = false; CHECK(wigleRow(r).empty());
     const auto diagnostics = diagnosticCsvRow(r);
     CHECK(diagnostics.find(",2026-10-13 12:00:00,,,,,0,2,1000,0\r\n") != std::string::npos);

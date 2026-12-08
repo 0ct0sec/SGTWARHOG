@@ -143,6 +143,105 @@ static void restoreSubmittedCsv(const std::string &root, const TrustedClock &clo
         assert(store.error() == "INVALID SUBMISSION RANGE" && store.batches().empty());
     }
 }
+static uint32_t crcOf(const std::string &bytes) {
+    return crc32(reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size());
+}
+// A card from before the WiGLE device field was renamed holds CSVs with the header
+// of that firmware, and receipts for the bytes that were sent.
+static void earlierHeader(const std::string &root, const TrustedClock &clock) {
+    const auto target = root + "/earlier-header";
+    const auto today = wigleHeader(), before = wigleHeader(1);
+    assert(today != before && today.size() != before.size());
+    std::string file, sent;
+    Batch sentBatch;
+    {
+        SurveyEngine engine(10);
+        Store store(target);
+        assert(store.open(engine));
+        captureContinues(engine, store, clock);
+        assert(store.exportBatches(engine.sequence()));
+        sentBatch = store.batches().front();
+        file = store.path(sentBatch);
+        const auto csv = contents(file);
+        assert(csv.compare(0, today.size(), today) == 0);
+        // What the earlier firmware wrote for this journal, and its receipt.
+        sent = before + csv.substr(today.size());
+        sentBatch.bytes = sent.size();
+        sentBatch.checksum = crcOf(sent);
+        assert(durableFile(file, sent));
+        assert(store.saveReceipt(sentBatch, Receipt{'D', "sent-before-rename"}));
+    }
+    const auto receipt = contents(file + ".receipt");
+    {
+        SurveyEngine engine(10);
+        Store store(target);
+        assert(store.open(engine) && engine.sequence() == 1);
+        csvOpens = 0;
+        while (store.proveNextExport(engine.sequence())) {
+        }
+        captureContinues(engine, store, clock);
+        ExportReport report;
+        assert(store.exportBatches(engine.sequence(), &report));
+        assert(report.outcome == ExportOutcome::Written && report.filesWritten == 1);
+        assert(csvOpens == 1); // Proven by the step above, not read again by the export.
+        std::vector<UploadBatch> queue;
+        assert(store.uploadQueue(queue) && queue.size() == 2);
+        assert(queue[0].batch.bytes == sent.size() && queue[0].batch.checksum == crcOf(sent));
+        assert(queue[0].receipt.state == 'D' && queue[1].receipt.state == 'N');
+        assert(queue[0].receipt.transaction == "sent-before-rename");
+        assert(contents(file) == sent && contents(file + ".receipt") == receipt);
+        // New work carries today's header.
+        assert(contents(store.path(queue[1].batch)).compare(0, today.size(), today) == 0);
+    }
+    const auto reopenAndExport = [&](const char *error) {
+        SurveyEngine engine(10);
+        Store store(target);
+        assert(store.open(engine) && engine.sequence() == 2);
+        ExportReport report;
+        if (error) {
+            assert(!store.exportBatches(engine.sequence(), &report) && store.ready());
+            assert(store.error() == error);
+            return 'U';
+        }
+        assert(store.exportBatches(engine.sequence(), &report));
+        assert(report.outcome == ExportOutcome::Written && report.filesWritten == 1);
+        std::vector<UploadBatch> queue;
+        assert(store.uploadQueue(queue) && queue.size() == 2);
+        assert(queue[0].batch.name == sentBatch.name);
+        return queue[0].receipt.state;
+    };
+    // A deleted CSV comes back as the bytes its receipt was written for.
+    assert(fs::remove(file));
+    assert(reopenAndExport(nullptr) == 'D');
+    assert(contents(file) == sent && contents(file + ".receipt") == receipt);
+    // A receipt that cannot be read does not let the file come back as other bytes.
+    assert(fs::remove(file));
+    fs::rename(file + ".receipt", file + ".receipt.held");
+    assert(fs::create_directory(file + ".receipt")); // fopen succeeds; fread reports EISDIR.
+    reopenAndExport("RECEIPT READ FAILED");
+    assert(!fs::exists(file));
+    assert(fs::remove(file + ".receipt"));
+    fs::rename(file + ".receipt.held", file + ".receipt");
+    assert(reopenAndExport(nullptr) == 'D' && contents(file) == sent);
+    // A receipt for bytes neither header gives says nothing about the header.
+    assert(fs::remove(file));
+    {
+        SurveyEngine engine(10);
+        Store store(target);
+        assert(store.open(engine));
+        auto other = sentBatch;
+        ++other.bytes;
+        assert(store.saveReceipt(other, Receipt{'D', "another-file"}));
+    }
+    assert(reopenAndExport(nullptr) == 'U');
+    assert(contents(file) == today + sent.substr(before.size()));
+    // A header this firmware never wrote is still a changed file.
+    auto edited = sent;
+    edited[edited.find("device=SGT-WARHOG") + 7] = 's';
+    assert(durableFile(file, edited));
+    reopenAndExport("CSV JOURNAL MISMATCH");
+    assert(contents(file) == edited);
+}
 int main() {
     char temp[] = "/tmp/sgtwarhog-storage-XXXXXX";
     assert(mkdtemp(temp));
@@ -150,6 +249,7 @@ int main() {
     TrustedClock clock;
     assert(clock.sync(1791882000, 1000, TimeSource::Gnss));
     restoreSubmittedCsv(root, clock);
+    earlierHeader(root, clock);
     {
         const auto target = root + "/fat-lock";
         SurveyEngine engine;
