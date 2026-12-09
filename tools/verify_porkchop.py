@@ -16,7 +16,7 @@ from pathlib import Path
 import hashlib,json,os,subprocess,sys,tempfile
 root=Path(__file__).resolve().parents[1]
 component=root/'components/warhog_ui'
-donor=Path(sys.argv[1]) if len(sys.argv)>1 else Path(r'C:\src\m5porkchop' if os.name=='nt' else '/mnt/c/src/m5porkchop')
+donor=Path(sys.argv[1]) if len(sys.argv)>1 else Path(os.environ.get('M5PORKCHOP', root.parent/'m5porkchop'))
 manifest=json.loads((component/'donor/provenance.json').read_text())
 for rel,digest in manifest['files'].items():
     assert hashlib.sha256((donor/rel).read_bytes()).hexdigest()==digest, f'Donor changed: {rel}'

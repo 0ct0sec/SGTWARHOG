@@ -2,7 +2,7 @@
  * SPDX-FileCopyrightText: 2025 Waveshare
  * SPDX-License-Identifier: Apache-2.0
  * Board wiring and CH32/CST3530 register protocol adapted from Waveshare's
- * ESP32-C5-Touch-LCD-2.8 examples. See docs/HARDWARE.md for pinned sources.
+ * ESP32-C5-Touch-LCD-2.8 examples. See THIRD_PARTY.md for pinned sources.
  */
 #include "warhog_board.h"
 

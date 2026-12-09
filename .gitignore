@@ -1,10 +1,33 @@
+# --- Toolchain and build output ---------------------------------------------
 .tools/
 build/
 build-host/
+managed_components/
 sdkconfig
 sdkconfig.old
-managed_components/
-config/warhog.json
 output/
+
+# --- Your unit, your secrets ---------------------------------------------------
+# Wi-Fi passwords and WiGLE tokens live on the SD card and in this file. Never here.
+config/warhog.json
+*.env
+
+# --- The workshop ----------------------------------------------------------------
+# Bench records, design journals and the enclosure CAD stay on the bench.
+# The public story is README.md and MANUAL.md; pictures live in docs/media.
+/docs/*.md
+/docs/design-figures/
+/docs/*.png
+/tools/cad/
+/tools/design_figures.py
+/tests/cad_*.py
+/notes/
+
+# --- Interpreter and editor droppings ---------------------------------------------
 __pycache__/
 *.pyc
+.ruff_cache/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
