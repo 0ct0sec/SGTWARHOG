@@ -41,9 +41,9 @@ try {
         $files += [ordered]@{ file = $name; bytes = (Get-Item -LiteralPath $artifact).Length; sha256 = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant() }
     }
     New-Item -ItemType Directory -Path (Join-Path $destination 'docs'), (Join-Path $destination 'config'), (Join-Path $destination 'licenses') | Out-Null
-    Copy-Item -LiteralPath 'README.md', 'THIRD_PARTY.md' -Destination $destination
+    Copy-Item -LiteralPath 'README.md', 'MANUAL.md', 'THIRD_PARTY.md' -Destination $destination
     Copy-Item -LiteralPath 'config\warhog.example.json' -Destination (Join-Path $destination 'config')
-    Copy-Item -LiteralPath 'docs\HARDWARE.md', 'docs\VALIDATION.md', 'docs\ARCHITECTURE.md', 'docs\WIGLE.md', 'docs\UI_VOICE.md', 'docs\SPECTRUM_ANALYSER.md', 'docs\FPV.md' -Destination (Join-Path $destination 'docs')
+    Copy-Item -LiteralPath 'docs\media' -Destination (Join-Path $destination 'docs') -Recurse
     Copy-Item -LiteralPath 'components\warhog_board\LICENSE' -Destination (Join-Path $destination 'licenses\Apache-2.0.txt')
     Copy-Item -LiteralPath 'components\warhog_ui\donor\LICENSE-M5PORKCHOP' -Destination (Join-Path $destination 'licenses\M5PORKCHOP-MIT.txt')
     Copy-Item -LiteralPath 'components\warhog_ui\donor\glcdfont.h' -Destination (Join-Path $destination 'licenses\Adafruit-font.h')
@@ -72,6 +72,7 @@ This installs Recon, the spectrum analyser and the FPV viewer. Recon starts
 at the next boot. Copy config/warhog.example.json to SD:/warhog.json and configure
 your GPS transport and optional WiGLE credentials. Insert FAT32 SD before boot.
 The manifest records SHA-256 checksums of all binary artifacts.
+MANUAL.md is the field manual. Read it before the pig asks you to.
 "@ | Set-Content -LiteralPath (Join-Path $destination 'FLASH.txt') -Encoding utf8
     $manifest = [ordered]@{
         project = 'SGT WARHOG'; version = '0.1.0'; revision = $revision
