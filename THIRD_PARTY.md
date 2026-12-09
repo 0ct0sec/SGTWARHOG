@@ -1,7 +1,9 @@
 # Source acknowledgements
 
+SGT. WARHOG is MIT-licensed ([LICENSE](LICENSE)), with one exception: the FPV Video image is GPL-3.0-or-later. That covers everything under `fpv/` and the host tests that compile it, as listed in [fpv/NOTICE.md](fpv/NOTICE.md). Code taken from the projects below keeps its own licence, retained beside it.
+
 - M5PORKCHOP is the avatar, font and P1NK UI reference. Its MIT license is retained in `components/warhog_ui/donor/LICENSE-M5PORKCHOP`. Exact file hashes and adaptations are recorded beside the UI component.
-- HamletPancettaPIG provides locally inspected persistence, upload, progression and lifecycle experience. Source reuse is explicitly authorized by the owner for this project; that authorization does not supply a license for unrelated third-party files.
+- HamletPancettaPIG, the author's own earlier pig, is the reference for persistence, upload, progression and the device lifecycle. Code adapted from it is covered by this repository's MIT licence. That grant does not extend to any third-party files HamletPancettaPIG itself carries.
 - The touchscreen keyboard adapts HamletPancettaPIG's actual layout, symbol pages and editing behavior; [keyboard provenance](components/warhog_ui/KEYBOARD_PROVENANCE.md) records its donor revision and changes.
 - Vision's RAD and THRU views follow HamletPancettaPIG's signal plots: the dotted Geiger fan with its outward pulse and square-root signal depth, and the tilt thresholds that switch between the two views. The donor's `src/ui/geiger_scan_view.cpp`, `src/ui/geiger_scan_math.h`, `src/modes/spectrum_thru_math.h` and `src/util/rf_pose_math.h` were read at revision `74f92d5153dbc2a28f2f7df4f781127c5ba99ac3` on 2026-11-29. The comments in `components/warhog_ui/src/instruments/signal_views.cpp` mark what each part takes from it.
 - Wi-Fi QR rendering uses Project Nayuki's MIT-licensed QR Code generator. Its pinned source and retained license are under `components/warhog_ui/donor/qr/`; [QR provenance](components/warhog_ui/QR_PROVENANCE.md) records the payload and verification contract.

@@ -107,4 +107,4 @@ The source map, flash layout, preview renderers and the host tools are in [chapt
 
 To **M5PORKCHOP** for the pig, the font and the P1NK, to **HamletPancettaPIG** for the persistence, the keyboard and the Geiger fan, to the **FPV_Intercept / ESPsoup** receiver behind FPV VIDEO, to **ESPARGOS/esp-sdr** for showing the C5 could sample I/Q at all, to Project Nayuki for QR codes, to Waveshare and Espressif for the board and the drivers, and to everyone who ever named their router `FBI_SURVEILLANCE_VAN_3`. You make the paperwork worth it.
 
-Licences and exact provenance are in [THIRD_PARTY.md](THIRD_PARTY.md). The FPV image contains GPL-3.0 code ([fpv/LICENSE](fpv/LICENSE)).
+**Licence:** MIT ([LICENSE](LICENSE)) for the pig, the paperwork and everything else, except FPV VIDEO. Everything under `fpv/` is GPL-3.0-or-later ([fpv/LICENSE](fpv/LICENSE)), because the receiver it adapts is, and [fpv/NOTICE.md](fpv/NOTICE.md) says exactly what that covers. Borrowed code keeps its own licence, and [THIRD_PARTY.md](THIRD_PARTY.md) has the receipts. Sarge has read every one of them. He did not enjoy it.

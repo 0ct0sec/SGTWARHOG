@@ -41,7 +41,7 @@ try {
         $files += [ordered]@{ file = $name; bytes = (Get-Item -LiteralPath $artifact).Length; sha256 = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant() }
     }
     New-Item -ItemType Directory -Path (Join-Path $destination 'docs'), (Join-Path $destination 'config'), (Join-Path $destination 'licenses') | Out-Null
-    Copy-Item -LiteralPath 'README.md', 'MANUAL.md', 'THIRD_PARTY.md' -Destination $destination
+    Copy-Item -LiteralPath 'README.md', 'MANUAL.md', 'THIRD_PARTY.md', 'LICENSE' -Destination $destination
     Copy-Item -LiteralPath 'config\warhog.example.json' -Destination (Join-Path $destination 'config')
     Copy-Item -LiteralPath 'docs\media' -Destination (Join-Path $destination 'docs') -Recurse
     Copy-Item -LiteralPath 'components\warhog_board\LICENSE' -Destination (Join-Path $destination 'licenses\Apache-2.0.txt')

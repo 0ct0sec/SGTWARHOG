@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "carrier.h"
 #include "search.hpp"
 #include <cassert>

@@ -634,7 +634,7 @@ For people who read datasheets for fun and source code in bed.
 | [`main/recon`](main/recon) | Recon image: display, GPS and survey tasks, the runtime that starts them, the settings exchange between tasks. |
 | [`main/sync`](main/sync) | Wi-Fi, NTP and the WiGLE client that reconciles receipts and uploads CSV batches. |
 | [`analyser/main`](analyser/main) | Spectrum and Vision image: startup, burst acquisition, Vision capture, target discovery and the C5 I/Q receiver. |
-| [`fpv/main`](fpv/main) | FPV Video image: 5.8 GHz grayscale PAL/NTSC line recovery and the channel search. The GPL-3.0 decoder stays here. |
+| [`fpv/main`](fpv/main) | FPV Video image: 5.8 GHz grayscale PAL/NTSC line recovery and the channel search. Everything in this folder is GPL-3.0-or-later; the rest of the repo is MIT. |
 | [`components/warhog_core`](components/warhog_core) | Portable logic: navigation, progression, the journal codec, CSV formatting, signal processing, battery profiles, care rules, config validation. |
 | [`components/warhog_store`](components/warhog_store) | SD journal replay and durable append, CSV batch recovery, upload receipts. |
 | [`components/warhog_device`](components/warhog_device) | Shared device services: config persistence, battery monitor, pose sampling, screen input, the handoff across restarts. |
@@ -678,6 +678,8 @@ Open `output/ui/index.html` to compare Classic and Daylight side by side. Every 
 ### Credits
 
 [THIRD_PARTY.md](THIRD_PARTY.md) lists every donor, licence and pinned revision: M5PORKCHOP (MIT) for the pig, the font and the palette, HamletPancettaPIG for persistence, the keyboard and the Geiger fan, FPV_Intercept / ESPsoup (GPL-3.0) for the video receiver, Project Nayuki's QR generator (MIT), cJSON (MIT) for host tests, and Waveshare and Espressif (Apache-2.0) for the board drivers.
+
+SGT. WARHOG itself is MIT ([LICENSE](LICENSE)). The FPV Video image under `fpv/` is GPL-3.0-or-later, and [fpv/NOTICE.md](fpv/NOTICE.md) lists exactly which files that covers.
 
 ```text
  ──[ EOF ]─────────────────────────────────────────────────────────────────
