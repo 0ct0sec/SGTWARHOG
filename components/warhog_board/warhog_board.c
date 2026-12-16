@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  * Board wiring and CH32/CST3530 register protocol adapted from Waveshare's
  * ESP32-C5-Touch-LCD-2.8 examples. See THIRD_PARTY.md for pinned sources.
+ * The SD card retry is from WardriveESP, Copyright (c) 2026 RocketGod, MIT; its
+ * notice is in LICENSE-WS-C5-35.
  */
 #include "warhog_board.h"
 #include "board_config.h"
@@ -159,16 +161,23 @@ static esp_err_t mount_sd_at_boot(void)
         .max_files = 8,
         .allocation_unit_size = 16 * 1024
     };
-    const esp_err_t result = esp_vfs_fat_sdspi_mount(WARHOG_SD_MOUNT_POINT, &host, &slot,
-                                                     &config, &sd_card);
+    esp_err_t result;
+    for (unsigned attempt = 1;; ++attempt) {
+        result = esp_vfs_fat_sdspi_mount(WARHOG_SD_MOUNT_POINT, &host, &slot,
+                                         &config, &sd_card);
+        if (result == ESP_OK) {
+            if (attempt > 1) ESP_LOGW(TAG, "SD mounted on try %u", attempt);
+            return result;
+        }
 #if CONFIG_WARHOG_BOARD_WS_C5_35
-    if (result != ESP_OK) {
         /* A failed mount leaves the card's select floating on the display's bus. */
         gpio_set_direction(PIN_SD_CS, GPIO_MODE_OUTPUT);
         gpio_set_level(PIN_SD_CS, 1);
-    }
 #endif
-    return result;
+        if (attempt >= SD_MOUNT_TRIES) return result;
+        ESP_LOGW(TAG, "SD mount try %u: %s", attempt, esp_err_to_name(result));
+        vTaskDelay(pdMS_TO_TICKS(300));
+    }
 }
 
 static esp_err_t board_start(void)

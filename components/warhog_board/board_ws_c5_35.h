@@ -26,6 +26,9 @@ enum {
     /* 10, 16 and 20 MHz all read back clean while the screen redrew. 20 is barely
      * faster than 16. */
     SD_MAX_KHZ = 16000,
+    /* A chip reset does not cut the card's power. One caught at work can miss its
+     * first start-up, and that looks the same as no card. */
+    SD_MOUNT_TRIES = 3,
     /* The panel needs a few refreshes before its first picture is clean. */
     FIRST_LIGHT_DELAY_MS = 150
 };

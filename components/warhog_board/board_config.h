@@ -24,7 +24,7 @@ enum {
     NATIVE_WIDTH = 240, NATIVE_HEIGHT = 320, STRIP_ROWS = 20, BAND_ROWS = 16,
     /* Every drawn pixel is one pixel of the glass. */
     SCALE_COLUMNS_IN = 1, SCALE_COLUMNS_OUT = 1, SCALE_ROWS_IN = 1, SCALE_ROWS_OUT = 1,
-    BOARD_I2C_HZ = 400000, SD_MAX_KHZ = 20000, FIRST_LIGHT_DELAY_MS = 0
+    BOARD_I2C_HZ = 400000, SD_MAX_KHZ = 20000, SD_MOUNT_TRIES = 1, FIRST_LIGHT_DELAY_MS = 0
 };
 static const bool PANEL_MIRROR_X = false;
 

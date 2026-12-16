@@ -81,12 +81,18 @@ static void card_contracts(void) {
     fake_sd_mounts = 0;
     assert(warhog_board_init() == ESP_OK && fake_sd_mounts == 1 && fake_sd_khz == 16000);
     assert(warhog_board_sd_mount() == ESP_OK);
+    const unsigned ticks = fake_delayed_ticks;
+    reset_fake();
+    fake_sd_mounts = 0;
+    fake_sd_failures = 2;
+    assert(warhog_board_init() == ESP_OK && fake_sd_mounts == 3 && warhog_board_sd_mount() == ESP_OK);
+    assert(fake_delayed_ticks == ticks + 600);
     /* No card is not a failure of the board, and the select line stays off the bus. */
     reset_fake();
     fake_sd_mounts = 0;
-    fake_sd_failures = 1;
+    fake_sd_failures = 100;
     fake_gpio_levels[PIN_SD_CS] = 0;
-    assert(warhog_board_init() == ESP_OK && fake_sd_mounts == 1);
+    assert(warhog_board_init() == ESP_OK && fake_sd_mounts == 3);
     assert(warhog_board_sd_mount() == ESP_ERR_TIMEOUT && !warhog_board_sd_ready());
     assert(fake_gpio_levels[PIN_SD_CS] == 1);
     fake_sd_failures = 0;

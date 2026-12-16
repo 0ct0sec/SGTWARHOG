@@ -1,9 +1,11 @@
-The 3.5-inch board layer (board_ws_c5_35.c and board_ws_c5_35.h) draws on these projects.
+The 3.5-inch board layer (board_ws_c5_35.c and board_ws_c5_35.h) and the SD card
+retry in warhog_board.c draw on these projects.
 
 ESP32-C5-BSP, https://github.com/slickrick773/ESP32-C5-BSP
     pins, I/O expander start-up order and timings, touch handling
 WardriveESP 1.7.11, https://rocketgod.dev/WardriveESP/
     battery read, layout and first four lines of the ST7796 start-up table
+    SD card retry
 Its port to this board, https://github.com/slickrick773/wardriveesp-ws-c5
     freeing a stuck I2C line
 XPowersLib 0.3.3, https://github.com/lewisxhe/XPowersLib
