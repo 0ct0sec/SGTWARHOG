@@ -60,6 +60,7 @@ static inline void xSemaphoreGiveFromISR(SemaphoreHandle_t m, BaseType_t *wake) 
 static inline void portYIELD_FROM_ISR(void) { ++fake_isr_yields; }
 static unsigned fake_delayed_ticks;
 static inline void vTaskDelay(unsigned ticks) { fake_delayed_ticks += ticks; }
+static inline TickType_t xTaskGetTickCount(void) { return fake_delayed_ticks; }
 
 typedef struct { int type; size_t size; bool timeout_flag; } uart_event_t;
 enum { UART_DATA, UART_BREAK, UART_BUFFER_FULL, UART_FIFO_OVF, UART_FRAME_ERR, UART_PARITY_ERR };
@@ -121,7 +122,13 @@ typedef void *i2c_master_dev_handle_t;
 enum { I2C_NUM_0, I2C_CLK_SRC_DEFAULT, I2C_ADDR_BIT_LEN_7 };
 typedef struct { int i2c_port, sda_io_num, scl_io_num, clk_source, glitch_ignore_cnt;
                  struct { bool enable_internal_pullup; } flags; } i2c_master_bus_config_t;
-typedef struct { int dev_addr_length, device_address, scl_speed_hz; } i2c_device_config_t;
+typedef struct { int dev_addr_length, device_address, scl_speed_hz, scl_wait_us; } i2c_device_config_t;
+/* A receiver that a test describes in full, at 0x50, 0x54 and 0x58. */
+static esp_err_t (*fake_receiver_write)(int address, const uint8_t *tx, size_t n);
+static esp_err_t (*fake_receiver_read)(int address, uint8_t *rx, size_t n);
+static bool fake_is_receiver(int address) {
+    return fake_receiver_write && (address == 0x50 || address == 0x54 || address == 0x58);
+}
 static unsigned fake_i2c_probe_count, fake_i2c_add_count, fake_i2c_count_reads, fake_i2c_stream_reads;
 static unsigned fake_i2c_init_count, fake_i2c_reset_count, fake_i2c_probe_failures[128];
 static esp_err_t fake_i2c_reset_result, fake_i2c_initial_probe_error;
@@ -213,6 +220,7 @@ static uint8_t fake_backlight;
 static esp_err_t fake_backlight_result;
 static inline esp_err_t i2c_master_transmit(i2c_master_dev_handle_t d, const uint8_t *tx, size_t n, int t) {
     (void)d; (void)t;
+    if (fake_is_receiver((int)(intptr_t)d)) return fake_receiver_write((int)(intptr_t)d, tx, n);
     if (fake_is_register_device(d)) {
         assert(n == 2);
         fake_registers[(intptr_t)d][tx[0]] = tx[1];
@@ -242,6 +250,7 @@ static inline esp_err_t i2c_master_transmit(i2c_master_dev_handle_t d, const uin
 static uint8_t fake_touch_report[9];
 static inline esp_err_t i2c_master_receive(i2c_master_dev_handle_t d, uint8_t *rx, size_t n, int t) {
     (void)d; (void)t;
+    if (fake_is_receiver((int)(intptr_t)d)) return fake_receiver_read((int)(intptr_t)d, rx, n);
     assert(n == sizeof(fake_touch_report));
     memcpy(rx, fake_touch_report, n);
     return ESP_OK;

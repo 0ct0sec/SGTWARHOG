@@ -5,6 +5,8 @@
 #include "../components/warhog_board/warhog_board.c"
 #include "../components/warhog_board/board_ws_c5_35.c"
 #include "../components/warhog_board/qmi8658.c"
+/* Both drivers name their own private enums and steps. */
+#include "../components/warhog_board/lc76g.c"
 
 static void reset_fake(void) {
     free(dma_strip); dma_strip = NULL;
@@ -230,6 +232,131 @@ static void battery_contracts(void) {
     assert(warhog_board_read_battery_mv(&mv) == ESP_ERR_INVALID_RESPONSE && mv == 3900);
 }
 
+/* An LC76G as measured on the board: it answers a question only while nobody else has
+ * had the bus since it was called, and goes quiet until it is sent a byte. */
+static struct {
+    uint8_t text[12000];
+    size_t size, sent;
+    uint32_t reg, length, forced_length;
+    unsigned called_at, refusals, wakes, longest;
+    bool called, quiet;
+} receiver;
+static esp_err_t receiver_write(int address, const uint8_t *tx, size_t n) {
+    if (receiver.refusals) { --receiver.refusals; return ESP_FAIL; }
+    if (address == 0x58) {
+        assert(n == 1 && receiver.reg == 0xAA531000);
+        receiver.quiet = false;
+        ++receiver.wakes;
+        return ESP_OK;
+    }
+    assert(address == 0x50);
+    if (n == 1) { receiver.called = true; receiver.called_at = fake_unlock_calls; return ESP_OK; }
+    assert(n == 8);
+    receiver.reg = tx[0] | tx[1] << 8 | tx[2] << 16 | (uint32_t)tx[3] << 24;
+    receiver.length = tx[4] | tx[5] << 8 | tx[6] << 16 | (uint32_t)tx[7] << 24;
+    return ESP_OK;
+}
+static esp_err_t receiver_read(int address, uint8_t *rx, size_t n) {
+    assert(address == 0x54 && n == receiver.length);
+    if (receiver.reg == 0xAA512000) {
+        assert(receiver.sent + n <= receiver.size);
+        memcpy(rx, receiver.text + receiver.sent, n);
+        receiver.sent += n;
+        if (n > receiver.longest) receiver.longest = (unsigned)n;
+        return ESP_OK;
+    }
+    assert(n == 4 && (receiver.reg == 0xAA510008 || receiver.reg == 0xAA510004));
+    if (!receiver.called || receiver.called_at != fake_unlock_calls) return ESP_FAIL;
+    receiver.called = false;
+    const uint32_t value = receiver.reg == 0xAA510004 ? 512 : receiver.forced_length ? receiver.forced_length
+                         : receiver.quiet ? 0 : (uint32_t)(receiver.size - receiver.sent);
+    for (unsigned i = 0; i < 4; ++i) rx[i] = (uint8_t)(value >> 8 * i);
+    return ESP_OK;
+}
+static void receiver_contracts(void) {
+    uint8_t data[256];
+    reset_fake();
+    assert(warhog_board_init() == ESP_OK && warhog_board_gps_is_lc76g());
+    assert(warhog_board_gps_ddc_read(data, sizeof(data)) == WARHOG_GPS_READ_ERROR);
+    /* Nothing there. The other two addresses are touched, in case it sleeps. */
+    fake_i2c_probe_failures[0x50] = 1;
+    fake_i2c_initial_probe_error = ESP_ERR_NOT_FOUND;
+    const unsigned probes = fake_i2c_probe_count;
+    assert(warhog_board_gps_ddc_init(0x42) == ESP_ERR_NOT_FOUND && fake_i2c_probe_count == probes + 3);
+    assert(warhog_board_gps_ddc_read(data, sizeof(data)) == WARHOG_GPS_READ_ERROR);
+    fake_receiver_write = receiver_write;
+    fake_receiver_read = receiver_read;
+    assert(warhog_board_gps_ddc_init(0x42) == ESP_OK && fake_i2c_speeds[0x50] == 100000);
+    const unsigned devices = fake_i2c_add_count;
+    assert(warhog_board_gps_ddc_init(0x42) == ESP_OK && fake_i2c_add_count == devices);
+
+    /* Text arrives whole, in pieces short enough for touch to get in between. */
+    for (size_t i = 0; i < sizeof(receiver.text); ++i) receiver.text[i] = (uint8_t)(i * 7);
+    receiver.size = 300;
+    assert(warhog_board_gps_ddc_read(data, sizeof(data)) == WARHOG_GPS_DDC_CHUNK);
+    assert(memcmp(data, receiver.text, WARHOG_GPS_DDC_CHUNK) == 0);
+    assert(warhog_board_gps_ddc_read(data, sizeof(data)) == WARHOG_GPS_DDC_CHUNK);
+    assert(warhog_board_gps_ddc_read(data, sizeof(data)) == 300 - 2 * WARHOG_GPS_DDC_CHUNK);
+    assert(memcmp(data, receiver.text + 2 * WARHOG_GPS_DDC_CHUNK, 300 - 2 * WARHOG_GPS_DDC_CHUNK) == 0);
+    assert(receiver.longest == WARHOG_GPS_DDC_CHUNK);
+
+    /* Then the bus is left alone until the next poll is due. */
+    receiver.size = 310;
+    const unsigned locks = fake_lock_calls;
+    assert(warhog_board_gps_ddc_read(data, sizeof(data)) == 0 && fake_lock_calls == locks);
+    fake_delayed_ticks += 200;
+    assert(warhog_board_gps_ddc_read(data, 4) == 4 && warhog_board_gps_ddc_read(data, sizeof(data)) == 6);
+
+    /* A busy bus loses nothing and is no failure. */
+    fake_delayed_ticks += 200;
+    receiver.size = 320;
+    fake_mutex_busy = true;
+    for (int i = 0; i < 20; ++i) assert(warhog_board_gps_ddc_read(data, sizeof(data)) == 0);
+    fake_mutex_busy = false;
+    assert(warhog_board_gps_ddc_read(data, sizeof(data)) == 10);
+
+    /* A quiet receiver is sent a byte, and then talks again. */
+    receiver.quiet = true;
+    receiver.size = 400;
+    for (int i = 0; i < 8; ++i) {
+        assert(receiver.wakes == 0);
+        fake_delayed_ticks += 200;
+        assert(warhog_board_gps_ddc_read(data, sizeof(data)) == 0);
+    }
+    assert(receiver.wakes == 1);
+    fake_delayed_ticks += 200;
+    assert(warhog_board_gps_ddc_read(data, sizeof(data)) == 80);
+
+    /* Old text is read off and thrown away, so it cannot pass for a fresh position. */
+    fake_delayed_ticks += 200;
+    receiver.size = sizeof(receiver.text);
+    int kept = 0, reads = 0;
+    while (receiver.sent < receiver.size) {
+        const int n = warhog_board_gps_ddc_read(data, sizeof(data));
+        assert(n >= 0 && (n == 0) == (receiver.size - receiver.sent + WARHOG_GPS_DDC_CHUNK > 1536));
+        kept += n;
+        assert(++reads < 200);
+    }
+    assert(kept <= 1536 && kept > 1536 - WARHOG_GPS_DDC_CHUNK);
+
+    /* One miss is forgiven. A receiver that stays away is reported. */
+    fake_delayed_ticks += 200;
+    receiver.refusals = 1;
+    assert(warhog_board_gps_ddc_read(data, sizeof(data)) == 0);
+    receiver.forced_length = 0xFFFFFFFF;
+    for (int i = 0; i < 3; ++i) {
+        fake_delayed_ticks += 200;
+        assert(warhog_board_gps_ddc_read(data, sizeof(data)) == 0);
+    }
+    fake_delayed_ticks += 200;
+    assert(warhog_board_gps_ddc_read(data, sizeof(data)) == WARHOG_GPS_READ_ERROR);
+
+    /* No u-blox messages and no UART on this board. */
+    assert(warhog_board_gps_ddc_write(data, 8) == ESP_ERR_NOT_SUPPORTED);
+    assert(warhog_board_gps_uart_init(9600) == ESP_ERR_NOT_SUPPORTED);
+    fake_receiver_write = NULL;
+}
+
 int main(void) {
     start_contracts();
     held_line_contracts();
@@ -237,6 +364,7 @@ int main(void) {
     picture_contracts();
     touch_contracts();
     battery_contracts();
+    receiver_contracts();
     puts("3.5-inch board contracts passed");
     return 0;
 }

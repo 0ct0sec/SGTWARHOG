@@ -1,6 +1,6 @@
 set(sources "warhog_board.c" "battery_gauge.c" "qmi8658.c")
 if(CONFIG_WARHOG_BOARD_WS_C5_35)
-  list(APPEND sources "board_ws_c5_35.c")
+  list(APPEND sources "board_ws_c5_35.c" "lc76g.c")
 endif()
 idf_component_register(
     SRCS ${sources}

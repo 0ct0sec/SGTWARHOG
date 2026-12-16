@@ -115,6 +115,10 @@ esp_err_t warhog_board_gps_uart_write(const uint8_t *data, size_t size);
 esp_err_t warhog_board_gps_ddc_init(uint8_t address);
 int warhog_board_gps_ddc_read(uint8_t *data, size_t capacity);
 esp_err_t warhog_board_gps_ddc_write(const uint8_t *data, size_t size);
+/* The 3.5-inch board reads an LC76G through the DDC calls above, whatever address is
+ * given. Its UART header does not reach the chip, and the receiver takes no u-blox
+ * messages, so writes are refused. */
+bool warhog_board_gps_is_lc76g(void);
 
 #ifdef __cplusplus
 }

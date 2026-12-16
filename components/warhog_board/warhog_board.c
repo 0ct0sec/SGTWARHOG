@@ -30,6 +30,9 @@
 #include "freertos/task.h"
 #include "sdmmc_cmd.h"
 #include "qmi8658.h"
+#if CONFIG_WARHOG_BOARD_WS_C5_35
+#include "lc76g.h"
+#endif
 
 enum {
     /* A strip is this many drawn columns, which lie across the portrait glass. */
@@ -691,16 +694,17 @@ esp_err_t warhog_board_gps_uart_write(const uint8_t *data, size_t size)
     return ESP_ERR_NOT_SUPPORTED;
 }
 
+bool warhog_board_gps_is_lc76g(void) { return true; }
+
 esp_err_t warhog_board_gps_ddc_init(uint8_t address)
 {
-    (void)address;
-    return ESP_ERR_NOT_SUPPORTED;
+    (void)address; /* The receiver's three addresses are fixed. */
+    return init_status == ESP_OK ? lc76g_init(i2c_bus, i2c_mutex) : ESP_ERR_INVALID_STATE;
 }
 
 int warhog_board_gps_ddc_read(uint8_t *data, size_t capacity)
 {
-    (void)data; (void)capacity;
-    return WARHOG_GPS_READ_ERROR;
+    return lc76g_read(i2c_mutex, data, capacity);
 }
 
 esp_err_t warhog_board_gps_ddc_write(const uint8_t *data, size_t size)
@@ -787,6 +791,8 @@ esp_err_t warhog_board_gps_uart_write(const uint8_t *data, size_t size)
     if (!data || size == 0 || size > INT_MAX) return ESP_ERR_INVALID_ARG;
     return uart_write_bytes(UART_NUM_1, data, size) == (int)size ? ESP_OK : ESP_FAIL;
 }
+
+bool warhog_board_gps_is_lc76g(void) { return false; }
 
 static i2c_master_dev_handle_t gps_ddc_dev;
 
