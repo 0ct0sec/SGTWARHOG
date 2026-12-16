@@ -1,22 +1,21 @@
-```text
-▄████▄ ▄████▄ ██████       ██   ██ ▄████▄ █████▄ ██  ██ ▄████▄ ▄████▄
-██▄▄▄  ██  ▄▄   ██         ██ █ ██ ██  ██ ██  ██ ██████ ██  ██ ██  ▄▄
- ▀▀▀██ ██  ██   ██         ███████ ██████ █████▀ ██  ██ ██  ██ ██  ██
-▀████▀ ▀████▀   ██   ██    ▀█▀ ▀█▀ ██  ██ ██  ██ ██  ██ ▀████▀ ▀████▀
+# SGT. WARHOG
 
- [ a dual-band wardriving pig for the ESP32-C5 ]      [ rank exceeds antenna ]
-```
+![SGT. WARHOG field-instrument cover: a pixel boar, three signal arcs, and a synthetic spectrum trace](docs/media/field-cover.svg)
+
+**ESP32-C5 field instrument · pocket spectrum display · fully salaried pixel boar (in truffles).**
 
 <p align="center">
   <img src="docs/media/four-modes.png" alt="Four screens of SGT. WARHOG: the Recon survey, the Vision radar fan, the Spectrum isometric waterfall and the FPV video picture">
 </p>
 
 <p align="center"><b>
+  <a href="wiki/Home.md">Wiki</a> ·
   <a href="MANUAL.md">Field Manual</a> ·
   <a href="#---0x02----the-shopping-list">Shopping list</a> ·
   <a href="#---0x03----sixty-second-quickstart">Quickstart</a> ·
   <a href="MANUAL.md#---0x0c----real-life-scenarios">Real-life scenarios</a> ·
-  <a href="#---0x06----for-people-who-read-source-in-bed">Source</a>
+  <a href="#---0x06----for-people-who-read-source-in-bed">Source</a> ·
+  <a href="https://buymeacoffee.com/0ct0">Buy Me a Coffee</a>
 </b></p>
 
 ## --[ 0x00 ]-- What is this
@@ -102,6 +101,10 @@ ctest --test-dir build-host --output-on-failure
 ```
 
 The source map, flash layout, preview renderers and the host tools are in [chapter 0x0F](MANUAL.md#---0x0f----under-the-hood).
+
+## Support the night shift
+
+If Sarge made a bench session more useful or less boring, [buy 0ct0 a coffee](https://buymeacoffee.com/0ct0). Support is optional. It does not unlock features, change the licences, or buy the pig a second antenna.
 
 ## --[ 0x07 ]-- Shoutz
 
