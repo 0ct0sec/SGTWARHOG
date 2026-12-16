@@ -322,6 +322,7 @@ void exportPolicy() {
           "device=SGT-WARHOG,display=240x320,board=ESP32-C5,brand=Waveshare,star=Sol,body=3,"
           "subBody=0\r\nMAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,"
           "CurrentLongitude,AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type\r\n");
+    CHECK(wigleHeader(2).find("model=ESP32-C5-Touch-LCD-3.5") != std::string::npos);
     for (size_t age = 0; age < kWigleHeaders; ++age) {
         const auto header = wigleHeader(age);
         // WiGLE reads the first line as comma-separated fields and the second as columns.

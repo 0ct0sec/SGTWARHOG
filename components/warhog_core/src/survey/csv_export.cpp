@@ -1,6 +1,9 @@
 #include "warhog/csv_export.hpp"
 
 #include <cstdio>
+#if __has_include("sdkconfig.h")
+#include "sdkconfig.h"
+#endif
 
 namespace warhog {
 
@@ -48,10 +51,18 @@ std::string wigleHeader(size_t age) {
     // Files on cards were written with these bytes, so an entry is never edited.
     // A change to the header goes in as a new first entry, with kWigleHeaders raised.
     static const char* const written[kWigleHeaders] = {
+#if CONFIG_WARHOG_BOARD_WS_C5_35
+        "WigleWifi-1.6,appRelease=SGT-WARHOG-0.1,model=ESP32-C5-Touch-LCD-3.5,release=0.1,device=warhog,display=320x480,board=ESP32-C5,brand=Waveshare,star=Sol,body=3,subBody=0\r\n"
+        "MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,CurrentLongitude,AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type\r\n",
+#endif
         "WigleWifi-1.6,appRelease=SGT-WARHOG-0.1,model=ESP32-C5-Touch-LCD-2.8,release=0.1,device=warhog,display=240x320,board=ESP32-C5,brand=Waveshare,star=Sol,body=3,subBody=0\r\n"
         "MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,CurrentLongitude,AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type\r\n",
         "WigleWifi-1.6,appRelease=SGT-WARHOG-0.1,model=ESP32-C5-Touch-LCD-2.8,release=0.1,device=SGT-WARHOG,display=240x320,board=ESP32-C5,brand=Waveshare,star=Sol,body=3,subBody=0\r\n"
         "MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,CurrentLongitude,AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type\r\n",
+#if !CONFIG_WARHOG_BOARD_WS_C5_35
+        "WigleWifi-1.6,appRelease=SGT-WARHOG-0.1,model=ESP32-C5-Touch-LCD-3.5,release=0.1,device=warhog,display=320x480,board=ESP32-C5,brand=Waveshare,star=Sol,body=3,subBody=0\r\n"
+        "MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,CurrentLongitude,AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type\r\n",
+#endif
     };
     return written[age < kWigleHeaders ? age : 0];
 }
