@@ -58,7 +58,8 @@ esp_err_t warhog_board_present(const uint16_t *rgb565);
  * first, and is asked for each row once, in order. Nothing is rotated, compared or
  * kept: the controller takes rows in this order for the duration, rows outside the
  * range stay as the panel has them, and the next warhog_board_present sends a
- * complete frame. */
+ * complete frame. A panel larger than the frame is sent whole blocks of rows, so
+ * `source` may be asked for up to two rows on either side of the range. */
 typedef void (*warhog_row_source_t)(void *context, unsigned row, uint16_t *panel_pixels);
 esp_err_t warhog_board_present_live(warhog_row_source_t source, void *context,
                                     unsigned first_row, unsigned end_row);

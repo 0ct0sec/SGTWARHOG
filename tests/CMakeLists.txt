@@ -101,6 +101,12 @@ target_include_directories(board_transport_tests PRIVATE ${board_dir}/include)
 target_compile_options(board_transport_tests PRIVATE -Wpedantic)
 target_link_libraries(board_transport_tests PRIVATE board_sdk m)
 
+add_contract(board_ws35 board_ws35_contracts board_ws35_tests.c ${board_dir}/battery_gauge.c)
+target_compile_definitions(board_ws35_tests PRIVATE CONFIG_WARHOG_BOARD_WS_C5_35=1)
+target_include_directories(board_ws35_tests PRIVATE ${board_dir}/include)
+target_compile_options(board_ws35_tests PRIVATE -Wpedantic)
+target_link_libraries(board_ws35_tests PRIVATE board_sdk m)
+
 add_contract(c5_receiver c5_receiver c5_receiver_tests.c ${instrument_dir}/c5_receiver.c)
 target_include_directories(c5_receiver_tests PRIVATE ${instrument_dir})
 target_link_libraries(c5_receiver_tests PRIVATE receiver_sdk)

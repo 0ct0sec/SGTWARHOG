@@ -12,6 +12,9 @@ if(WARHOG_HOST)
   add_subdirectory(tests)
 else()
   set(IDF_TARGET esp32c5)
+  include(cmake/board.cmake)
+  set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults")
+  warhog_board_defaults()
   # Resolve Recon from its component dependencies, as the standalone Spectrum project does.
   set(COMPONENTS main)
   include("$ENV{IDF_PATH}/tools/cmake/version.cmake")
@@ -20,6 +23,7 @@ else()
   endif()
   include("$ENV{IDF_PATH}/tools/cmake/project.cmake")
   project(sgtwarhog VERSION 0.1.0)
+  warhog_check_board()
 
   # Each instrument owns its modem state and memory layout until it reboots.
   include(ExternalProject)
@@ -31,7 +35,7 @@ else()
       SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/${name}"
       BINARY_DIR "${image_build}"
       CMAKE_ARGS "-DIDF_TARGET=esp32c5" "-DPYTHON=${idf_python}" "-DPYTHON_DEPS_CHECKED=1"
-                 "-DSDKCONFIG=${image_build}/sdkconfig"
+                 "-DSDKCONFIG=${image_build}/sdkconfig" "-DWARHOG_BOARD=${WARHOG_BOARD}"
       BUILD_COMMAND "${CMAKE_COMMAND}" --build <BINARY_DIR> --target app
       BUILD_ALWAYS 1 BUILD_BYPRODUCTS "${binary}" INSTALL_COMMAND "")
     partition_table_add_check_size_target(${name}_fits
