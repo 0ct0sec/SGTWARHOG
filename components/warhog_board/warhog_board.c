@@ -597,6 +597,71 @@ esp_err_t warhog_board_present_live(warhog_row_source_t source, void *context,
 }
 
 #if CONFIG_WARHOG_BOARD_WS_C5_35
+enum {
+    PICTURE_WIDTH = PICTURE_COLUMNS * SCALE_COLUMNS_OUT / SCALE_COLUMNS_IN,
+    PICTURE_LEFT = (NATIVE_HEIGHT - PICTURE_WIDTH) / 2,
+    /* Rows in a transfer, as many as the strip holds. Beside FPV's receiver a whole
+     * picture went out 25 times a second with 11 and 23 times with 10. */
+    PICTURE_ROWS = 11
+};
+_Static_assert(PICTURE_ROWS * PICTURE_WIDTH <= STRIP_PIXELS, "picture rows fit the strip");
+_Static_assert(PICTURE_COLUMNS % SCALE_COLUMNS_IN == 0 &&
+               PICTURE_LEFT * SCALE_COLUMNS_IN == (WARHOG_SCREEN_WIDTH - PICTURE_COLUMNS) / 2 * SCALE_COLUMNS_OUT,
+               "a picture lies on the same pixels in a frame and alone");
+
+warhog_picture_t warhog_board_picture(void)
+{
+    return (warhog_picture_t){PICTURE_COLUMNS, PICTURE_WIDTH, NATIVE_WIDTH};
+}
+
+esp_err_t warhog_board_present_picture(warhog_row_source_t source, void *context,
+                                       unsigned first_row, unsigned end_row)
+{
+    if (!source || first_row >= end_row || end_row > NATIVE_WIDTH) return ESP_ERR_INVALID_ARG;
+    esp_err_t result = lock_display();
+    if (result != ESP_OK) return result;
+    /* One buffer is filled while the other is sent. Only a picture needs the second. */
+    static uint16_t *second;
+    if (!second)
+        second = heap_caps_malloc(PICTURE_ROWS * PICTURE_WIDTH * sizeof(uint16_t), MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!second) {
+        xSemaphoreGive(present_mutex);
+        return ESP_ERR_NO_MEM;
+    }
+    result = open_live_window(PICTURE_LEFT, PICTURE_LEFT + PICTURE_WIDTH - 1, first_row, end_row - 1);
+    int write = LCD_CMD_RAMWR;
+    bool sending = false;
+    uint16_t *buffer = dma_strip;
+    for (unsigned row = first_row; result == ESP_OK && row < end_row;) {
+        const unsigned count = end_row - row < PICTURE_ROWS ? end_row - row : PICTURE_ROWS;
+        for (unsigned i = 0; i < count; ++i) source(context, row + i, buffer + i * PICTURE_WIDTH);
+        if (sending) result = finish_live_transfer();
+        if (result == ESP_OK)
+            result = esp_lcd_panel_io_tx_color(panel_io, write, buffer, count * PICTURE_WIDTH * sizeof(uint16_t));
+        sending = result == ESP_OK;
+        buffer = buffer == dma_strip ? second : dma_strip;
+        write = LCD_CMD_RAMWRC;
+        row += count;
+    }
+    if (sending) result = finish_live_transfer();
+    result = close_live_window(result);
+    xSemaphoreGive(present_mutex);
+    return result;
+}
+#else
+warhog_picture_t warhog_board_picture(void)
+{
+    return (warhog_picture_t){WARHOG_SCREEN_WIDTH, WARHOG_SCREEN_WIDTH, WARHOG_SCREEN_HEIGHT};
+}
+
+esp_err_t warhog_board_present_picture(warhog_row_source_t source, void *context,
+                                       unsigned first_row, unsigned end_row)
+{
+    return warhog_board_present_live(source, context, first_row, end_row);
+}
+#endif
+
+#if CONFIG_WARHOG_BOARD_WS_C5_35
 esp_err_t warhog_board_touch_read(warhog_touch_t *sample)
 {
     if (!sample) return ESP_ERR_INVALID_ARG;

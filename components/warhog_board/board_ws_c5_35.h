@@ -19,6 +19,7 @@ enum {
     PIN_LCD_DC = 5, PIN_LCD_CS = 8, PIN_SD_CS = 9,
     CH32_ADDR = 0x24, TOUCH_ADDR = 0x38, PMIC_ADDR = 0x34,
     CH32_DIRECTION = 0x02, CH32_OUTPUT = 0x03, CH32_PWM = 0x05,
+    PICTURE_COLUMNS = 284, /* 426 of the 480 shown, which 320 rows make 4:3. */
     NATIVE_WIDTH = 320, NATIVE_HEIGHT = 480, STRIP_ROWS = 10, BAND_ROWS = 15,
     /* The bus runs over the panel's flex cable. 100 kHz is the speed shown to
      * hold there. */

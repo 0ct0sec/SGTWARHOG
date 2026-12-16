@@ -35,6 +35,16 @@ enum { pdTRUE = 1, pdFALSE = 0 };
 #define pdMS_TO_TICKS(ms) (ms)
 static bool fake_mutex_busy, fake_transfer_done;
 static unsigned fake_lock_calls, fake_unlock_calls;
+/* What a transfer took from its buffer. DMA reads the buffer until the transfer is
+ * waited for, so it must hold the same pixels then. */
+static const uint8_t *fake_sending;
+static size_t fake_sending_bytes;
+static uint32_t fake_sending_sum;
+static uint32_t fake_buffer_sum(void) {
+    uint32_t sum = 2166136261u;
+    for (size_t i = 0; i < fake_sending_bytes; ++i) sum = (sum ^ fake_sending[i]) * 16777619u;
+    return sum;
+}
 static inline SemaphoreHandle_t xSemaphoreCreateMutex(void) { return (void *)1; }
 static inline SemaphoreHandle_t xSemaphoreCreateBinary(void) { return (void *)2; }
 static inline int xSemaphoreTake(SemaphoreHandle_t m, unsigned ticks) {
@@ -43,6 +53,10 @@ static inline int xSemaphoreTake(SemaphoreHandle_t m, unsigned ticks) {
     if (m == (void *)2) {
         const bool ready = fake_transfer_done;
         fake_transfer_done = false;
+        if (ready && fake_sending) {
+            assert(fake_buffer_sum() == fake_sending_sum);
+            fake_sending = NULL;
+        }
         return ready;
     }
     return !fake_mutex_busy;
@@ -395,6 +409,10 @@ static inline esp_err_t esp_lcd_panel_io_tx_color(esp_lcd_panel_io_handle_t io, 
     }
     ++fake_bitmap_count;
     fake_bitmap_pixels += count;
+    assert(!fake_sending);
+    fake_sending = pixels;
+    fake_sending_bytes = bytes;
+    fake_sending_sum = fake_buffer_sum();
     if (!fake_defer_completion)
         fake_lcd_io.on_color_trans_done(NULL, NULL, fake_lcd_io.user_ctx);
     return ESP_OK;

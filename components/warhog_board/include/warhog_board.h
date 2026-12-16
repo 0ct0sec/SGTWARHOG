@@ -63,6 +63,18 @@ esp_err_t warhog_board_present(const uint16_t *rgb565);
 typedef void (*warhog_row_source_t)(void *context, unsigned row, uint16_t *panel_pixels);
 esp_err_t warhog_board_present_live(warhog_row_source_t source, void *context,
                                     unsigned first_row, unsigned end_row);
+/* A 4:3 picture with every row of the panel stands in the middle of it. It takes
+ * `frame_width` columns of a frame, and on the panel itself it is `width` by `height`
+ * pixels. A 4:3 panel has the frame's size for all three. */
+typedef struct {
+    uint16_t frame_width, width, height;
+} warhog_picture_t;
+warhog_picture_t warhog_board_picture(void);
+/* Send such a picture pixel for pixel, rows counted on the panel. `source` fills `width`
+ * pixels a row and is asked for each row once, in order, while the rows before it are
+ * still being sent. What stands beside the picture stays as the panel has it. */
+esp_err_t warhog_board_present_picture(warhog_row_source_t source, void *context,
+                                       unsigned first_row, unsigned end_row);
 esp_err_t warhog_board_touch_read(warhog_touch_t *sample);
 
 typedef struct {

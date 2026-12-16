@@ -14,6 +14,7 @@ static void reset_fake(void) {
     valid_strip_mask = 0;
     init_attempted = first_light_done = panel_may_be_asleep = awaiting_lcd_completion = false;
     init_status = ESP_ERR_INVALID_STATE;
+    fake_sending = NULL;
     fake_transfer_done = fake_mutex_busy = false;
     fake_swap_xy = fake_mirror_x = fake_mirror_y = false;
     fake_delayed_ticks = fake_bitmap_count = fake_expander_write_count = 0;
@@ -135,6 +136,14 @@ static void live_row(void *context, unsigned row, uint16_t *pixels) {
     }
 }
 
+static unsigned picture_row_due;
+static uint16_t picture_pixel(unsigned y, unsigned x) { return (uint16_t)((y * 431 + x) * 40503u >> 2); }
+static void picture_row(void *context, unsigned row, uint16_t *pixels) {
+    (void)context;
+    assert(row == picture_row_due++);
+    for (unsigned x = 0; x < 426; ++x) pixels[x] = picture_pixel(row, x);
+}
+
 static void picture_contracts(void) {
     static uint16_t frame[WARHOG_SCREEN_WIDTH * WARHOG_SCREEN_HEIGHT];
     const size_t size = WARHOG_SCREEN_WIDTH * WARHOG_SCREEN_HEIGHT, glass = NATIVE_WIDTH * NATIVE_HEIGHT;
@@ -169,6 +178,33 @@ static void picture_contracts(void) {
         assert(shown(NATIVE_WIDTH - 1 - 44, x) == scale_panel_order(first));
         assert(shown(NATIVE_WIDTH - 1 - 275, x) == scale_panel_order(last));
     }
+    /* A picture is 4:3 and takes the middle of the glass, pixel for pixel. Nothing
+     * beside it is sent, and each row is asked for once. */
+    const warhog_picture_t picture = warhog_board_picture();
+    const unsigned left = (480 - picture.width) / 2;
+    assert(picture.width == 426 && picture.height == 320 && picture.frame_width * 3 == picture.width * 2);
+    assert(fabs((double)picture.width / picture.height - 4.0 / 3) < 0.01);
+    const unsigned ranges[][2] = {{0, 320}, {48, 267}, {5, 6}, {319, 320}};
+    for (unsigned i = 0; i < 4; ++i) {
+        const unsigned first = ranges[i][0], end = ranges[i][1];
+        memset(fake_panel_ram, 0x5a, sizeof(fake_panel_ram));
+        fake_bitmap_pixels = 0;
+        picture_row_due = first;
+        assert(warhog_board_present_picture(picture_row, NULL, first, end) == ESP_OK);
+        assert(picture_row_due == end && fake_bitmap_pixels == (size_t)picture.width * (end - first));
+        for (unsigned y = 0; y < 320; ++y)
+            for (unsigned x = 0; x < 480; ++x)
+                assert(shown(NATIVE_WIDTH - 1 - y, x) ==
+                       (y < first || y >= end || x < left || x >= left + picture.width ? 0x5a5a
+                                                                                      : picture_pixel(y, x - left)));
+    }
+    assert(warhog_board_present_picture(NULL, NULL, 0, 320) == ESP_ERR_INVALID_ARG);
+    assert(warhog_board_present_picture(picture_row, NULL, 0, 321) == ESP_ERR_INVALID_ARG);
+    assert(warhog_board_present_picture(picture_row, NULL, 9, 9) == ESP_ERR_INVALID_ARG);
+    /* The page that follows is sent whole. */
+    fake_bitmap_pixels = 0;
+    assert(warhog_board_present(frame) == ESP_OK && fake_bitmap_pixels == glass);
+    check_glass(frame);
     /* One flat colour stays that colour. */
     for (size_t i = 0; i < size; ++i) frame[i] = 0xFFFF;
     assert(warhog_board_present(frame) == ESP_OK);
