@@ -22,9 +22,9 @@
 
 On the way to buy milk you walk past three hundred Wi-Fi networks and you don't say hello to a single one. Rude.
 
-**SGT. WARHOG** says hello. Then he writes it down. With a timestamp, GPS coordinates, a CRC, a sequence number and a strong sense of personal achievement. He is a self-important signals sergeant drawn mostly out of punctuation, he lives in a 2.8-inch touchscreen, and his rank exceeds his antenna.
+**SGT. WARHOG** says hello. Then he writes it down. With a timestamp, GPS coordinates, a CRC, a sequence number and a strong sense of personal achievement. He is a self-important signals sergeant drawn mostly out of punctuation, he lives in a 2.8-inch touchscreen (or a 3.5-inch one, if he's been at the truffles), and his rank exceeds his antenna.
 
-Under the paperwork he is firmware for the [Waveshare ESP32-C5-Touch-LCD-2.8](https://www.waveshare.com/esp32-c5-touch-lcd-2.8.htm), a board with a dual-band Wi-Fi 6 radio and no idea what it's about to be asked to do. He descends from the [M5PORKCHOP](https://github.com/0ct0sec/M5PORKCHOP) pig, who was promoted, issued a GPS and sent on road duty.
+Under the paperwork he is firmware for the [Waveshare ESP32-C5-Touch-LCD-2.8](https://www.waveshare.com/esp32-c5-touch-lcd-2.8.htm), a board with a dual-band Wi-Fi 6 radio and no idea what it's about to be asked to do. Its bigger sibling, the [ESP32-C5-Touch-LCD-3.5](https://www.waveshare.com/esp32-c5-touch-lcd-3.5.htm), runs him too: [same pig, bigger window](MANUAL.md#the-35-inch-board). He descends from the [M5PORKCHOP](https://github.com/0ct0sec/M5PORKCHOP) pig, who was promoted, issued a GPS and sent on road duty.
 
 > **SGT. WARHOG:** `I DON'T HACK. I ATTEND. AGGRESSIVELY.`
 
@@ -50,6 +50,7 @@ Every picture here is drawn by the firmware's own renderer from a host build, sc
 | Part | Why | Where |
 | --- | --- | --- |
 | Waveshare **ESP32-C5-Touch-LCD-2.8** | The brain, the screen, the radio, the charger. Buy the kit that ships with a battery unless you enjoy shopping for MX1.25 plugs. | [Waveshare](https://www.waveshare.com/esp32-c5-touch-lcd-2.8.htm) · [docs](https://docs.waveshare.com/ESP32-C5-Touch-LCD-2.8) |
+| *or* Waveshare **ESP32-C5-Touch-LCD-3.5** | The same jobs on more glass. It takes a different GPS and its own build: read [the 3.5-inch board](MANUAL.md#the-35-inch-board) before you buy. | [Waveshare](https://www.waveshare.com/esp32-c5-touch-lcd-3.5.htm) · [docs](https://docs.waveshare.com/ESP32-C5-Touch-LCD-3.5) |
 | SparkFun **GPS Dead Reckoning Breakout NEO-M8U** (GPS-16329) | Knows where you are, and keeps guessing confidently in tunnels. | [SparkFun](https://www.sparkfun.com/products/16329) · [hookup guide](https://learn.sparkfun.com/tutorials/sparkfun-gps-dead-reckoning-neo-m8u-hookup-guide) |
 | GPS antenna + U.FL to SMA pigtail | The M8U needs an external antenna. It is not optional. Neither is gravity. | [antenna](https://www.sparkfun.com/products/177) · [pigtail](https://www.sparkfun.com/products/9145) |
 | Qwiic cable, 100 mm | GPS to the board's I²C socket. **Check the pin order against both silkscreens.** The colours are a suggestion. | [SparkFun](https://www.sparkfun.com/products/17259) |
@@ -72,6 +73,8 @@ git clone --depth 1 --branch v5.5.5 --recursive --shallow-submodules https://git
 & .\tools\build.ps1
 & .\tools\build.ps1 -Flash -Port COM5   # your port, not mine. Check Device Manager.
 ```
+
+   Got the 3.5? Add `-Board ws35` to both `build.ps1` lines. The two firmwares don't swap.
 
 4. **Power on.** The survey starts by itself. No start ceremony, no daily limit, no level gate.
 5. **Outside Poland?** Copy [`config/warhog.example.json`](config/warhog.example.json) to the SD card as `warhog.json` and set your `country` before you drive anywhere. The pig defaults to Polish radio law, which is lovely but probably not yours.
