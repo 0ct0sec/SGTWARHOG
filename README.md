@@ -1,22 +1,22 @@
-# SGT. WARHOG
+# ![SGT. WARHOG](docs/media/cover.svg)
 
-![SGT. WARHOG field-instrument cover: a pixel boar, three signal arcs, and a synthetic spectrum trace](docs/media/field-cover.svg)
+<div align="center">
 
-**ESP32-C5 field instrument · pocket spectrum display · fully salaried pixel boar (in truffles).**
+**Spectrum and analog FPV on the Waveshare ESP32-C5-Touch-LCD-2.8.**
+Four views on one touchscreen. One sergeant on full truffle pay.
 
-<p align="center">
-  <img src="docs/media/four-modes.png" alt="Four screens of SGT. WARHOG: the Recon survey, the Vision radar fan, the Spectrum isometric waterfall and the FPV video picture">
-</p>
+**[Quickstart](#---0x03----sixty-second-quickstart)** · [Parts](#---0x02----the-shopping-list) · [Manual](MANUAL.md) · [Wiki](wiki/Home.md) · [Tests](#---0x06----for-people-who-read-source-in-bed)
 
-<p align="center"><b>
-  <a href="wiki/Home.md">Wiki</a> ·
-  <a href="MANUAL.md">Field Manual</a> ·
-  <a href="#---0x02----the-shopping-list">Shopping list</a> ·
-  <a href="#---0x03----sixty-second-quickstart">Quickstart</a> ·
-  <a href="MANUAL.md#---0x0c----real-life-scenarios">Real-life scenarios</a> ·
-  <a href="#---0x06----for-people-who-read-source-in-bed">Source</a> ·
-  <a href="https://buymeacoffee.com/0ct0">Buy Me a Coffee</a>
-</b></p>
+</div>
+
+| [Recon](MANUAL.md#---0x04----recon-the-survey) · Survey log | [Vision](MANUAL.md#---0x09----vision-where-is-it-strongest) · Signal strength |
+| :---: | :---: |
+| ![Recon screen with the sergeant and a survey in progress](docs/media/recon.png) | ![Colour fan plotting signal strength by angle](docs/media/vision-rad.png) |
+| **[Spectrum](wiki/Spectrum.md) · Isometric history** | **[FPV video](MANUAL.md#---0x0b----fpv-video-radio-powered-spying-on-your-own-drone) · Test picture** |
+| ![Successive traces receding behind the latest spectrum reading](docs/media/spectrum-isometric.png) | ![Grayscale test bars on the video screen](docs/media/fpv-picture.png) |
+
+*The firmware drew these [host previews](wiki/Verification.md) from synthetic inputs.*
+[See all four together](docs/media/four-modes.png) · [Real-life scenarios](MANUAL.md#---0x0c----real-life-scenarios)
 
 ## --[ 0x00 ]-- What is this
 
@@ -43,7 +43,7 @@ Plus a companion with needs, moods, a truffle tin, a tail he chases at 10 bond a
 | :---: | :---: |
 | ![The Recon page with the network counter climbing and Sarge walking in his window](docs/media/recon-live.gif) | ![The WARHOG page with Sarge going about his day](docs/media/warhog-live.gif) |
 
-Every picture here is drawn by the firmware's own renderer from a host build, scaled 2× with honest pixels. No mockups were harmed.
+The [desktop preview](MANUAL.md#draw-every-screen-on-a-pc) runs without a board. That includes the [moonwalk](docs/media/sarge-moonwalk.gif).
 
 ## --[ 0x02 ]-- The shopping list
 
