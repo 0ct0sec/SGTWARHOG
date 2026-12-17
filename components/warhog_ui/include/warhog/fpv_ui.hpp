@@ -126,9 +126,19 @@ private:
 // a few loads a pixel on a processor the receiver leaves little of.
 class FpvPanelRows {
 public:
+    // Where the columns of a picture of another width fall among the samples: how many
+    // begin at each, and in fifths every column's share of the sample after.
+    struct Columns {
+        static constexpr int Most = 480;
+        explicit Columns(int width);
+        int width;
+        uint8_t count[FpvUi::PictureColumns]{}, fifths[Most];
+    };
     explicit FpvPanelRows(uint8_t (*brightness)(uint8_t));
     // A null row is black.
     void spread(uint16_t* out, const uint8_t* samples) const;
+    // The same in that many columns.
+    void spread(uint16_t* out, const uint8_t* samples, const Columns& columns) const;
     // The mode sheet's shade over row y of what spread made: every other pixel in the
     // palette's page color, where Canvas::shade puts it.
     static void shade(uint16_t* out, int y, uint16_t page);

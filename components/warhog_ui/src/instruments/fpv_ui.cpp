@@ -156,6 +156,16 @@ FpvPanelRows::FpvPanelRows(uint8_t (*brightness)(uint8_t)) {
     }
 }
 
+FpvPanelRows::Columns::Columns(int columns) : width(columns < Most ? columns : Most) {
+    // To the nearest fifth. The last sample has none after it and goes on alone.
+    for (int x = 0; x < width; ++x) {
+        const int at = (2 * 5 * FpvUi::PictureColumns * x + width) / (2 * width);
+        const int sample = at / 5 < FpvUi::PictureColumns ? at / 5 : FpvUi::PictureColumns - 1;
+        ++count[sample];
+        fifths[x] = sample + 1 < FpvUi::PictureColumns ? uint8_t(at % 5) : 0;
+    }
+}
+
 void FpvPanelRows::spread(uint16_t* out, const uint8_t* samples) const {
     if (!samples) {
         for (int x = 0; x < Width; ++x) out[x] = shade_[0];
@@ -173,6 +183,22 @@ void FpvPanelRows::spread(uint16_t* out, const uint8_t* samples) const {
         out[4] = shade_[2 * b + 3 * next];
         out += 5;
         a = next;
+    }
+}
+
+void FpvPanelRows::spread(uint16_t* out, const uint8_t* samples, const Columns& columns) const {
+    if (!samples) {
+        for (int x = 0; x < columns.width; ++x) out[x] = shade_[0];
+        return;
+    }
+    const uint8_t* share = columns.fifths;
+    int level = level_[samples[0]];
+    for (int i = 0; i < FpvUi::PictureColumns; ++i) {
+        const int next = i + 1 < FpvUi::PictureColumns ? level_[samples[i + 1]] : level;
+        const uint16_t* const word = shade_ + 5 * level;
+        const int step = next - level;
+        for (int left = columns.count[i]; left; --left) *out++ = word[*share++ * step];
+        level = next;
     }
 }
 

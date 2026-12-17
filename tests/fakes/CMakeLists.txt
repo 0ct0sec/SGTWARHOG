@@ -14,7 +14,7 @@ endfunction()
 add_fake_sdk(board_sdk board_fake.h
     esp_err.h driver/gpio.h driver/i2c_master.h driver/spi_master.h driver/sdspi_host.h
     driver/uart.h esp_check.h esp_heap_caps.h esp_lcd_panel_io.h esp_lcd_panel_commands.h
-    esp_lcd_panel_ops.h esp_lcd_panel_vendor.h esp_log.h esp_vfs_fat.h freertos/FreeRTOS.h
+    esp_lcd_panel_ops.h esp_lcd_panel_vendor.h esp_log.h esp_rom_sys.h esp_vfs_fat.h freertos/FreeRTOS.h
     freertos/queue.h freertos/semphr.h freertos/task.h sdmmc_cmd.h)
 
 add_fake_sdk(network_sdk network_fake.hpp

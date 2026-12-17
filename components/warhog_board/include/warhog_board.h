@@ -58,10 +58,23 @@ esp_err_t warhog_board_present(const uint16_t *rgb565);
  * first, and is asked for each row once, in order. Nothing is rotated, compared or
  * kept: the controller takes rows in this order for the duration, rows outside the
  * range stay as the panel has them, and the next warhog_board_present sends a
- * complete frame. */
+ * complete frame. A panel larger than the frame is sent whole blocks of rows, so
+ * `source` may be asked for up to two rows on either side of the range. */
 typedef void (*warhog_row_source_t)(void *context, unsigned row, uint16_t *panel_pixels);
 esp_err_t warhog_board_present_live(warhog_row_source_t source, void *context,
                                     unsigned first_row, unsigned end_row);
+/* A 4:3 picture with every row of the panel stands in the middle of it. It takes
+ * `frame_width` columns of a frame, and on the panel itself it is `width` by `height`
+ * pixels. A 4:3 panel has the frame's size for all three. */
+typedef struct {
+    uint16_t frame_width, width, height;
+} warhog_picture_t;
+warhog_picture_t warhog_board_picture(void);
+/* Send such a picture pixel for pixel, rows counted on the panel. `source` fills `width`
+ * pixels a row and is asked for each row once, in order, while the rows before it are
+ * still being sent. What stands beside the picture stays as the panel has it. */
+esp_err_t warhog_board_present_picture(warhog_row_source_t source, void *context,
+                                       unsigned first_row, unsigned end_row);
 esp_err_t warhog_board_touch_read(warhog_touch_t *sample);
 
 typedef struct {
@@ -114,6 +127,10 @@ esp_err_t warhog_board_gps_uart_write(const uint8_t *data, size_t size);
 esp_err_t warhog_board_gps_ddc_init(uint8_t address);
 int warhog_board_gps_ddc_read(uint8_t *data, size_t capacity);
 esp_err_t warhog_board_gps_ddc_write(const uint8_t *data, size_t size);
+/* The 3.5-inch board reads an LC76G through the DDC calls above, whatever address is
+ * given. Its UART header does not reach the chip, and the receiver takes no u-blox
+ * messages, so writes are refused. */
+bool warhog_board_gps_is_lc76g(void);
 
 #ifdef __cplusplus
 }

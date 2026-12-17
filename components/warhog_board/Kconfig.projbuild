@@ -1,0 +1,18 @@
+menu "SGT WARHOG board"
+
+choice WARHOG_BOARD
+    prompt "Target board"
+    default WARHOG_BOARD_WS_C5_28
+    help
+        Set by the WARHOG_BOARD build option (cmake/board.cmake), which picks the
+        board for all three images. Use that, not this menu.
+
+config WARHOG_BOARD_WS_C5_28
+    bool "Waveshare ESP32-C5-Touch-LCD-2.8"
+
+config WARHOG_BOARD_WS_C5_35
+    bool "Waveshare ESP32-C5-Touch-LCD-3.5"
+
+endchoice
+
+endmenu

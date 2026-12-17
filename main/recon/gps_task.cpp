@@ -90,11 +90,12 @@ void Runtime::publishGpsLink(ui::GpsLink state) {
 }
 
 void Runtime::startGps(const Config &config) {
-    gpsDdc = config.ddc;
+    const bool lc76g = warhog_board_gps_is_lc76g();
+    gpsDdc = config.ddc || lc76g;
     gpsBaud = config.gpsBaud;
-    ESP_LOGI(Tag, "GPS configured: %s", config.ddc ? "I2C/DDC at 0x42" : "UART");
+    ESP_LOGI(Tag, "GPS configured: %s", lc76g ? "LC76G over I2C" : gpsDdc ? "I2C/DDC at 0x42" : "UART");
     const esp_err_t gpsInit =
-        config.ddc ? warhog_board_gps_ddc_init(0x42) : warhog_board_gps_uart_init(config.gpsBaud);
+        gpsDdc ? warhog_board_gps_ddc_init(0x42) : warhog_board_gps_uart_init(config.gpsBaud);
     publishGpsLink(gpsInit == ESP_OK ? ui::GpsLink::Ready : ui::GpsLink::Retrying);
     if (gpsInit != ESP_OK)
         ESP_LOGW(Tag, "GPS transport unavailable (%s), retrying", esp_err_to_name(gpsInit));
@@ -225,7 +226,7 @@ void Runtime::gpsTask() {
         }
         // The GPS task owns the parser. Keep transport writes outside gpsMutex
         // so a busy shared DDC bus cannot stall display or survey snapshots.
-        if (!output.update(gps, nowMs()))
+        if (!warhog_board_gps_is_lc76g() && !output.update(gps, nowMs()))
             ESP_LOGW(Tag, "GPS message configuration write failed; continuing to receive");
         if (n < 0 || (gpsDdc && n < WARHOG_GPS_DDC_CHUNK))
             vTaskDelay(pdMS_TO_TICKS(20));

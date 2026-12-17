@@ -69,6 +69,10 @@ portMUX_TYPE guard = portMUX_INITIALIZER_UNLOCKED;
 QueueHandle_t actions;
 uint16_t* pixels;
 const warhog::ui::FpvPanelRows panelRows(fpv_luma); // Decoder samples to the panel's pixels.
+// On a panel wider than the picture: its columns within a frame, and alone on the panel.
+const warhog_picture_t shape = warhog_board_picture();
+const bool widePanel = shape.frame_width != Width;
+const warhog::ui::FpvPanelRows::Columns frameColumns(shape.frame_width), panelColumns(shape.width);
 Status published;
 std::atomic<uint32_t> completedBlocks{0}, unlockedBlocks{0};
 bool daylight;
@@ -146,6 +150,15 @@ struct LiveFrame {
 // the frame it goes out in. Its age is signed.
 bool fresh(uint32_t updated, uint32_t now) { return updated && static_cast<int32_t>(now - updated) <= 300; }
 
+// Never show a row from an old field as live after a prolonged gap.
+const uint8_t* liveSamples(const LiveFrame& frame, unsigned source, uint8_t (&samples)[fpv_width]) {
+    portENTER_CRITICAL(&guard);
+    const uint32_t updated = field->updated[source];
+    std::memcpy(samples, field->rows[source], sizeof(samples));
+    portEXIT_CRITICAL(&guard);
+    return fresh(updated, frame.began) ? samples : nullptr;
+}
+
 void liveRow(void* context, unsigned y, uint16_t* out) {
     const auto& frame = *static_cast<const LiveFrame*>(context);
     if (static_cast<int>(y) < frame.picture.first || static_cast<int>(y) >= frame.picture.end) {
@@ -154,15 +167,22 @@ void liveRow(void* context, unsigned y, uint16_t* out) {
         for (unsigned x = 0; x < Width; ++x) out[x] = static_cast<uint16_t>((drawn[x] << 8) | (drawn[x] >> 8));
         return;
     }
-    const unsigned source = y * frame.height / Height;
     uint8_t samples[fpv_width];
-    portENTER_CRITICAL(&guard);
-    const uint32_t updated = field->updated[source];
-    std::memcpy(samples, field->rows[source], sizeof(samples));
-    portEXIT_CRITICAL(&guard);
-    // Never show a row from an old field as live after a prolonged gap.
-    panelRows.spread(out, fresh(updated, frame.began) ? samples : nullptr);
+    const uint8_t* const live = liveSamples(frame, y * frame.height / Height, samples);
+    if (widePanel) {
+        std::memset(out, 0, Width * sizeof(*out));
+        panelRows.spread(out + (Width - frameColumns.width) / 2, live, frameColumns);
+    } else {
+        panelRows.spread(out, live);
+    }
     if (frame.shaded) warhog::ui::FpvPanelRows::shade(out, static_cast<int>(y), frame.page);
+}
+
+// A row of the picture alone, as the panel counts them.
+void pictureRow(void* context, unsigned y, uint16_t* out) {
+    const auto& frame = *static_cast<const LiveFrame*>(context);
+    uint8_t samples[fpv_width];
+    panelRows.spread(out, liveSamples(frame, y * frame.height / shape.height, samples), panelColumns);
 }
 
 void displayTask(void*) {
@@ -256,8 +276,16 @@ void displayTask(void*) {
             if (live) {
                 LiveFrame frame{picture, status.standard == 2 ? 240u : 288u, nowMs(), page.shadesPicture(),
                                 canvas.palette().background};
-                presented = warhog_board_present_live(liveRow, &frame, changed ? 0 : frame.picture.first,
-                                                      changed ? Height : frame.picture.end) == ESP_OK;
+                // On a wider panel the page goes out with what stands beside the picture, and
+                // after that the picture alone, in the panel's own pixels. Under the mode
+                // sheet it stays in the frame's, which the shade is made of.
+                if (widePanel && !changed && !frame.shaded)
+                    presented = warhog_board_present_picture(pictureRow, &frame,
+                                                             frame.picture.first * shape.height / Height,
+                                                             (frame.picture.end * shape.height + Height - 1) / Height) == ESP_OK;
+                else
+                    presented = warhog_board_present_live(liveRow, &frame, changed ? 0 : frame.picture.first,
+                                                          changed ? Height : frame.picture.end) == ESP_OK;
             } else {
                 presented = warhog_board_present(pixels) == ESP_OK;
             }
