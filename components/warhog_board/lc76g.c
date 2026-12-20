@@ -17,10 +17,17 @@ enum {
     POLL_MS = 200, EMPTY_LIMIT = 8, FAILURE_LIMIT = 5,
     /* The receiver never holds this much, so a larger figure is a garbled one. */
     IMPOSSIBLE_LENGTH = 35 * 1024,
-    /* It sends about 700 bytes a second and keeps what nobody read. Anything further
-     * behind than two seconds is an old position, and would be logged as a new one. */
-    STALE_LENGTH = 1536
+    /* It keeps what nobody read. After this long with nobody reading, what has piled
+     * up holds an old position, and would be logged as a new one. The clock decides,
+     * not the amount: how much it sends in a second depends on the satellites in view. */
+    UNREAD_MS = 2000
 };
+/* Left alone it lists every satellite in view, about a thousand bytes a second, and the
+ * firmware reads two sentences of that. Asking for those two leaves the bus to touch
+ * and motion. Quectel's numbers: GGA 0, GLL 1, GSA 2, GSV 3, RMC 4, VTG 5. The receiver
+ * forgets this when it loses power. */
+static const uint8_t sentence_rates[][2] = {{3, 0}, {2, 0}, {1, 0}, {5, 0}, {0, 1}, {4, 1}};
+enum { SENTENCE_COUNT = sizeof(sentence_rates) / sizeof(sentence_rates[0]) };
 #define TEXT_WAITING UINT32_C(0xAA510008)
 #define TEXT_SEND UINT32_C(0xAA512000)
 #define ROOM_LEFT UINT32_C(0xAA510004)
@@ -28,9 +35,9 @@ enum {
 
 static i2c_master_bus_handle_t i2c;
 static i2c_master_dev_handle_t command_dev, answer_dev, text_dev;
-static TickType_t polled_at;
-static bool resting;
-static unsigned empties, failures;
+static TickType_t polled_at, read_at;
+static bool resting, reading, skipping;
+static unsigned empties, failures, sentences_set;
 
 static void pause_step(void) { vTaskDelay(pdMS_TO_TICKS(STEP_MS)); }
 
@@ -86,21 +93,39 @@ static esp_err_t fetch(SemaphoreHandle_t mutex, uint8_t *data, size_t count, boo
     return result;
 }
 
+static bool send_text(SemaphoreHandle_t mutex, const uint8_t *text, size_t length)
+{
+    uint32_t room;
+    bool busy;
+    if (ask(mutex, ROOM_LEFT, &room, &busy) != ESP_OK || room < length) return false;
+    pause_step();
+    if (xSemaphoreTake(mutex, pdMS_TO_TICKS(LOCK_MS)) != pdTRUE) return false;
+    esp_err_t result = command(TEXT_TAKE, length);
+    if (result == ESP_OK) {
+        pause_step();
+        result = i2c_master_transmit(text_dev, text, length, ANSWER_MS);
+    }
+    xSemaphoreGive(mutex);
+    return result == ESP_OK;
+}
 /* After a spell with nobody reading, the receiver stops offering text until it has
  * been sent a byte. */
 static void wake(SemaphoreHandle_t mutex)
 {
     const uint8_t nothing = 0;
-    uint32_t room;
-    bool busy;
-    if (ask(mutex, ROOM_LEFT, &room, &busy) != ESP_OK || room == 0) return;
-    pause_step();
-    if (xSemaphoreTake(mutex, pdMS_TO_TICKS(LOCK_MS)) != pdTRUE) return;
-    if (command(TEXT_TAKE, 1) == ESP_OK) {
-        pause_step();
-        (void)i2c_master_transmit(text_dev, &nothing, 1, ANSWER_MS);
-    }
-    xSemaphoreGive(mutex);
+    (void)send_text(mutex, &nothing, 1);
+}
+static bool set_sentence(SemaphoreHandle_t mutex, unsigned sentence, unsigned rate)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    char text[] = "$PAIR062,0,0*00\r\n";
+    uint8_t sum = 0;
+    text[9] = digits[sentence];
+    text[11] = digits[rate];
+    for (unsigned i = 1; i < 12; ++i) sum ^= (uint8_t)text[i];
+    text[13] = digits[sum >> 4];
+    text[14] = digits[sum & 15];
+    return send_text(mutex, (const uint8_t *)text, sizeof(text) - 1);
 }
 
 static esp_err_t add_device(uint8_t address, i2c_master_dev_handle_t *device)
@@ -126,8 +151,8 @@ esp_err_t lc76g_init(i2c_master_bus_handle_t bus, SemaphoreHandle_t mutex)
     if (result == ESP_OK) result = add_device(ANSWER_ADDR, &answer_dev);
     if (result == ESP_OK) result = add_device(TEXT_ADDR, &text_dev);
     xSemaphoreGive(mutex);
-    resting = false;
-    empties = failures = 0;
+    resting = reading = skipping = false;
+    empties = failures = sentences_set = 0;
     return result;
 }
 
@@ -155,6 +180,18 @@ int lc76g_read(SemaphoreHandle_t mutex, uint8_t *data, size_t capacity)
         return WARHOG_GPS_READ_ERROR;
     }
     failures = 0;
+    /* Nobody was reading for a while: throw away what piled up, to the last byte. */
+    if (!reading || polled_at - read_at > pdMS_TO_TICKS(UNREAD_MS)) skipping = true;
+    reading = true;
+    read_at = polled_at;
+    const bool old = skipping;
+    if (waiting <= count) {
+        skipping = false;
+        /* One request a turn, while there is nothing left to read. */
+        if (sentences_set < SENTENCE_COUNT &&
+            set_sentence(mutex, sentence_rates[sentences_set][0], sentence_rates[sentences_set][1]))
+            ++sentences_set;
+    }
     if (!waiting) {
         if (++empties >= EMPTY_LIMIT) {
             empties = 0;
@@ -163,5 +200,5 @@ int lc76g_read(SemaphoreHandle_t mutex, uint8_t *data, size_t capacity)
         return 0;
     }
     empties = 0;
-    return waiting > STALE_LENGTH ? 0 : (int)count;
+    return old ? 0 : (int)count;
 }

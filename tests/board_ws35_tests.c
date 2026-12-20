@@ -274,15 +274,22 @@ static struct {
     uint8_t text[12000];
     size_t size, sent;
     uint32_t reg, length, forced_length;
-    unsigned called_at, refusals, wakes, longest;
+    unsigned called_at, refusals, wakes, longest, said_count;
+    char said[16][24];
     bool called, quiet;
 } receiver;
 static esp_err_t receiver_write(int address, const uint8_t *tx, size_t n) {
     if (receiver.refusals) { --receiver.refusals; return ESP_FAIL; }
     if (address == 0x58) {
-        assert(n == 1 && receiver.reg == 0xAA531000);
-        receiver.quiet = false;
-        ++receiver.wakes;
+        assert(receiver.reg == 0xAA531000 && receiver.length == n && n <= 512);
+        if (n == 1 && tx[0] == 0) {
+            receiver.quiet = false;
+            ++receiver.wakes;
+            return ESP_OK;
+        }
+        assert(n < sizeof(receiver.said[0]) && receiver.said_count < 16);
+        memcpy(receiver.said[receiver.said_count], tx, n);
+        receiver.said[receiver.said_count++][n] = '\0';
         return ESP_OK;
     }
     assert(address == 0x50);
@@ -326,18 +333,24 @@ static void receiver_contracts(void) {
     const unsigned devices = fake_i2c_add_count;
     assert(warhog_board_gps_ddc_init(0x42) == ESP_OK && fake_i2c_add_count == devices);
 
-    /* Text arrives whole, in pieces short enough for touch to get in between. */
+    /* What piled up before anyone was reading is thrown away: nobody knows its age. */
     for (size_t i = 0; i < sizeof(receiver.text); ++i) receiver.text[i] = (uint8_t)(i * 7);
     receiver.size = 300;
+    for (int i = 0; i < 3; ++i) assert(warhog_board_gps_ddc_read(data, sizeof(data)) == 0);
+    assert(receiver.sent == 300);
+
+    /* From then on text arrives whole, in pieces short enough for touch to get in between. */
+    fake_delayed_ticks += 200;
+    receiver.size = 600;
     assert(warhog_board_gps_ddc_read(data, sizeof(data)) == WARHOG_GPS_DDC_CHUNK);
-    assert(memcmp(data, receiver.text, WARHOG_GPS_DDC_CHUNK) == 0);
+    assert(memcmp(data, receiver.text + 300, WARHOG_GPS_DDC_CHUNK) == 0);
     assert(warhog_board_gps_ddc_read(data, sizeof(data)) == WARHOG_GPS_DDC_CHUNK);
     assert(warhog_board_gps_ddc_read(data, sizeof(data)) == 300 - 2 * WARHOG_GPS_DDC_CHUNK);
-    assert(memcmp(data, receiver.text + 2 * WARHOG_GPS_DDC_CHUNK, 300 - 2 * WARHOG_GPS_DDC_CHUNK) == 0);
+    assert(memcmp(data, receiver.text + 300 + 2 * WARHOG_GPS_DDC_CHUNK, 300 - 2 * WARHOG_GPS_DDC_CHUNK) == 0);
     assert(receiver.longest == WARHOG_GPS_DDC_CHUNK);
 
     /* Then the bus is left alone until the next poll is due. */
-    receiver.size = 310;
+    receiver.size = 610;
     const unsigned locks = fake_lock_calls;
     assert(warhog_board_gps_ddc_read(data, sizeof(data)) == 0 && fake_lock_calls == locks);
     fake_delayed_ticks += 200;
@@ -345,7 +358,7 @@ static void receiver_contracts(void) {
 
     /* A busy bus loses nothing and is no failure. */
     fake_delayed_ticks += 200;
-    receiver.size = 320;
+    receiver.size = 620;
     fake_mutex_busy = true;
     for (int i = 0; i < 20; ++i) assert(warhog_board_gps_ddc_read(data, sizeof(data)) == 0);
     fake_mutex_busy = false;
@@ -353,7 +366,7 @@ static void receiver_contracts(void) {
 
     /* A quiet receiver is sent a byte, and then talks again. */
     receiver.quiet = true;
-    receiver.size = 400;
+    receiver.size = 700;
     for (int i = 0; i < 8; ++i) {
         assert(receiver.wakes == 0);
         fake_delayed_ticks += 200;
@@ -363,17 +376,46 @@ static void receiver_contracts(void) {
     fake_delayed_ticks += 200;
     assert(warhog_board_gps_ddc_read(data, sizeof(data)) == 80);
 
-    /* Old text is read off and thrown away, so it cannot pass for a fresh position. */
+    /* It was asked for the two sentences the firmware reads, each request once. */
+    static const char *const asked[] = {"$PAIR062,3,0*3D\r\n", "$PAIR062,2,0*3C\r\n", "$PAIR062,1,0*3F\r\n",
+                                        "$PAIR062,5,0*3B\r\n", "$PAIR062,0,1*3F\r\n", "$PAIR062,4,1*3B\r\n"};
+    assert(receiver.said_count == 6);
+    for (unsigned i = 0; i < 6; ++i) assert(strcmp(receiver.said[i], asked[i]) == 0);
+
+    /* A second with a great deal in it is as fresh as any other, and all of it is kept.
+     * Under open sky the receiver sent more than the old byte limit allowed. */
     fake_delayed_ticks += 200;
-    receiver.size = sizeof(receiver.text);
+    receiver.size += 3000;
     int kept = 0, reads = 0;
     while (receiver.sent < receiver.size) {
         const int n = warhog_board_gps_ddc_read(data, sizeof(data));
-        assert(n >= 0 && (n == 0) == (receiver.size - receiver.sent + WARHOG_GPS_DDC_CHUNK > 1536));
+        assert(n > 0 && memcmp(data, receiver.text + receiver.sent - n, (size_t)n) == 0);
         kept += n;
         assert(++reads < 200);
     }
-    assert(kept <= 1536 && kept > 1536 - WARHOG_GPS_DDC_CHUNK);
+    assert(kept == 3000);
+
+    /* After two seconds with nobody reading, what piled up is old. It is read off and
+     * thrown away, so it cannot pass for a fresh position, and the next text is kept. */
+    receiver.size += 400;
+    fake_delayed_ticks += 2100;
+    for (reads = 0; receiver.sent < receiver.size; ++reads) {
+        assert(warhog_board_gps_ddc_read(data, sizeof(data)) == 0);
+        assert(reads < 200);
+    }
+    fake_delayed_ticks += 200;
+    receiver.size += 90;
+    assert(warhog_board_gps_ddc_read(data, sizeof(data)) == 90);
+    /* A bus that was busy that long counts the same. */
+    fake_mutex_busy = true;
+    for (int i = 0; i < 12; ++i) {
+        fake_delayed_ticks += 200;
+        assert(warhog_board_gps_ddc_read(data, sizeof(data)) == 0);
+    }
+    fake_mutex_busy = false;
+    receiver.size += 60;
+    assert(warhog_board_gps_ddc_read(data, sizeof(data)) == 0 && receiver.sent == receiver.size);
+    assert(receiver.said_count == 6);
 
     /* One miss is forgiven. A receiver that stays away is reported. */
     fake_delayed_ticks += 200;
@@ -386,6 +428,15 @@ static void receiver_contracts(void) {
     }
     fake_delayed_ticks += 200;
     assert(warhog_board_gps_ddc_read(data, sizeof(data)) == WARHOG_GPS_READ_ERROR);
+
+    /* A receiver found again is asked again: it may have lost power in between. */
+    receiver.forced_length = 0;
+    assert(warhog_board_gps_ddc_init(0x42) == ESP_OK);
+    for (int i = 0; i < 8; ++i) {
+        fake_delayed_ticks += 200;
+        assert(warhog_board_gps_ddc_read(data, sizeof(data)) == 0);
+    }
+    assert(receiver.said_count == 12 && strcmp(receiver.said[11], asked[5]) == 0);
 
     /* No u-blox messages and no UART on this board. */
     assert(warhog_board_gps_ddc_write(data, 8) == ESP_ERR_NOT_SUPPORTED);
