@@ -56,6 +56,7 @@ You are reading him. He has noticed. He is pretending not to be moved.
 | # | Part | Notes | Where |
 | --- | --- | --- | --- |
 | 1 | **Waveshare ESP32-C5-Touch-LCD-2.8** | ESP32-C5 with 8 MB PSRAM and 32 MB flash, 2.4/5 GHz Wi-Fi 6, 240×320 IPS touch, microSD, IMU, RTC, charger. Comes with or without a battery: get the one with. | [product](https://www.waveshare.com/esp32-c5-touch-lcd-2.8.htm) · [docs](https://docs.waveshare.com/ESP32-C5-Touch-LCD-2.8) |
+| *or* | **Waveshare ESP32-C5-Touch-LCD-3.5** | The bigger one. Different GPS, same pig. Items 2 to 5 are for the 2.8: see [the 3.5-inch board](#the-35-inch-board). | [product](https://www.waveshare.com/esp32-c5-touch-lcd-3.5.htm) · [docs](https://docs.waveshare.com/ESP32-C5-Touch-LCD-3.5) |
 | 2 | **SparkFun GPS Dead Reckoning Breakout, NEO-M8U** (GPS-16329) | GNSS plus an IMU that keeps guessing your position through tunnels. That's "untethered dead reckoning", or as your uncle calls it, "driving". | [product](https://www.sparkfun.com/products/16329) · [hookup guide](https://learn.sparkfun.com/tutorials/sparkfun-gps-dead-reckoning-neo-m8u-hookup-guide) |
 | 3 | **GNSS antenna** with SMA plug | The breakout has a U.FL socket and no antenna. Without one, it's a very confident paperweight. | [SparkFun GPS-00177](https://www.sparkfun.com/products/177) |
 | 4 | **U.FL to SMA pigtail** | Joins 2 and 3. Mate U.FL straight down, gently. U.FL is rated for a heroic thirty or so matings. Don't use them all on day one. | [SparkFun WRL-09145](https://www.sparkfun.com/products/9145) |
@@ -94,6 +95,27 @@ The receiver's factory UART speed is 9600 8N1. Don't feed 5 V to anything here. 
 
 **Not supported:** USB GPS dongles. The C5's USB-C port does power, flashing and the console, and cannot host a USB device. It is a port of strong boundaries.
 
+### The 3.5-inch board
+
+Everything in this manual is written for the 2.8 and holds for the **ESP32-C5-Touch-LCD-3.5**, except what's in this table. Same pages, same buttons, same pig, drawn larger.
+
+| | On the 3.5 |
+| --- | --- |
+| **Screen** | 320×480. Every page is the 2.8's page stretched to fill the glass, so Sarge is a little wider. He's calling it muscle. The FPV picture stays 4:3. |
+| **GPS** | A Quectel **LC76G** over I²C, and only that. The NEO-M8U isn't supported here, and neither is UART: the header's UART pins don't reach the chip as the board ships. `gps_transport` and `gps_baud` are ignored. |
+| **GPS fix box** | Reads `NMEA` with a fix and `FUSION UNKNOWN` under it. That's normal here, not a fault. The LC76G has no motion sensors, so there's no `FUSED`, no `DR`, and no guessing through [The Tunnel](#scenario-7-the-tunnel). |
+| **Flash** | The same 32 MB, with every image [where it sits on the 2.8](#what-ends-up-where). |
+| **Battery** | The voltage comes from the board's own power chip. The readout works the same way. |
+
+| Board header | LC76G |
+| --- | --- |
+| 3V3 | 3V3 |
+| GND | GND |
+| SDA (GPIO27) | SDA |
+| SCL (GPIO26) | SCL |
+
+> **WARNING.** A 2.8 firmware on a 3.5, or the other way round, won't work. The pins are different and the pig can't tell. Read the box.
+
 ### A case
 
 The author's enclosures are still in the workshop being argued with. Until they're out, the board's own standoffs, a ziplock bag, or a 3D-printed box of your own design all work. Leave the touch glass, the microSD slot, USB-C and the GPS antenna clear. Keep metal away from the antennas. Tape is not a case, but it's not *not* a case.
@@ -124,6 +146,16 @@ The script refuses to flash without an explicit port, because guessing ports is 
 
 Activate ESP-IDF **v5.5.5** for target `esp32c5` and run `idf.py build` from the repository root. The Spectrum image pins this exact IDF version on purpose. It talks to radio internals that change between releases, and it would rather refuse to build than lie to you.
 
+### For the 3.5-inch board
+
+On Windows, add `-Board ws35` to either `build.ps1` line. Anywhere else, name the board and give it its own build folder:
+
+```sh
+idf.py -B build/ws35 -DSDKCONFIG=build/ws35/sdkconfig -DWARHOG_BOARD=ws35 build
+```
+
+Name no board and you get the 2.8. A build folder belongs to the board it was made for. `build.ps1` has just the one, so delete `build` and `sdkconfig` before you switch. Forget, and the build stops and says so, which beats finding out from a dark screen.
+
 ### From a release package
 
 A release zip holds the images, a `manifest.json` with SHA-256 sums and a `FLASH.txt` that holds the exact `esptool` line. Close every serial monitor, put your real port in place of `PORT`, run it from the extracted folder:
@@ -131,6 +163,8 @@ A release zip holds the images, a `manifest.json` with SHA-256 sums and a `FLASH
 ```sh
 python -m esptool --chip esp32c5 --port PORT --no-stub write_flash --flash_mode dio --flash_freq 80m --flash_size 32MB <offsets and files from FLASH.txt>
 ```
+
+The 3.5's package is called `sgtwarhog-ws35-…`. Its line is the same and its images aren't, so check the name before you flash.
 
 ### What ends up where
 
@@ -670,14 +704,14 @@ Open `output/ui/index.html` to compare Classic and Daylight side by side. Every 
 ### The fine print
 
 - The firmware needs **ESP-IDF v5.5.5** exactly. The Spectrum receiver checks the version and refuses any other, because it relies on radio internals that move between releases.
-- The panel is an ST7789 at 240×320 native, drawn in RGB565. Touch is a CST3530 on I²C, sharing the bus with the board's CH32V003 I/O expander and the GPS.
-- Battery voltage comes from the expander's ADC through a 200k/100k divider. There's no current sensor, so it can't measure watts. The time-left estimate is an educated guess that gets less guessy after [The Battery Ritual](#scenario-9-the-battery-ritual).
+- The panel is an ST7789 at 240×320 native, drawn in RGB565. Touch is a CST3530 on I²C, sharing the bus with the board's CH32V003 I/O expander and the GPS. On the 3.5 the panel is an ST7796 at 320×480 and touch is an FT6336. The renderer still draws 320×240, and the board layer scales it.
+- Battery voltage comes from the expander's ADC through a 200k/100k divider, or from the AXP2101 power chip on the 3.5. There's no current sensor, so it can't measure watts. The time-left estimate is an educated guess that gets less guessy after [The Battery Ritual](#scenario-9-the-battery-ritual).
 - The USB console reports the reset reason, the GPS transport and a health line every 30 seconds: uptime, GPS byte and message counts, heap headroom and task stack. No coordinates, no credentials.
 - Things only real hardware can prove: panel and touch alignment, SD behaviour through power loss, RF coverage on both bands, GPS wiring and fusion calibration, endurance, and an upload with your own WiGLE key. No preview renderer proves any of those. The pig is honest about this. It's one of his few virtues.
 
 ### Credits
 
-[THIRD_PARTY.md](THIRD_PARTY.md) lists every donor, licence and pinned revision: M5PORKCHOP (MIT) for the pig, the font and the palette, HamletPancettaPIG for persistence, the keyboard and the Geiger fan, FPV_Intercept / ESPsoup (GPL-3.0) for the video receiver, Project Nayuki's QR generator (MIT), cJSON (MIT) for host tests, and Waveshare and Espressif (Apache-2.0) for the board drivers.
+[THIRD_PARTY.md](THIRD_PARTY.md) lists every donor, licence and pinned revision: M5PORKCHOP (MIT) for the pig, the font and the palette, HamletPancettaPIG for persistence, the keyboard and the Geiger fan, FPV_Intercept / ESPsoup (GPL-3.0) for the video receiver, Project Nayuki's QR generator (MIT), cJSON (MIT) for host tests, and Waveshare and Espressif (Apache-2.0) for the board drivers. The 3.5-inch board also owes ESP32-C5-BSP (MIT) for the pins, start-up, touch and GPS wake-up, WardriveESP (MIT) for the SD card retry, the battery read, the screen table's layout, freeing a stuck I2C line and the GPS read, and XPowersLib (MIT) for the battery registers.
 
 SGT. WARHOG itself is MIT ([LICENSE](LICENSE)). The FPV Video image under `fpv/` is GPL-3.0-or-later, and [fpv/NOTICE.md](fpv/NOTICE.md) lists exactly which files that covers.
 

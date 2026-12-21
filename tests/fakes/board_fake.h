@@ -8,10 +8,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* The glass in its native portrait orientation. */
+#if CONFIG_WARHOG_BOARD_WS_C5_35
+enum { FAKE_PANEL_WIDTH = 320, FAKE_PANEL_HEIGHT = 480 };
+#else
+enum { FAKE_PANEL_WIDTH = 240, FAKE_PANEL_HEIGHT = 320 };
+#endif
+
 typedef int esp_err_t;
 enum { ESP_OK = 0, ESP_FAIL = -1, ESP_ERR_INVALID_ARG = 2, ESP_ERR_INVALID_STATE = 3,
        ESP_ERR_NO_MEM = 4, ESP_ERR_TIMEOUT = 5, ESP_ERR_NOT_FOUND = 6,
-       ESP_ERR_INVALID_RESPONSE = 7 };
+       ESP_ERR_INVALID_RESPONSE = 7, ESP_ERR_NOT_SUPPORTED = 8 };
 #define ESP_RETURN_ON_FALSE(check, err, tag, ...) do { (void)(tag); if (!(check)) return err; } while (0)
 #define ESP_RETURN_ON_ERROR(expr, tag, ...) do { (void)(tag); esp_err_t e = (expr); if (e != ESP_OK) return e; } while (0)
 static inline void fake_log(const char *tag, const char *format, ...) { (void)tag; (void)format; }
@@ -28,6 +35,16 @@ enum { pdTRUE = 1, pdFALSE = 0 };
 #define pdMS_TO_TICKS(ms) (ms)
 static bool fake_mutex_busy, fake_transfer_done;
 static unsigned fake_lock_calls, fake_unlock_calls;
+/* What a transfer took from its buffer. DMA reads the buffer until the transfer is
+ * waited for, so it must hold the same pixels then. */
+static const uint8_t *fake_sending;
+static size_t fake_sending_bytes;
+static uint32_t fake_sending_sum;
+static uint32_t fake_buffer_sum(void) {
+    uint32_t sum = 2166136261u;
+    for (size_t i = 0; i < fake_sending_bytes; ++i) sum = (sum ^ fake_sending[i]) * 16777619u;
+    return sum;
+}
 static inline SemaphoreHandle_t xSemaphoreCreateMutex(void) { return (void *)1; }
 static inline SemaphoreHandle_t xSemaphoreCreateBinary(void) { return (void *)2; }
 static inline int xSemaphoreTake(SemaphoreHandle_t m, unsigned ticks) {
@@ -36,6 +53,10 @@ static inline int xSemaphoreTake(SemaphoreHandle_t m, unsigned ticks) {
     if (m == (void *)2) {
         const bool ready = fake_transfer_done;
         fake_transfer_done = false;
+        if (ready && fake_sending) {
+            assert(fake_buffer_sum() == fake_sending_sum);
+            fake_sending = NULL;
+        }
         return ready;
     }
     return !fake_mutex_busy;
@@ -53,6 +74,7 @@ static inline void xSemaphoreGiveFromISR(SemaphoreHandle_t m, BaseType_t *wake) 
 static inline void portYIELD_FROM_ISR(void) { ++fake_isr_yields; }
 static unsigned fake_delayed_ticks;
 static inline void vTaskDelay(unsigned ticks) { fake_delayed_ticks += ticks; }
+static inline TickType_t xTaskGetTickCount(void) { return fake_delayed_ticks; }
 
 typedef struct { int type; size_t size; bool timeout_flag; } uart_event_t;
 enum { UART_DATA, UART_BREAK, UART_BUFFER_FULL, UART_FIFO_OVF, UART_FRAME_ERR, UART_PARITY_ERR };
@@ -114,7 +136,13 @@ typedef void *i2c_master_dev_handle_t;
 enum { I2C_NUM_0, I2C_CLK_SRC_DEFAULT, I2C_ADDR_BIT_LEN_7 };
 typedef struct { int i2c_port, sda_io_num, scl_io_num, clk_source, glitch_ignore_cnt;
                  struct { bool enable_internal_pullup; } flags; } i2c_master_bus_config_t;
-typedef struct { int dev_addr_length, device_address, scl_speed_hz; } i2c_device_config_t;
+typedef struct { int dev_addr_length, device_address, scl_speed_hz, scl_wait_us; } i2c_device_config_t;
+/* A receiver that a test describes in full, at 0x50, 0x54 and 0x58. */
+static esp_err_t (*fake_receiver_write)(int address, const uint8_t *tx, size_t n);
+static esp_err_t (*fake_receiver_read)(int address, uint8_t *rx, size_t n);
+static bool fake_is_receiver(int address) {
+    return fake_receiver_write && (address == 0x50 || address == 0x54 || address == 0x58);
+}
 static unsigned fake_i2c_probe_count, fake_i2c_add_count, fake_i2c_count_reads, fake_i2c_stream_reads;
 static unsigned fake_i2c_init_count, fake_i2c_reset_count, fake_i2c_probe_failures[128];
 static esp_err_t fake_i2c_reset_result, fake_i2c_initial_probe_error;
@@ -130,6 +158,21 @@ static bool fake_imu_torn_read;
 static i2c_master_dev_handle_t fake_battery_device;
 static esp_err_t fake_i2c_probe_result, fake_i2c_count_result, fake_i2c_stream_result;
 static esp_err_t fake_gps_write_result;
+static int fake_i2c_speeds[128];
+/* Registers by device address, for chips a test describes in full, and the writes
+ * made to the I/O expander in order. */
+static uint8_t fake_registers[128][256], fake_expander_writes[32][2];
+static unsigned fake_expander_write_count, fake_register_reads[128];
+static esp_err_t fake_register_result[128];
+static bool fake_is_register_device(i2c_master_dev_handle_t d) {
+#if CONFIG_WARHOG_BOARD_WS_C5_35
+    return d == (void *)0x38 || d == (void *)0x34;
+#else
+    (void)d;
+    return false;
+#endif
+}
+static inline esp_err_t i2c_master_bus_rm_device(i2c_master_dev_handle_t d) { (void)d; return ESP_OK; }
 static inline esp_err_t i2c_new_master_bus(const i2c_master_bus_config_t *c, i2c_master_bus_handle_t *b) {
     (void)c; ++fake_i2c_init_count; *b = (void *)3; return ESP_OK;
 }
@@ -139,6 +182,11 @@ static inline esp_err_t i2c_master_bus_reset(i2c_master_bus_handle_t b) {
 static inline esp_err_t i2c_master_bus_add_device(i2c_master_bus_handle_t b, const i2c_device_config_t *c,
                                                 i2c_master_dev_handle_t *d) {
     (void)b; ++fake_i2c_add_count;
+    fake_i2c_speeds[c->device_address] = c->scl_speed_hz;
+#if CONFIG_WARHOG_BOARD_WS_C5_35
+    *d = (void *)(intptr_t)c->device_address;
+    return ESP_OK;
+#endif
     *d = c->device_address == 0x6b ? (void *)0x6b :
          c->device_address == 0x42 ? (void *)0x42 : (void *)4;
     return ESP_OK;
@@ -153,6 +201,13 @@ static inline esp_err_t i2c_master_probe(i2c_master_bus_handle_t b, uint8_t a, i
 static inline esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t d, const uint8_t *tx,
                          size_t tx_len, uint8_t *rx, size_t rx_len, int timeout) {
     (void)d; (void)tx_len; (void)timeout;
+    if (fake_is_register_device(d)) {
+        const int address = (int)(intptr_t)d;
+        assert(tx_len == 1 && *tx + rx_len <= 256);
+        ++fake_register_reads[address];
+        memcpy(rx, fake_registers[address] + *tx, rx_len);
+        return fake_register_result[address];
+    }
     if (d == (void *)0x6b) {
         ++fake_imu_read_count;
         assert(tx_len == 1 && (size_t)*tx + rx_len <= sizeof(fake_imu_registers));
@@ -179,6 +234,14 @@ static uint8_t fake_backlight;
 static esp_err_t fake_backlight_result;
 static inline esp_err_t i2c_master_transmit(i2c_master_dev_handle_t d, const uint8_t *tx, size_t n, int t) {
     (void)d; (void)t;
+    if (fake_is_receiver((int)(intptr_t)d)) return fake_receiver_write((int)(intptr_t)d, tx, n);
+    if (fake_is_register_device(d)) {
+        assert(n == 2);
+        fake_registers[(intptr_t)d][tx[0]] = tx[1];
+        return ESP_OK;
+    }
+    if (d == (void *)0x24 && n == 2)
+        memcpy(fake_expander_writes[fake_expander_write_count++ % 32], tx, 2);
     if (d == (void *)0x42) {
         assert(n <= sizeof(fake_gps_write));
         memcpy(fake_gps_write, tx, n);
@@ -201,18 +264,35 @@ static inline esp_err_t i2c_master_transmit(i2c_master_dev_handle_t d, const uin
 static uint8_t fake_touch_report[9];
 static inline esp_err_t i2c_master_receive(i2c_master_dev_handle_t d, uint8_t *rx, size_t n, int t) {
     (void)d; (void)t;
+    if (fake_is_receiver((int)(intptr_t)d)) return fake_receiver_read((int)(intptr_t)d, rx, n);
     assert(n == sizeof(fake_touch_report));
     memcpy(rx, fake_touch_report, n);
     return ESP_OK;
 }
 
 /* Minimal SPI, GPIO and panel surfaces used by the board driver. */
-enum { GPIO_PULLUP_ONLY, GPIO_MODE_INPUT, GPIO_PULLUP_ENABLE, GPIO_MODE_OUTPUT,
+enum { GPIO_PULLUP_ONLY, GPIO_MODE_INPUT, GPIO_PULLUP_ENABLE, GPIO_MODE_OUTPUT, GPIO_MODE_INPUT_OUTPUT_OD,
        MALLOC_CAP_DMA = 1, MALLOC_CAP_INTERNAL = 2, MALLOC_CAP_SPIRAM = 4, MALLOC_CAP_8BIT = 8,
-       SPI2_HOST = 2, SPI_DMA_CH_AUTO = 0, LCD_RGB_ELEMENT_ORDER_RGB = 0, LCD_RGB_DATA_ENDIAN_BIG = 0 };
+       SPI2_HOST = 2, SPI_DMA_CH_AUTO = 0, LCD_RGB_ELEMENT_ORDER_RGB = 0, LCD_RGB_ELEMENT_ORDER_BGR = 1, LCD_RGB_DATA_ENDIAN_BIG = 0 };
 typedef struct { uint64_t pin_bit_mask; int mode, pull_up_en; } gpio_config_t;
 static inline esp_err_t gpio_config(const gpio_config_t *c) { (void)c; return ESP_OK; }
-static inline esp_err_t gpio_set_level(int pin, int val) { (void)pin; (void)val; return ESP_OK; }
+/* A chip that still has bits to send holds the data line low and lets go after this
+ * many clocks on the line named here. */
+static int fake_gpio_levels[64], fake_i2c_clock_pin = -1, fake_i2c_data_pin = -1;
+static unsigned fake_i2c_held_clocks, fake_i2c_stops;
+static inline esp_err_t gpio_set_level(int pin, int val) {
+    if (pin == fake_i2c_clock_pin && val && !fake_gpio_levels[pin] && fake_i2c_held_clocks) --fake_i2c_held_clocks;
+    if (pin == fake_i2c_data_pin && val && !fake_gpio_levels[pin] && fake_gpio_levels[fake_i2c_clock_pin]) ++fake_i2c_stops;
+    fake_gpio_levels[pin] = val;
+    return ESP_OK;
+}
+static inline int gpio_get_level(int pin) {
+    if (pin == fake_i2c_data_pin && fake_i2c_held_clocks) return 0;
+    return fake_gpio_levels[pin];
+}
+static inline esp_err_t gpio_set_direction(int pin, int mode) { (void)pin; (void)mode; return ESP_OK; }
+static inline esp_err_t gpio_reset_pin(int pin) { fake_gpio_levels[pin] = 1; return ESP_OK; }
+static inline void esp_rom_delay_us(uint32_t us) { (void)us; }
 static inline esp_err_t gpio_set_pull_mode(int pin, int val) { (void)pin; (void)val; return ESP_OK; }
 static inline void *heap_caps_malloc(size_t n, int caps) { (void)caps; return malloc(n); }
 typedef struct { int slot, max_freq_khz; } sdmmc_host_t;
@@ -221,9 +301,15 @@ typedef struct { int host_id, gpio_cs; } sdspi_device_config_t;
 typedef struct { bool format_if_mount_failed; int max_files, allocation_unit_size; } esp_vfs_fat_sdmmc_mount_config_t;
 #define SDSPI_HOST_DEFAULT() ((sdmmc_host_t){0})
 #define SDSPI_DEVICE_CONFIG_DEFAULT() ((sdspi_device_config_t){0})
+static unsigned fake_sd_mounts, fake_sd_failures;
+static int fake_sd_khz;
 static inline esp_err_t esp_vfs_fat_sdspi_mount(const char *p, const sdmmc_host_t *h,
                 const sdspi_device_config_t *s, const esp_vfs_fat_sdmmc_mount_config_t *c, sdmmc_card_t **card) {
-    (void)p; (void)h; (void)s; (void)c; (void)card; return ESP_OK;
+    (void)p; (void)s; (void)c; (void)card;
+    ++fake_sd_mounts;
+    fake_sd_khz = h->max_freq_khz;
+    if (fake_sd_failures) { --fake_sd_failures; return ESP_ERR_TIMEOUT; }
+    return ESP_OK;
 }
 typedef struct { int sclk_io_num, mosi_io_num, miso_io_num, quadwp_io_num, quadhd_io_num, max_transfer_sz; } spi_bus_config_t;
 static inline esp_err_t spi_bus_initialize(int b, const spi_bus_config_t *c, int dma) { (void)b; (void)c; (void)dma; return ESP_OK; }
@@ -254,7 +340,7 @@ static esp_err_t fake_panel_command_result;
 static int fake_panel_command;
 static uint8_t fake_backlight_at_command;
 static unsigned fake_panel_command_count, fake_bitmap_count;
-static uint16_t fake_panel_ram[320][240];
+static uint16_t fake_panel_ram[FAKE_PANEL_HEIGHT][FAKE_PANEL_WIDTH];
 static size_t fake_bitmap_pixels;
 static esp_err_t fake_bitmap_result;
 /* The address window as CASET and RASET carry it, both ends included, and how far a
@@ -301,7 +387,8 @@ static inline esp_err_t esp_lcd_panel_mirror(esp_lcd_panel_handle_t p, bool x, b
 static inline esp_err_t esp_lcd_panel_io_tx_color(esp_lcd_panel_io_handle_t io, int cmd,
                                                   const void *pixels, size_t bytes) {
     (void)io;
-    const int across = fake_swap_xy ? 320 : 240, down = fake_swap_xy ? 240 : 320;
+    const int across = fake_swap_xy ? FAKE_PANEL_HEIGHT : FAKE_PANEL_WIDTH,
+              down = fake_swap_xy ? FAKE_PANEL_WIDTH : FAKE_PANEL_HEIGHT;
     assert(0 <= fake_window_left && fake_window_left <= fake_window_right && fake_window_right < across);
     assert(0 <= fake_window_top && fake_window_top <= fake_window_bottom && fake_window_bottom < down);
     assert(cmd == LCD_CMD_RAMWR || (cmd == LCD_CMD_RAMWRC && fake_write_open));
@@ -316,11 +403,16 @@ static inline esp_err_t esp_lcd_panel_io_tx_color(esp_lcd_panel_io_handle_t io, 
         const int x = fake_window_left + (int)(fake_window_written % width);
         const int y = fake_window_top + (int)(fake_window_written / width);
         const int column = fake_swap_xy ? y : x, line = fake_swap_xy ? x : y;
-        fake_panel_ram[fake_mirror_y ? 319 - line : line][fake_mirror_x ? 239 - column : column] =
+        fake_panel_ram[fake_mirror_y ? FAKE_PANEL_HEIGHT - 1 - line : line]
+                      [fake_mirror_x ? FAKE_PANEL_WIDTH - 1 - column : column] =
             ((const uint16_t *)pixels)[i];
     }
     ++fake_bitmap_count;
     fake_bitmap_pixels += count;
+    assert(!fake_sending);
+    fake_sending = pixels;
+    fake_sending_bytes = bytes;
+    fake_sending_sum = fake_buffer_sum();
     if (!fake_defer_completion)
         fake_lcd_io.on_color_trans_done(NULL, NULL, fake_lcd_io.user_ctx);
     return ESP_OK;
@@ -329,7 +421,8 @@ static inline esp_err_t esp_lcd_panel_io_tx_color(esp_lcd_panel_io_handle_t io, 
 static inline esp_err_t esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t p, int left, int top,
                                                   int right, int bottom, const void *pixels) {
     (void)p;
-    const int across = fake_swap_xy ? 320 : 240, down = fake_swap_xy ? 240 : 320;
+    const int across = fake_swap_xy ? FAKE_PANEL_HEIGHT : FAKE_PANEL_WIDTH,
+              down = fake_swap_xy ? FAKE_PANEL_WIDTH : FAKE_PANEL_HEIGHT;
     assert(0 <= left && left < right && right <= across && 0 <= top && top < bottom && bottom <= down);
     if (fake_bitmap_result != ESP_OK) return fake_bitmap_result;
     fake_window_left = left, fake_window_right = right - 1;

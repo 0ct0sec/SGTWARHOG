@@ -10,6 +10,7 @@ static void reset_fake(void) {
     free(last_presented); last_presented = NULL;
     valid_strip_mask = 0;
     awaiting_lcd_completion = false;
+    fake_sending = NULL;
     fake_transfer_done = fake_defer_completion = false;
     panel_may_be_asleep = false;
     fake_panel_command_count = fake_bitmap_count = 0;
@@ -931,6 +932,15 @@ static void live_display_contracts(void) {
         assert(!fake_swap_xy && !fake_mirror_x && !fake_mirror_y);
         memcpy(frame, expected, sizeof(expected));
     }
+    /* This panel is 4:3, so a picture has all of it. */
+    fake_bitmap_pixels = 0;
+    live_row_due = 36;
+    const warhog_picture_t picture = warhog_board_picture();
+    assert(picture.frame_width == WARHOG_SCREEN_WIDTH && picture.width == WARHOG_SCREEN_WIDTH &&
+           picture.height == WARHOG_SCREEN_HEIGHT);
+    assert(warhog_board_present_picture(live_row, frame, 36, 200) == ESP_OK);
+    assert(fake_bitmap_pixels == (200 - 36) * WARHOG_SCREEN_WIDTH);
+    check_panel_pixels(frame);
     /* Rows that are not on the panel, or none, are refused before anything is sent. */
     fake_bitmap_pixels = 0;
     live_rows_asked = 0;

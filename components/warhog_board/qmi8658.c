@@ -1,9 +1,10 @@
 #include "qmi8658.h"
+#include "board_config.h"
 
 #include <math.h>
 #include <string.h>
 
-/* Waveshare ESP32-C5-Touch-LCD-2.8 uses the QMI8658 at 0x6b. QST's
+/* Both Waveshare boards use the QMI8658 at 0x6b. QST's
  * QMI8658C register map, tables 24–27, defines ODR, status and data order. */
 enum {
     QMI_ADDRESS = 0x6b, WHO_AM_I = 0x00, CTRL1 = 0x02, CTRL2 = 0x03,
@@ -305,7 +306,7 @@ static esp_err_t configure(i2c_master_bus_handle_t bus)
 {
     if (!device) {
         const i2c_device_config_t config = {
-            .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = QMI_ADDRESS, .scl_speed_hz = 400000
+            .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = QMI_ADDRESS, .scl_speed_hz = BOARD_I2C_HZ
         };
         esp_err_t err = i2c_master_bus_add_device(bus, &config, &device);
         if (err != ESP_OK) return err;

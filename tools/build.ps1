@@ -1,5 +1,6 @@
 [CmdletBinding()]
-param([string]$IdfPath = "", [switch]$Flash, [string]$Port = "")
+param([string]$IdfPath = "", [switch]$Flash, [string]$Port = "",
+      [ValidateSet('ws28', 'ws35')][string]$Board = 'ws28')
 $ErrorActionPreference = 'Stop'
 function Get-SourceState {
     $revision = & git rev-parse --verify HEAD 2>$null
@@ -26,7 +27,7 @@ try {
     # Either IDF step can replace binaries before it fails.
     if (Test-Path -LiteralPath $receiptPath -PathType Leaf) { Remove-Item -LiteralPath $receiptPath }
     $before = Get-SourceState
-    & python (Join-Path $IdfPath 'tools\idf.py') build
+    & python (Join-Path $IdfPath 'tools\idf.py') "-DWARHOG_BOARD=$Board" build
     if ($LASTEXITCODE -ne 0) { throw 'ESP32-C5 build failed' }
     & python (Join-Path $IdfPath 'tools\idf.py') merge-bin
     if ($LASTEXITCODE -ne 0) { throw 'Firmware image merge failed' }

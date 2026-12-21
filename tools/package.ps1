@@ -15,8 +15,11 @@ try {
         throw 'Rebuild this clean revision with ESP-IDF v5.5.5 before packaging.'
     }
     $flash = Get-Content -LiteralPath (Join-Path $buildRoot 'flasher_args.json') -Raw | ConvertFrom-Json
+    $sdkconfig = Get-Content -LiteralPath (Join-Path $buildRoot 'config\sdkconfig.json') -Raw | ConvertFrom-Json
+    $is35 = $sdkconfig.WARHOG_BOARD_WS_C5_35 -eq $true
+    $board = if ($is35) { 'Waveshare ESP32-C5-Touch-LCD-3.5' } else { 'Waveshare ESP32-C5-Touch-LCD-2.8' }
     $outputRoot = Join-Path $projectRoot 'output'
-    $packageName = "sgtwarhog-$short"
+    $packageName = if ($is35) { "sgtwarhog-ws35-$short" } else { "sgtwarhog-$short" }
     $releaseDir = Join-Path $outputRoot $packageName
     $zip = "$releaseDir.zip"
     foreach ($path in @($releaseDir, $zip)) {
@@ -45,6 +48,7 @@ try {
     Copy-Item -LiteralPath 'config\warhog.example.json' -Destination (Join-Path $destination 'config')
     Copy-Item -LiteralPath 'docs\media' -Destination (Join-Path $destination 'docs') -Recurse
     Copy-Item -LiteralPath 'components\warhog_board\LICENSE' -Destination (Join-Path $destination 'licenses\Apache-2.0.txt')
+    Copy-Item -LiteralPath 'components\warhog_board\LICENSE-WS-C5-35' -Destination (Join-Path $destination 'licenses\WS-C5-35-MIT.txt')
     Copy-Item -LiteralPath 'components\warhog_ui\donor\LICENSE-M5PORKCHOP' -Destination (Join-Path $destination 'licenses\M5PORKCHOP-MIT.txt')
     Copy-Item -LiteralPath 'components\warhog_ui\donor\glcdfont.h' -Destination (Join-Path $destination 'licenses\Adafruit-font.h')
     Copy-Item -LiteralPath 'tests\vendor\cjson\LICENSE' -Destination (Join-Path $destination 'licenses\cJSON-MIT.txt')
@@ -60,7 +64,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
     $flashImages = ($files | Where-Object { $_.offset } | ForEach-Object { "$($_.offset) $($_.file)" }) -join ' '
     @"
-SGT WARHOG / Waveshare ESP32-C5-Touch-LCD-2.8 ONLY
+SGT WARHOG / $board ONLY
 
 Install esptool with ESP32-C5 support (the build used esptool 4.12.0).
 Replace PORT with the confirmed device port; close serial monitors first.
@@ -76,7 +80,7 @@ MANUAL.md is the field manual. Read it before the pig asks you to.
 "@ | Set-Content -LiteralPath (Join-Path $destination 'FLASH.txt') -Encoding utf8
     $manifest = [ordered]@{
         project = 'SGT WARHOG'; version = '0.1.0'; revision = $revision
-        board = 'Waveshare ESP32-C5-Touch-LCD-2.8'; chip = 'esp32c5'
+        board = $board; chip = 'esp32c5'
         idf = $receipt.idf; flash_size = '32MB'; psram = '8MB'; files = $files
         hardware_verified = $false; wigle_upload_verified = $false
     }

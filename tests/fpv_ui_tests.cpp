@@ -1,9 +1,11 @@
 #include "warhog/fpv_ui.hpp"
 #include "warhog/mode_menu.hpp"
 #include "../components/warhog_ui/src/graphics/theme.hpp"
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <vector>
@@ -118,6 +120,46 @@ void checkRows() {
         panel.spread(sent + 1, nullptr);
         for (int x = 0; x < Width; ++x) assert(sent[x + 1] == 0);
         assert(sent[0] == Beneath && sent[Width + 1] == Beneath);
+    }
+    // A picture in another number of columns: each takes the two samples it falls between.
+    for (const int width : {284, 426, 480}) {
+        const FpvPanelRows panel(curves[0]);
+        const FpvPanelRows::Columns columns(width);
+        uint8_t samples[FpvUi::PictureColumns];
+        std::vector<uint16_t> sent(size_t(width) + 2, Beneath);
+        const auto level = [&](int x) { return int(uint8_t(sent[x + 1]) >> 3); };
+        for (int pass = 0; pass < 64; ++pass) {
+            for (auto& sample : samples) sample = uint8_t((noise = noise * 1664525u + 1013904223u) >> 24);
+            panel.spread(sent.data() + 1, samples, columns);
+            for (int x = 0; x < width; ++x) {
+                const double at = double(x) * FpvUi::PictureColumns / width;
+                const int from = int(at), next = std::min(from + 1, FpvUi::PictureColumns - 1);
+                // A column is at most a tenth of a sample from where it belongs.
+                const double want = samples[from] + (at - from) * (samples[next] - samples[from]);
+                assert(std::abs(level(x) * 8 + 4 - want) <= 4 + 1 + 25.5);
+            }
+        }
+        std::memset(samples, 255, sizeof(samples));
+        panel.spread(sent.data() + 1, samples, columns);
+        for (int x = 0; x < width; ++x) assert(sent[x + 1] == 0xFFFF);
+        for (int x = 0; x < FpvUi::PictureColumns; ++x) samples[x] = uint8_t(x * 2);
+        panel.spread(sent.data() + 1, samples, columns);
+        for (int x = 1; x < width; ++x) assert(level(x) >= level(x - 1));
+        assert(level(0) == 0 && level(width - 1) == 254 >> 3);
+        panel.spread(sent.data() + 1, nullptr, columns);
+        for (int x = 0; x < width; ++x) assert(sent[x + 1] == 0);
+        assert(sent[0] == Beneath && sent[width + 1] == Beneath);
+    }
+    {
+        // In the panel's own width it is the row the other call gives.
+        const FpvPanelRows panel(curves[1]);
+        const FpvPanelRows::Columns columns(Width);
+        uint8_t samples[FpvUi::PictureColumns];
+        uint16_t one[Width], other[Width];
+        for (auto& sample : samples) sample = uint8_t((noise = noise * 1664525u + 1013904223u) >> 24);
+        panel.spread(one, samples);
+        panel.spread(other, samples, columns);
+        assert(!std::memcmp(one, other, sizeof(one)));
     }
     // A rising line stays rising across the panel, in grays, from its first level to its last.
     for (int x = 0; x < FpvUi::PictureColumns; ++x) row[x] = uint8_t(x * 2);
