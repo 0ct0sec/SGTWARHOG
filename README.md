@@ -2,10 +2,9 @@
 
 <div align="center">
 
-**Spectrum and analog FPV on the Waveshare ESP32-C5-Touch-LCD-2.8.**
-Four views on one touchscreen. One sergeant on full truffle pay.
+**Spectrum and analog FPV for 2.8″ and 3.5″ Waveshare ESP32-C5 touchscreens.**
 
-**[Quickstart](#---0x03----sixty-second-quickstart)** · [Parts](#---0x02----the-shopping-list) · [Manual](MANUAL.md) · [Wiki](wiki/Home.md) · [Tests](#---0x06----for-people-who-read-source-in-bed)
+[Quickstart](#---0x03----sixty-second-quickstart) · [Parts](#---0x02----the-shopping-list) · [Manual](MANUAL.md) · [Wiki](wiki/Home.md) · [Tests](#---0x06----for-people-who-read-source-in-bed) · **[☕ Buy me a coffee](https://buymeacoffee.com/0ct0)**
 
 </div>
 
@@ -29,6 +28,8 @@ Under the paperwork he is firmware for the [Waveshare ESP32-C5-Touch-LCD-2.8](ht
 > **SGT. WARHOG:** `I DON'T HACK. I ATTEND. AGGRESSIVELY.`
 
 ## --[ 0x01 ]-- Four jobs, one pig
+
+Four views on one touchscreen. One sergeant on full truffle pay.
 
 | Mode | What it does | What it's actually for |
 | --- | --- | --- |
